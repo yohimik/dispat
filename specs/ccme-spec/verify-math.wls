@@ -4802,6 +4802,177 @@ requireTrue["start order, negative controls: notices once the inert refs land, t
     MemberQ[startOrderBrokenResults[[7, 2, 3]], "closed run leaves a ref it does not report"] &&
     MemberQ[startOrderBrokenResults[[8, 2, 3]], "admission armed without a recorded ledger root"]];
 
+(* The share leaves out a node continuing its own chain (§28.3). A node is
+   also held up when the task of its latest claim, still without its package
+   settlement, would make ready exactly one task a node can claim and the
+   node may run, and the larger of the weight its claims still charge and
+   that task's weight leaves no room for the head: its own continuation
+   names that task, so the head of the order is not kept for it. This
+   extends the share among the nodes not held up above: other gains a sixth
+   element, whether the node is continuing so, and its latest task weighs 1.
+   Checked over the 2,400 static configurations, each other node continuing
+   or not (9,600 in all): the entry is defined and is the head where no
+   other node counts; where no other node is continuing the entry is the
+   one shareHeldRule gives; a continuing node counts exactly where it has
+   room for the head after its latest task's weight. *)
+shareCountsContinuing[other_, weight_, since_, own_] := !(Length[other] >= 6 && other[[6]] &&
+    Max[other[[3]], 1] + weight > other[[2]]) && shareCounts[shareHeldRule, other, weight, since, own];
+shareContinuingEntryOf[self_, others_, weight_, since_, own_, entries_] := Module[
+  {takers = Sort[Join[{self}, #[[1]] & /@ Select[others, shareCountsContinuing[#, weight, since, own] &]]], rank},
+  rank = Position[takers, self];
+  If[rank === {} || entries == 0, None, Floor[(rank[[1, 1]] - 1) entries / Length[takers]] + 1]];
+shareContinuingConfigs = Flatten[Table[{cfg[[1]], Append[cfg[[2]], c1], Append[cfg[[3]], c3], cfg[[4]], cfg[[5]]},
+  {cfg, shareStaticConfigs}, {c1, {False, True}}, {c3, {False, True}}], 2];
+shareContinuingEntry[cfg_] := shareContinuingEntryOf[cfg[[1]], {cfg[[2]], cfg[[3]]}, cfg[[4]], 1, 1, cfg[[5]]];
+shareHeldEntryOf[cfg_] := shareStaticEntry[shareHeldRule, {cfg[[1]], Most[cfg[[2]]], Most[cfg[[3]]], cfg[[4]], cfg[[5]]}];
+requireTrue["share and continuing nodes, as one node chooses: in 9,600 configurations of a node choosing among three, each other node continuing or not, the entry is defined and is the head where no other node counts, and where neither other node is continuing it is the entry of the share among the nodes not held up; a continuing node counts exactly where it does not drain and its charge, or its latest task's weight where more, leaves room for the head; the two rules give different entries in some configurations",
+  Length[shareContinuingConfigs] == 9600 &&
+    AllTrue[shareContinuingConfigs, Function[cfg, With[{entry = shareContinuingEntry[cfg]},
+      IntegerQ[entry] && 1 <= entry <= cfg[[5]] &&
+        (shareCountsContinuing[cfg[[2]], cfg[[4]], 1, 1] || shareCountsContinuing[cfg[[3]], cfg[[4]], 1, 1] || entry == 1) &&
+        (cfg[[2, 6]] || cfg[[3, 6]] || entry === shareHeldEntryOf[cfg])]]] &&
+    AllTrue[Flatten[Table[{Append[Prepend[o, "n1"], True], w}, {o, shareOtherStates}, {w, {1, 2}}], 1],
+      shareCountsContinuing[#[[1]], #[[2]], 1, 1] === (!#[[1, 5]] && Max[#[[1, 3]], 1] + #[[2]] <= #[[1, 2]]) &] &&
+    AnyTrue[shareContinuingConfigs, shareContinuingEntry[#] =!= shareHeldEntryOf[#] &]];
+
+(* The model below states the share as rules and plays a run of whole
+   milliseconds: R1 order by tasks on the longest path to the graph's end,
+   then by name; R2 the prepared tasks where any are prepared; R3 the
+   takers are the chooser and every node not held up; R4 held up, under
+   "old" a node without room and with no claim after `since`, under "new"
+   also a node without room whose latest claim's task, running, readies
+   exactly one unclaimed task (a task's terminal and its package settlement
+   are one event here, and every task weighs 1, so running is unsettled
+   and a slot is the room); R5 the chooser takes entry
+   Floor[rank n / k]; R6 a finishing slot takes the one task its
+   settlement readies or its share, after hc; R7 free slots propose their
+   share after ho; R8 the first node prepares ready tasks in name order
+   while fewer than slots + 2 are prepared and unclaimed. Durations are
+   the mode cells' (tools/llvmexperiment), hand-offs 53 and 87 ms. Checked:
+   the old rule reproduces the measured order of the chains cell, node 2
+   taking p16 and p17 before p04 and p01 last, and leaves the head to a
+   node only continuing its chain at 3 decisions; the new rule never does,
+   ends 106 ms sooner, and leaves the other five cells unchanged. The old
+   rule is the negative control. *)
+csLoadGraph[g_] := Module[{},
+  ClearAll[csDur, csPreds, csChildren, csPl];
+  csNames = Sort[g[[All, 1]]];
+  Scan[(csDur[#[[1]]] = #[[2]]; csPreds[#[[1]]] = #[[3]]) &, g];
+  Scan[(csChildren[#] = {}) &, csNames];
+  Scan[Function[e, Scan[(csChildren[#] = Append[csChildren[#], e[[1]]]) &, e[[3]]]], g];
+  csPl[k_] := csPl[k] = 1 + Max[0, Map[csPl, csChildren[k]]];
+];
+
+(* R1 *)
+csBefore[a_, b_] := csPl[a] > csPl[b] || (csPl[a] == csPl[b] && OrderedQ[{a, b}]);
+
+csReadyQ[k_] := csRem[k] == 0 && ! csClaimedQ[k];
+
+(* R8 *)
+csPrepare[csReadied_] := Module[{c},
+  Scan[If[csReadyQ[#], csPrepQ[#] = True] &, csReadied];
+  While[Count[csNames, _?(csReadyQ[#] && csPrepQ[#] &)] < csLimit &&
+        (c = Select[csNames, csReadyQ[#] && ! csPrepQ[#] &]) =!= {},
+    csPrepQ[First[c]] = True]];
+
+(* R4 *)
+csContinuesQ[r_] := Count[csChildren[r], c_ /; csRem[c] == 1 && ! csClaimedQ[c]] == 1;
+csHeldUpQ[o_, since_] := Length[csRunning[o]] >= csSlots &&
+  (csLastClaim[o] <= since || (csRule === "new" && MemberQ[csRunning[o], csLatestTask[o]] && csContinuesQ[csLatestTask[o]]));
+
+(* R2, R3, R5; records each decision for the property check *)
+csShare[csNode_, since_] := Module[{csAll, csPrep, csPool, csTakers, csRank, csPick},
+  csAll = Select[csNames, csReadyQ];
+  csPrep = Select[csAll, csPrepQ];
+  csPool = If[csPrep =!= {}, csPrep, csAll];
+  If[csPool === {}, Return[None]];
+  csPool = Sort[csPool, csBefore];
+  csTakers = Sort[Prepend[Select[csNodes, # =!= csNode && ! csHeldUpQ[#, since] &], csNode]];
+  csRank = Position[csTakers, csNode][[1, 1]] - 1;
+  csPick = csPool[[Floor[csRank Length[csPool]/Length[csTakers]] + 1]];
+  If[csPick =!= First[csPool],
+    (* the head goes to the first taker; is that taker only continuing its own chain? *)
+    AppendTo[csDecisions, {csNode, First[csPool], csPick, First[csTakers],
+      First[csTakers] =!= csNode && Length[csRunning[First[csTakers]]] >= csSlots &&
+        MemberQ[csRunning[First[csTakers]], csLatestTask[First[csTakers]]] && csContinuesQ[csLatestTask[First[csTakers]]]}]];
+  csPick];
+
+csClaim[csNode_, k_, start_] := (
+  csSeq++; csPrevOf[k] = csLastClaim[csNode]; csPrevLast[csNode] = csLastClaim[csNode]; csLastClaim[csNode] = csSeq;
+  csClaimedQ[k] = True; csRunning[csNode] = Append[csRunning[csNode], k]; csLatestTask[csNode] = k;
+  csCtr++; csEvents = Append[csEvents, {start + csDur[k], csCtr, csNode, k}];
+  AppendTo[csStarts, {start, csNode, k}];
+  csPrepare[{}]);
+
+(* R7 *)
+csFillFree[csNow_] := Module[{csProgress = True, k},
+  While[csProgress, csProgress = False;
+    Scan[Function[n, If[Length[csRunning[n]] < csSlots,
+      k = csShare[n, csPrevLast[n]];
+      If[k =!= None, csClaim[n, k, csNow + csHo]; csProgress = True]]], csNodes]]];
+
+csRun[g_, csNNodes_, csNSlots_, csTheRule_, csTheHc_, csTheHo_] := Module[{csEv, csNow, csNode, k, csReadied, csNk, csPicks, csEndT = 0},
+  csLoadGraph[g];
+  csRule = csTheRule; csHc = csTheHc; csHo = csTheHo; csSlots = csNSlots;
+  csNodes = Table["n" <> ToString[i], {i, csNNodes}];
+  csLimit = csNNodes csNSlots + 2;
+  ClearAll[csRem, csClaimedQ, csPrepQ, csRunning, csLastClaim, csPrevLast, csPrevOf, csLatestTask];
+  Scan[(csRem[#] = Length[csPreds[#]]; csClaimedQ[#] = False; csPrepQ[#] = False) &, csNames];
+  Scan[(csRunning[#] = {}; csLastClaim[#] = 0; csPrevLast[#] = 0; csLatestTask[#] = None) &, csNodes];
+  csSeq = 0; csCtr = 0; csEvents = {}; csStarts = {}; csDecisions = {};
+  csPrepare[{}];
+  Do[csPicks = Map[{#, csShare[#, 0]} &, csNodes];
+     Scan[If[#[[2]] =!= None && ! csClaimedQ[#[[2]]], csClaim[#[[1]], #[[2]], 0]] &, csPicks], {csNSlots}];
+  csFillFree[0];
+  While[csEvents =!= {},
+    csEvents = Sort[csEvents];
+    {csNow, csEv, csNode, k} = First[csEvents]; csEvents = Rest[csEvents];
+    csEndT = Max[csEndT, csNow];
+    csRunning[csNode] = DeleteCases[csRunning[csNode], k, 1, 1];
+    csReadied = {};
+    Scan[(csRem[#] -= 1; If[csRem[#] == 0, AppendTo[csReadied, #]]) &, csChildren[k]];
+    csPrepare[csReadied];
+    csNk = If[Length[csReadied] == 1, First[csReadied], csShare[csNode, csPrevOf[k]]];   (* R6 *)
+    If[csNk =!= None, csClaim[csNode, csNk, csNow + csHc]];
+    csFillFree[csNow]];
+  csEndT];
+
+(* cells *)
+csNm[i_] := "p" <> IntegerString[i + 1, 10, 2];
+csCell["wide"] := Table[{csNm[i], 250, {}}, {i, 0, 15}];
+csCell["chain"] := Table[{csNm[i], 100, If[i > 0, {csNm[i - 1]}, {}]}, {i, 0, 11}];
+csCell["skew"] := Table[{csNm[i], If[i < 2, 4000, 100], {}}, {i, 0, 15}];
+csCell["long"] := Table[{csNm[i], 2000, {}}, {i, 0, 7}];
+csCell["ladder"] := Table[{csNm[i], 1000,
+    If[i >= 2, {csNm[2 Floor[i/2] - 2], csNm[2 Floor[i/2] - 1]}, {}]}, {i, 0, 9}];
+csCell["chains"] := Module[{csOut = {}, i = 0, csPrev, csLengths = {1, 2, 4, 8, 1, 1, 1, 1}},
+  Do[csPrev = None;
+    Do[AppendTo[csOut, {csNm[i], If[u <= 4, 750, 250], If[csPrev === None, {}, {csPrev}]}]; csPrev = csNm[i]; i++,
+      {csLengths[[u]]}], {u, 1, 8}];
+  csOut];
+
+(* LB0: the larger of the critical path and the least two-csNode makespan the durations allow,
+   total/2 rounded up to a multiple of the durations' GCD. *)
+csCp[g_] := Module[{d, p, c}, Scan[(d[#[[1]]] = #[[2]]; p[#[[1]]] = #[[3]]) &, g];
+  c[k_] := c[k] = d[k] + Max[0, Map[c, p[k]]]; Max[Map[c, g[[All, 1]]]]];
+csLb0[g_, m_] := Module[{csGcd = Apply[GCD, g[[All, 2]]], csTot = Total[g[[All, 2]]]},
+  Max[csCp[g], csGcd Ceiling[csTot/(m csGcd)]]];
+csCells = {"wide", "chain", "skew", "long", "ladder"};
+requireTrue["share and continuing nodes: the chains cell under the old rule ends at 6780 ms with node 2 running p02 p03 p16 p17 p04 p05 p06 p07 p18 p19 p01, as measured, and leaves the head to a node only continuing its chain at 3 of 5 decisions that skip the head",
+  csRun[csCell["chains"], 2, 1, "old", 53, 87] == 6780 &&
+    Select[csStarts, #[[2]] == "n2" &][[All, 3]] ===
+      {"p02", "p03", "p16", "p17", "p04", "p05", "p06", "p07", "p18", "p19", "p01"} &&
+    Count[csDecisions, {_, _, _, _, True}] == 3 && Length[csDecisions] == 5];
+requireTrue["share and continuing nodes: under the new rule the chains cell ends at 6674 ms, node 2 runs p04 to p07 and p01 before the short builds, and no decision leaves the head to a node only continuing its chain",
+  csRun[csCell["chains"], 2, 1, "new", 53, 87] == 6674 &&
+    Take[Select[csStarts, #[[2]] == "n2" &][[All, 3]], 7] === {"p02", "p03", "p04", "p05", "p06", "p07", "p01"} &&
+    Count[csDecisions, {_, _, _, _, True}] == 0];
+requireTrue["share and continuing nodes: wide, chain, skew, long and ladder end at 2371, 1783, 5071, 8159 and 5348 ms under both rules",
+  Map[csRun[csCell[#], 2, 1, "old", 53, 87] &, csCells] === {2371, 1783, 5071, 8159, 5348} &&
+    Map[csRun[csCell[#], 2, 1, "new", 53, 87] &, csCells] === {2371, 1783, 5071, 8159, 5348}];
+requireTrue["share and continuing nodes: the cells' two-node lower bounds, the larger of the critical path and the least makespan the durations allow, are 2000, 1200, 4700, 8000, 5000 and 6250 ms",
+  Map[csLb0[csCell[#], 2] &, Append[csCells, "chains"]] === {2000, 1200, 4700, 8000, 5000, 6250}];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},

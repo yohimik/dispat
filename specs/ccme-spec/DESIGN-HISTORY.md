@@ -2708,3 +2708,46 @@ pending ref, a first node that does not check that the task is unclaimed, a star
 again, and a node without the share's condition. A second part replays the six shapes with and without claims held
 ahead, and each dropped condition delays the shape named above. Both pass in Mathics 10.0.1 run as a separate block,
 and have not been run in Wolfram. Vector 63 is new.
+
+## 2026-12-25: The share leaves out a node continuing its own chain
+
+The share of section 28.3 counted a node without room whenever a claim was admitted to it after the choosing node's
+claim before its last. A node that runs a chain through continuations is admitted such a claim with every task of the
+chain, so it kept counting, and the executor that sorts first took the head of the order in every share. It never took
+that head: each of its continuations named the one task its settlement made ready. In the measured chains cell (chains
+of 1, 2, 4 and 8 builds of 750 ms beside four builds of 250 ms, two one-slot executors) the second executor therefore
+took its place half way down the order: it ran two short builds before the 4-build chain and the 750 ms build last,
+while the first executor, done with its chain, waited. The order lost 80 ms of the window on the measuring machine and
+170 ms on the CI runner, against 9 to 51 ms in the other cells.
+
+This narrows the exception of the 2026-12-21 entry "The share leaves out a node held up by a longer task", which
+counts a node without room that was admitted a claim after the choosing node's claim before its last, so that a feed
+one claim behind keeps two nodes in their places. That exception stands, except for a node whose own continuation can
+name the next task of its chain: a node is now also held up when the task of its latest admitted claim, of that
+claim's attempt and without its package settlement at the tip, would make ready exactly one task that a node can claim
+and that the node may run, and the weight its claims still charge, or that task's weight where it is more, leaves no
+room for the first task: its own continuation can name that one task. Counting the task until its package settlement,
+its weight included after its terminal released it, keeps the first node and a node whose feed has not yet read the
+terminal in agreement while the continuing node hands its slot over. An admitted continuation is the last event of the
+package settlement transaction, so no feed reads the settlement of a continuing node's task without its next claim. A
+feed that lags behind a package settlement transaction that carries no continuation of the node whose task it settles,
+where that task would make ready one task the node may run, can still disagree on that node, which costs one refusal
+and never a second claim. Reading only the latest claim keeps the rule a function of what the share already reads, the
+claim numbers, and of the signed graph; a node of several slots whose other slots run other work is held up only while
+it has no room.
+
+The model in the notes of this change compares the two rules by simulation: the six mode cells on two and three
+one-slot nodes, the slot cases of the documentation, and 300 generated graphs of chains, independent tasks, fan-ins
+and diamond ladders. The new rule changes only the chains cell among the cells (106 to 177 ms sooner), and none of the
+slot cases. Over the generated graphs it is on average 0.6 to 3.3 percent faster and closer to the lower bound in
+every configuration; it is slower beyond what renaming the tasks alone changes in 3 to 15 of 300 graphs, against 53 to
+66 the other way. Those graphs have a short chain sorted before a long task that has fewer tasks behind it: the order
+counts tasks, not seconds, and the old rule hid that only where its half-way place happened to fall on the long task.
+The share decides only what a node proposes first and what a continuation may name; ordinary proposals are decided as
+before, and readers do not check the share, so no protocol marker is needed. A node of an earlier build beside a first
+node with this rule names a share the first node may refuse, and proposes as usual. The model extends the share block
+of 2026-12-21 with a continuing flag on each other node, and over its 2,400 static configurations, each other node
+continuing or not, the entry stays defined, is unchanged where no node is continuing, and counts a continuing node
+exactly where it has room. A new block plays the cells under both rules: the old rule reproduces the measured order of
+the chains cell and leaves the head to a node only continuing its chain at three decisions; the new rule never does.
+Vector 61 gains the case that tells the two rules apart.

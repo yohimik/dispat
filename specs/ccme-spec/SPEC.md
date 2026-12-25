@@ -11158,11 +11158,18 @@ joined counts, and the continuation's node, less every node held up at that tip:
 admitted claims whose charge on its capacity is not released (§28.4) leave less of its admitted capacity than the
 first task's weight and to which no claim was admitted after the latest claim admitted to the continuation's node
 before the finished task's claim, an earlier attempt of the same task included; where there is no such claim, a node
-to which any claim was admitted is not held up. The continuation's node always counts. As a consequence, among
-one-slot nodes a task is never kept for a node whose running task was claimed before that claim of the continuation's
-node, and two one-slot nodes that alone finish tasks of one length in turn are not both sent to one task by a feed
-that lags one claim behind. With a third node, or with a node of several slots, two nodes can be sent to one task;
-that costs one refusal and never a second claim. The share alternative never takes a task that the share assigns to another node and not to
+to which any claim was admitted is not held up. A node is also held up whose latest admitted claim is of a task of a
+package, neither first-only nor virtual, of the claim's attempt, whose package settlement is not at that tip and would
+make ready exactly one task that a node can claim and that the node may run, where the weight that the node's admitted
+claims still charge on its capacity, or that task's weight where it is more, leaves less of its admitted capacity than
+the first task's weight: the node's own continuation can name that one task, so the first task is not kept for it. The
+continuation's node always counts. As a consequence, among one-slot nodes a task is never kept for a node whose
+running task was claimed before that claim of the continuation's node, nor for a node whose running task makes ready
+the one task its continuation can name, and two one-slot nodes that alone finish tasks of one length in turn are not
+both sent to one task by a feed that lags one claim behind. With a third node, or with a node of several slots, two
+nodes can be sent to one task, and so can a node whose feed lags behind a package settlement transaction that carries
+no continuation of the node whose task it settles; that costs one refusal and never a second claim. The share
+alternative never takes a task that the share assigns to another node and not to
 that node; the one task made ready can be another node's share at that tip, and is admitted because no node could
 propose it before the transaction that settles the continuation's own Result. A node can therefore name the one such
 task where its feed shows it and it may run it, and otherwise its share, so that a feed that lags behind the first
@@ -12374,12 +12381,17 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     share. Where B, of one slot and eligible for the same tasks, holds a task whose claim precedes A's claim before
     task 1's, tasks 3 and 4 are ready, and task 1's settlement makes no task ready that a node can claim, B is held
     up, A's share is taken among A alone, and A's continuation is admitted for the first of tasks 3 and 4 in the
-    share's order and refused for the other. Where B's claim follows that claim of A, B counts, and A's continuation
-    is admitted for A's place among A and B. Where B has two slots and holds only that task, B has a slot left and
-    counts alike. Where A was admitted no claim before task 1's, B counts, as every node that was admitted a claim
-    does. Where B sorts before A, A's place among A and B is the second of tasks 3 and 4, so these cases tell the rule
-    from one that never leaves B out; where A sorts first, A's place is the first task either way. A draining B never
-    counts.
+    share's order and refused for the other. Where B's claim follows that claim of A, B counts, unless its task is one
+    of the last case below, and A's continuation is admitted for A's place among A and B. Where B has two slots and
+    holds only that task, B has a slot left and counts alike. Where A was admitted no claim before task 1's, B counts,
+    as every node that was admitted a claim does. Where B sorts before A, A's place among A and B is the second of
+    tasks 3 and 4, so these cases tell the rule from one that never leaves B out; where A sorts first, A's place is
+    the first task either way. A draining B never counts. Where B, of one slot, sorts before A, its latest claim,
+    admitted after that claim of A, is of a task 5 whose package settlement is not written and would make ready
+    exactly one task B may run, task 6, and tasks 3 and 4 are ready, B is held up whether task 5 runs or its terminal
+    is written, and A's continuation is admitted for the first of tasks 3 and 4 and refused for the second; where task
+    5's settlement would make ready no task, or two, B counts and A's continuation is admitted for the second, as a
+    share that counts every node with a recent claim gives in both cases.
 62. A crash of the first node before the first transaction's push, between the two transactions, after the second or
     after indexing it: where a recovered first node, its state rebuilt from the ledger (§28.4), serves the run again,
     the node submits its Result and continuation again with the same identities and gets exactly one Result receipt
