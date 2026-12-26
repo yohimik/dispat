@@ -230,6 +230,15 @@ long-running tasks need time to finish.
 Every line the process writes carries `role=worker` and `node=<this node's name>`, so one log of a distributed
 release can be read per machine.
 
+A poll that fails is logged as the error `the mailbox could not be served` and made again on the next poll. While the
+failure keeps its cause, such as a claim the orchestrator leaves unsettled or an orchestrator that no longer answers,
+the repeats are debug lines, and the error is logged again once a minute with the repeats left out since the last one
+in `suppressedRepeats`. The node keeps the last eight causes apart, so causes that take turns are each quieted the
+same way. A poll or a feed wake that succeeds and the node's stop end every cause, and a ninth cause ends the one that
+failed least recently. When a cause ends, one warning `the mailbox could not be served again for the same cause` counts its repeats
+not yet counted. Two failures have the same cause when their errors differ in object ids only: another task, HTTP
+status, address or number is another cause, logged at once.
+
 ## What a worker will not do
 
 Under a task's authority, dispat refuses the commands that start a release or write a release ref: `release` and the

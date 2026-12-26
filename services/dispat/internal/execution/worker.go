@@ -231,6 +231,8 @@ type Worker struct {
 	// not be accepted later by the first node.
 	pendingReturn map[string]*pendingReturnClaim
 	parkedReturn  map[string]*parkedReturnRun
+	// unservedMailbox quiets the failed polls that keep their cause.
+	unservedMailbox unservedMailboxLog
 	// The poll sees fixed slot refs, not every inert task ref. Keep an exact
 	// verified offer's slot only while a proposal is pending or parked, so a
 	// signed wake can make that unchanged slot visible again.
@@ -403,6 +405,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 		}
 	}
 	w.closeReturnChannels()
+	w.unservedMailbox.settle(w.Log)
 	w.Log.Info().Str("reason", reason).Msg("worker stopped")
 	return reason
 }
@@ -734,6 +737,7 @@ func (w *Worker) tick(ctx context.Context) bool {
 		w.markActive()
 	}
 	if err == nil {
+		w.unservedMailbox.settle(w.Log)
 		return isProgress
 	}
 	if ctx.Err() != nil {
@@ -748,7 +752,7 @@ func (w *Worker) tick(ctx context.Context) bool {
 		return isProgress
 	}
 	w.isStorePrepared = false
-	w.Log.Error().Err(err).Msg("the mailbox could not be served")
+	w.unservedMailbox.fail(w.Log, err, time.Now())
 	return isProgress
 }
 
@@ -762,11 +766,15 @@ func (w *Worker) tickFeed(ctx context.Context) {
 	if isProgress || settled {
 		w.markActive()
 	}
-	if err == nil || ctx.Err() != nil {
+	if err == nil {
+		w.unservedMailbox.settle(w.Log)
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	w.isStorePrepared = false
-	w.Log.Error().Err(err).Msg("the mailbox could not be served")
+	w.unservedMailbox.fail(w.Log, err, time.Now())
 }
 
 // prepareStores opens the store behind the mailbox. Its loose object folders
