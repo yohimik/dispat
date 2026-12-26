@@ -107,16 +107,6 @@ type StageReserverx interface {
 // labels, exports and all.
 type LocalFrame func(ctx context.Context) (string, error)
 
-type localStageRuntimeKey struct{}
-
-// LocalStageRuntime is one local frame's private execution environment.
-type LocalStageRuntime struct {
-	Dir         string
-	Runner      script.Runnerx
-	Env         []string
-	OutputPaths []OutputPathMapping
-}
-
 // OutputPathMapping translates paths beneath declared output roots between
 // the authoritative source checkout and one task's materialized checkout.
 type OutputPathMapping struct {
@@ -125,14 +115,11 @@ type OutputPathMapping struct {
 	Roots      []string
 }
 
-// ResolveLocalStageExecution applies a private checkout's directory, runner,
-// inherited environment, and declared-output path mapping to one local frame.
+// ResolveLocalStageExecution is the directory, runner, inherited environment
+// and declared-output path mapping one local frame runs with: the package's
+// own, with no mapping.
 func ResolveLocalStageExecution(ctx context.Context, fallbackDir string, fallbackRunner script.Runnerx,
 	fallbackEnv []string) (string, script.Runnerx, []string, []OutputPathMapping) {
-	if runtime, ok := ctx.Value(localStageRuntimeKey{}).(LocalStageRuntime); ok && runtime.Dir != "" {
-		env := RemapOutputEnvironment(fallbackEnv, runtime.OutputPaths)
-		return runtime.Dir, runtime.Runner, append(env, runtime.Env...), runtime.OutputPaths
-	}
 	return fallbackDir, fallbackRunner, fallbackEnv, nil
 }
 
