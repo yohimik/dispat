@@ -4973,6 +4973,76 @@ requireTrue["share and continuing nodes: wide, chain, skew, long and ladder end 
 requireTrue["share and continuing nodes: the cells' two-node lower bounds, the larger of the critical path and the least makespan the durations allow, are 2000, 1200, 4700, 8000, 5000 and 6250 ms",
   Map[csLb0[csCell[#], 2] &, Append[csCells, "chains"]] === {2000, 1200, 4700, 8000, 5000, 6250}];
 
+(* Section 27.7, the record preflight of a fleet (E340). Two shapes, each a truth table over the
+   record settings and the plan. A control repository C with a source S: S's commit.enabled,
+   commit.push, tag push and whether its push branch is known, C's commit.enabled, commit.push
+   and branch, and whether S releases (256 rows). A linked parent P with a peer K: P's
+   commit.enabled, commit.push and branch, K's commit.enabled, commit.push, tag push, branch and
+   whether it names a branch to verify against, and whether K releases (512 rows). A release
+   writes a commit where commits are enabled; a checkpoint or link records it where the
+   recording repository's commits are enabled. The run is simulated as before: the existing
+   preflight (E337 for a detached push, E333 for a route repository with commits disabled), then
+   publication, then the late checks of each record, which fail after publication with E335
+   where a pushed pointer would pin a revision its remote never holds. Checked: the new preflight
+   refuses exactly the rows that the old preflight refused or that failed after publication;
+   each problem has exactly one code; no row is both refused and published; every row that
+   failed with E335 after publication is refused before it, with E340 alone; and a refused row
+   never reaches publication. Negative controls: the settings of the example that used to
+   publish and then fail pass the old preflight and fail after publication; a widened E335 would
+   give one code to a refusal before publication and a failure after it. The block raises
+   $IterationLimit and restores it at its end. *)
+fpSavedIterationLimit = $IterationLimit; $IterationLimit = 10^7;
+fpBool = {True, False};
+(* control shape row: {sCommit, sPush, sTag, sBranch, cCommit, cPush, cBranch, sReleases} *)
+fpControlRows = Tuples[fpBool, 8];
+fpControlOld[{sc_, sp_, st_, sb_, cc_, cp_, cb_, rel_}] := Join[
+  If[rel && sc && sp && !sb, {"E337"}, {}],
+  If[rel && cc && cp && !cb, {"E337"}, {}]];
+fpControlNew[row : {sc_, sp_, st_, sb_, cc_, cp_, cb_, rel_}] := Join[fpControlOld[row],
+  If[rel && cc && cp && !sp && !st, {"E340"}, {}]];
+(* the run after the old preflight: {published, late code or None} *)
+fpControlRun[{sc_, sp_, st_, sb_, cc_, cp_, cb_, rel_}] := Which[
+  !rel, {False, None},
+  cc && cp && !(sp || st), {True, "E335"},
+  True, {True, None}];
+(* linked shape row: {pCommit, pPush, pBranch, kCommit, kPush, kTag, kBranch, kVerify, kReleases} *)
+fpLinkRows = Tuples[fpBool, 9];
+fpLinkWrites[{pc_, pp_, pb_, kc_, kp_, kt_, kb_, kv_, rel_}] := rel && kc;
+fpLinkOld[row : {pc_, pp_, pb_, kc_, kp_, kt_, kb_, kv_, rel_}] := Join[
+  If[rel && kc && kp && !kb, {"E337"}, {}],
+  If[fpLinkWrites[row] && !pc, {"E333"}, {}],
+  If[fpLinkWrites[row] && pc && pp && !pb, {"E337"}, {}]];
+fpLinkNew[row : {pc_, pp_, pb_, kc_, kp_, kt_, kb_, kv_, rel_}] := Join[fpLinkOld[row],
+  If[fpLinkWrites[row] && pc && pp && (!kp || !kv), {"E340"}, {}]];
+fpLinkRun[row : {pc_, pp_, pb_, kc_, kp_, kt_, kb_, kv_, rel_}] := Which[
+  !rel, {False, None},
+  fpLinkWrites[row] && pc && pp && (!kp || !kv), {True, "E335"},
+  True, {True, None}];
+(* one row through the old or the new rule: {codes before publication, published, late code} *)
+fpOutcome[codes_, run_] := If[codes =!= {}, {codes, False, None}, Prepend[run, {}]];
+fpCheck[rows_, old_, new_, run_] := AllTrue[rows, Function[row,
+  Module[{o = fpOutcome[old[row], run[row]], n = fpOutcome[new[row], run[row]]},
+    (n[[1]] =!= {}) === (o[[1]] =!= {} || o[[3]] === "E335") &&
+    SubsetQ[{"E333", "E337", "E340"}, n[[1]]] &&
+    !(n[[1]] =!= {} && n[[2]]) && n[[3]] === None &&
+    (o[[3]] =!= "E335" || (MemberQ[n[[1]], "E340"] && !MemberQ[o[[1]], "E340"])) &&
+    (MemberQ[n[[1]], "E340"] === (run[row][[2]] === "E335"))]]];
+requireTrue["fleet record preflight, control and source (256 rows) and linked peers (512 rows): exactly the rows the old preflight refused or that failed after publication are refused, each problem with one of E333, E337 or E340, no refused row publishes, no row fails after publication, and E340 is reported exactly where the late check would fail with E335",
+  Length[fpControlRows] == 256 && Length[fpLinkRows] == 512 &&
+  fpCheck[fpControlRows, fpControlOld, fpControlNew, fpControlRun] &&
+  fpCheck[fpLinkRows, fpLinkOld, fpLinkNew, fpLinkRun]];
+requireTrue["fleet record preflight: E340 refuses 8 control rows and 24 link rows, each with E340 counted once per problem",
+  Count[fpControlRows, r_ /; MemberQ[fpControlNew[r], "E340"]] == 8 &&
+  Count[fpLinkRows, r_ /; MemberQ[fpLinkNew[r], "E340"]] == 24 &&
+  AllTrue[Join[fpControlNew /@ fpControlRows, fpLinkNew /@ fpLinkRows], Count[#, "E340"] <= 1 &]];
+requireTrue["fleet record preflight, negative controls: the example that used to publish and then fail (control pushes checkpoints on a branch, the source keeps its records local) passes the old preflight, publishes and fails with E335, and the new rule refuses it with E340 alone; a widened E335 would name both a refusal with nothing published and a failure after publication",
+  Module[{example = {True, False, False, True, True, True, True, True}},
+    fpControlOld[example] === {} && fpControlRun[example] === {True, "E335"} && fpControlNew[example] === {"E340"}] &&
+  Module[{widened = Function[row, If[MemberQ[fpControlNew[row], "E340"], {"E335"}, fpControlNew[row]]]},
+    AnyTrue[fpControlRows, MemberQ[widened[#], "E335"] && fpOutcome[widened[#], fpControlRun[#]][[2]] === False &] &&
+    AnyTrue[fpControlRows, fpOutcome[fpControlOld[#], fpControlRun[#]][[3]] === "E335" &]]];
+$IterationLimit = fpSavedIterationLimit;
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},

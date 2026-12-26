@@ -7041,7 +7041,7 @@ Every row assumes an engine that offers groups (§13.9a). `d` is the group's sha
 CCME 3 adds the following operational diagnostics. External-adapter and rollback codes are specification requirements
 for future engines, not claims that those optional facilities are implemented. `E300`–`E309` fail the combined run;
 preflight failures prevent artifact mutation, while execution failures retain prior progress. `E320`–`E329` have the
-scopes and recovery rules specified in §25. `E330`–`E339` apply only when the optional polyrepository profile is active
+scopes and recovery rules specified in §25. `E330`–`E340` apply only when the optional polyrepository profile is active
 and have the recovery rules in §27. Existing message diagnostics retain their scope.
 
 | Code | Condition |
@@ -7073,6 +7073,7 @@ The VCS adapter diagnostics `E320`–`E329`, `W320` and `W321` are defined in th
 | `E337` | A configured release branch is absent, or a detached repository needs a branch push without `commit.branch`. |
 | `E338` | A linked peer fleet's links do not form a tree: a second route reaches a repository the walk already entered. |
 | `E339` | A repository identity cannot be trusted to name one participant: it is missing, reserved, malformed, repeated in a roster, self-naming, or contradicted by the link it was reached through. |
+| `E340` | Before publication, a fleet's record settings cannot carry out the plan: a control checkpoint the control repository pushes would pin a source release that the source pushes neither by branch nor by tag, or a fleet link a repository pushes would pin a peer revision that the peer does not push to a branch, or for which it names no branch to verify against. Nothing is published, tagged or pushed (§27.7). |
 | `W330` | An `external: true` dependency provider is absent, so its edge is inactive for this snapshot. |
 | `W331` | The release lock is switched off by an explicit unsafe setting, for every repository the warning names. |
 | `W332` | A fleet link is declared by only one of its two repositories, so a release starting at the other end composes a smaller fleet. |
@@ -7091,7 +7092,7 @@ Errors (`E`) MUST be reported. Their blast radius depends on the code:
   the run. `E335`–`E337` found on an active package stop that publication or recording path and its dependent work;
   independent packages MAY continue. The run MUST report what completed and exit non-zero. These are recoverable by a
   later run, unlike repository-scoped errors.
-* **Polyrepository-scoped** (`E330`–`E334`, `E338`, `E339`): while the optional profile is active, the combined run
+* **Polyrepository-scoped** (`E330`–`E334`, `E338`–`E340`): while the optional profile is active, the combined run
   cannot produce a
   trustworthy plan. An initial error MUST abort before package work. When `E330` is instead discovered by the required
   final revalidation after package work has begun, it MUST fail that package before its publish command and block its
@@ -10255,6 +10256,20 @@ require one. The configured branch is pushed without force under the ordinary co
 `repositoryOverrides.<name>.commit` may provide this field, and an imported source configuration may provide it in its
 own `commit` object.
 
+A write-capable run MUST check, once its plan is known and before any hook, build or publish command of it, that every
+record the plan asks for can become durable where a pushed gitlink will name it, and refuse the plan with `E340`
+otherwise: where the control repository pushes a checkpoint for a source's release and that source pushes neither its
+release commit nor its tags (both `commit.push` and its tag push off), and where a repository pushes a fleet link
+(§27.11) to a peer revision written in this release and that peer does not push its branch, or names no branch against
+which its remote can be asked for that revision. Such a pointer would name a revision nobody else can fetch, and the
+checks where the records are written would find it only after the package was published (`E335`). Nothing is
+published, tagged or pushed before this check, and a refusal gives back the run's locks. One refusal lists every such
+problem; each names the repository whose setting must change, that setting (for a source that inherits the control
+repository's commit policy, both `commit.<key>` and `repositoryOverrides.<name>.commit.<key>`), the repository that
+would push the pointer and the package whose release needs it. The same check reports `E337` and `E333` for the
+settings those codes name, each problem with its own code. The checks where each record is written remain, and report
+`E335` only for a setting or remote that changed after this check.
+
 The release lock MUST coordinate the control repository, every active source repository, and standalone packages as
 one fleet. An implementation unable to acquire, verify, or return that shared exclusion fails with `E336`; independent
 per-repo locks acquired without a deadlock-free fleet protocol are insufficient. A cleanup failure does not change an
@@ -10419,6 +10434,12 @@ in the one-time history-walk bound above.
     read at their own commits.** Reading the tags only in `core-source`, or only the stable and published boundaries,
     takes the unit for never shipped, lets the cancel retract published work and refuses the plan with `E195`
     (§13.4a).
+30. The control repository commits and pushes checkpoints on `main`; source `core-source` keeps its release records
+    local (`commit.enabled: true`, `commit.push: false`, no tag push), and `core` has a release. **`E340` before any
+    hook, build or publish command, naming `core-source`, `commit.push` or `repositoryOverrides.core-source.commit.push`,
+    the control repository and `core`; nothing is published or tagged.** Publishing `core` and then failing the
+    checkpoint with `E335` is non-conforming. With the source pushing its branch or only its tags, or with the control
+    repository keeping its checkpoint local, the plan proceeds.
 
 ### 27.11 Linked peer topology
 
@@ -10825,6 +10846,11 @@ rosters name it, once per member. All three are what a configuration computation
     **composes `sdk` alone, reports `W334` for `api`, and continues**; a run started in `api` composes both and reports
     `W332`, not `W334`. A roster member excluded through `repositoryOverrides`, or one a link finding already names,
     is not reported as `W334`, and a member two composed rosters name is reported once.
+35. Peer `app` links `sdk` and pushes its release commits; `sdk` releases a package with a release commit and
+    `commit.push: false`, so `app` would record and push a link to `sdk`'s new revision. **`E340` before any hook,
+    build or publish command, naming `sdk`, its `commit.push` and `app`; nothing is published or tagged.** The same
+    holds where `sdk` pushes but names no branch to verify the revision against. Where `app` does not push, or `sdk`
+    writes no new revision for it to record, the plan proceeds.
 
 ---
 

@@ -2751,3 +2751,37 @@ continuing or not, the entry stays defined, is unchanged where no node is contin
 exactly where it has room. A new block plays the cells under both rules: the old rule reproduces the measured order of
 the chains cell and leaves the head to a node only continuing its chain at three decisions; the new rule never does.
 Vector 61 gains the case that tells the two rules apart.
+
+## 2026-12-27: A fleet whose records cannot become fetchable is refused before publication (E340)
+
+Section 27.7 required that a control checkpoint advance a source's gitlink only after the source's release is
+reachable from its remote, and a pushed fleet link likewise pins a peer revision its remote must hold, but it checked
+both only where each record is written: after the package was published. A control repository that pushes checkpoints
+over a source that keeps its release records local published the source's package and then failed with `E335`, and so
+did a pushing parent that pinned a peer that never pushes its branch. Both outcomes were known from the settings and
+the plan before anything ran. A preflight now refuses them first, and the refusal needed a code: `E335` means "failed
+after publication", and `E333` and `E337` mean a missing boundary and a missing branch.
+
+The rule now checks, once the plan is known and before any hook, build or publish command, that every record a pushed
+gitlink will name can become durable where its remote holds it, and refuses the plan with the new `E340` otherwise:
+for a checkpoint, a source that pushes neither its commit nor its tags; for a fleet link, a peer that does not push its
+branch or names no branch to verify the revision against. Nothing is published, tagged or pushed before the check; the
+refusal names the repository, the setting to change, the repository that would push the pointer and the package. The
+late checks remain and report `E335` only for something that changed after the check.
+
+A new code rather than a widened `E335`, for what a reader of the code needs: `E335` tells a user and a script that a
+package is published and its record needs repair, and its bucket says so; a refusal before publication needs a
+configuration change and no repair. Folding both into one code would make a script that filters on `E335` treat a
+refused configuration as a half-finished release. `E340` is polyrepository-scoped, as the plan cannot be carried out at
+all. The missing verification branch is part of `E340`, because the late check would fail on it after publication in
+the same way.
+
+Unchanged: `E337` before publication for a detached push without a branch, the order of records, and every late check.
+
+`verify-math.wls` checks the rule as a truth table over the record settings and the plan, for a control repository with
+one source (256 rows) and for a linked parent with one peer (512 rows): exactly the rows that the earlier preflight
+refused or that failed after publication are refused, each problem with one code, no refused row publishes, and every
+row that failed with `E335` after publication is refused before it with `E340`. Its controls show the earlier example
+that published and then failed, and that a widened `E335` would name both a refusal with nothing published and a
+failure after publication. They pass in Mathics 10.0.1 run as a separate block and have not been run in Wolfram.
+Vectors 30 of §27.10 and 35 of §27.12 are new.
