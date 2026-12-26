@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import test from 'node:test';
-import {deliveryLabel, deliveryOf, firstStartsText, modeLabel, modeRows, runnerLabel, runnerOf, spreadOf, spreadSecondsText} from './modes.ts';
+import {deliveryLabel, deliveryOf, fastestRun, firstStartsText, modeLabel, modeRows, runnerLabel, runnerOf, spreadOf, spreadSecondsText} from './modes.ts';
 import {buildSummaryRows, buildExecutorsReady, buildFirstTaskStart, buildModeLabel} from './build.ts';
 import {llvmRows} from './llvm.ts';
 import {validateReport} from './validate.ts';
@@ -256,4 +256,21 @@ test('evidence repetitions are read and checked like timed ones, and never enter
   const failed = broken.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat').modes.modes[0].evidence[0];
   Object.assign(failed, {status: 'failed', reason: ''});
   assert.throws(() => validateReport(report(broken)), /failed repetition/);
+});
+
+test('a tool\'s figure in a reading is its fastest split or its run on one machine', () => {
+  const spread = (median) => ({median, min: median, max: median, samples: 3});
+  const row = (mode, runner, delivery, median) => ({mode, runner, delivery, runs: [], summary: {samples: 3, excluded: 0, wallSeconds: spread(median)}});
+  const nx = [row('waves', 'direct', 'harness', 6.38), row('waves', 'direct', 'remote-cache', 6.47), row('local', 'direct', 'none', 5.37),
+    row('waves', 'npm', 'harness', 7.3), row('local', 'npm', 'none', 7.1)];
+  assert.deepEqual([fastestRun({tool: 'nx', reading: 'C', records: nx}).record.mode, fastestRun({tool: 'nx', reading: 'C', records: nx}).median], ['local', 5.37]);
+  assert.equal(fastestRun({tool: 'nx', reading: 'B', records: nx}).median, 5.37);
+  assert.equal(fastestRun({tool: 'nx', reading: 'A', records: nx}).median, 7.1);
+  const turbo = [row('manual-split', 'bun', 'harness', 2.09), row('manual-split', 'bun', 'remote-cache', 2.15), row('local', 'bun', 'none', 2.4)];
+  assert.equal(fastestRun({tool: 'turbo', reading: 'C', records: turbo}).record.delivery, 'remote-cache');
+  assert.equal(fastestRun({tool: 'turbo', reading: 'B', records: turbo}).median, 2.09);
+  const dispat = [row('compilation', 'direct', 'mailbox', 2.71), row('local', 'direct', 'none', 2.0), row('compilation', 'npm', 'mailbox', 3.07)];
+  assert.equal(fastestRun({tool: 'dispat', reading: 'C', records: dispat}).median, 2.71);
+  assert.equal(fastestRun({tool: 'dispat', reading: 'A', records: dispat}).median, 3.07);
+  assert.equal(fastestRun({tool: 'lerna', reading: 'C', records: []}), undefined);
 });

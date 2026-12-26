@@ -504,3 +504,44 @@ export function modeRows(options: ModeCellsOptions): ModeRow[] {
     });
   });
 }
+
+/** The readings a comparison table shows: A, every tool through `npm run build`; B, each tool's cheapest start; C, B with the source and outputs delivered inside the window. */
+export type ComparisonReading = 'A' | 'B' | 'C';
+
+const CHEAPEST_RUNNERS: Record<string, string> = {dispat: 'direct', nx: 'direct', lerna: 'direct', turbo: 'bun'};
+const DISPAT_COMPARED_MODE = 'compilation';
+
+interface FastestRunOptions { tool: string; reading: ComparisonReading; records: ExperimentModeRecord[] }
+/**
+ * A tool's figure for one cell and reading: its fastest completed row of that
+ * reading by window median, a split or its run on one machine. A run on one
+ * machine has nothing to deliver, so it stands in reading C beside the
+ * remote-cache rows, and a table of reading C never shows a tool slower than
+ * its own one-machine run. dispat's figure is its compilation mode. Undefined
+ * where the reading has no measured row.
+ */
+export function fastestRun(options: FastestRunOptions): {record: ExperimentModeRecord; median: number} | undefined {
+  const {tool, reading, records} = options;
+  const runner = reading === 'A' ? 'npm' : CHEAPEST_RUNNERS[tool];
+  const candidates = records.filter((record) => {
+    const delivery = deliveryOf({tool, record});
+    if (runnerOf({tool, record}) !== runner || record.summary.wallSeconds === undefined) {
+      return false;
+    }
+    if (tool === 'dispat') {
+      return record.mode === DISPAT_COMPARED_MODE;
+    }
+    if (record.mode === 'local') {
+      return true;
+    }
+    return reading === 'C' ? delivery === REMOTE_CACHE_DELIVERY : delivery !== REMOTE_CACHE_DELIVERY;
+  });
+  let fastest: {record: ExperimentModeRecord; median: number} | undefined;
+  for (const record of candidates) {
+    const median = record.summary.wallSeconds?.median ?? Number.POSITIVE_INFINITY;
+    if (fastest === undefined || median < fastest.median) {
+      fastest = {record, median};
+    }
+  }
+  return fastest;
+}
