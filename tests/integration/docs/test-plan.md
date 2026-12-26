@@ -556,6 +556,8 @@ tests/integration/
   choreography_commands_test.go  goal 55 (the other commands)
   choreography_faults_test.go    goal 55 (what a fleet does when Git refuses,
                             through the harness's stand-in git)
+  fleet_fresh_clone_test.go      goal 55 (fresh clones of each kind of entry,
+                            first and second release)
 
   manifests and editing
   compute_test.go           goal 23
@@ -2907,7 +2909,7 @@ timestamps to relate histories.
 | `TestReleaseRecordSnapshotHeadReadFailureRefusesPublication` | A source HEAD read failure during snapshot validation stops publication and records; a healthy retry publishes once. |
 | `TestPolyrepoCommitModeSourceRestoresASkippedConsumer` | A source repository that makes release commits restores a consumer skipped after its provider's definite `beforePublish` failure inside that source, without `revertOnFail`, and leaves the source checkout clean. |
 
-### Goal 55: choreographed fleets (`choreography_*_test.go`, `compute_release_failures_test.go`, `compute_topology_edges_test.go`, `final_history_boundaries_test.go`, `final_plan_config_faults_test.go`, `linked_config_edges_test.go`, `linked_settings_edges_test.go`, `planning_release_edges_test.go`)
+### Goal 55: choreographed fleets (`choreography_*_test.go`, `compute_release_failures_test.go`, `fleet_fresh_clone_test.go`, `compute_topology_edges_test.go`, `final_history_boundaries_test.go`, `final_plan_config_faults_test.go`, `linked_config_edges_test.go`, `linked_settings_edges_test.go`, `planning_release_edges_test.go`)
 
 Every peer is a disposable initialized Git repository with a bare remote of its own, configured through the typed
 `pkg/models` values and joined to its neighbours by real two-sided submodule links. The suite drives the compiled
@@ -2974,6 +2976,10 @@ cannot make the rest of the goal pass.
 | `TestChoreographyComputeKeepsADependencyOnAPeerNotLinkedYet` | On a fresh fleet a dependency on a package of a peer not linked yet is kept: the preview, `--check` and `--write` propose the link and no removal, and the dependency is still declared once the link is committed. |
 | `TestChoreographyComputeConnectsWithoutASecondPath` | Three repositories are connected by exactly two links, and the fleet composes without `E338`. |
 | `TestChoreographyComputeInitializesADeclaredLink` | A declared link whose checkout is missing is its own change, and initializing it composes the fleet. |
+| `TestFleetFreshCloneOfAStarLeafComposesAfterInit` | A CI clone of a star leaf with submodules one level deep is `E330` naming `dispat compute --init`; after it the leaf composes all three peers with no `W332`, and a second run reports every link current and touches nothing else. |
+| `TestFleetFreshCloneOfTheLinkerPeersComposesAfterLinking` | After `compute --write`, the commits and the pushes the page describes, the write names the next step; a clone of a peer at its pins is refused as stale with no plan, and after `dispat compute --init` a clone of either peer composes the whole fleet and `compute --check` finds nothing. |
+| `TestFleetFreshCloneOfTheHubRefusesAStaleSecondRelease` | After a first release from the hub, a second CI clone of the hub at its pins is refused by `status --require-release` (exit 1) and by `release` before any plan, naming the stale leaf and the remedy; after `dispat compute --init` status exits 3, release publishes nothing, and no package is published twice. |
+| `TestFleetFreshCloneOfAChainEndReleasesThenTheOtherEndHasNothing` | A chain of four entered at one end needs links three levels deep: the CI clone is refused with the remedy, `dispat compute --init` materializes them, the first release publishes all four, and a fresh clone of the other end finds nothing to release. |
 | `TestChoreographyComputeWritesARosterEntryIntoItsOwnerConfig` | A roster entry lands in the configuration of the peer that has to state it, which clears `W333`. |
 | `TestChoreographyComputeWithholdsARosterEntryWithNoURL` | An entry no roster states a url for is reported rather than written. |
 | `TestChoreographyComputeAsksBeforeEachLink` | Interactive mode asks per suggestion; a refusal leaves the fleet exactly as it was. |

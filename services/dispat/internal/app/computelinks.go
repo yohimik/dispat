@@ -68,6 +68,10 @@ const (
 	linkRepairMissingWorkspaceErrorMessage = "the repaired fleet produced no workspace; completion cannot be verified"
 	linkRepairMissingRepositoryErrorFormat = "repository %s is unavailable; cannot apply the link to %s"
 	linkRepairMissingPeerURLErrorFormat    = "repository %s: no roster URL for %s; the fleet link cannot be created"
+	// linkRepairCloneHintFormat is the step after the commits: a back-link is
+	// pinned before its linker's link commit exists, so a clone composes the
+	// fleet only once its links are at their branch tips.
+	linkRepairCloneHintFormat = "after you push every repository, a clone of any of them composes the whole fleet once `%s` has run in it\n"
 )
 
 // linkSuggestion is one proposed fleet change: a link to create, a link
@@ -457,6 +461,7 @@ func (a *App) applyLinkChanges(ctx context.Context, options applyLinkChangesOpti
 	}
 	if applied > 0 {
 		fmt.Fprintf(out, "created %d fleet link operation(s); review and commit them in each repository\n", applied)
+		fmt.Fprintf(out, linkRepairCloneHintFormat, config.FleetLinksInitCommand)
 	}
 	return nil
 }
