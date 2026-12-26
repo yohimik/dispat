@@ -133,21 +133,29 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
 }
 
 func TestRunPrivateMinerUnclaimedFallback(t *testing.T) {
-	for _, placement := range []string{"miner", "preferMiner"} {
-		t.Run(placement, func(t *testing.T) {
+	// A free quorum nobody claims falls back too: the project trusts its own machine more than any miner.
+	for _, tc := range []struct{ name, placement, verification string }{
+		{"miner", "miner", ""},
+		{"preferMiner", "preferMiner", ""},
+		{"preferMiner quorum", "preferMiner", `,"verification":{"requiredMatches":2,"maximumMiners":3}`},
+	} {
+		placement := tc.placement
+		t.Run(tc.name, func(t *testing.T) {
 			project, env := runtimeDockerFixture(t)
 			source := project.AddBareRemote()
 			const url = "git@project.invalid:team/source.git"
 			_, seed := minerIdentity(t)
 			minerKey, _ := minerIdentity(t)
+			checkerKey, _ := minerIdentity(t)
+			auditorKey, _ := minerIdentity(t)
 			project.WriteConfig(fmt.Sprintf(`{
  "execution":{"timeouts":{"admission":"1s","task":"5s"},"decentralized":{
  "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"private",
- "scheduling":{"fallback":"local"},"minReputation":0,"minerKeys":{"builder":"%s"}}},
+ "scheduling":{"fallback":"local"},"minReputation":0,"minerKeys":{"builder":"%s","checker":"%s","auditor":"%s"}%s}},
  "runtime":{"type":"docker","image":"alpine@sha256:%s"},
  "scripts":{"verify":"touch forbidden-host-run"},
  "mining":{"scripts":{"verify":{"placement":"%s"}}},
- "spaces":{"libs":{"path":"packages"}}}`, minerKey, strings.Repeat("a", 64), placement))
+ "spaces":{"libs":{"path":"packages"}}}`, minerKey, checkerKey, auditorKey, tc.verification, strings.Repeat("a", 64), placement))
 			project.Commit("feat(api,app): introduce packages")
 			project.Git("push", "origin", "HEAD:refs/heads/main")
 			project.Git("remote", "set-url", "origin", url)
