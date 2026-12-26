@@ -145,7 +145,7 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 		return config.WithDiagnostic("E336", errors.Join(cleanupErrs...))
 	}
 	w.reportLockBypass()
-	for _, r := range w.ordered {
+	for i, r := range w.ordered {
 		if isBypassed, _ := w.lockBypass(r); isBypassed {
 			continue
 		}
@@ -154,8 +154,12 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 		lockRemote, resolveErr := lockDestination(ctx, r.git, r.remote(), r.git.Log)
 		if resolveErr != nil {
 			_ = unlock()
-			return nil, config.WithDiagnostic("E336", fmt.Errorf(
+			err := config.WithDiagnostic("E336", fmt.Errorf(
 				"E336: repository %s: resolve release-lock push destination: %w", r.repo.Name, resolveErr))
+			w.app.log.Error().Err(err).Str("code", "E336").Str("repository", r.repo.Name).
+				Int("order", order).Int("released", len(held)).Str("tag", release.LockTagName).
+				Str("remote", gitx.RedactURL(r.remote())).Msg("unable to create the fleet release lock tag")
+			return nil, err
 		}
 		lock := release.NewLock(w.app.clk, release.LockSettings{Git: r.git, Remote: lockRemote, Log: r.git.Log, Run: w.app.runID})
 		if w.app.returnJournal != nil {
@@ -169,11 +173,11 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 			releaseMutation()
 		}
 		if err != nil {
-			w.app.log.Error().Err(err).Str("code", "E336").Str("repository", r.repo.Name).
-				Int("order", order).Int("released", len(held)).
-				Msg("fleet release lock acquisition failed; releasing the locks this run owns")
+			released := len(held)
 			_ = unlock()
-			return nil, config.WithDiagnostic("E336", fmt.Errorf("E336: repository %s: acquiring fleet release lock: %w", r.repo.Name, err))
+			return nil, w.refuseHeldLocks(ctx, lockRefusal{
+				refused: r, remote: lockRemote, order: order, released: released, err: err, later: w.ordered[i+1:],
+			})
 		}
 		held = append(held, heldLock{repository: r, lock: lock, order: order})
 	}
@@ -186,6 +190,75 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 	w.app.log.Debug().Int("repositories", len(w.ordered)).Int("locks", len(held)).
 		Strs("order", w.repositoryNames()).Msg("fleet release locks acquired")
 	return unlock, nil
+}
+
+// fleetLockRemedy is LockRemedy for a refusal that may name several
+// repositories, each holding the tag on its own remote.
+const fleetLockRemedy = "another release may hold them; if you are sure nothing else is releasing, " +
+	"delete the tag on each listed remote (git push <remote> --delete " + release.LockTagName + ") and run again"
+
+// fleetLockProbeTimeout bounds the one read of each later repository's lock
+// after an acquisition was refused.
+const fleetLockProbeTimeout = 10 * time.Second
+
+// lockRefusal is one failed fleet acquisition: the repository that refused,
+// the remote it was asked at, its position, how many locks this run had taken
+// and gave back, the error, and the repositories it never reached.
+type lockRefusal struct {
+	refused  *repositoryRecord
+	remote   string
+	order    int
+	released int
+	err      error
+	later    []*repositoryRecord
+}
+
+// refuseHeldLocks reports a failed acquisition in one line that names every
+// repository whose remote carries a release lock, the refusing one and every
+// one this run never reached, so a fleet stranded by a killed run is cleared
+// in one go rather than one failed run per repository.
+//
+// The later repositories are read, never locked: one ls-remote each, bounded,
+// after this run gave back what it took. A repository whose lock cannot be
+// read is left out with a debug line; the refusal stands either way.
+func (w *workspaceRecorder) refuseHeldLocks(ctx context.Context, refusal lockRefusal) error {
+	var holders, remotes []string
+	for _, r := range append([]*repositoryRecord{refusal.refused}, refusal.later...) {
+		if isBypassed, _ := w.lockBypass(r); isBypassed {
+			continue
+		}
+		remote := refusal.remote
+		if r != refusal.refused || remote == "" {
+			var err error
+			if remote, err = lockDestination(ctx, r.git, r.remote(), r.git.Log); err != nil {
+				r.git.Log.Debug().Err(err).Msg("release lock not read after a refused acquisition")
+				continue
+			}
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, fleetLockProbeTimeout)
+		object, err := r.git.RemoteTagObject(probeCtx, remote, release.LockTagName)
+		cancel()
+		if err != nil {
+			r.git.Log.Debug().Err(err).Msg("release lock not read after a refused acquisition")
+			continue
+		}
+		if object != "" {
+			holders = append(holders, r.repo.Name)
+			remotes = append(remotes, gitx.RedactURL(remote))
+		}
+	}
+	err := fmt.Errorf("E336: repository %s: acquiring fleet release lock: %w", refusal.refused.repo.Name, refusal.err)
+	if len(holders) > 0 {
+		err = fmt.Errorf("E336: a release lock is held in repositories %s: repository %s: acquiring fleet release lock: %w",
+			strings.Join(holders, ", "), refusal.refused.repo.Name, refusal.err)
+	}
+	err = config.WithDiagnostic("E336", err)
+	w.app.log.Error().Err(err).Str("code", "E336").Str("repository", refusal.refused.repo.Name).
+		Int("order", refusal.order).Int("released", refusal.released).
+		Str("tag", release.LockTagName).Str("remote", gitx.RedactURL(refusal.remote)).
+		Strs("repositories", holders).Strs("remotes", remotes).Str("remedy", fleetLockRemedy).
+		Msg("fleet release lock acquisition failed; the locks this run took were given back")
+	return err
 }
 
 // reportLockBypass writes the run's one W331 line naming every repository

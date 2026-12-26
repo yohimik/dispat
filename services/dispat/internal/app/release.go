@@ -621,7 +621,8 @@ func (a *App) acquireReleaseLocks(ctx context.Context) (*workspaceRecorder, func
 		fleet := a.newWorkspaceRecorder()
 		unlock, err := fleet.acquire(ctx)
 		if err != nil {
-			a.log.Error().Err(err).Str("code", "E336").Msg("unable to acquire fleet release locks")
+			// acquire wrote the one refusal line, with every repository that
+			// holds a lock and the remedy.
 			return nil, nil, err
 		}
 		return fleet, unlock, nil
