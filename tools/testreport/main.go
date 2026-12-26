@@ -111,9 +111,20 @@ func coverageCheck(args []string, w io.Writer) error {
 	fmt.Fprintf(w, "commit %s\n", *commit)
 	fmt.Fprintf(w, "combined %d %d %.1f%%\n", cov.Total.Covered, cov.Total.Statements, cov.Total.Percent)
 	fmt.Fprintf(w, "integration %d %d %.1f%%\n", cov.Integration.Covered, cov.Integration.Statements, cov.Integration.Percent)
+	fmt.Fprintf(w, "unit %d %d %.1f%%\n", cov.Unit.Covered, cov.Unit.Statements, cov.Unit.Percent)
 	for _, module := range cov.IntegrationModules {
 		fmt.Fprintf(w, "integration-module %s %d %d %.1f%%\n", module.Path, module.Covered, module.Statements, module.Percent)
 	}
+	// What the figures above leave out, beside them, so none of them can be
+	// quoted as covering it, and the measure with everything counted, so they
+	// stay comparable with figures taken before the exclusions.
+	for _, exclusion := range cov.Excluded {
+		fmt.Fprintf(w, "excluded %s %d statements: %s\n", exclusion.Prefix, exclusion.Total.Statements, exclusion.Reason)
+	}
+	fmt.Fprintf(w, "combined-with-everything %d %d %.1f%%\n",
+		cov.TotalWithEverything.Covered, cov.TotalWithEverything.Statements, cov.TotalWithEverything.Percent)
+	fmt.Fprintf(w, "integration-with-everything %d %d %.1f%%\n",
+		cov.IntegrationWithEverything.Covered, cov.IntegrationWithEverything.Statements, cov.IntegrationWithEverything.Percent)
 	if err := verifyProductionInventory(cov); err != nil {
 		return err
 	}
@@ -460,14 +471,23 @@ func readCoverage(dir string) (Coverage, error) {
 	if !haveIntegration {
 		logf(levelWarn, "no %s in %s: the integration layer will read as zero", integrationProfile, dir)
 	}
+	// The exclusions apply to every figure and to the inventory alike, so an
+	// excluded statement is neither counted nor required anywhere.
+	countedUnit := unit.counted(coverageExclusions)
+	countedIntegration := integration.counted(coverageExclusions)
+	countedTotal := total.counted(coverageExclusions)
 	cov := Coverage{
-		Total:              total.stats(),
-		Unit:               unit.stats(),
-		Integration:        integration.stats(),
-		Modules:            total.modules(),
-		IntegrationModules: integration.modules(),
-		IntegrationMissing: integration.missingProductionBlocks(unit),
+		Total:                     countedTotal.stats(),
+		Unit:                      countedUnit.stats(),
+		Integration:               countedIntegration.stats(),
+		Modules:                   countedTotal.modules(),
+		IntegrationModules:        countedIntegration.modules(),
+		IntegrationMissing:        countedIntegration.missingProductionBlocks(countedUnit),
+		Excluded:                  excluded(total, integration, coverageExclusions),
+		TotalWithEverything:       total.stats(),
+		IntegrationWithEverything: integration.stats(),
 	}
+	logf(levelDebug, "coverage: excluded packages %s", strings.Join(excludedPackages(total, coverageExclusions), " "))
 	logf(levelInfo, "coverage: unit %.1f%% / integration %.1f%% / total %.1f%%",
 		cov.Unit.Percent, cov.Integration.Percent, cov.Total.Percent)
 	return cov, nil

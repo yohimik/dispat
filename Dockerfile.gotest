@@ -99,6 +99,10 @@ COPY --chown=gopher:gopher packages/docs/plugins/test-report/testdata ./packages
 # The first node's claim decision lines, which the mode experiments count
 # proposals from and their test holds to the harness's own copy.
 COPY --chown=gopher:gopher services/dispat/internal/execution/choreography_log.go services/dispat/internal/execution/choreography_continuation_broker.go ./services/dispat/internal/execution/
+# The packages the coverage figures leave out, which the coverage test holds
+# every exclusion prefix to: a prefix that names no package fails the suite.
+COPY --chown=gopher:gopher services/dispat/internal/sonic/bindings ./services/dispat/internal/sonic/bindings
+COPY --chown=gopher:gopher services/dispat/internal/sonic/sonictest ./services/dispat/internal/sonic/sonictest
 
 # One source stage per package: its own folder plus the workspace providers
 # its go.mod requires, and nothing else. What a stage copies is what busts
@@ -649,14 +653,17 @@ COPY --from=tidy /src/${MODULE}/go.mod /src/${MODULE}/go.su[m] /${MODULE}/
 # Three views of the suite — the unit layer (the workspace modules' own
 # tests), the integration layer (the black-box CLI and public API scenarios
 # across all seven production modules, with no unit-test counters), with only the combined total
-# across every profile (go tool cover merges the overlapping blocks) becoming
-# the README badge. The summary table goes to coverage/summary.md rather than
+# across every profile (overlapping blocks counted once) becoming the README
+# badge. All three are the gate's own figures, so they leave out what
+# testreport's exclusion list names (generated contract bindings, the fake
+# chain node, the tools module), and the badge carries the number the gate
+# held the release to. The summary table goes to coverage/summary.md rather than
 # $GITHUB_STEP_SUMMARY, which cannot cross a build boundary; the
 # coverage-badge script appends the file for the workflow.
 #
-# On src-all rather than base because `go tool cover -func` resolves every
-# profile line back to its source file: the whole workspace has to be here
-# for the totals to be about anything.
+# On src-all rather than base because testreport places every profile line in
+# its module from go.work and each module's go.mod: the whole workspace has
+# to be here for the totals to be about anything.
 FROM src-all AS badge
 ARG TEST_COMMIT
 ENV TESTREPORT_COMMIT=${TEST_COMMIT}
@@ -664,7 +671,6 @@ COPY --chown=gopher:gopher coverage ./coverage
 RUN <<'EOF'
 set -eu
 merge() { out=$1; shift; { head -n 1 "$1"; tail -q -n +2 "$@"; } > "$out"; }
-pct() { go tool cover -func="$1" | tail -n 1 | awk '{print $3}'; }
 badge() { # <label> <percentage> <file>: shields.io endpoint JSON
   COLOR=red
   BAND=$(printf '%.0f' "${2%\%}")
@@ -704,11 +710,18 @@ test "$(cat integration.commit)" = "$TESTREPORT_COMMIT" || {
 echo "unit profiles: $*"
 merge coverage-unit.out "$@"
 merge coverage.out      "$@" integration.out
-UNIT=$(pct coverage-unit.out)
-INTEGRATION=$(pct integration.out)
-TOTAL=$(pct coverage.out)
+# Outside the folder: the gate reads every *.out in it, and its own printout
+# is no profile.
+gate=$(mktemp)
 go run github.com/yohimik/dispat/tools/testreport coverage -coverage . \
-  -commit "$TESTREPORT_COMMIT" -minimum-total 95 -minimum-integration 95
+  -commit "$TESTREPORT_COMMIT" -minimum-total 95 -minimum-integration 95 > "$gate" ||
+  { cat "$gate"; exit 1; }
+cat "$gate"
+figure() { awk -v layer="$1" '$1 == layer { print $4 }' "$gate"; }
+UNIT=$(figure unit)
+INTEGRATION=$(figure integration)
+TOTAL=$(figure combined)
+EVERYTHING=$(figure combined-with-everything)
 echo "unit ${UNIT} / integration ${INTEGRATION} / total ${TOTAL}"
 
 {
@@ -719,6 +732,11 @@ echo "unit ${UNIT} / integration ${INTEGRATION} / total ${TOTAL}"
   echo "| unit (all modules) | ${UNIT} |"
   echo "| integration (black-box CLI and public API scenarios across all seven production modules) | ${INTEGRATION} |"
   echo "| **combined total** | **${TOTAL}** |"
+  echo "| combined, excluded packages counted too | ${EVERYTHING} |"
+  echo ""
+  echo "Not counted in the figures above:"
+  echo ""
+  sed -n 's/^excluded \(.*\)$/- \1/p' "$gate"
 } > summary.md
 
 badge "coverage" "$TOTAL" coverage.json

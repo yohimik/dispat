@@ -82,8 +82,11 @@ func TestCoverageCommandBindsEveryFigureToTheTestedCommit(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"commit " + gateCommit + "\n",
-		"combined 8 8 100.0%\n",
+		"combined 7 7 100.0%\n",
 		"integration 7 7 100.0%\n",
+		// The tools profile is read and left out: the figure is about shipped
+		// code, and the line after says what it would be with it.
+		"combined-with-everything 8 8 100.0%\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("coverage printed:\n%s\nwant %q in it", got, want)
@@ -119,7 +122,7 @@ func TestCoverageCommandSkipsTheBadgeScriptsOwnMergeOutputs(t *testing.T) {
 		"-minimum-total", "100", "-minimum-integration", "100"}, &out); err != nil {
 		t.Fatalf("the gate refused its own merge outputs: %v", err)
 	}
-	if !strings.Contains(out.String(), "combined 8 8 100.0%\n") {
+	if !strings.Contains(out.String(), "combined 7 7 100.0%\n") {
 		t.Errorf("a merge output changed the denominator:\n%s", out.String())
 	}
 }
@@ -143,7 +146,7 @@ func TestCoverageCommandEnforcesBothMinimumsSeparately(t *testing.T) {
 		var out strings.Builder
 		err := coverageCheck([]string{"-coverage", dir, "-commit", gateCommit,
 			"-minimum-total", "95", "-minimum-integration", "95"}, &out)
-		if err == nil || !strings.Contains(err.Error(), "combined coverage 8/9 (88.9%) is below 95.0%") {
+		if err == nil || !strings.Contains(err.Error(), "combined coverage 7/8 (87.5%) is below 95.0%") {
 			t.Fatalf("combined gate = %v", err)
 		}
 	})

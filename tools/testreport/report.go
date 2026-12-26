@@ -35,7 +35,8 @@ type Report struct {
 // Coverage is the statement coverage of the workspace, by layer and by
 // package.
 type Coverage struct {
-	// Total is every profile merged: the number the README badge carries.
+	// Total is every profile merged, without the packages Excluded names: the
+	// number the README badge carries and the stable gate reads.
 	Total Stats `json:"total"`
 	// Unit is the modules' own test binaries, Integration the instrumented
 	// dispat binary the black-box suite drives. They overlap, which is the
@@ -51,6 +52,26 @@ type Coverage struct {
 	// inventory but absent from the integration denominator. Their statements
 	// are missing, not uncovered, so the integration gate must reject them.
 	IntegrationMissing []Package `json:"integrationMissing"`
+	// Excluded is what none of the figures above count: generated code, test
+	// doubles and tooling, each with its prefix, its reason and how many
+	// statements it took out. Listed so a figure cannot be read as covering
+	// them.
+	Excluded []Exclusion `json:"excluded"`
+	// TotalWithEverything and IntegrationWithEverything are Total and
+	// Integration with the excluded packages counted again: the measure as it
+	// was before the exclusions, so a figure stays comparable with the ones
+	// published under it.
+	TotalWithEverything       Stats `json:"totalWithEverything"`
+	IntegrationWithEverything Stats `json:"integrationWithEverything"`
+}
+
+// Exclusion is one package path prefix the coverage figures leave out, and
+// what leaving it out removed from the merged and the integration layers.
+type Exclusion struct {
+	Prefix      string `json:"prefix"`
+	Reason      string `json:"reason"`
+	Total       Stats  `json:"total"`
+	Integration Stats  `json:"integration"`
 }
 
 // Stats is one statement-coverage measurement.
