@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 )
 
 // Scheduler is the incremental core of Kahn's algorithm: a dependency graph
@@ -60,9 +59,11 @@ const (
 	schedulerNoPathLength = 0
 	// schedulerQueueFront is the position of the node a class launches next.
 	schedulerQueueFront = 0
-	// schedulerNoBarrier is the barrier of a queue that holds no waiting node
-	// needing more than one slot.
-	schedulerNoBarrier = 0
+	// The waiting heap is binary: the children of the node at i are at
+	// i*schedulerHeapBranching+schedulerHeapChildOffset and the one after.
+	schedulerHeapRoot        = 0
+	schedulerHeapBranching   = 2
+	schedulerHeapChildOffset = 1
 	// schedulerSingleSlotWeight is the cost of a node that needs one slot,
 	// the least any node costs.
 	schedulerSingleSlotWeight = 1
@@ -507,8 +508,8 @@ func Drain[N comparable, C comparable](ctx context.Context, s *Scheduler[N], cla
 			for _, c := range classes {
 				queue := ready[c]
 				limit := max(1, budget(c))
-				for len(queue.nodes) > 0 {
-					n := queue.nodes[schedulerQueueFront].node
+				for !queue.isEmpty() {
+					n := queue.front()
 					w := cost(n, limit)
 					if inFlight[c]+w > limit {
 						break // head of line waits; nothing overtakes it
@@ -553,36 +554,114 @@ type queuedNode[N comparable] struct {
 }
 
 // readyQueue is one class's ready nodes in launch order. Unordered, Drain
-// appends to it, so it is a queue in the order the nodes became ready. Ordered, the nodes behind the
-// last one that needs more than one slot stand in non-increasing path length,
-// equals in the order they became ready, and a node that becomes ready is
-// placed among those only: never ahead of a heavy node that is waiting.
+// appends to nodes, so it is a queue in the order the nodes became ready.
+// Ordered, nodes holds the waiting nodes up to and including the last one that
+// needs more than one slot, in launch order, and waiting the nodes behind it:
+// a heap that hands them out in non-increasing path length, equals in the
+// order they became ready. A node that becomes ready enters the heap only, so
+// it never goes ahead of a heavy node that is waiting.
 type readyQueue[N comparable] struct {
-	nodes []queuedNode[N]
-	// barrier is the number of nodes up to and including the last heavy one.
-	barrier int
+	nodes   []queuedNode[N]
+	waiting []waitingNode[N]
+	// sequence numbers the nodes in the order they entered waiting.
+	sequence int
 }
 
-// push places nodes that became ready together in an ordered queue. Each is
-// found by a binary search among the nodes behind the barrier, after every
-// node at least as long: a node already waiting became ready earlier, and the
-// batch is placed longest first, in the order it became ready among equals.
+// waitingNode is a node in the heap with the place it entered it at, which
+// orders nodes of equal path length.
+type waitingNode[N comparable] struct {
+	queuedNode[N]
+	sequence int
+}
+
+// push places nodes that became ready together in an ordered queue, longest
+// first and in the order they became ready among equals. A heavy node and every
+// node the heap would hand out before it leave the heap for nodes in that
+// order, so nothing that becomes ready later goes ahead of them. Inserting and
+// taking a node cost a logarithm of the heap, never a move of its tail.
 func (q *readyQueue[N]) push(batch []queuedNode[N]) {
 	slices.SortStableFunc(batch, func(a, b queuedNode[N]) int { return cmp.Compare(b.length, a.length) })
-	from := q.barrier
 	for _, entry := range batch {
-		waiting := q.nodes[from:]
-		at := from + sort.Search(len(waiting), func(i int) bool { return waiting[i].length < entry.length })
-		q.nodes = slices.Insert(q.nodes, at, entry)
-		from = at + 1
+		q.sequence++
+		q.pushWaiting(waitingNode[N]{queuedNode: entry, sequence: q.sequence})
 		if entry.isHeavy {
-			q.barrier = from
+			q.fixWaitingThrough(q.sequence)
 		}
 	}
 }
 
+// fixWaitingThrough moves the heap's nodes to nodes, in the order the heap
+// hands them out, up to and including the one with the given sequence.
+func (q *readyQueue[N]) fixWaitingThrough(sequence int) {
+	for {
+		top := q.popWaiting()
+		q.nodes = append(q.nodes, top.queuedNode)
+		if top.sequence == sequence {
+			return
+		}
+	}
+}
+
+// isEmpty is a queue with no node waiting.
+func (q *readyQueue[N]) isEmpty() bool { return len(q.nodes) == 0 && len(q.waiting) == 0 }
+
+// front is the node the class launches next.
+func (q *readyQueue[N]) front() N {
+	if len(q.nodes) > 0 {
+		return q.nodes[schedulerQueueFront].node
+	}
+	return q.waiting[schedulerHeapRoot].node
+}
+
 // pop removes the node at the front once it has launched.
 func (q *readyQueue[N]) pop() {
-	q.nodes = q.nodes[1:]
-	q.barrier = max(schedulerNoBarrier, q.barrier-1)
+	if len(q.nodes) > 0 {
+		q.nodes = q.nodes[1:]
+		return
+	}
+	q.popWaiting()
+}
+
+// isWaitingAhead is whether a leaves the heap before b.
+func isWaitingAhead[N comparable](a, b waitingNode[N]) bool {
+	if a.length != b.length {
+		return a.length > b.length
+	}
+	return a.sequence < b.sequence
+}
+
+func (q *readyQueue[N]) pushWaiting(entry waitingNode[N]) {
+	q.waiting = append(q.waiting, entry)
+	at := len(q.waiting) - 1
+	for at > schedulerHeapRoot {
+		parent := (at - schedulerHeapChildOffset) / schedulerHeapBranching
+		if !isWaitingAhead(q.waiting[at], q.waiting[parent]) {
+			return
+		}
+		q.waiting[at], q.waiting[parent] = q.waiting[parent], q.waiting[at]
+		at = parent
+	}
+}
+
+func (q *readyQueue[N]) popWaiting() waitingNode[N] {
+	top := q.waiting[schedulerHeapRoot]
+	last := len(q.waiting) - 1
+	q.waiting[schedulerHeapRoot] = q.waiting[last]
+	q.waiting[last] = waitingNode[N]{}
+	q.waiting = q.waiting[:last]
+	at := schedulerHeapRoot
+	for {
+		child := at*schedulerHeapBranching + schedulerHeapChildOffset
+		if child >= last {
+			return top
+		}
+		if next := child + 1; next < last && isWaitingAhead(q.waiting[next], q.waiting[child]) {
+			child = next
+		}
+		if !isWaitingAhead(q.waiting[child], q.waiting[at]) {
+			return top
+		}
+		q.waiting[at], q.waiting[child] = q.waiting[child], q.waiting[at]
+		at = child
+	}
 }

@@ -377,13 +377,13 @@ func timeLongestPathFirstQueue(batch []queuedNode[string], repetitions int) time
 	queues := make([]readyQueue[string], repetitions)
 	for i := range repetitions {
 		batches[i] = slices.Clone(batch)
-		queues[i].nodes = make([]queuedNode[string], 0, len(batch))
+		queues[i].waiting = make([]waitingNode[string], 0, len(batch))
 	}
 	runtime.GC()
 	started := time.Now()
 	for i := range repetitions {
 		queues[i].push(batches[i])
-		for len(queues[i].nodes) > 0 {
+		for !queues[i].isEmpty() {
 			queues[i].pop()
 		}
 	}
