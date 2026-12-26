@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -264,6 +265,72 @@ func TestChoreographyCompiledSweepRunsFirstLocalThroughSignedBroker(t *testing.T
 	require.False(t, remoteHoldsLock(t, rig.origin), "a sweep must not create a release lock")
 	require.Empty(t, rig.repo.TagList(), "a sweep must not publish release tags")
 	require.NotEmpty(t, rig.branches(), "the sealed canonical feed remains readable after the return listener closes")
+}
+
+// A first node that builds gives each local task's slot back before it
+// removes the task's checkout, so the next local claim does not wait for that
+// removal, which waits for the fetches the picker makes into the same
+// repository through the file:// mailbox. Read from the run's trace: for
+// every local task the slot's release comes before its worktrees and its
+// folder are removed, in the order the task's goroutine wrote them.
+func TestChoreographyFirstLocalTaskGivesItsSlotBackBeforeItsCheckoutGoes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the distributed durable node-slot backend is not available on Windows")
+	}
+	rig := newExecutionSweepRig(t, executionSweepScript, func(cfg *models.File) {
+		cfg.Execution.Workers = cfg.Execution.Workers[:1]
+		cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 10}
+		cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyOrchestrator,
+			Publish: models.RunOnlyOrchestrator}
+	})
+	peerHome := t.TempDir()
+	peer := rig.startWorker(executionWorkerConfig(rig.mailbox), 60,
+		"HOME="+peerHome, "XDG_CONFIG_HOME="+filepath.Join(peerHome, "config"))
+	defer peer.stop(t)
+	firstHome := t.TempDir()
+	res := rig.sweep([]string{"HOME=" + firstHome, "XDG_CONFIG_HOME=" + filepath.Join(firstHome, "config")},
+		"--log-level", "trace")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	released := 0
+	for _, stream := range []string{res.Stdout, res.Stderr} {
+		released += requireSlotsGivenBackBeforeCheckoutsGo(t, harness.ParseEvents(stream))
+	}
+	require.Equal(t, len(executionSweepPackages), released, "every local task gave its slot back")
+}
+
+// requireSlotsGivenBackBeforeCheckoutsGo checks, in one stream of a run's
+// trace, that every task whose slot was given back had its worktrees and its
+// folder removed after that and not before, and answers how many slots were
+// given back.
+func requireSlotsGivenBackBeforeCheckoutsGo(t *testing.T, events []harness.Event) int {
+	t.Helper()
+	const (
+		releasedMessage = "task slot given back before its checkout is removed"
+		worktreesGone   = "worktrees removed"
+		folderGone      = "task folder removed"
+	)
+	releasedAt := map[string]int{}
+	removed := map[string]map[string]int{}
+	for index, event := range events {
+		task := event.Str("run") + "/" + event.Str("task") + "/" + fmt.Sprint(event["attempt"])
+		switch event.Str("message") {
+		case releasedMessage:
+			releasedAt[task] = index
+		case worktreesGone, folderGone:
+			if removed[task] == nil {
+				removed[task] = map[string]int{}
+			}
+			removed[task][event.Str("message")] = index
+		}
+	}
+	for task, at := range releasedAt {
+		for _, message := range []string{worktreesGone, folderGone} {
+			gone, isGone := removed[task][message]
+			require.True(t, isGone, "%s: %q follows the slot's release", task, message)
+			require.Greater(t, gone, at, "%s: %q comes after the slot's release", task, message)
+		}
+	}
+	return len(releasedAt)
 }
 
 // A crash after the signed seal but before retiring active-run must not

@@ -98,6 +98,8 @@ func TestWorkerContainsAPanicToItsTask(t *testing.T) {
 			worker.returnChannels = map[string]*workerReturnChannel{message.Run: {binding: binding, client: fake}}
 			task := &claimedTask{assignment: message, tip: tip, claimed: "claim-oid", expectedTip: "go-oid"}
 			task.reportPhase(release.PartCommands, isStarted)
+			removals := 0
+			task.release = func() { removals++ }
 
 			require.NotPanics(t, func() {
 				func() {
@@ -105,12 +107,17 @@ func TestWorkerContainsAPanicToItsTask(t *testing.T) {
 					panic("a bug")
 				}()
 			})
+			// The task's goroutine removes the checkout after it gave its slot
+			// back, unless the recovery kept it for the node's next start.
+			task.releaseCheckout()
 
 			if isStarted {
 				assert.Empty(t, mailbox.written, "a started command's outcome is not this node's to state")
 				assert.Zero(t, returned)
+				assert.Zero(t, removals, "a command the panic interrupted keeps its checkout")
 				return
 			}
+			assert.Equal(t, 1, removals, "a command that never started leaves nothing to keep")
 			assert.Empty(t, mailbox.written, "the peer does not push its failed result")
 			assert.Equal(t, 1, returned)
 			assert.Empty(t, fixture.remoteBranches(t))

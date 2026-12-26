@@ -21,6 +21,10 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
+// taskCheckoutAheadTestGuard bounds a wait that a broken order would make
+// endless; no outcome is decided by it running out on a correct one.
+const taskCheckoutAheadTestGuard = 30 * time.Second
+
 func checkoutAheadTestWorktrees(t *testing.T, git *gitx.LocalGitx) int {
 	t.Helper()
 	out, err := exec.Command("git", "-C", git.Dir, "worktree", "list", "--porcelain").CombinedOutput()
@@ -543,20 +547,28 @@ func TestAClaimThatIsLostOrCancelledRemovesItsCheckoutAhead(t *testing.T) {
 
 // TestATaskCheckoutIsRemovedAfterItsResultIsSent: the checkout and folder of a
 // finished task are still on disk while its Result is submitted, nothing of
-// the Result being read from them, and are gone once the task is answered.
+// the Result being read from them. The task gives its slot back and wakes the
+// poll before the checkout's removal, which here waits as one waits for a
+// fetch into the cache, so the next claim does not wait for it; and the
+// checkout is gone before the task counts as ended, which the node's stop
+// waits for.
 func TestATaskCheckoutIsRemovedAfterItsResultIsSent(t *testing.T) {
 	fixture := newWorkerPickupFixture(t)
+	worker := fixture.worker
 	assignment := runnableCheckoutAheadAssignment(t, fixture)
-	worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
-	dir := filepath.Join(fixture.worker.StateDir, taskWorkDir,
+	worktrees := checkoutAheadTestWorktrees(t, worker.Cache)
+	dir := filepath.Join(worker.StateDir, taskWorkDir,
 		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
 	binding := fixture.claim.ChoreographyRunBinding
+	removalHeld := make(chan struct{})
 	submitted := 0
 	fake := &fakeWorkerReturn{result: func(p ChoreographyResultProposal, _ io.ReadSeeker) (ChoreographyReceipt, error) {
 		submitted++
 		_, err := os.Stat(dir)
 		require.NoError(t, err, "the task folder is still there while the Result is sent")
-		require.NotEqual(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
+		require.NotEqual(t, worktrees, checkoutAheadTestWorktrees(t, worker.Cache))
+		// The removal that follows waits until the test lets it go.
+		worker.discarding.Store(dir, removalHeld)
 		query, err := FormatResultReceiptQuery(p)
 		require.NoError(t, err)
 		return testReturnReceipt(choreographyResultKind, binding, p.Task, p.Attempt,
@@ -567,22 +579,54 @@ func TestATaskCheckoutIsRemovedAfterItsResultIsSent(t *testing.T) {
 	require.NoError(t, err)
 	// The receipt below settles nothing, so the report ends in an error after
 	// the Result was sent; the checkout goes whatever the reply was.
-	fixture.worker.Log = zerolog.Nop()
-	fixture.worker.Report.Limits.MaxPackBytes = workerPickupTestDocumentLimit
+	worker.Log = zerolog.Nop()
+	worker.Report.Limits.MaxPackBytes = workerPickupTestDocumentLimit
 	assignment.Limits.MaxPackBytes = workerPickupTestDocumentLimit
-	fixture.worker.returnChannels = map[string]*workerReturnChannel{binding.Run: {binding: binding,
+	worker.returnChannels = map[string]*workerReturnChannel{binding.Run: {binding: binding,
 		bootstrapOID: assignment.BootstrapOID, bootstrap: &bootstrap, client: fake}}
-	task := &claimedTask{assignment: assignment, tip: fixture.task.tip, claimed: fixture.task.claimed,
-		slotLease: fixture.task.slotLease, stop: func() {}}
-	_, err = fixture.worker.ensurePickupPending(t.Context(), task)
+	worker.Seen = newSeenSetForTest(t)
+	worker.slots = make(chan struct{}, 1)
+	worker.slots <- struct{}{}
+	_, err = worker.ensurePickupPending(t.Context(), &claimedTask{assignment: assignment,
+		tip: fixture.task.tip, claimed: fixture.task.claimed, slotLease: fixture.task.slotLease})
 	require.NoError(t, err)
+	woken := worker.pollNotifications()
 
-	fixture.worker.answerTask(t.Context(), t.Context(), task)
-
+	started, err := worker.startClaimedTaskWith(claimedTaskStart{Context: t.Context(), Tip: fixture.task.tip,
+		Assignment: assignment, Claimed: fixture.task.claimed, Held: []NodeSlotLease{fixture.task.slotLease}})
+	require.NoError(t, err)
+	require.True(t, started)
+	ended := make(chan struct{})
+	go func() {
+		worker.running.Wait()
+		close(ended)
+	}()
+	select {
+	case <-woken:
+	case <-ended:
+		require.FailNow(t, "the task ended before it gave its slot back")
+	case <-time.After(taskCheckoutAheadTestGuard):
+		require.FailNow(t, "the slot was not given back while the checkout's removal waited")
+	}
 	require.Equal(t, 1, submitted, "the Result was sent")
+	require.Empty(t, worker.slots, "the slot is free while the removal waits")
+	_, err = os.Stat(dir)
+	require.NoError(t, err, "the checkout is not removed yet")
+	select {
+	case <-ended:
+		require.FailNow(t, "the task counted as ended before its checkout was removed")
+	default:
+	}
+
+	close(removalHeld)
+	select {
+	case <-ended:
+	case <-time.After(taskCheckoutAheadTestGuard):
+		require.FailNow(t, "the checkout's removal did not end")
+	}
 	_, err = os.Stat(dir)
 	require.ErrorIs(t, err, os.ErrNotExist, "the task folder is removed after the Result")
-	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, worker.Cache))
 }
 
 // panickingCarrierMailbox is the fixture's mailbox whose carried assignment

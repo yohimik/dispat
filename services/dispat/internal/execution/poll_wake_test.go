@@ -22,6 +22,8 @@ func TestTaskCompletionWakesMailboxWithoutChangingIdlePolling(t *testing.T) {
 		mailbox.heads = nil
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
+		worker.slots = make(chan struct{}, 1)
+		worker.slots <- struct{}{}
 		worker.beginTask()
 		stopped := make(chan string, 1)
 		go func() { stopped <- worker.poll(ctx) }()
@@ -35,10 +37,13 @@ func TestTaskCompletionWakesMailboxWithoutChangingIdlePolling(t *testing.T) {
 		time.Sleep(minimumPollInterval)
 		synctest.Wait()
 		require.Equal(t, initialPolls, mailbox.polls, "an unchanged mailbox keeps its idle backoff")
-		worker.endTask()
+		worker.releaseTaskSlot(&claimedTask{})
 		synctest.Wait()
 		require.Greater(t, mailbox.polls, initialPolls, "the released slot is reconsidered without waiting for the next timer")
 		completedPolls := mailbox.polls
+		// The task's checkout is removed between the two, and its end wakes
+		// nothing more: the slot was reconsidered already.
+		worker.endTask()
 		synctest.Wait()
 		require.Equal(t, completedPolls, mailbox.polls, "a completion is a single wake, not a busy loop")
 		cancel()

@@ -554,12 +554,12 @@ func (w *Worker) beginTask() {
 	w.lastActive = time.Now()
 }
 
+// endTask wakes nothing: the task's slot release has woken the poll already.
 func (w *Worker) endTask() {
 	w.activity.Lock()
+	defer w.activity.Unlock()
 	w.inFlight--
 	w.lastActive = time.Now()
-	w.activity.Unlock()
-	w.notifyPoll()
 }
 
 // resolveIdleRemainder is how much longer this node has to have nothing to do
@@ -1325,6 +1325,8 @@ func (w *Worker) startClaimedTaskWith(start claimedTaskStart) (bool, error) {
 	go func() {
 		defer w.running.Done()
 		defer w.endTask()
+		// After the slot: the next task does not wait for the removal.
+		defer task.releaseCheckout()
 		defer w.releaseTaskSlot(task)
 		defer forget()
 		defer stop()
@@ -1357,8 +1359,8 @@ func (w *Worker) recoverTask(ctx context.Context, task *claimedTask) {
 	// can still run in it: its command never started or its process group
 	// is known stopped. A command the panic interrupted leaves its folder
 	// for the next start of the node to clear.
-	if !isCommandStarted || task.hasEndedProcessGroup() {
-		defer task.releaseCheckout()
+	if isCommandStarted && !task.hasEndedProcessGroup() {
+		task.release = nil
 	}
 	if isCommandStarted {
 		return
@@ -1392,7 +1394,6 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		Str("task", assignment.Task).Int("attempt", assignment.Attempt).
 		Str("branch", tip.Branch).Logger()
 	outcome := w.runTask(bounded, task, log)
-	defer outcome.releaseCheckout()
 	if outcome.unsettledEffects {
 		w.rememberTaskReturnFailure(script.ErrProcessGroupUnsettled)
 		log.Error().Err(script.ErrProcessGroupUnsettled).
@@ -1460,8 +1461,8 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		w.rememberTaskReturnFailure(err)
 		log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
 			Msg("the task result could not be reported")
-		// The deferred removal of the checkout runs as this returns: the
-		// watch holds only the lease.
+		// The checkout is removed once this returns: the watch holds only
+		// the lease.
 		w.watchFailedReturn(task, log)
 		return
 	}

@@ -19,6 +19,9 @@ const (
 	handoverNotTakenMessage  = "the finished task's slot was not handed over"
 	handoverReleasedMessage  = "handed-over continuation was not admitted; the finished task keeps its slot until its finality"
 	handoverRecoveredMessage = "the node slot journal holds a lease hand-over left by an earlier process; its shared weight is counted once until both leases settle"
+	// taskSlotReleasedMessage is a finished task giving its slot back, before
+	// its checkout is removed.
+	taskSlotReleasedMessage  = "task slot given back before its checkout is removed"
 	handoverFinishedLogField = "finished"
 	handoverCountLogField    = "handovers"
 
@@ -79,12 +82,16 @@ func (t *claimedTask) hasHandedOverSlot() bool {
 
 // releaseTaskSlot gives back a task goroutine's in-process slot unless its
 // continuation took it over: the continuation's own release or run gives it
-// back then.
+// back then. Either way it wakes the poll to reconsider the slot, before the
+// task's checkout is removed: nothing the next task needs waits for that
+// removal, which a fetch into the same repository can hold up.
 func (w *Worker) releaseTaskSlot(task *claimedTask) {
-	if task.hasHandedOverSlot() {
-		return
+	if !task.hasHandedOverSlot() {
+		<-w.slots
+		w.Log.Trace().Str(ChoreographyRunLogField, task.assignment.Run).Str(ChoreographyTaskLogField, task.assignment.Task).
+			Int(ChoreographyAttemptLogField, task.assignment.Attempt).Msg(taskSlotReleasedMessage)
 	}
-	<-w.slots
+	w.notifyPoll()
 }
 
 // reserveHandedOverProposal reserves a continuation's lease intent on the
