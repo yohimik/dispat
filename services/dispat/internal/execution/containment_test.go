@@ -22,38 +22,6 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
-// TestWatcherContainsAPanicToItsBranch: a branch whose reading panics is
-// quarantined and reported as unanswered, and the poll goes on.
-func TestWatcherContainsAPanicToItsBranch(t *testing.T) {
-	fixture := newCoordinatorFixture(t, TransferLimits{MaxManifestBytes: 1 << 20}, answeredPreflight)
-	branch := FormatBranch("build-a", KindBuild, time.Now())
-	assignment := probeAssignment("build-a", branch)
-	offered, err := assign(t.Context(), fixture.orchestrator.mailbox, assignment)
-	require.NoError(t, err)
-	_, err = fixture.node.mailbox.Reread(t.Context(), branch)
-	require.NoError(t, err)
-	claimed, err := fixture.node.mailbox.Advance(t.Context(), branch, offered, MessageClaim,
-		mustMarshalValue(Claim{Header: replyHeader(*assignment), Assignment: offered}), nil)
-	require.NoError(t, err)
-	_, err = fixture.orchestrator.mailbox.Reread(t.Context(), branch)
-	require.NoError(t, err)
-	observer := &watcher{coordinator: fixture.coordinator, link: Link{Name: "build-a"},
-		mailbox: fixture.orchestrator.mailbox, attempts: map[string]*attemptState{
-			// A registration with no assignment is what makes reading the claim
-			// dereference nothing, which stands in for any bug in the reading.
-			branch: {offered: offered, replies: make(chan taskReply, 2)},
-		}}
-
-	var isAnswered bool
-	require.NotPanics(t, func() {
-		isAnswered = observer.inspect(t.Context(), gitx.RemoteHead{Name: branch, OID: claimed})
-	})
-
-	assert.False(t, isAnswered)
-	assert.True(t, fixture.orchestrator.mailbox.quarantined[branch], "the branch is left alone until it moves")
-	assert.Equal(t, claimed, fixture.orchestrator.mailbox.observed[branch])
-}
-
 // TestPreflightContainsAPanicToItsNode: a probe that panics fails its node's
 // preflight, and the run is refused rather than the process ended.
 func TestPreflightContainsAPanicToItsNode(t *testing.T) {

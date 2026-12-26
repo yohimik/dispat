@@ -55,11 +55,6 @@ var ErrChoreographyProbeCleanup = errors.New(choreographyCloseProbeCleanupError)
 // the retained bootstrap supplies cold-start identity. An active attempt
 // makes Close fail closed with its refs intact.
 func (c *Coordinator) closeChoreography(ctx context.Context) error {
-	if c.stopWatching != nil {
-		c.stopWatching()
-		c.watching.Wait()
-		c.stopWatching = nil
-	}
 	// The fence and the seal are one decision step each: the ledger tip
 	// read before the write, or the tip the write was seen to land at,
 	// stands for the remote tip within it, as in every other step.

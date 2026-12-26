@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,89 +19,6 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
-
-// offeredAttempt is one dispatched task as the watcher holds it: the exact
-// assignment object this run created, and the document it was created from.
-func offeredAttempt(branch string) *attemptState {
-	header := Header{
-		Protocol: ProtocolVersion, Kind: KindBuild, Run: "run-1", PlanDigest: "digest-1",
-		Task: "core:build", Attempt: 1, Generation: "generation-1", Node: "build-a",
-		Branch: branch, IssuedAt: time.Now().UTC().Format(time.RFC3339),
-	}
-	return &attemptState{offered: "assignment-oid", assignment: &Assignment{Header: header}}
-}
-
-// authenticResult is the reply that node would write, which every row below
-// varies from.
-func authenticResult(branch string) Result {
-	waiting := offeredAttempt(branch)
-	return Result{
-		Header:     waiting.assignment.Header,
-		Assignment: waiting.offered,
-		Status:     StatusSucceeded,
-	}
-}
-
-// TestResultsThisRunDoesNotBelieve: a reply is this attempt's only when every
-// binding matches. Each row is a reply that is authentic in every other way,
-// which is what an attacker with push access to a mailbox can produce.
-func TestResultsThisRunDoesNotBelieve(t *testing.T) {
-	branch := "dispat-worker-build-a-20260921-build-cafe"
-	for name, tc := range map[string]struct {
-		forge func(*Result)
-		tip   ChainTip
-		want  RejectReason
-	}{
-		"a reply naming another assignment": {
-			forge: func(r *Result) { r.Assignment = "another-oid" }, want: ReasonReplay},
-		"a reply for another kind of work": {
-			forge: func(r *Result) { r.Kind = KindPublish }, want: ReasonReplay},
-		"a reply of another run": {
-			forge: func(r *Result) { r.Run = "run-2" }, want: ReasonReplay},
-		"a reply for another task": {
-			forge: func(r *Result) { r.Task = "other:build" }, want: ReasonReplay},
-		"a reply of another attempt": {
-			forge: func(r *Result) { r.Attempt = 2 }, want: ReasonReplay},
-		"a reply from an earlier ownership": {
-			forge: func(r *Result) { r.Generation = "generation-0" }, want: ReasonReplay},
-		"a reply belonging to another plan": {
-			forge: func(r *Result) { r.PlanDigest = "digest-0" }, want: ReasonReplay},
-		"a reply addressed to another node": {
-			forge: func(r *Result) { r.Node = "build-b" }, want: ReasonNode},
-		"a reply copied onto this branch": {
-			forge: func(r *Result) { r.Branch = "dispat-worker-build-a-20260921-build-beef" },
-			want:  ReasonBranch},
-		"a reply of a protocol this run does not speak": {
-			forge: func(r *Result) { r.Protocol = ProtocolVersion + 1 }, want: ReasonProtocol},
-		"a reply outside the replay window": {
-			forge: func(r *Result) { r.IssuedAt = time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339) },
-			want:  ReasonIssuedAt},
-		"a reply written where no worker could have written one": {
-			forge: func(*Result) {},
-			tip:   ChainTip{Branch: branch, Kind: MessageResult, Previous: MessageAssignment},
-			want:  ReasonChain},
-	} {
-		t.Run(name, func(t *testing.T) {
-			result := authenticResult(branch)
-			tc.forge(&result)
-			tip := tc.tip
-			if tip.Branch == "" {
-				tip = ChainTip{Branch: branch, Kind: MessageResult, Previous: MessageClaim}
-			}
-
-			assert.Equal(t, tc.want, checkTaskResult(result, "build-a", tip, offeredAttempt(branch)))
-		})
-	}
-}
-
-// TestAnAuthenticResultIsAccepted keeps the table above honest: the reply it
-// varies from is one this run acts on.
-func TestAnAuthenticResultIsAccepted(t *testing.T) {
-	branch := "dispat-worker-build-a-20260921-build-cafe"
-	tip := ChainTip{Branch: branch, Kind: MessageResult, Previous: MessageClaim}
-
-	assert.Empty(t, checkTaskResult(authenticResult(branch), "build-a", tip, offeredAttempt(branch)))
-}
 
 // TestPackageDirIsResolvedAgainstItsOwnRepository: what travels is where the
 // commands run inside the checkout, which is the package folder relative to

@@ -117,8 +117,7 @@ func TestStagingAheadOutlivesTheWatchersButNotTheRun(t *testing.T) {
 	coordinator.Start(run, Dispatch{Concurrency: 2})
 	defer func() { require.NoError(t, coordinator.Close(t.Context())) }()
 
-	coordinator.stopWatching()
-	require.NoError(t, coordinator.sweepStaging.ctx.Err(), "staging still runs once the watchers stopped")
+	require.NoError(t, coordinator.sweepStaging.ctx.Err(), "staging runs while the run does")
 
 	cancel()
 	require.Error(t, coordinator.sweepStaging.ctx.Err(), "and ends with the run")

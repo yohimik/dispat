@@ -53,14 +53,6 @@ func (c *Coordinator) AttachChoreography(ctx context.Context, persist *GitChoreo
 		return fmt.Errorf(choreographyAttachBrokerRunMismatchError)
 	}
 	c.choreographyPersist, c.choreographyBroker = persist, broker
-	// V3 workers return through the broker. The older task-ref watcher has no
-	// active attempts at this pre-frame boundary and must not poll the same
-	// canonical refs as an independent v2 protocol.
-	if c.stopWatching != nil {
-		c.stopWatching()
-		c.watching.Wait()
-		c.stopWatching = nil
-	}
 	c.armObjectFoldersAtFirstClaim(ctx, broker)
 	return nil
 }

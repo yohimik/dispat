@@ -186,11 +186,6 @@ type Coordinator struct {
 	preparing       sync.Mutex
 	preparations    map[string]*preparation
 	preparedRecords []PreparedRecord
-	// watchers is one poller per endpoint, with the cancellation and the wait
-	// that stop them.
-	watchers     map[string]*watcher
-	stopWatching context.CancelFunc
-	watching     sync.WaitGroup
 	// stopObjectFolders and objectFolders stop and wait for the making of
 	// the stores' loose object folders (see choreography_object_folders.go),
 	// which the first accepted claim starts under objectFoldersCtx for the
@@ -776,12 +771,6 @@ func (c *Coordinator) Close(ctx context.Context) error {
 		// broker there is no signed stop/seal decision, so v2 cleanup cannot
 		// certify that deleting those refs is safe.
 		return fmt.Errorf(coordinatorInitializedBrokerMissingError)
-	}
-	if c.stopWatching != nil {
-		// The pollers go first: a poll that ran while the refs were being
-		// deleted would be fetching objects nobody owns any more.
-		c.stopWatching()
-		c.watching.Wait()
 	}
 	c.mu.Lock()
 	owned := c.owned

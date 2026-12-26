@@ -582,7 +582,7 @@ type seenExpiry struct {
 	version uint64
 }
 
-// seenRetentionWindow is measured from acceptance, not issuance. CheckHeader
+// seenRetentionWindow is measured from acceptance, not issuance. CheckHeaderVersion
 // admits an issuedAt up to one replayWindow in the future, and that message
 // remains admissible until one replayWindow after its issuedAt.
 const seenRetentionWindow = 2 * replayWindow

@@ -107,7 +107,7 @@ func TestHeaderAcceptanceRules(t *testing.T) {
 		IssuedAt: "2026-09-21T11:59:00Z",
 	}
 
-	assert.Empty(t, CheckHeader(valid, binding, now))
+	assert.Empty(t, checkHeader(valid, binding, now))
 
 	for name, tc := range map[string]struct {
 		change func(*Header)
@@ -135,14 +135,14 @@ func TestHeaderAcceptanceRules(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			header := valid
 			tc.change(&header)
-			assert.Equal(t, tc.want, CheckHeader(header, binding, now))
+			assert.Equal(t, tc.want, checkHeader(header, binding, now))
 		})
 	}
 
 	t.Run("a clock that differs by an hour is still accepted", func(t *testing.T) {
 		header := valid
 		header.IssuedAt = "2026-09-21T13:00:00Z"
-		assert.Empty(t, CheckHeader(header, binding, now))
+		assert.Empty(t, checkHeader(header, binding, now))
 	})
 }
 
@@ -154,4 +154,11 @@ func TestRejectionCarriesItsReason(t *testing.T) {
 	assert.Contains(t, (&Rejection{Reason: ReasonReplay}).Error(), "replay")
 	assert.Empty(t, RejectionReason(nil))
 	assert.Empty(t, RejectionReason(ErrNoSecret))
+}
+
+// checkHeader applies the acceptance rules at the protocol version every
+// header below is written at.
+func checkHeader(header Header, binding Binding, now time.Time) RejectReason {
+	return CheckHeaderVersion(HeaderVersionCheck{Header: header, Binding: binding,
+		Now: now, Version: ProtocolVersion})
 }

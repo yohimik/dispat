@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
@@ -128,27 +127,12 @@ func (c *Coordinator) Start(ctx context.Context, dispatch Dispatch) error {
 				"execution input baseline could not be captured: %w", err)
 		}
 	}
-	watched, stop := context.WithCancel(ctx)
-	c.stopWatching = stop
 	c.outputs = newOutputRegistry()
 	c.sweepOutputs = newSweepOutputs()
-	// Not the watchers' context: a choreographed sweep stops its watchers when
-	// it attaches, and its sets are still admitted afterwards. A cancelled run
-	// merges nothing, so its stager stages nothing more.
+	// A cancelled run merges nothing, so its stager stages nothing more.
 	c.sweepStaging = newSweepStager(c, ctx)
 	c.preparations = map[string]*preparation{}
 	c.local = make(chan struct{}, max(dispatch.Concurrency, buildMinimumLocalConcurrency))
-	c.watchers = make(map[string]*watcher, len(c.Links))
-	for _, link := range c.Links {
-		observer := &watcher{coordinator: c, link: link, mailbox: c.mailboxes[link.Name],
-			wake: make(chan struct{}, buildMinimumLocalConcurrency), attempts: map[string]*attemptState{}}
-		c.watchers[link.Name] = observer
-		c.watching.Add(1)
-		go func() {
-			defer c.watching.Done()
-			observer.serve(watched)
-		}()
-	}
 	c.Log.Debug().Int(buildDispatchNodesLogKey, len(c.Links)).Int(buildDispatchConcurrencyLogKey, max(dispatch.Concurrency, buildMinimumLocalConcurrency)).
 		Str("run", c.Run).Msg("dispatch opened")
 	return nil
@@ -739,36 +723,19 @@ func resolveTaskDeadlineSeconds(wait time.Duration) int {
 	return int(wait / time.Second)
 }
 
-// watcher polls one endpoint for every attempt this run has in flight there,
-// and hands each terminal result to the task waiting for it.
-//
-// One goroutine owns the mailbox, its memo and its object store, which is what
-// lets several tasks share one endpoint without sharing anything mutable.
+// watcher reads what one node wrote onto a branch of this run on its
+// endpoint: the claim of a preflight probe the node took on.
 type watcher struct {
 	coordinator *Coordinator
 	link        Link
 	mailbox     *GitMailbox
-	wake        chan struct{}
-
-	// mu guards attempts alone: the loop reads it, and the tasks that come and
-	// go write it.
-	mu       sync.Mutex
-	attempts map[string]*attemptState
 }
 
-// attemptState is one dispatched task waiting for its node to report, as the
-// poller holds it.
+// attemptState is one assignment this run offered, as a reply to it is held
+// against it.
 type attemptState struct {
 	offered    string
 	assignment *Assignment
-	replies    chan taskReply
-	// isTipForeign marks an attempt whose branch tip was not written by either
-	// party, so the line saying so is written once rather than once per poll.
-	isTipForeign bool
-	// isClaimAccepted marks an attempt whose node has been seen to take the
-	// work on, so that reading the chain under a moved tip does not start the
-	// run-time clock a second time.
-	isClaimAccepted bool
 }
 
 // taskReply is one accepted message of an attempt together with the object it
@@ -786,227 +753,6 @@ type taskReply struct {
 	result Result
 	tip    ChainTip
 	commit string
-}
-
-// forget drops one branch's registration, which every waiting task does on its
-// way out however it ended.
-func (w *watcher) forget(branch string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	delete(w.attempts, branch)
-}
-
-// find answers the attempt waiting on one branch, and nil for a branch this
-// run has nothing to do with.
-func (w *watcher) find(branch string) *attemptState {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	waiting := w.attempts[branch]
-	if waiting == nil || waiting.offered == "" {
-		return nil
-	}
-	return waiting
-}
-
-// watchedBranches snapshots only active attempts. Polling exact refs keeps
-// inert reservations out of the steady-state poll cost.
-func (w *watcher) watchedBranches() []string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	branches := make([]string, 0, len(w.attempts))
-	for branch := range w.attempts {
-		branches = append(branches, branch)
-	}
-	sort.Strings(branches)
-	return branches
-}
-
-// isIdle reports whether this endpoint has nothing in flight, which is what
-// keeps a run that delegates nothing from polling anything.
-func (w *watcher) isIdle() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return len(w.attempts) == 0
-}
-
-// serve is the poll loop: one tick, then a wait whose length is what the tick
-// found.
-func (w *watcher) serve(ctx context.Context) {
-	interval := minimumPollInterval
-	next := time.NewTimer(interval)
-	defer next.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-next.C:
-		case <-w.wake:
-			next.Stop()
-		}
-		interval = resolvePollInterval(interval, w.tick(ctx))
-		next.Reset(interval)
-	}
-}
-
-// tick is one poll of the endpoint, and reports whether anything was answered.
-//
-// A failed poll is logged and swallowed: a mailbox briefly out of reach is the
-// ordinary condition of a machine on a network, and the task deadline is what
-// decides how long a node that never answers is tolerated.
-func (w *watcher) tick(ctx context.Context) bool {
-	if w.isIdle() {
-		return false
-	}
-	isProgress := false
-	branches := w.watchedBranches()
-	for start := 0; start < len(branches); start += gitx.MaxTransportBatch {
-		chunk := branches[start:min(start+gitx.MaxTransportBatch, len(branches))]
-		heads, err := w.mailbox.ObserveManyExact(ctx, chunk)
-		if err != nil {
-			if ctx.Err() == nil {
-				w.coordinator.Log.Warn().Err(err).Str("worker", w.link.Name).
-					Int("branches", len(chunk)).Msg("the mailbox could not be polled")
-			}
-			continue
-		}
-		for _, head := range heads {
-			if w.inspect(ctx, head) {
-				isProgress = true
-			}
-		}
-	}
-	return isProgress
-}
-
-// inspect reads one moved branch and reports whether it answered an attempt.
-//
-// A panic while reading it is contained to the branch: what a branch carries
-// is written by other machines, so the branch is quarantined, said once, and
-// left until it moves, and every other attempt on the endpoint goes on. A
-// recovery around the whole poll would fire again on the same branch every
-// tick.
-//
-// The tip is tried first because that is where an attempt's answer is in every
-// ordinary run. When the tip carries nothing this attempt can act on, the
-// chain below it is read: a mailbox is writable by whoever can push to it, so
-// an authentic result can be sitting under a commit somebody else put on top,
-// and waiting the deadline out over that would turn one push into a lost
-// attempt and a node taken out of the pool.
-func (w *watcher) inspect(ctx context.Context, head gitx.RemoteHead) (isAnswered bool) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			w.mailbox.quarantineBranch(head, fmt.Errorf("reading the branch failed unexpectedly: %v", recovered))
-			isAnswered = false
-		}
-	}()
-	waiting := w.find(head.Name)
-	if waiting == nil {
-		return false
-	}
-	tip, err := w.mailbox.Inspect(ctx, head)
-	if err != nil {
-		// The objects are here and this process could not make anything of
-		// them, so the branch has not been consumed. The poll's memo is what
-		// keeps an unchanged branch from being read twice, and a tip that
-		// never moves again would never be offered a second time: one local
-		// failure would cost the whole task deadline instead of one tick.
-		w.mailbox.Reconsider(head.Name)
-		if ctx.Err() == nil {
-			w.coordinator.Log.Warn().Err(err).Str("worker", w.link.Name).Str("branch", head.Name).
-				Msg("a coordination branch could not be read")
-		}
-		return false
-	}
-	if w.acceptReply(ctx, tip, waiting) {
-		return true
-	}
-	return w.searchChainForReply(ctx, head, waiting)
-}
-
-// acceptReply hands one step of a chain to the task waiting for it, and
-// reports whether it did.
-//
-// A step this party wrote, a step of another attempt and a step nobody signed
-// are one situation from here, which is "no answer yet", and the task deadline
-// is what decides how long that is tolerated.
-func (w *watcher) acceptReply(ctx context.Context, tip ChainTip, waiting *attemptState) bool {
-	if tip.Kind == MessageClaim {
-		if waiting.isClaimAccepted {
-			return false
-		}
-		return w.offerClaim(ctx, tip, waiting)
-	}
-	if tip.Kind != MessageResult {
-		w.coordinator.Log.Debug().Str("worker", w.link.Name).Str("branch", tip.Branch).
-			Str(messageKindLogField, string(tip.Kind)).Msg("the attempt moved on")
-		return false
-	}
-	result, reason := w.readResult(ctx, tip, waiting)
-	if reason != "" {
-		w.reportRejectedReply(tip, reason)
-		return false
-	}
-	w.coordinator.recordOwnedRef(ctx, ownedRefStep{node: w.link.Name, branch: tip.Branch,
-		oid: tip.OID, parent: tip.PreviousOID})
-	waiting.replies <- taskReply{kind: MessageResult, result: result, tip: tip, commit: tip.OID}
-	w.forget(tip.Branch)
-	return true
-}
-
-// searchChainForReply looks under a tip that answered nothing for the step
-// that does, and says once per branch that it had to.
-//
-// The warning is once because the condition is one push and the consequence is
-// one line: an operator reading it learns that somebody with write access to
-// the mailbox put a commit on an attempt's branch, which is worth knowing and
-// is not worth repeating every poll.
-func (w *watcher) searchChainForReply(ctx context.Context, head gitx.RemoteHead, waiting *attemptState) bool {
-	ancestors, err := w.mailbox.InspectChain(ctx, head)
-	if err != nil {
-		if ctx.Err() == nil {
-			w.coordinator.Log.Debug().Err(err).Str("worker", w.link.Name).Str("branch", head.Name).
-				Msg("the chain under the branch tip could not be read")
-		}
-		return false
-	}
-	for _, ancestor := range ancestors {
-		if !w.acceptReply(ctx, ancestor, waiting) {
-			continue
-		}
-		if !waiting.isTipForeign {
-			waiting.isTipForeign = true
-			w.coordinator.Log.Warn().Str("worker", w.link.Name).Str("branch", head.Name).
-				Str("commit", head.OID).Str("reason", string(ReasonChain)).
-				Str("code", CodeAuthority).Str("category", CategoryAuthority).
-				Msg("the attempt was answered below a branch tip this run did not write")
-		}
-		return true
-	}
-	return false
-}
-
-// offerClaim tells the task waiting on a branch that its node has taken the
-// work on, and leaves the attempt registered: the claim is the beginning of
-// the attempt rather than the end of it.
-//
-// It matters for one reason, and it is the reason §28.2 states separately from
-// everything else about capacity: the run's wait for an attempt has to measure
-// the work rather than the queue. An assignment sitting in a mailbox behind
-// another run's task has not started, so a wait that began when this run
-// started waiting would abandon a task that never ran, hold a slot nobody was
-// using and take a perfectly healthy node out of the pool.
-func (w *watcher) offerClaim(ctx context.Context, tip ChainTip, waiting *attemptState) bool {
-	if reason := w.readClaim(ctx, tip, waiting); reason != "" {
-		w.reportRejectedReply(tip, reason)
-		return false
-	}
-	waiting.isClaimAccepted = true
-	w.coordinator.recordOwnedRef(ctx, ownedRefStep{node: w.link.Name, branch: tip.Branch,
-		oid: tip.OID, parent: tip.PreviousOID})
-	waiting.replies <- taskReply{kind: MessageClaim, tip: tip, commit: tip.OID}
-	w.coordinator.Log.Debug().Str("worker", w.link.Name).Str("branch", tip.Branch).
-		Str("commit", tip.OID).Msg("the node claimed the work")
-	return true
 }
 
 // readClaim verifies one claim and answers the reason it is not this
@@ -1050,48 +796,4 @@ func (w *watcher) reportRejectedReply(tip ChainTip, reason RejectReason) {
 	w.coordinator.Log.Warn().Str("worker", w.link.Name).Str("branch", tip.Branch).
 		Str("commit", tip.OID).Str("reason", string(reason)).Str("code", CodeAuthority).
 		Str("category", CategoryAuthority).Msg("result rejected")
-}
-
-// readResult verifies one reply and answers the result it carries or the
-// reason it is not this attempt's.
-func (w *watcher) readResult(ctx context.Context, tip ChainTip, waiting *attemptState) (Result, RejectReason) {
-	document, err := w.mailbox.Read(ctx, tip, w.coordinator.Limits.MaxManifestBytes)
-	if err != nil {
-		if reason := RejectionReason(err); reason != "" {
-			// A message this node really wrote and this protocol refuses is a
-			// decision rather than a mishap: reading it again would reach the
-			// same one every tick until the deadline.
-			return Result{}, reason
-		}
-		w.mailbox.Reconsider(tip.Branch)
-		return Result{}, ReasonUnreadable
-	}
-	var result Result
-	if err := json.Unmarshal(document, &result); err != nil {
-		return Result{}, ReasonUnreadable
-	}
-	if reason := checkTaskResult(result, w.link.Name, tip, waiting); reason != "" {
-		return Result{}, reason
-	}
-	return result, ""
-}
-
-// checkTaskResult holds a node's reply to the rules every message is held to,
-// plus the ones only the orchestrator can ask: that the reply answers the
-// assignment this run offered, on the chain a worker could have written it on,
-// and under the ownership this run holds.
-func checkTaskResult(result Result, node string, tip ChainTip, waiting *attemptState) RejectReason {
-	if reason := CheckHeader(result.Header, Binding{Node: node, Branch: tip.Branch}, time.Now()); reason != "" {
-		return reason
-	}
-	if !IsTransitionLegal(tip.Previous, MessageResult, PartyWorker) {
-		return ReasonChain
-	}
-	offered := waiting.assignment.Header
-	if result.Assignment != waiting.offered || result.Kind != offered.Kind || result.Run != offered.Run ||
-		result.Task != offered.Task || result.Attempt != offered.Attempt ||
-		result.Generation != offered.Generation || result.PlanDigest != offered.PlanDigest {
-		return ReasonReplay
-	}
-	return ""
 }

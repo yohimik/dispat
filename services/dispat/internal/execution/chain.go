@@ -251,20 +251,6 @@ type Binding struct {
 	Branch string
 }
 
-// CheckHeader applies the acceptance rules a message must satisfy whichever
-// side reads it, in the order that refuses the cheapest mistakes first, and
-// answers the empty reason for a message that satisfies all of them.
-//
-// The rules are one function rather than one per caller because both parties
-// authenticate the same things about each other: the orchestrator reading a
-// result has exactly this node's problem in reverse. What is not here is what
-// differs: the freshness of a claim against a seen-set, and the orchestrator's
-// own binding of a result to the assignment it answers.
-func CheckHeader(header Header, binding Binding, now time.Time) RejectReason {
-	return CheckHeaderVersion(HeaderVersionCheck{Header: header, Binding: binding,
-		Now: now, Version: ProtocolVersion})
-}
-
 type HeaderVersionCheck struct {
 	Header  Header
 	Binding Binding

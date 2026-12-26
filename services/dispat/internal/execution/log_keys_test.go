@@ -28,11 +28,6 @@ func TestMessageKindLogLinesHaveOneMessageKey(t *testing.T) {
 		kind    MessageKind
 		log     func(t *testing.T, log zerolog.Logger)
 	}{
-		{"a reply that is neither a claim nor a result", "the attempt moved on", MessageAck,
-			func(t *testing.T, log zerolog.Logger) {
-				w := &watcher{coordinator: &Coordinator{Log: log}, link: Link{Name: "build-a"}}
-				assert.False(t, w.acceptReply(t.Context(), ChainTip{Branch: "b", Kind: MessageAck}, &attemptState{}))
-			}},
 		{"a tip a worker does not act on", "assignment inspected", MessageResult,
 			func(t *testing.T, log zerolog.Logger) {
 				(&Worker{Log: log}).reportIgnoredTip(ChainTip{Branch: "b", OID: "c", Kind: MessageResult})
