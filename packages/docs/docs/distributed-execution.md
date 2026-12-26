@@ -1130,6 +1130,24 @@ A slot becomes available again only after a result, an acknowledged withdrawal, 
 offer can no longer be claimed. Writing cancellation under an exact lease supplies that
 proof without a worker acknowledgement. Silence alone does not: the task may still be running.
 
+### A node cannot read the run
+
+Before a node takes a task of a run, it reads the run's signed task graph with its task roots, and the signed ledger
+that the graph is checked against and that names the nodes the run admitted. If that read fails, the node warns `an
+admitted node could not read the run's signed graph or ledger; the next poll reads it again`. The line names the run's
+graph and ledger branches in `branches`, the failed Git call in `error`, and counts the failed reads in `attempt`. The
+next poll reads them again, so one failed read costs one poll.
+
+After three failed reads in a row, the node leaves the run with the signed drain any leaving node sends. It logs `the
+admitted node drained after repeated failure to read the run's signed graph or ledger` at error level, and keeps
+serving other runs. The run no longer counts the node, so another node takes its tasks. A task no other node can take
+fails at the run's admission deadline (`execution.timeouts.admission`) with `no eligible node claimed the task before
+its admission deadline`, and the run ends.
+
+A node can only leave a run it can reach. If it cannot read the run's notice on its slot ref, or cannot reach the
+orchestrator, the run keeps counting it and waits until you interrupt it. The node logs `the mailbox could not be
+served` at error level while this lasts.
+
 ### A node keeps capacity after a killed run
 
 A node that was stopped while it held a task keeps that slot charged after it restarts. Each node records its slots
