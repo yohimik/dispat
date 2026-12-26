@@ -23,7 +23,7 @@ const (
 	// holds the records of the worktrees the repository added.
 	worktreeRemovalRecordsDir = "worktrees"
 	// worktreeRemovalRetiredLockFileName is the lock file dispat
-	// 1.11.0-rc.16 to rc.19 took in a repository's common git folder for a
+	// 1.11.0-rc.17 to rc.19 took in a repository's common git folder for a
 	// worktree removal, beside the admission's. A removal takes the
 	// admission's alone now, and nothing takes this one.
 	worktreeRemovalRetiredLockFileName = "dispat-worktree-removal.lock"
