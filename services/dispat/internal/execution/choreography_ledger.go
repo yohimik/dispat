@@ -80,8 +80,11 @@ const choreographyLedgerCursorOutsideErr = "execution: event cursor is outside t
 const choreographyLedgerStopBeforeSealErr = "execution: claim admission must stop before run seal"
 const choreographyLedgerActiveClaimSealErr = "execution: active claim must settle before run seal"
 const choreographyLedgerUnfinishedTaskSealErr = "execution: unfinished task prevents normal run seal"
-const choreographyLedgerUnfinishedEffectSealErr = "execution: unfinished local effect prevents normal run seal"
+const choreographyLedgerUnfinishedTaskSealErrorFormat = "%w: task %q has no terminal"
+const choreographyLedgerUnfinishedEffectSealErrorFormat = "execution: unfinished local effect %q prevents normal run seal"
 const choreographyLedgerUnsettledTaskPackageSealErr = "execution: task package outcome must settle before normal run seal"
+const choreographyLedgerUnsettledTaskPackageSealErrorFormat = "%w: task %q has a terminal without its " +
+	string(ChoreographyTaskPackageSettled) + " event"
 const choreographyLedgerEventInvalidErr = "execution: invalid signed choreography event"
 const choreographyLedgerEventReadErrorFormat = "execution: signed choreography event %s is unreadable: %w"
 const choreographyLedgerInitFirstErr = "execution: first ledger transition is not exact complete graph initialization"
@@ -109,6 +112,12 @@ const choreographyLedgerAnotherRunErr = "execution: ledger record belongs to ano
 var (
 	errChoreographyAtomicRefused    = errors.New(choreographyAtomicRefusedErrorMessage)
 	errChoreographyAtomicUnresolved = errors.New(choreographyLedgerCASUnresolvedErrorMessage)
+	// errChoreographyUnsettledTaskPackage refuses a normal run seal for a
+	// terminal whose package outcome the executor still has to settle.
+	errChoreographyUnsettledTaskPackage = errors.New(choreographyLedgerUnsettledTaskPackageSealErr)
+	// errChoreographyUnfinishedTask refuses a normal run seal for a run that
+	// stopped before every task reached its terminal, as a failed run does.
+	errChoreographyUnfinishedTask = errors.New(choreographyLedgerUnfinishedTaskSealErr)
 )
 
 // ChoreographyLedgerReservation is the signed, inert root created in the
@@ -557,8 +566,11 @@ func (g *GitChoreographyPersist) SealRun(ctx context.Context, abort bool) (Chore
 		case ChoreographyTerminal, ChoreographyBlocked:
 			active[key] = choreographyLedgerInactiveClaim
 			done[event.Task] = choreographyLedgerFinishedTask
+			// An executor-owned task's terminal discharges its edges without
+			// a package settlement, as the broker and every replay apply it.
 			if event.Kind == ChoreographyTerminal && event.ResultReceiptOID != choreographyLedgerMissingIdentity &&
-				event.Package != choreographyLedgerMissingIdentity && event.PackageOutcome == choreographyLedgerMissingIdentity {
+				event.Package != choreographyLedgerMissingIdentity && event.PackageOutcome == choreographyLedgerMissingIdentity &&
+				!g.tasks[event.Task].ExecutorOwned {
 				pendingTaskPackages[event.Task] = choreographyLedgerActiveClaim
 			}
 		case ChoreographyTaskPackageSettled:
@@ -572,23 +584,36 @@ func (g *GitChoreographyPersist) SealRun(ctx context.Context, abort bool) (Chore
 		}
 	}
 	if !abort {
-		for _, pending := range pendingTaskPackages {
-			if pending {
-				g.mu.Unlock()
-				return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnsettledTaskPackageSealErr)
+		// An unfinished task is checked first: an unsettled package is then
+		// reported only for a run whose every task reached its terminal. The
+		// lowest task name is reported, so one ledger always gives one reason.
+		unfinished := choreographyLedgerMissingIdentity
+		for task := range g.tasks {
+			if !done[task] && (unfinished == choreographyLedgerMissingIdentity || task < unfinished) {
+				unfinished = task
 			}
 		}
-		for task := range g.tasks {
-			if !done[task] {
-				g.mu.Unlock()
-				return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnfinishedTaskSealErr)
-			}
+		if unfinished != choreographyLedgerMissingIdentity {
+			g.mu.Unlock()
+			return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnfinishedTaskSealErrorFormat,
+				errChoreographyUnfinishedTask, unfinished)
 		}
 		for task := range g.localTasks {
 			if !done[task] {
 				g.mu.Unlock()
-				return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnfinishedEffectSealErr)
+				return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnfinishedEffectSealErrorFormat, task)
 			}
+		}
+		unsettled := choreographyLedgerMissingIdentity
+		for task, pending := range pendingTaskPackages {
+			if pending && (unsettled == choreographyLedgerMissingIdentity || task < unsettled) {
+				unsettled = task
+			}
+		}
+		if unsettled != choreographyLedgerMissingIdentity {
+			g.mu.Unlock()
+			return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnsettledTaskPackageSealErrorFormat,
+				errChoreographyUnsettledTaskPackage, unsettled)
 		}
 	}
 	g.mu.Unlock()

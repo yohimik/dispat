@@ -36,6 +36,13 @@ const (
 	choreographyCloseNormalSeal                = false
 	choreographyCloseAbortedSeal               = true
 	choreographyCloseNoCanonicalTasks          = 0
+	choreographyCloseSealedMessage             = "distributed run sealed"
+	choreographyCloseAbortedSealMessage        = "distributed run sealed as aborted: not every task finished"
+	choreographyCloseDefectSealMessage         = "distributed run whose tasks all finished could not be sealed " +
+		"normally and is sealed as aborted; if this node stops before it retires the run, the next release " +
+		"from this checkout refuses until the run is retired"
+	choreographyCloseRefusedSealErrorFormat = "execution: normal run seal refused (%w), aborted seal failed: %w"
+	choreographyCloseAbortedLogField        = "aborted"
 )
 
 // ErrChoreographyProbeCleanup identifies disposable transport cleanup after
@@ -77,10 +84,8 @@ func (c *Coordinator) closeChoreography(ctx context.Context) error {
 	if err := c.awaitTerminalPickupSettlement(ctx); err != nil {
 		return err
 	}
-	if _, err := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseNormalSeal); err != nil {
-		if _, abortErr := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseAbortedSeal); abortErr != nil {
-			return fmt.Errorf(choreographyCloseUnresolvedErrorFormat, abortErr)
-		}
+	if err := c.sealChoreographyRun(ctx); err != nil {
+		return err
 	}
 	c.mu.Lock()
 	probes := make(map[string][]gitx.BranchLease)
@@ -109,6 +114,33 @@ func (c *Coordinator) closeChoreography(ctx context.Context) error {
 			}
 		}
 	}
+	return nil
+}
+
+// sealChoreographyRun signs the normal seal and falls back to an aborted one
+// when the normal seal is refused. A run whose tasks did not all finish, as a
+// failed or interrupted run, is sealed aborted by design and says so at debug
+// level. Any other refusal of a run whose tasks all finished, such as a
+// terminal that never got its package settlement, is a defect: the run is
+// still sealed aborted so that it ends, and the warning names the reason.
+func (c *Coordinator) sealChoreographyRun(ctx context.Context) error {
+	_, err := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseNormalSeal)
+	if err == nil {
+		c.Log.Debug().Str(ChoreographyRunLogField, c.Run).Bool(choreographyCloseAbortedLogField, choreographyCloseNormalSeal).
+			Msg(choreographyCloseSealedMessage)
+		return nil
+	}
+	if _, abortErr := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseAbortedSeal); abortErr != nil {
+		return fmt.Errorf(choreographyCloseUnresolvedErrorFormat,
+			fmt.Errorf(choreographyCloseRefusedSealErrorFormat, err, abortErr))
+	}
+	if errors.Is(err, errChoreographyUnfinishedTask) {
+		c.Log.Debug().Err(err).Str(ChoreographyRunLogField, c.Run).Bool(choreographyCloseAbortedLogField, choreographyCloseAbortedSeal).
+			Msg(choreographyCloseAbortedSealMessage)
+		return nil
+	}
+	c.Log.Warn().Err(err).Str(ChoreographyRunLogField, c.Run).Bool(choreographyCloseAbortedLogField, choreographyCloseAbortedSeal).
+		Msg(choreographyCloseDefectSealMessage)
 	return nil
 }
 

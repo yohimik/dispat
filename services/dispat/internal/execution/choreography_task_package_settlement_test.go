@@ -81,7 +81,7 @@ func TestChoreographyCapacityOneParallelFailureDefersPackageEdgesAfterSignedTask
 	_, err = cold.StopClaims(t.Context())
 	require.NoError(t, err)
 	_, err = restarted.SealRun(t.Context(), false)
-	require.ErrorContains(t, err, choreographyLedgerUnsettledTaskPackageSealErr)
+	require.ErrorIs(t, err, errChoreographyUnfinishedTask)
 	require.ErrorContains(t, cold.SettleTaskPackage(t.Context(), ChoreographyTaskPackageSettlement{TaskID: second.Task}),
 		choreographyTaskPackageSettlementCausalOrderError,
 		"a noncausal failed sibling cannot discharge edges before signed package failure")
