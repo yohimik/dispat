@@ -93,3 +93,46 @@ func TestAncestryMemoEvictsWithoutChangingReachability(t *testing.T) {
 	require.False(t, cp.ancestorOrSelf(ancestryPeerName, ancestryHeadID))
 	require.Equal(t, ancestryLinkCount, git.queries)
 }
+
+func TestAncestryIndexDoesNotInferReachabilityOutsideItsEvidence(t *testing.T) {
+	const secondRank = 1
+	first := &commitRec{key: ancestryHeadID, repository: ancestrySourceName}
+	second := &commitRec{key: ancestryPriorID, rank: secondRank, repository: ancestryPeerName}
+	cp := computation{
+		commits:    []*commitRec{first, second},
+		byKey:      map[string]*commitRec{first.key: first, second.key: second},
+		ancTrusted: map[string]bool{globx.Fold(first.repository): true},
+		parents:    map[string][]string{second.key: {first.key}},
+	}
+	cp.anc = cp.newUnionAncestry()
+	require.NotNil(t, cp.anc)
+	require.Empty(t, cp.anc.parents[secondRank])
+	reachable, known := cp.markedAncestor(first.key, second.key)
+	require.False(t, reachable)
+	require.False(t, known)
+	second.repository = first.repository
+	cp.parents = nil
+	cp.anc = cp.newUnionAncestry()
+	cp.anc.held = ancestryBudget
+	reachable, known = cp.markedAncestor(first.key, second.key)
+	require.False(t, reachable)
+	require.False(t, known)
+}
+
+func TestAncestryIndexesRefuseCircularParentLists(t *testing.T) {
+	rec := &commitRec{key: ancestryHeadID}
+	cp := computation{
+		commits:    []*commitRec{rec},
+		byKey:      map[string]*commitRec{rec.key: rec},
+		parents:    map[string][]string{rec.key: {rec.key}},
+		ancTrusted: map[string]bool{"": true},
+	}
+	cp.indexAncestry()
+	require.Nil(t, cp.anc)
+	rec.repository = ancestrySourceName
+	key := globx.Fold(rec.repository)
+	cp.histories = map[string]RepositoryHistory{key: {Name: rec.repository}}
+	cp.ancTrusted[key] = true
+	cp.indexRepositoryAncestry()
+	require.Nil(t, cp.anc)
+}
