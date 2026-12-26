@@ -85,7 +85,7 @@ func BuildGoInstalled(t testing.TB, version string) string {
 		// instead: Go still records the actual module version in build info,
 		// and its ordinary install path instruments the executable.
 		installDir = t.TempDir()
-		callerMod := "module example.com/dispat-install-fixture\n\ngo 1.26\n\nrequire " + dispatModule + " " + moduleVersion + "\n"
+		callerMod := "module example.com/dispat-install-fixture\n\ngo 1.27\n\nrequire " + dispatModule + " " + moduleVersion + "\n"
 		if err := os.WriteFile(filepath.Join(installDir, "go.mod"), []byte(callerMod), 0o644); err != nil {
 			t.Fatal(err)
 		}

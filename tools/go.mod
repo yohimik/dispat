@@ -1,6 +1,6 @@
 module github.com/yohimik/dispat/tools
 
-go 1.26
+go 1.27
 
 require (
 	github.com/aquaproj/aqua/v2 v2.50.0

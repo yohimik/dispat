@@ -17,7 +17,7 @@
 #
 # debian-based golang, not alpine: the integration race pass needs cgo, and
 # the suites drive git, both of which this image carries already.
-ARG GO_VERSION=1.26
+ARG GO_VERSION=1.27
 
 # Everything below the user line runs as gopher, not root, and every COPY
 # hands its files to gopher. Not hygiene: the suites inject failures by

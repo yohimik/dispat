@@ -29,11 +29,11 @@ FROM official AS shipped-binary
 RUN cp /usr/local/bin/dispat /dispat
 FROM ${DISPAT_BINARY_SOURCE} AS selected-binary
 
-FROM golang:1.26.10 AS measurement-tool
+FROM golang:1.27.5 AS measurement-tool
 WORKDIR /measurement
 COPY --from=measurement-source /internal/executionmeasurement ./internal/executionmeasurement
 COPY --from=measurement-source /measurement ./measurement
-RUN printf 'module github.com/yohimik/dispat/tools\n\ngo 1.26.10\n' > go.mod \
+RUN printf 'module github.com/yohimik/dispat/tools\n\ngo 1.27.5\n' > go.mod \
  && CGO_ENABLED=0 go build -trimpath -o /execution-measurement ./measurement
 
 FROM node:${NODE_VERSION}-slim AS runtime

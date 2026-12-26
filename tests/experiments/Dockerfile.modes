@@ -2,7 +2,7 @@
 # The mode cells: the experiments image plus the harness that runs them and the
 # report tool that reads their records. The workload is a held task, so no
 # toolchain or source is installed.
-ARG GO_VERSION=1.26
+ARG GO_VERSION=1.27
 ARG EXPERIMENTS_IMAGE=dispat-experiments
 
 FROM golang:${GO_VERSION} AS harness

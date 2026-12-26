@@ -14,12 +14,13 @@
 #
 # The self-update half of the matrix runs here too, against the same sufake
 # server, with one darwin difference the script probes rather than assumes:
-# Go's crypto/x509 consults SSL_CERT_FILE on unix and hands verification to
-# the platform verifier on darwin, so the CA a run generates may or may not be
-# trusted by an unmodified system. The script asks that question first,
-# records the answer, and reads the trusted rows against it. It never touches
-# the keychain: the rows that matter to the fork's TLS — a withheld CA and a
-# plaintext request — hold whichever way the answer goes.
+# Go's crypto/x509 consults SSL_CERT_FILE on unix; on darwin it does so from
+# Go 1.27 on and handed verification to the platform verifier before that, so
+# the CA a run generates may or may not be trusted by an unmodified system.
+# The script asks that question first, records the answer, and reads the
+# trusted rows against it. It never touches the keychain: the rows that matter
+# to the fork's TLS — a withheld CA and a plaintext request — hold whichever way
+# the answer goes.
 #
 # Toolchains are fetched on first use into a cache folder and reused after:
 # Go from go.dev, pinned below with its published checksums, and TinyGo from
@@ -32,9 +33,9 @@
 set -u
 
 # The Go pin. The custom TinyGo pin lives in .aqua/aqua.yaml.
-GO_VERSION=1.26.7
-GO_SHA256_ARM64=020a1e8224811be75163e920bc77e0926a1390a6aeea19bdcf23f74b9d749f6d
-GO_SHA256_AMD64=92e8b34bff3c89ab16404c595669ac8cb004cc2f676dcbd1f5b87a6b8def3b47
+GO_VERSION=1.27.5
+GO_SHA256_ARM64=fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0
+GO_SHA256_AMD64=830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597
 
 die() {
 	echo "tinygo-spike-darwin: $*" >&2
@@ -230,8 +231,9 @@ echo "exit=$?" >>"$log"
 unset GOWORK
 
 # The open point, asked before anything is read against it. Go consults
-# SSL_CERT_FILE on unix and hands verification to the platform verifier on
-# darwin, so a CA this script generates may be invisible to a trusted row.
+# SSL_CERT_FILE on unix, and on darwin from Go 1.27 on; a toolchain before it
+# hands darwin verification to the platform verifier, so a CA this script
+# generates may be invisible to a trusted row.
 # The answer is recorded either way and never worked around: modifying the
 # keychain to make a test pass would be measuring the modification.
 echo "=== darwin trust: SSL_CERT_FILE honoured? ===" >>"$log"
@@ -266,7 +268,7 @@ kill "$trust_pid" 2>/dev/null
 wait "$trust_pid" 2>/dev/null
 cat "$work/trust.out" >>"$log"
 echo "SSL_CERT_FILE: curl=$curl_trust go=$go_trust" >>"$log"
-echo "(curl reads the file directly; Go on darwin hands verification to the platform verifier, so the two may disagree and the Go answer is the one the rows below are read against)" >>"$log"
+echo "(curl reads the file directly; Go on darwin before 1.27 hands verification to the platform verifier, so the two may disagree and the Go answer is the one the rows below are read against)" >>"$log"
 
 # The four binaries the matrix moves between, per runnable arch.
 V=github.com/yohimik/dispat/services/dispat/internal/cli.Version
