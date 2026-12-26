@@ -434,10 +434,12 @@ takes them: finish those jobs with their marketplace first`.
 
 The pool check and the turnout count read the juror pool's and the jury's events from the marketplace's creation
 block on, and keep their place in the journal after every 256 blocks, so a read cut short by a deadline, a rate limit
-or a restart resumes where it stopped. They find the creation block by reading the marketplace's code at past blocks.
-An endpoint that does not serve past state leaves it unknown: the first read then starts at block 0, logs the warning
-`The Sonic endpoint does not serve the marketplace's code at past blocks, so its creation block is unknown`, and moves
-up to the creation block as soon as an endpoint answers.
+or a restart resumes where it stopped. They read up to the chain's head but keep their place only up to 64 blocks
+behind it, so the events of the latest blocks are read again on every check: an event an endpoint served late, or a
+block the chain replaced, is never skipped for good. They find the creation block by reading the marketplace's code
+at past blocks. An endpoint that does not serve past state leaves it unknown: the first read then starts at block 0,
+logs the warning `The Sonic endpoint does not serve the marketplace's code at past blocks, so its creation block is
+unknown`, and moves up to the creation block as soon as an endpoint answers.
 
 ## Inspect failures
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"os"
 	"slices"
@@ -899,19 +900,32 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 			return nil, err
 		}
 	}
+	// A wallet that left stays listed with no bond: a job created while it still bonded seats from that bond.
+	apply := func(bonds map[string]*big.Int, log *ethereumLog) error {
+		event, err := c.vault.UnpackJurorBondedEvent(log)
+		if err != nil {
+			return err
+		}
+		bonds[event.Account.Hex()] = event.Bond
+		return nil
+	}
+	confirmed := confirmedBlock(head)
+	var recent []ethereumLog
 	err = c.scanLogs(ctx, logScan{address: c.stake, topics: [][]common.Hash{{bonded}}, from: pool.Next, to: head,
 		isWanted: func(topic common.Hash) bool { return topic == bonded },
 		visit: func(log *ethereumLog) error {
-			event, err := c.vault.UnpackJurorBondedEvent(log)
-			if err != nil {
-				return err
+			if log.BlockNumber > confirmed {
+				recent = append(recent, *log)
+				return nil
 			}
-			// A wallet that left stays listed with no bond: a job created while it still bonded seats from that bond.
-			pool.Bonds[event.Account.Hex()] = event.Bond
-			return nil
+			return apply(pool.Bonds, log)
 		},
 		afterPage: func(last uint64) error {
-			pool.Next = last + 1
+			next := min(last, confirmed) + 1
+			if next <= pool.Next {
+				return nil
+			}
+			pool.Next = next
 			c.cfg.Log.Trace().Uint64("next", pool.Next).Str("contract", c.stake.Hex()).Msg("Saving the Sonic juror pool cursor")
 			return writeRecord(path, pool)
 		},
@@ -919,8 +933,19 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pool.Bonds, nil
+	c.cfg.Log.Debug().Uint64("head", head).Uint64("next", pool.Next).Int("recentEvents", len(recent)).Msg("Sonic juror pool cursor kept behind the head; recent events are read again on the next scan")
+	bonds := maps.Clone(pool.Bonds)
+	for i := range recent {
+		if err := apply(bonds, &recent[i]); err != nil {
+			return nil, err
+		}
+	}
+	return bonds, nil
 }
+
+// confirmedBlock is the last block a journaled scan keeps its place after. Later blocks are read again on every
+// scan: an endpoint behind a load balancer may serve their events late, and a reorganisation may replace them.
+func confirmedBlock(head uint64) uint64 { return head - min(head, scanConfirmationBlocks) }
 
 // CreatedBlock is the block a job was created in: every round of its case counts bonds as they stood before it.
 func (c *Client) CreatedBlock(ctx context.Context, id [32]byte) (uint64, error) {
@@ -967,6 +992,8 @@ func (c *Client) Balance(ctx context.Context) (*big.Int, error) {
 const (
 	// participationRounds is how many of the latest seated jury rounds the participation measure keeps.
 	participationRounds = 64
+	// scanConfirmationBlocks is how far behind the head the journaled juror pool and turnout cursors stay.
+	scanConfirmationBlocks = 64
 )
 
 // RoundTurnout is one seated jury round: its seats and how many of them revealed a vote. Before RevealEnd the
@@ -1019,44 +1046,40 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 		return nil, err
 	}
 	drawn, revealed := metadata.Events[bindings.JuryJurorDrawnEventName].ID, metadata.Events[bindings.JuryVoteRevealedEventName].ID
-	index := func(job [32]byte, round uint8) int {
-		for i := range cursor.Rounds {
-			if cursor.Rounds[i].JobID == job && cursor.Rounds[i].Round == round {
-				return i
-			}
-		}
-		cursor.Rounds = append(cursor.Rounds, RoundTurnout{JobID: job, Round: round})
-		return len(cursor.Rounds) - 1
-	}
-	visit := func(log *ethereumLog) error {
+	apply := func(target *turnoutCursor, log *ethereumLog) error {
 		switch log.Topics[0] {
 		case drawn:
 			event, err := c.court.UnpackJurorDrawnEvent(log)
 			if err != nil {
 				return err
 			}
-			key := common.Hash(event.JobId).Hex() + recordSeparator + strconv.Itoa(int(event.Round))
-			cursor.Rounds[index(event.JobId, event.Round)].Seats++
-			cursor.Seated[key] = append(cursor.Seated[key], event.Juror.Hex())
+			target.seat(event.JobId, event.Round, event.Juror.Hex())
 		case revealed:
 			event, err := c.court.UnpackVoteRevealedEvent(log)
 			if err != nil {
 				return err
 			}
-			key := common.Hash(event.JobId).Hex() + recordSeparator + strconv.Itoa(int(event.Round))
-			i := index(event.JobId, event.Round)
-			for _, juror := range cursor.Seated[key] {
-				if juror == event.Juror.Hex() {
-					cursor.Rounds[i].Voted++
-				}
-			}
+			target.reveal(event.JobId, event.Round, event.Juror.Hex())
 		}
 		return nil
 	}
-	err = c.scanLogs(ctx, logScan{address: c.jury, topics: [][]common.Hash{{drawn, revealed}}, from: cursor.Next, to: head, visit: visit,
+	confirmed := confirmedBlock(head)
+	var recent []ethereumLog
+	err = c.scanLogs(ctx, logScan{address: c.jury, topics: [][]common.Hash{{drawn, revealed}}, from: cursor.Next, to: head,
 		isWanted: func(topic common.Hash) bool { return topic == drawn || topic == revealed },
+		visit: func(log *ethereumLog) error {
+			if log.BlockNumber > confirmed {
+				recent = append(recent, *log)
+				return nil
+			}
+			return apply(&cursor, log)
+		},
 		afterPage: func(last uint64) error {
-			cursor.Next = last + 1
+			next := min(last, confirmed) + 1
+			if next <= cursor.Next {
+				return nil
+			}
+			cursor.Next = next
 			c.cfg.Log.Trace().Uint64("next", cursor.Next).Str("contract", c.jury.Hex()).Msg("Saving the Sonic turnout cursor")
 			return writeRecord(path, cursor)
 		},
@@ -1064,21 +1087,83 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(cursor.Rounds) > participationRounds {
-		for _, old := range cursor.Rounds[:len(cursor.Rounds)-participationRounds] {
-			delete(cursor.Seated, common.Hash(old.JobID).Hex()+recordSeparator+strconv.Itoa(int(old.Round)))
-		}
-		cursor.Rounds = cursor.Rounds[len(cursor.Rounds)-participationRounds:]
+	c.cfg.Log.Debug().Uint64("head", head).Uint64("next", cursor.Next).Int("recentEvents", len(recent)).Msg("Sonic turnout cursor kept behind the head; recent events are read again on the next scan")
+	cursor.trim()
+	if err = c.fillRevealEnds(ctx, cursor.Rounds); err != nil {
+		return nil, err
 	}
-	for i := range cursor.Rounds {
-		if cursor.Rounds[i].RevealEnd != 0 {
-			continue
-		}
-		r, err := c.JuryRound(ctx, cursor.Rounds[i].JobID, cursor.Rounds[i].Round)
-		if err != nil {
+	if err = writeRecord(path, cursor); err != nil {
+		return nil, err
+	}
+	view := cursor.clone()
+	for i := range recent {
+		if err := apply(&view, &recent[i]); err != nil {
 			return nil, err
 		}
-		cursor.Rounds[i].RevealEnd = r.RevealEnd
 	}
-	return cursor.Rounds, writeRecord(path, cursor)
+	view.trim()
+	return view.Rounds, c.fillRevealEnds(ctx, view.Rounds)
+}
+
+// fillRevealEnds reads the reveal deadline of every round that has none yet.
+func (c *Client) fillRevealEnds(ctx context.Context, rounds []RoundTurnout) error {
+	for i := range rounds {
+		if rounds[i].RevealEnd != 0 {
+			continue
+		}
+		r, err := c.JuryRound(ctx, rounds[i].JobID, rounds[i].Round)
+		if err != nil {
+			return err
+		}
+		rounds[i].RevealEnd = r.RevealEnd
+	}
+	return nil
+}
+
+func turnoutKey(job [32]byte, round uint8) string {
+	return common.Hash(job).Hex() + recordSeparator + strconv.Itoa(int(round))
+}
+
+func (t *turnoutCursor) index(job [32]byte, round uint8) int {
+	for i := range t.Rounds {
+		if t.Rounds[i].JobID == job && t.Rounds[i].Round == round {
+			return i
+		}
+	}
+	t.Rounds = append(t.Rounds, RoundTurnout{JobID: job, Round: round})
+	return len(t.Rounds) - 1
+}
+
+func (t *turnoutCursor) seat(job [32]byte, round uint8, juror string) {
+	t.Rounds[t.index(job, round)].Seats++
+	key := turnoutKey(job, round)
+	t.Seated[key] = append(t.Seated[key], juror)
+}
+
+func (t *turnoutCursor) reveal(job [32]byte, round uint8, juror string) {
+	i := t.index(job, round)
+	for _, seated := range t.Seated[turnoutKey(job, round)] {
+		if seated == juror {
+			t.Rounds[i].Voted++
+		}
+	}
+}
+
+// trim keeps the latest participationRounds rounds and forgets the seat holders of the others.
+func (t *turnoutCursor) trim() {
+	if len(t.Rounds) <= participationRounds {
+		return
+	}
+	for _, old := range t.Rounds[:len(t.Rounds)-participationRounds] {
+		delete(t.Seated, turnoutKey(old.JobID, old.Round))
+	}
+	t.Rounds = t.Rounds[len(t.Rounds)-participationRounds:]
+}
+
+func (t turnoutCursor) clone() turnoutCursor {
+	seated := make(map[string][]string, len(t.Seated))
+	for key, jurors := range t.Seated {
+		seated[key] = slices.Clone(jurors)
+	}
+	return turnoutCursor{Next: t.Next, Rounds: slices.Clone(t.Rounds), Seated: seated, IsStartKnown: t.IsStartKnown}
 }

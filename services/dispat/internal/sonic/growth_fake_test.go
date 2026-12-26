@@ -57,6 +57,8 @@ func TestTheTurnoutCursorKeepsOnlyTheLatestRounds(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, turnout, min(i+1, participationRounds), "round %d", i)
 	}
+	// The journal keeps only rounds seated scanConfirmationBlocks behind the head.
+	node.Mine(scanConfirmationBlocks)
 	turnout, err := juror.Turnout(ctx)
 	require.NoError(t, err)
 	require.Equal(t, [32]byte(last), turnout[len(turnout)-1].JobID)
