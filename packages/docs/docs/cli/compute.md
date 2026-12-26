@@ -183,7 +183,8 @@ source, fleet links included. Use this as the CI gate for a config lagging the m
 it preserves existing links and joins path endpoints. An existing branch with degree greater than two cannot
 be repaired into a chain without removing links, so compute refuses it. New links
 use the path declared by their owning repository,
-or `.links/<peer>` when that owner states none. `star` links every peer directly to the entry repository and
+or `.links/<peer>` when that owner states none. The other half of a link follows the same rule inside the peer: it
+uses the path the peer's own roster declares for the linking repository. `star` links every peer directly to the entry repository and
 errors when existing links cannot fit that shape. Both choices preserve existing links.
 An existing cycle (`E338`) or invalid repository identity (`E339`) stops compute, including under `--check`;
 neither is reported as in sync.

@@ -3027,6 +3027,7 @@ cannot make the rest of the goal pass.
 | `TestChoreographyComputeProposesNothingForAFleetOfOne` | A repository whose roster names nobody is already as linked as it can be. |
 | `TestChoreographyComputeLinksOnlyWhatItCanReach` | A pair of roster members this run walked into neither of is a pair it cannot join, and it proposes only the link it can make. |
 | `TestChoreographyComputeUsesTheLinkPathTheRosterAsks` | A roster entry stating a path of its own is where the link is made, cleaned to one spelling. |
+| `TestChoreographyComputeUsesThePeerRosterPathForTheBackLink` | The other half of a link is declared at the path the peer's own roster states for the linking repository, and the committed fleet composes through it with no `W332`. |
 | `TestChoreographyComputeWithholdsALinkWithNoURL` | A roster entry nothing can be fetched from is reported rather than attempted, and no folder is made for it. |
 | `TestChoreographyComputePinsTheBackLinkAtWhatTheRemoteHolds` | The other half of a link carries the remote the configuration names; a remote that does not hold the branch yet falls back to this repository's own head with a warning, and no remote at all leaves the half to the operator and shows up as `W332`. |
 | `TestChoreographyComputeRefusesARosterURLCarryingASecret` | A roster URL carrying user information is refused before anything is written, and the secret never reaches the run's output. |

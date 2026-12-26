@@ -576,7 +576,7 @@ func (a *App) writeBackLink(ctx context.Context, owner *config.Repository, chang
 			Msg("pinning the other half of the link at a revision the remote does not have yet; push this repository before releasing the fleet")
 	}
 	peerGit := &gitx.LocalGitx{Dir: filepath.Join(owner.Root, filepath.FromSlash(change.path)), Log: a.log}
-	back := gitx.Submodule{Name: owner.Name, URL: url, Path: config.DefaultLinkPath(owner.Name), Branch: branch}
+	back := gitx.Submodule{Name: owner.Name, URL: url, Path: a.backLinkPath(peerGit.Dir, change.peer, owner.Name), Branch: branch}
 	if err := peerGit.AddGitlink(ctx, back, revision); err != nil {
 		return false, fmt.Errorf("repository %s: declaring the other half of the link to %s: %w", change.peer, owner.Name, err)
 	}

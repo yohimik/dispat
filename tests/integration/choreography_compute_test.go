@@ -328,6 +328,33 @@ func TestChoreographyComputeUsesTheLinkPathTheRosterAsks(t *testing.T) {
 	assert.Equal(t, "vendor/sdk", api.Git("config", "--file", ".gitmodules", "submodule.sdk.path"))
 }
 
+// TestChoreographyComputeUsesThePeerRosterPathForTheBackLink: the other half
+// of a link is declared inside the peer, so it goes where the peer's own
+// roster asks for the linking repository, and the fleet composes through it.
+func TestChoreographyComputeUsesThePeerRosterPathForTheBackLink(t *testing.T) {
+	fleet := unlinkedFleet(t, "api", "sdk")
+	api := fleet.peer("api")
+	fleet.writeConfig("sdk", func(cfg *models.File) {
+		cfg.Repositories = []models.RepositoryLinkConfig{{
+			Name: "api", URL: api.remote, Path: "peers/api", Branch: harness.DefaultBranch}}
+	})
+	fleet.peer("sdk").Commit("chore: ask for a back-link path of its own")
+	fleet.push("sdk")
+
+	res := api.CommandEnv(fileProtocolEnv(), "compute", "--write")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.Contains(t, res.Stdout, "declared api inside sdk at peers/api")
+	assert.Equal(t, "peers/api",
+		api.Git("-C", ".links/sdk", "config", "--file", ".gitmodules", "submodule.api.path"))
+	assert.DirExists(t, api.Path(".links", "sdk", "peers", "api"))
+
+	api.Commit("chore: link the fleet")
+	commitLinked(api, ".links/sdk", "chore: link back")
+	composed := api.StatusOK("--package", "*")
+	assert.ElementsMatch(t, []string{"api", "sdk"}, composedRepositories(composed))
+	requireNoDiagnostic(t, composed, "W332")
+}
+
 // A required chain link with no fetch URL cannot be created, so the write
 // fails explicitly and leaves the absent checkout untouched.
 func TestChoreographyComputeWithholdsALinkWithNoURL(t *testing.T) {
