@@ -196,6 +196,9 @@ func (r *DockerRuntime) prepare(ctx context.Context) error {
 		r.log.Warn(dockerWarning, logger.Str(dockerImageKey, pinned))
 	}
 	r.image = pinned
+	if r.runtime.Build == nil {
+		r.sweepTasks(ctx)
+	}
 	r.log.Debug(dockerRuntimeDebug, logger.Str(dockerImageKey, pinned))
 	return nil
 }
@@ -282,6 +285,7 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 		return err
 	}
 	args := []string{"run", "--rm", "--init", "--env", "HOME=/tmp", "--name", task.name, "--mount", mount, "--workdir", dir}
+	args = append(args, currentTaskOwner().labels()...)
 	if r.limits != nil {
 		args = append(args, r.limits.flags()...)
 	}
@@ -292,7 +296,7 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp("", "dispat-docker-env-*")
+	file, err := os.CreateTemp("", currentTaskOwner().environmentPattern())
 	if err != nil {
 		return err
 	}
@@ -342,7 +346,11 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 		if cleanupErr == nil && ctx.Err() == nil {
 			return err
 		}
-		return errors.Join(err, ctx.Err(), cleanupErr)
+		cause := context.Cause(ctx)
+		if errors.Is(cause, ctx.Err()) {
+			cause = nil
+		}
+		return errors.Join(err, ctx.Err(), cause, cleanupErr)
 	}
 	return err
 }
@@ -426,4 +434,60 @@ func (l MinerLimits) flags() []string {
 	cpu := fmt.Sprintf("%d.%02d", l.CPUPercent/cpuPercentPerCore, l.CPUPercent%cpuPercentPerCore)
 	memory := strconv.FormatInt(l.MemoryBytes, 10)
 	return []string{"--platform", MinerPlatform, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", minerHome + ":rw,nosuid,nodev", "--cpus", cpu, "--memory", memory, "--memory-swap", memory, "--pids-limit", strconv.Itoa(l.PIDs), "--env", "HOME=" + minerHome}
+}
+
+const (
+	taskFilePrefix         = "dispat-docker-env-"
+	taskFileSeparator      = "-"
+	taskFilePattern        = "*"
+	taskFileListWarning    = "could not list Docker task environment files"
+	taskFileRemovalWarning = "could not remove an abandoned Docker task environment file"
+	taskFileSuffixBits     = 32
+)
+
+func (owner taskOwner) environmentPrefix() string {
+	return taskFilePrefix + hex.EncodeToString([]byte(owner.boot)) + taskFileSeparator + hex.EncodeToString([]byte(owner.namespace)) + taskFileSeparator
+}
+
+func (owner taskOwner) environmentPattern() string {
+	return owner.environmentPrefix() + owner.pid + taskFileSeparator + owner.nonce + taskFileSeparator + taskFilePattern
+}
+
+// Docker may already have removed the container. Never read a path from
+// its labels or open a file left by another process.
+func (r *DockerRuntime) sweepEnvironmentFiles(ctx context.Context, owner taskOwner) {
+	dir := os.TempDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		r.log.Warn(taskFileListWarning)
+		return
+	}
+	prefix := owner.environmentPrefix()
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		rest, found := strings.CutPrefix(entry.Name(), prefix)
+		if !found || !entry.Type().IsRegular() {
+			continue
+		}
+		pidText, rest, found := strings.Cut(rest, taskFileSeparator)
+		if !found {
+			continue
+		}
+		nonce, suffix, found := strings.Cut(rest, taskFileSeparator)
+		if !found || !taskNonceExpression.MatchString(nonce) {
+			continue
+		}
+		if _, err := strconv.ParseUint(suffix, 10, taskFileSuffixBits); err != nil {
+			continue
+		}
+		pid, valid := taskOwnerPID(pidText)
+		if !valid || taskProcessState(pid) != taskOwnerDead {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			r.log.Warn(taskFileRemovalWarning, logger.Int(taskPIDKey, pid))
+		}
+	}
 }
