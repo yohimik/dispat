@@ -2462,3 +2462,15 @@ property, the fewest links that connect the fleet, which the `star` topology has
 which shape a fleet gets. Behaviour is unchanged: the topology still preserves existing links, joins path components
 only at free endpoints, refuses a cycle or a branch, and proposes one joining edge per repair round. The earlier entries
 keep the name they were written with.
+
+## 2026-12-27: A bare ssh account in a link URL is accepted
+
+Section 27.11 refused any link URL carrying user information, because `.gitmodules` is committed and pushed. That also
+refused `ssh://git@host/path` and `git@host:path`, the usual spellings of an ssh remote, where the user part names the
+account that logs in and holds no secret. The rule now refuses what could be a credential: any password, any user part
+of an `http` or `https` URL or of any other scheme but `ssh`, a value that states a scheme but cannot be parsed, and an
+scp-form value with a password. A bare ssh account and a local path are accepted, and the refusal does not repeat the
+password. Conformance vector 24 says both halves. `verify-math.wls` models the rule as a predicate over the scheme, the
+user part, the password, whether the value parses, the scp form and a local path; it checks the whole table of 34 rows
+and the twelve cases the implementation's test pins, and shows that the earlier reading refuses the bare account in both
+spellings.

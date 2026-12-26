@@ -4015,4 +4015,57 @@ requireTrue["expected objective, D and E on the same path: paths (3, 1) and (1, 
 requireTrue["expected objective, classical additivity: two histories of probability 1/4 add to 1/2, while amplitudes 1/2 and -1/2 give |sum|^2 = 0 against a sum of squares of 1/2",
   1/4 + 1/4 == 1/2 && Abs[1/2 + (-1/2)]^2 == 0 && Abs[1/2]^2 + Abs[-1/2]^2 == 1/2];
 
+(* Section 27.11, a fleet link URL that could carry a credential. The URL is
+   committed in .gitmodules, so the rule is a predicate over a row {scheme,
+   user, password, readable, scp, local}: the scheme a "scheme://" value
+   states ("none" otherwise), whether a user part and a password are written,
+   whether a scheme-carrying value can be parsed, and whether the value is in
+   git's scp form [user@]host:path or is a local path. The predicate follows
+   the order the rule is applied in: a local path is accepted, an scp-form
+   value is refused only for a password, an unreadable scheme value is refused,
+   and a user part is refused unless it is a bare ssh account. *)
+linkUrlRows = Select[Tuples[{{"none", "ssh", "https", "http", "file", "git"},
+    {True, False}, {True, False}, {True, False}, {True, False}, {True, False}}],
+  Function[row, Module[{s = row[[1]], u = row[[2]], p = row[[3]], ok = row[[4]], scp = row[[5]], loc = row[[6]]},
+    (!p || u) && !(scp && loc) &&
+    If[scp || loc, s === "none" && ok && !(loc && u), s =!= "none"]]]];
+linkUrlRefusedQ[{s_, u_, p_, ok_, scp_, loc_}] := Which[
+  loc, False,
+  scp, p,
+  !ok, True,
+  u && (s =!= "ssh" || p), True,
+  True, False];
+linkUrlAcceptedSet[{s_, u_, p_, ok_, scp_, loc_}] :=
+  loc || (scp && !p) || (!scp && ok && (!u || (s === "ssh" && !p)));
+(* The cases TestRequireCredentialFreeURLAcceptsAnAccountAndRefusesASecret pins,
+   as {value, row, refused}. *)
+linkUrlPinned = {
+  {"ssh://git@example.test/acme/sdk.git", {"ssh", True, False, True, False, False}, False},
+  {"git@example.test:acme/sdk.git", {"none", True, False, True, True, False}, False},
+  {"example.test:acme/sdk.git", {"none", False, False, True, True, False}, False},
+  {"https://example.test/acme/sdk.git", {"https", False, False, True, False, False}, False},
+  {"file:///srv/git/sdk.git", {"file", False, False, True, False, False}, False},
+  {"/srv/git/sdk.git", {"none", False, False, True, False, True}, False},
+  {"../sdk.git", {"none", False, False, True, False, True}, False},
+  {"https://deploy:SECRET@example.test/sdk.git", {"https", True, True, True, False, False}, True},
+  {"ssh://git:SECRET@example.test/sdk.git", {"ssh", True, True, True, False, False}, True},
+  {"https://SECRET@example.test/sdk.git", {"https", True, False, True, False, False}, True},
+  {"deploy:SECRET@example.test:acme/sdk.git", {"none", True, True, True, True, False}, True},
+  {"https://deploy:SECRET%zz@example.test/sdk.git", {"https", True, True, False, False, False}, True}};
+
+requireTrue["fleet link URLs, the whole table (34 rows): every row with a password is refused, every http or https row with a user part is refused, and the accepted rows are exactly those with no user information in a readable value, a bare account under ssh or in scp form, or a local path",
+  Length[linkUrlRows] == 34 &&
+    AllTrue[Select[linkUrlRows, #[[3]] &], linkUrlRefusedQ] &&
+    AllTrue[Select[linkUrlRows, MemberQ[{"http", "https"}, #[[1]]] && #[[2]] &], linkUrlRefusedQ] &&
+    AllTrue[linkUrlRows, (!linkUrlRefusedQ[#]) === linkUrlAcceptedSet[#] &]];
+
+requireTrue["fleet link URLs: the table agrees row by row with the 12 cases the Go test pins (7 accepted, 5 refused), and each pinned row is a row of the table",
+  Length[linkUrlPinned] == 12 && Count[linkUrlPinned, {_, _, False}] == 7 &&
+    AllTrue[linkUrlPinned, MemberQ[linkUrlRows, #[[2]]] && linkUrlRefusedQ[#[[2]]] === #[[3]] &]];
+
+requireTrue["fleet link URLs, negative control: the earlier reading that refuses any user information refuses the pinned bare ssh account in both spellings",
+  Module[{anyUser = Function[row, !row[[6]] && (row[[2]] || (!row[[5]] && !row[[4]]))]},
+    Select[linkUrlPinned, anyUser[#[[2]]] =!= #[[3]] &][[All, 1]] ===
+      {"ssh://git@example.test/acme/sdk.git", "git@example.test:acme/sdk.git"}]];
+
 Print["All optional CCME mathematical checks passed."];

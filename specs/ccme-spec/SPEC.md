@@ -10714,8 +10714,12 @@ missing half is proposed only where the computation composed the peer whose decl
 checkout is where the declaration is written. The computation MUST NOT commit, MUST NOT remove an existing
 link in either mode, and MUST NOT recurse into a link's own links: a link is history's only record of what a release incorporated,
 and the back-link of a pair is deliberately left unmaterialized. A roster entry no participant states a `url` for is
-reported rather than written, and a link URL carrying user information MUST be refused, because `.gitmodules` is
-committed and pushed.
+reported rather than written. A link URL whose user information could be a credential MUST be refused, because
+`.gitmodules` is committed and pushed: any password, any user part of an `http` or `https` URL (a token can be the
+whole user part) or of any other scheme but `ssh`, a value that states a scheme but cannot be parsed, and an scp-form
+value (`user:password@host:path`) with a password. A bare ssh account, `ssh://git@host/path` or `git@host:path`, names
+who logs in rather than a secret and is accepted, as are a value with no user information and a local path. The
+refusal MUST NOT repeat the password; it may name the URL with its user information redacted.
 An unresolved checkout initialization, missing link URL, or withheld reverse declaration leaves repair incomplete;
 `--write` MUST report a nonzero failure while any of these remains, even when a warning explained the cause.
 Already staged changes remain for operator review, and an existing reverse pin is not rewritten to hide the gap.
@@ -10781,7 +10785,9 @@ computation repairs.
     propose one joining link from a free endpoint in the first repair round, then recompose and propose the remaining
     joining link**. The completed path has three links. With `--topology star`, **propose direct links from every peer
     to the entry**, or error if the existing link cannot fit that star. Neither mode removes or converts a link.
-24. A proposed link's URL carries user information. **Refuse it.** A committed `.gitmodules` would publish it.
+24. A proposed link's URL carries a password, a user part under `http` or `https`, or a scheme it cannot be parsed
+    under. **Refuse it, without repeating the password.** A committed `.gitmodules` would publish it. A bare ssh
+    account, `ssh://git@host/path` or `git@host:path`, and a local path are **accepted**.
 25. A link is declared by one end only, and one peer's roster omits a fleet member. **`W332` and `W333`; the run
     continues.** A configuration computation proposes the missing half and the missing roster entry, and adds no
     route with either.
