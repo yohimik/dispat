@@ -358,7 +358,7 @@ each run, so do not commit it to the repository.
 
 ## Requirements
 
-Go 1.21 or later. No dependencies.
+Go 1.27 or later. No dependencies.
 
 ## Licence
 

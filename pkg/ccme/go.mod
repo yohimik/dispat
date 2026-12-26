@@ -1,3 +1,3 @@
 module github.com/yohimik/dispat/pkg/ccme
 
-go 1.21
+go 1.27
