@@ -89,6 +89,43 @@ Set the directory used for the object cache, task checkouts, and completed-task 
 Each node gets `<state-dir>/<node name>/`, containing `cache/`, `seen.json`, `worker.lock`, `worker.lock.os`, the
 task checkouts in `tasks/`, one record per accepted pickup in `pickups/`, and in interpretation mode `interpretation/`.
 The state can be recreated, so a container may start with an empty volume; it will need to fetch the objects again.
+A loose object file in `cache/` that does not hold the whole object its name states, such as one a power loss cut
+short, is written again when the node writes a fetch that brings the object in place, as it does from a mailbox named
+by its path. The warning is `a loose object file in this node's cache did not hold its object; the object is written
+again`, with the object's id.
+
+Git writes the fetch instead for a mailbox named by a URL, a store whose settings or platform leave its objects to
+git, or a fetch handed to `git fetch`. The node runs that fetch as git runs any other: git unpacks a small fetch into
+loose files and keeps a large one as a pack. Git reads a loose file of the cache during the fetch when the file holds a
+commit or tree the fetch brings, or any object the fetch brings when git keeps the pack. When git then fails naming a
+loose file that does not hold its object, the node removes the file and warns `a loose object file in this node's cache
+did not hold its object; it is removed and the fetch is run again`, with the object's id.
+
+The node then runs the fetch again with `fetch.unpackLimit=1`, so git keeps the pack and reads each object it sends
+that the cache holds, a blob too. It adds `--refetch` from git 2.36 on, so objects below the commits the cache holds
+are sent again too. This value replaces any `fetch.unpackLimit` stated for the cache, in its configuration or in the
+node's environment, for these runs only. It needs git 2.31 or later; an older git ignores it. Git names one file per
+run, so the node runs the fetch again while each run names a file it removes, at most 8 times. If an object it removed
+is still not readable after that, the fetch fails with an error naming the cache, the object and the file. One failed
+run is repaired for at most 8 named objects; over that, nothing is removed and the fetch fails as git's does. A name
+that is a folder or a symbolic link, a file in a linked fan-out folder, and a file that could not be read are kept,
+and the fetch fails as git's does.
+
+When a fetch fails before every object it removed is back, later fetches run with `--refetch` until they are. A
+refetch that succeeds without such an object shows that the refs it fetched do not need it. If no ref the cache holds
+reaches the object either, the node stops refetching for it and warns once, naming the object and the refs of the fetch
+that removed it. A later fetch whose tip needs the object brings it or fails. While a ref the cache holds still reaches
+the object, the node warns once and goes on refetching. With a git older than 2.36, each later fetch fails naming such
+an object until it is back.
+
+Three cases are not repaired. Removing `cache/` recovers from each:
+
+- A damaged object the cache holds that a small fetch git writes brings again, when git does not read it, such as a
+  blob. Git unpacks the fetch and keeps the file. The fetch succeeds, and a later read of that object fails.
+- A damaged object below a commit the cache already holds that no fetch reads, such as a blob there. The fetch
+  succeeds, and a later read of that object fails.
+- An object the node writes through a git command, such as a blob it hashes with `git hash-object`, whoever writes the
+  rest of the store. Git keeps the damaged file, and a later read of that object fails.
 
 **Interpretation checkouts.** In `interpretation` mode the node plans each run again from a private checkout of the
 pinned inputs, under `<state-dir>/<node name>/interpretation/`. It removes the checkout when the run retires. On

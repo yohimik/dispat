@@ -256,7 +256,11 @@ cache, so for a mailbox on NFS, SMB or a cluster file system use a `file://`, `s
   where `git push` would refuse; every object copied still has to hash to its own name.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction that
   states the value each was read at and verifies every other ref the copy stopped at. When one of them moved, the
-  fetch goes to `git fetch`.
+  fetch goes to `git fetch`. A node's own cache is the exception for a loose file that does not hold its object: the
+  fetch writes the object again under its name, also when another object of the copy sends the fetch to `git fetch`.
+  When a `git fetch` into a node's cache fails over such a file, the file is removed and the fetch is run again while
+  each run names one, keeping its pack and with `--refetch` from git 2.36 on; an object it removed that is still
+  missing then fails the fetch (see [dispat choreographer](../cli/choreographer.md)).
 
 An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases, and a debug line says why,
 with the operation and the reason, the first time for each operation and reason. Later operations for the same reason
