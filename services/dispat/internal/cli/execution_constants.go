@@ -8,7 +8,7 @@ import public "github.com/yohimik/dispat/pkg/models"
 const (
 	compiledDistributionModeName         = string(public.DistributionModeCompilation)
 	distributionModeFlagName             = "distribution-mode"
-	distributionModeUsageText            = "release, run and status: compilation (default), interpretation or hybrid"
+	distributionModeUsageText            = "release, run and status: compilation (default), interpretation or hybrid (both experimental)"
 	invalidInvocationExitCode            = 2
 	invalidPlanningConcurrencyErrorText  = "invalid concurrency override"
 	invalidReturnChannelAddressErrorText = "invalid return channel address"
