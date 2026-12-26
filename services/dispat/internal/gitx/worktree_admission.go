@@ -111,11 +111,10 @@ const (
 // checkouts of tasks that finish together at once. A removal waits for its
 // turn for worktreeAdmissionRemovalWaitBound at most, since it is often made
 // on a context nothing cancels; one that did not get it is not run and fails.
-// Until the last worktreeAdmissionRemovalCloseWindow of that wait it lets
-// everything else pass and holds nothing, within the process or on the lock
-// file, so a slow fetch it waits for holds up no other fetch or add.
-// That includes the removals of `dispat preview`'s history worktrees and of a
-// frame's local isolation, which wait the same way.
+// Only a removal after a slot was returned lets other work pass until
+// its close window. A replacement checkout, a retry of the same attempt,
+// a local frame and a preview all wait for cleanup, so their removals
+// keep their place from the start.
 //
 // The order holds across processes as well, because another process can use
 // the same repository at the same moment: `dispat preview` adds a history
@@ -148,6 +147,32 @@ type worktreeAdmission struct {
 	// unlocked are the lock files that could not be locked, remembered so
 	// that this is said once per file.
 	unlocked sync.Map
+}
+
+// RemovalOrder states whether a caller still needs its removal to finish.
+type RemovalOrder uint8
+
+const (
+	// RemovalInOrder waits behind earlier work and holds later arrivals.
+	RemovalInOrder RemovalOrder = iota
+	// RemovalBeforeRetry clears a failed checkout before materialization.
+	RemovalBeforeRetry
+	// RemovalOfDiscard clears an earlier claim before the same attempt.
+	RemovalOfDiscard
+	// RemovalOfFrame runs before an isolated frame returns.
+	RemovalOfFrame
+	// RemovalOfHistory runs before preview returns.
+	RemovalOfHistory
+	// RemovalAfterSlot may yield until the close window of its bound.
+	RemovalAfterSlot
+)
+
+type removalOrderKey struct{}
+
+// WithRemovalOrder carries a worktree removal's order through the common
+// Git runner. Only cleanup after a slot release may opt into giving way.
+func WithRemovalOrder(ctx context.Context, order RemovalOrder) context.Context {
+	return context.WithValue(ctx, removalOrderKey{}, order)
 }
 
 // worktreeAdmissionRemovalWaitBound bounds how long a worktree removal waits
@@ -185,7 +210,9 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 		var stop context.CancelFunc
 		waitCtx, stop = context.WithTimeout(ctx, worktreeAdmissionRemovalWaitBound)
 		defer stop()
-		passUntil = started.Add(worktreeAdmissionRemovalWaitBound - worktreeAdmissionRemovalCloseWindow)
+		if ctx.Value(removalOrderKey{}) == RemovalAfterSlot {
+			passUntil = started.Add(worktreeAdmissionRemovalWaitBound - worktreeAdmissionRemovalCloseWindow)
+		}
 	}
 	common, isResolved := a.resolveCommonDir(dir)
 	request := worktreeAdmissionRequest{turn: a.repository(common), file: worktreeAdmissionFileTurn{common: common,

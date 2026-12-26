@@ -832,7 +832,7 @@ type removalAdmission struct {
 func admitRemovalInBackground(admission *worktreeAdmission, dir string) removalAdmission {
 	removal := removalAdmission{entered: make(chan func(), 1), refused: make(chan error, 1)}
 	go func() {
-		leave, err := admission.admit(context.Background(), dir, admissionRemove, zerolog.Nop())
+		leave, err := admission.admit(WithRemovalOrder(context.Background(), RemovalAfterSlot), dir, admissionRemove, zerolog.Nop())
 		if err != nil {
 			removal.refused <- err
 			return

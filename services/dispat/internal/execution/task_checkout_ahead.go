@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 const (
@@ -281,7 +282,7 @@ func (w *Worker) discardAheadAside(ctx context.Context, ahead *checkoutAhead) {
 		defer w.running.Done()
 		defer close(done)
 		defer w.discarding.CompareAndDelete(ahead.dir, done)
-		w.discardAhead(ctx, ahead)
+		w.discardAhead(gitx.WithRemovalOrder(ctx, gitx.RemovalOfDiscard), ahead)
 	}()
 }
 

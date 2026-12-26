@@ -469,7 +469,7 @@ func (a *App) removeHistoryWorktree(ctx context.Context, scratch, head string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historyCleanupTimeout)
 	defer cancel()
 	if _, err := os.Stat(head); err == nil {
-		if err := a.git.RemoveWorktree(cleanupCtx, head); err != nil {
+		if err := a.git.RemoveWorktree(gitx.WithRemovalOrder(cleanupCtx, gitx.RemovalOfHistory), head); err != nil {
 			a.log.Warn().Err(err).Str("path", head).
 				Msg("the preview's history worktree was not removed; git worktree prune forgets it")
 		}

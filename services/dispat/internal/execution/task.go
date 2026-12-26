@@ -30,6 +30,7 @@ import (
 
 	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -152,7 +153,7 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 			// A start that stopped waiting for a discard of its folder
 			// leaves the folder to that discard first.
 			_ = w.waitDiscarded(removing, dir)
-			w.removeTaskCheckout(removing, checkout, dir, log)
+			w.removeTaskCheckout(gitx.WithRemovalOrder(removing, gitx.RemovalAfterSlot), checkout, dir, log)
 		})
 		// Deferred functions run while a panic unwinds too: the task carries
 		// the release to recoverTask, which answerTask never reaches then.
@@ -172,7 +173,7 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 		isAhead = false
 	}
 	if !isAhead {
-		w.discardAhead(ctx, task.ahead)
+		w.discardAhead(gitx.WithRemovalOrder(ctx, gitx.RemovalBeforeRetry), task.ahead)
 		if isAheadFailed {
 			// It may have failed on a folder an earlier process left, whose
 			// worktree record outlives the folder the discard removed.

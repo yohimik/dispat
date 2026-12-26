@@ -69,7 +69,7 @@ func (c *Coordinator) runIsolatedHere(ctx context.Context, frame localIsolatedFr
 		}
 		for i := len(added) - 1; i >= 0; i-- {
 			plumbing := gitx.NewPlumbing(added[i].git)
-			plumbing.WorktreeRemove(context.WithoutCancel(ctx), added[i].dir)
+			plumbing.WorktreeRemove(gitx.WithRemovalOrder(context.WithoutCancel(ctx), gitx.RemovalOfFrame), added[i].dir)
 			plumbing.WorktreePrune(context.WithoutCancel(ctx))
 			if err := plumbing.Err(); err != nil {
 				c.Log.Warn().Err(err).Str("task", task).Msg("isolated local checkout was not removed")
