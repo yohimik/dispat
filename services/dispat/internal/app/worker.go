@@ -133,6 +133,10 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 		return a.refuseToServe(err)
 	}
 	git := &gitx.LocalGitx{Dir: state.Cache, Log: a.log}
+	// The cache is the node's own and dispensable: a loose object in it that
+	// a power loss cut short is written again by the next fetch that brings
+	// it. The first node's repository is a user's and is not marked.
+	git.MarkDispensableCache()
 	// The node is the owner of its cache handle: the helpers it keeps on a
 	// mailbox that is a local repository end with it.
 	defer git.CloseLocalRemotes()
@@ -251,12 +255,19 @@ func (a *App) refuseToServe(err error) error {
 	return err
 }
 
-// resolveWorkerStateRoot is where a node keeps its own folder when the
-// invocation named none: the user's cache directory, because everything under
-// it is reconstructible and a node that lost it pays one fetch.
+// resolveWorkerStateRoot is where a node keeps its own folder: the folder the
+// invocation named, made absolute once so that every path below it compares
+// with the absolute paths git answers, or else the user's cache directory,
+// because everything under it is reconstructible and a node that lost it
+// pays one fetch.
 func resolveWorkerStateRoot(stated string) (string, error) {
 	if stated != "" {
-		return stated, nil
+		absolute, err := filepath.Abs(stated)
+		if err != nil {
+			return "", execution.NewDiagnostic(execution.CodeConfiguration, execution.CategoryConfiguration,
+				"the --state-dir %q could not be made absolute: %w", stated, err)
+		}
+		return absolute, nil
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {

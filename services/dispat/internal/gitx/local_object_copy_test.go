@@ -92,13 +92,18 @@ func writeEmptyLooseObject(t *testing.T, objects, oid string) {
 	require.NoError(t, os.WriteFile(filepath.Join(objects, oid[:2], oid[2:]), nil, 0o444))
 }
 
-// requireReadableGraph walks every object a tip reaches and reads it, which
-// `git fsck --connectivity-only` does not: it finds a missing object, not an
-// unreadable one.
+// requireReadableGraph walks every object a tip reaches and reads each one
+// whole, blobs included, which `git fsck --connectivity-only` does not: it
+// finds a missing object, not an unreadable one, and `rev-list --objects`
+// opens no blob.
 func requireReadableGraph(t *testing.T, dir, tip string) {
 	t.Helper()
-	out, err := exec.Command("git", "-C", dir, "rev-list", "--objects", "--quiet", tip).CombinedOutput()
-	require.NoError(t, err, "the tip %s reaches an object git cannot read:\n%s", tip, out)
+	out, err := exec.Command("git", "-C", dir, "rev-list", "--objects", tip).Output()
+	require.NoError(t, err, "the tip %s reaches an object git cannot read", tip)
+	for line := range strings.Lines(string(out)) {
+		oid, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		requireObjectReadable(t, dir, oid)
+	}
 }
 
 // TestLocalRemoteWriteOverAnEmptyLooseObject: a repository holding an empty
@@ -135,6 +140,221 @@ func TestLocalRemoteFetchOverAnEmptyLooseObject(t *testing.T) {
 
 			require.Error(t, git.FetchRefs(t.Context(), strategy.address(f.bare), []string{"dispat-a"}))
 			assert.Empty(t, readRefMap(t, f.checkout, TransportRefPrefix))
+		})
+	}
+}
+
+// truncateLooseObject leaves the first half of an object's loose file of the
+// root under its name in a store, as a power loss after an unsynced write can.
+func truncateLooseObject(t *testing.T, f *fetchFixture, objects, oid string) {
+	t.Helper()
+	copyLooseObject(t, filepath.Join(f.root, ".git", "objects"), objects, oid)
+	path := filepath.Join(objects, oid[:2], oid[2:])
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(path, 0o644))
+	require.NoError(t, os.WriteFile(path, content[:len(content)/2], 0o444))
+}
+
+// unheldObjectDamages are the files a node's cache can hold under an object's
+// name without holding the object: what a power loss after an unsynced write
+// leaves, another object's whole file, a folder, and a link to a cut file.
+var unheldObjectDamages = []struct {
+	name string
+	// isKept is a name that is no regular file, which the cache keeps.
+	isKept bool
+	damage func(t *testing.T, f *fetchFixture, oid, other string)
+}{
+	{name: "empty", damage: func(t *testing.T, f *fetchFixture, oid, _ string) {
+		writeEmptyLooseObject(t, filepath.Join(f.checkout, ".git", "objects"), oid)
+	}},
+	{name: "truncated", damage: func(t *testing.T, f *fetchFixture, oid, _ string) {
+		truncateLooseObject(t, f, filepath.Join(f.checkout, ".git", "objects"), oid)
+	}},
+	{name: "another object", damage: func(t *testing.T, f *fetchFixture, oid, other string) {
+		content, err := os.ReadFile(filepath.Join(f.root, ".git", "objects", other[:2], other[2:]))
+		require.NoError(t, err)
+		path := filepath.Join(f.checkout, ".git", "objects", oid[:2], oid[2:])
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, content, 0o444))
+	}},
+	{name: "folder", isKept: true, damage: func(t *testing.T, f *fetchFixture, oid, _ string) {
+		require.NoError(t, os.MkdirAll(filepath.Join(f.checkout, ".git", "objects", oid[:2], oid[2:]), 0o755))
+	}},
+	{name: "link to a cut file", isKept: true, damage: func(t *testing.T, f *fetchFixture, oid, _ string) {
+		elsewhere := filepath.Join(t.TempDir(), "objects")
+		truncateLooseObject(t, f, elsewhere, oid)
+		path := filepath.Join(f.checkout, ".git", "objects", oid[:2], oid[2:])
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.Symlink(filepath.Join(elsewhere, oid[:2], oid[2:]), path))
+	}},
+}
+
+// requireNoTemporaryObjects fails when a store holds a temporary object file.
+func requireNoTemporaryObjects(t *testing.T, objects string) {
+	t.Helper()
+	strays, err := filepath.Glob(filepath.Join(objects, "*", looseObjectTemporaryPrefix+"*"))
+	require.NoError(t, err)
+	require.Empty(t, strays)
+}
+
+// requireReplacedLooseObject checks the file a node's cache wrote again: a
+// regular file that git reads as the object, read-only like every object
+// file, reported at warn once with its id and what was wrong with the old
+// file, and no temporary file left beside it.
+func requireReplacedLooseObject(t *testing.T, objects, oid, reason, log string) {
+	t.Helper()
+	path := filepath.Join(objects, oid[:2], oid[2:])
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+	require.True(t, info.Mode().IsRegular(), "the name holds a %v", info.Mode())
+	assert.Zero(t, info.Mode().Perm()&0o222, "the object file is read-only")
+	requireNoTemporaryObjects(t, objects)
+	require.Equal(t, 1, strings.Count(log, looseObjectUnheldFileText), log)
+	for line := range strings.Lines(log) {
+		if !strings.Contains(line, looseObjectUnheldFileText) {
+			continue
+		}
+		assert.Contains(t, line, `"object":"`+oid+`"`)
+		assert.Contains(t, line, `"reason":"`+reason+`"`)
+		assert.NotContains(t, line, errObjectWriteLeftToGit.Error())
+	}
+}
+
+// TestLocalRemoteFetchWritesAnUnheldObjectInANodeCacheAgain: a node's cache
+// is dispensable, so a regular file under the fetched tree's name that is not
+// that tree is replaced by the fetched object, once reported, and the fetch
+// sets its ref, for a copy below git's unpack limit and one above it. Any
+// other store keeps the file and ends as git's own fetch over file:// ends,
+// and so does a node's cache that holds a folder under the name.
+func TestLocalRemoteFetchWritesAnUnheldObjectInANodeCacheAgain(t *testing.T) {
+	const manyCount = 150
+	type outcome struct {
+		isFailed bool
+		refs     map[string]string
+	}
+	fetch := func(t *testing.T, count int, damage func(*testing.T, *fetchFixture, string, string), strategy remoteStrategy,
+		isNodeCache bool) (*fetchFixture, string, string, outcome, *localRemoteLog) {
+		t.Helper()
+		f := newFetchFixture(t)
+		tip := f.third
+		if count > 0 {
+			tip = manyFilesCommit(t, f.root, count)
+			f.seed(t, map[string]string{"refs/heads/dispat-a": tip})
+		}
+		tree := revParse(t, f.root, tip+"^{tree}")
+		damage(t, f, tree, revParse(t, f.root, f.third+":payload/nested/file.txt"))
+		git, log := newFetchingGitx(f.checkout)
+		if isNodeCache {
+			git.MarkDispensableCache()
+		}
+		defer git.CloseObjectReader()
+		defer git.CloseLocalRemotes()
+		err := git.FetchRefs(t.Context(), strategy.address(f.bare), []string{"dispat-a"})
+		return f, tip, tree, outcome{isFailed: err != nil, refs: labelRefs(f.writeFixture, readRefMap(t, f.checkout, TransportRefPrefix))}, log
+	}
+	for _, count := range []int{0, manyCount} {
+		for _, damage := range unheldObjectDamages {
+			t.Run(fmt.Sprintf("%s, %d new files", damage.name, count), func(t *testing.T) {
+				_, _, _, gits, _ := fetch(t, count, damage.damage, remoteStrategies[0], false)
+				require.True(t, gits.isFailed, "git's own fetch fails over the file")
+				for _, isNodeCache := range []bool{false, true} {
+					f, tip, tree, got, log := fetch(t, count, damage.damage, remoteStrategies[1], isNodeCache)
+					objects := filepath.Join(f.checkout, ".git", "objects")
+					path := filepath.Join(objects, tree[:2], tree[2:])
+					if !isNodeCache || damage.isKept {
+						assert.Equal(t, gits, got, "node cache %v ends as git's fetch", isNodeCache)
+						assert.NotContains(t, log.String(), looseObjectUnheldFileText)
+						assert.Equal(t, isNodeCache, strings.Contains(log.String(), looseObjectUnheldKeptText), log.String())
+						if damage.isKept {
+							info, err := os.Lstat(path)
+							require.NoError(t, err)
+							assert.False(t, info.Mode().IsRegular(), "the name is kept as it was")
+						}
+						continue
+					}
+					require.False(t, got.isFailed, log.String())
+					log.requireNoTransport(t)
+					requireReadableGraph(t, f.checkout, tip)
+					assert.Equal(t, tip, readRefMap(t, f.checkout, TransportRefPrefix)[TransportRefPrefix+"dispat-a"])
+					reason := map[string]string{"empty": "unexpected EOF", "truncated": "unexpected EOF",
+						"another object": looseObjectContentMismatchText}[damage.name]
+					requireReplacedLooseObject(t, objects, tree, reason, log.String())
+					assert.Equal(t, count > 0, strings.Contains(log.String(), `"synced":true`))
+				}
+			})
+		}
+	}
+}
+
+// TestLocalRemoteFetchWritesEveryKindOfUnheldObjectAgain: a cut commit,
+// nested tree or blob in a node's cache is replaced as a cut root tree is,
+// and a fetch after the replacement finds the object whole and says nothing.
+func TestLocalRemoteFetchWritesEveryKindOfUnheldObjectAgain(t *testing.T) {
+	kinds := map[string]func(f *fetchFixture) string{
+		"commit":      func(f *fetchFixture) string { return f.third },
+		"nested tree": func(f *fetchFixture) string { return revParse(t, f.root, f.third+":payload/nested") },
+		"blob":        func(f *fetchFixture) string { return revParse(t, f.root, f.third+":payload/nested/file.txt") },
+	}
+	for name, find := range kinds {
+		t.Run(name, func(t *testing.T) {
+			f := newFetchFixture(t)
+			oid := find(f)
+			objects := filepath.Join(f.checkout, ".git", "objects")
+			truncateLooseObject(t, f, objects, oid)
+			git, log := newFetchingGitx(f.checkout)
+			git.MarkDispensableCache()
+			defer git.CloseObjectReader()
+			defer git.CloseLocalRemotes()
+			require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}), log.String())
+			log.requireNoTransport(t)
+			requireReadableGraph(t, f.checkout, f.third)
+			requireReplacedLooseObject(t, objects, oid, "unexpected EOF", log.String())
+			log.Reset()
+			require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+			assert.NotContains(t, log.String(), looseObjectUnheldFileText)
+		})
+	}
+}
+
+// TestLocalRemoteFetchWritesAnUnheldObjectBesideAPackedOne: a node's cache
+// holds packs, so a copy with one object in a pack and another cut loose is
+// the common shape. The copy is left to git for the packed object, and the
+// cut file is written again first, so git's fetch finds it whole and sets
+// the ref; the replacement is reported once, and the next fetch says nothing.
+// Any other store keeps the cut file, and its fetch fails as git's does.
+func TestLocalRemoteFetchWritesAnUnheldObjectBesideAPackedOne(t *testing.T) {
+	for _, isNodeCache := range []bool{false, true} {
+		t.Run(fmt.Sprintf("node cache %v", isNodeCache), func(t *testing.T) {
+			f := newFetchFixture(t)
+			objects := filepath.Join(f.checkout, ".git", "objects")
+			tree := revParse(t, f.root, f.third+"^{tree}")
+			blob := revParse(t, f.root, f.third+":payload/nested/file.txt")
+			copyLooseObject(t, filepath.Join(f.root, ".git", "objects"), objects, blob)
+			pack := exec.Command("git", "-C", f.checkout, "pack-objects", "-q", filepath.Join(objects, "pack", "pack"))
+			pack.Stdin = strings.NewReader(blob + "\n")
+			out, err := pack.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			require.NoError(t, os.Remove(filepath.Join(objects, blob[:2], blob[2:])))
+			truncateLooseObject(t, f, objects, tree)
+			git, log := newFetchingGitx(f.checkout)
+			if isNodeCache {
+				git.MarkDispensableCache()
+			}
+			defer git.CloseObjectReader()
+			defer git.CloseLocalRemotes()
+			err = git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"})
+			if !isNodeCache {
+				require.Error(t, err)
+				assert.NotContains(t, log.String(), looseObjectUnheldFileText)
+				return
+			}
+			require.NoError(t, err, log.String())
+			requireReadableGraph(t, f.checkout, f.third)
+			requireReplacedLooseObject(t, objects, tree, "unexpected EOF", log.String())
+			log.Reset()
+			require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+			assert.NotContains(t, log.String(), looseObjectUnheldFileText)
 		})
 	}
 }

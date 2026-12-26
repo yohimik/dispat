@@ -28,6 +28,9 @@ const (
 	looseObjectStoreFormatFlag               = "--show-object-format"
 	looseObjectStorePathFlag                 = "--git-path"
 	looseObjectStoreFolderName               = "objects"
+	looseObjectStoreParentFolderName         = ".."
+	looseObjectStoreOutsideCacheText         = "the node's cache writes its objects through git: its object store is not inside its folder"
+	looseObjectStoreOutsideErrorFormat       = "%s is not inside %s"
 	looseObjectStoreExtensionPrefix          = "extensions."
 	looseObjectStoreDescriptionLineCount     = 2
 	looseObjectStoreFormatLineIndex          = 0
@@ -135,6 +138,9 @@ func (e looseObjectStoreNewerGitError) Unwrap() error {
 type looseObjectStore struct {
 	directory string
 	format    string
+	// isInsideRepository is a store in the repository's own folder. A
+	// GIT_DIR or GIT_OBJECT_DIRECTORY in the environment can name another.
+	isInsideRepository bool
 }
 
 // preferredObjectWriter is the loose object writer of this store, or a writer
@@ -147,7 +153,20 @@ func (c *LocalGitx) preferredObjectWriter(ctx context.Context) transportObjectWr
 	if err != nil {
 		return declinedObjectWriter{reason: err}
 	}
-	return newLooseObjectWriter(looseObjectWriterOptions{store: store, objects: c, log: c.Log})
+	return newLooseObjectWriter(looseObjectWriterOptions{store: store, objects: c, log: c.Log,
+		isDispensable: c.isDispensableCache && store.isInsideRepository})
+}
+
+// MarkDispensableCache makes this repository a node's own cache: a cache that
+// is validated against the whole identity of what it holds, and that holds
+// nothing a run recovers from. A loose object file in it that is not the
+// whole object its name states is replaced by the object the next write
+// brings, where git would keep the file and fail. Call it before the handle
+// is first used. The node's git runs in the node's environment, so a GIT_DIR
+// or GIT_OBJECT_DIRECTORY there names the store git uses for the cache; the
+// mark covers only a store inside the cache's own folder.
+func (c *LocalGitx) MarkDispensableCache() {
+	c.isDispensableCache = true
 }
 
 // resolve describes the store when it has no description young enough. One
@@ -237,7 +256,45 @@ func describeLooseObjectStore(ctx context.Context, git *LocalGitx) (store looseO
 		return looseObjectStore{}, fmt.Errorf(looseObjectStoreDescriptionErrorFormat, errObjectWriteLeftToGit, git.Dir, description), nil
 	}
 	objectFormats.Store(git.Dir, store.format)
+	insideErr := checkPathInside(store.directory, git.Dir)
+	store.isInsideRepository = insideErr == nil
+	if git.isDispensableCache && insideErr != nil {
+		git.Log.Debug().Err(insideErr).Str(looseObjectStoreDirLogField, store.directory).
+			Msg(looseObjectStoreOutsideCacheText)
+	}
 	return store, nil, nil
+}
+
+// checkPathInside answers nil when path is folder or inside it, once both
+// are absolute and their links resolved, and otherwise answers why not. A
+// relative folder is read against the working directory, as git reads it.
+func checkPathInside(path, folder string) error {
+	resolvedPath, err := resolvePathLinks(path)
+	if err != nil {
+		return err
+	}
+	resolvedFolder, err := resolvePathLinks(folder)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(resolvedFolder, resolvedPath)
+	if err != nil {
+		return err
+	}
+	if relative == looseObjectStoreParentFolderName ||
+		strings.HasPrefix(relative, looseObjectStoreParentFolderName+string(filepath.Separator)) {
+		return fmt.Errorf(looseObjectStoreOutsideErrorFormat, resolvedPath, resolvedFolder)
+	}
+	return nil
+}
+
+// resolvePathLinks answers path as an absolute path with its links resolved.
+func resolvePathLinks(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(absolute)
 }
 
 // operatorStatedError is a reason to leave objects to git that an operator

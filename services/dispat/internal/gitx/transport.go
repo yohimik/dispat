@@ -701,12 +701,61 @@ func (c *LocalGitx) fetchRefsOverTransport(ctx context.Context, remote string, b
 	for i, branch := range branches {
 		args = append(args, "+"+refs[i]+":"+TransportRefPrefix+branch)
 	}
+	// A node's own cache runs the fetch once more when git failed over loose
+	// files of the cache that do not hold their objects, once the files are
+	// gone, and then makes sure each removed object came back (see
+	// fetchCacheAgain). The first run is the fetch any repository runs.
 	started := time.Now()
-	if _, err := c.run(ctx, args...); err != nil {
-		if isEndedFetch(ctx, err) {
-			c.removeEndedFetchLocks(ctx, branches, started)
-		}
+	_, err := c.run(ctx, args...)
+	if err == nil {
+		return nil
+	}
+	if isEndedFetch(ctx, err) {
+		c.removeEndedFetchLocks(ctx, branches, started)
 		return transportError(err, remote, "fetching %d refs", len(branches))
+	}
+	removed := c.removeCorruptLooseObjects(ctx, err)
+	if len(removed) == 0 {
+		return transportError(err, remote, "fetching %d refs", len(branches))
+	}
+	return c.fetchCacheAgain(ctx, cacheFetchAgain{remote: remote, branches: branches, args: args,
+		env: c.formatCacheFetchEnvironment(), removed: removed})
+}
+
+// cacheFetchAgain is the one fetch a node's cache runs again after it
+// removed loose files a failed fetch named.
+type cacheFetchAgain struct {
+	remote   string
+	branches []string
+	args     []string
+	env      []string
+	removed  []cacheRemovedObject
+}
+
+// fetchCacheAgain runs a cache's failed fetch once more, with --refetch
+// where git has it, so that an object below a commit the cache already
+// holds is sent again too, and with the cache's fetch configuration, so that
+// git reads every object it sends that the cache holds. It never runs a third: files the second fetch
+// names are removed for the next one. An object it removed that is still
+// not readable after the fetch is the error, naming the cache, the object
+// and the file.
+func (c *LocalGitx) fetchCacheAgain(ctx context.Context, again cacheFetchAgain) error {
+	args := again.args
+	if isRefetchVersion(c.GitVersion(ctx)) {
+		args = append([]string{args[0], cacheRefetchFlag}, args[1:]...)
+	}
+	started := time.Now()
+	_, err := c.runEnv(ctx, again.env, args...)
+	if err != nil {
+		if isEndedFetch(ctx, err) {
+			c.removeEndedFetchLocks(ctx, again.branches, started)
+		} else {
+			c.removeCorruptLooseObjects(ctx, err)
+		}
+		return transportError(err, again.remote, "fetching %d refs", len(again.branches))
+	}
+	if err := c.requireObjectsReadable(ctx, again.removed); err != nil {
+		return transportError(err, again.remote, "fetching %d refs", len(again.branches))
 	}
 	return nil
 }

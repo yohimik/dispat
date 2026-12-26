@@ -12,7 +12,9 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -724,6 +726,112 @@ func TestExecutionWorkerSurvivesALostStateDir(t *testing.T) {
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	assert.Equal(t, 2, strings.Count(res.Stdout, `"message":"task claimed"`),
 		"the same worker process claimed both runs across the cache loss")
+}
+
+// executionCacheObjectWrittenAgainText is the warning of a node that wrote a
+// loose object of its cache again.
+const executionCacheObjectWrittenAgainText = "a loose object file in this node's cache did not hold its object; " +
+	"the object is written again"
+
+// The gits a node writes its cache in place with, on Linux and macOS; with
+// any other git, or on any other system, git writes the cache's fetches.
+const (
+	executionInPlaceGitMajorVersion        = 2
+	executionInPlaceGitMinimumMinorVersion = 31
+	executionInPlaceGitMaximumMinorVersion = 56
+	// executionCutCacheObjectAttempts bounds the releases the test runs to
+	// get one fetch over the planted file without an idle compaction between.
+	executionCutCacheObjectAttempts = 3
+)
+
+// isExecutionCacheWrittenInPlace reports whether this system and its git
+// write a node's cache in place.
+func isExecutionCacheWrittenInPlace(t *testing.T) bool {
+	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return false
+	}
+	out, err := exec.Command("git", "--version").Output()
+	require.NoError(t, err)
+	var major, minor int
+	_, err = fmt.Sscanf(string(out), "git version %d.%d", &major, &minor)
+	require.NoError(t, err, "git --version: %s", out)
+	return major == executionInPlaceGitMajorVersion && minor >= executionInPlaceGitMinimumMinorVersion &&
+		minor <= executionInPlaceGitMaximumMinorVersion
+}
+
+// TestExecutionWorkerWritesACutCacheObjectAgain: a power loss after an
+// unsynced copy can leave an empty file under an object's name in a node's
+// cache. A node serving a mailbox named by its path brings that object again
+// when its next fetch brings it, says so once with the object's id, and the
+// release that needs the object succeeds. The node writes the object again
+// in place with a git from 2.31 to 2.56 on Linux and macOS. Elsewhere git
+// writes the fetch, unpacks it and reads no blob the cache holds, as for
+// any repository; the gitx tests cover what the node repairs there.
+//
+// The idle node prunes every unreachable object a minute after its last
+// work, the planted file among them. A release with such a compaction
+// between the planting and the fetch proves nothing, so it is run again.
+func TestExecutionWorkerWritesACutCacheObjectAgain(t *testing.T) {
+	if !isExecutionCacheWrittenInPlace(t) {
+		t.Skip("git writes this node's fetches, and reads no blob its cache holds in a small one")
+	}
+	// Both sides name the mailbox by its path, so the node fetches in place.
+	var endpoint string
+	rig := newExecutionRig(t, pinPackages(map[string]*models.RunOnly{
+		"core": placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
+	}), func(cfg *models.File) {
+		resolved, err := filepath.EvalSymlinks(strings.TrimPrefix(cfg.Execution.Workers[0].Endpoint, "file://"))
+		require.NoError(t, err)
+		endpoint = resolved
+		cfg.Execution.Workers[0].Endpoint = endpoint
+	})
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.Endpoint = endpoint
+	}), 0)
+	first := rig.release()
+	require.Equal(t, 0, first.Code, "stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr)
+	require.Contains(t, rig.repo.TagList(), "core@0.1.0")
+
+	stores, err := filepath.Glob(filepath.Join(worker.stateDir, executionNode, "cache", "*.git", "objects"))
+	require.NoError(t, err)
+	require.Len(t, stores, 1, "the node keeps one cache")
+	var blob, cut string
+	for attempt := range executionCutCacheObjectAttempts {
+		added := fmt.Sprintf("written after power loss %d\n", attempt)
+		blob = strings.TrimSpace(gitIn(t, rig.mailbox, added, "hash-object", "--stdin"))
+		cut = filepath.Join(stores[0], blob[:2], blob[2:])
+		before, _ := worker.proc.CapturedOutput()
+		require.NoError(t, os.MkdirAll(filepath.Dir(cut), 0o755))
+		require.NoError(t, os.WriteFile(cut, nil, 0o444))
+
+		rig.repo.WriteFile(fmt.Sprintf("packages/core/after-power-loss-%d.txt", attempt), added)
+		rig.repo.Commit("feat(core): build after a power loss")
+		next := rig.release()
+		require.Equal(t, 0, next.Code, "stdout:\n%s\nstderr:\n%s", next.Stdout, next.Stderr)
+		after, _ := worker.proc.CapturedOutput()
+		compacted := strings.Count(after, idleCacheCompactedMessage) - strings.Count(before, idleCacheCompactedMessage)
+		if compacted == 0 || strings.Contains(after[len(before):], blob) {
+			break
+		}
+		t.Logf("the idle node compacted its cache after the planting, attempt %d", attempt)
+	}
+
+	worker.proc.Signal(syscall.SIGINT)
+	res := worker.proc.Wait()
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	var warnings []string
+	for line := range strings.Lines(res.Stdout) {
+		if strings.Contains(line, executionCacheObjectWrittenAgainText) && strings.Contains(line, blob) {
+			warnings = append(warnings, line)
+		}
+	}
+	require.Len(t, warnings, 1, "stdout:\n%s", res.Stdout)
+	assert.Contains(t, warnings[0], `"object":"`+blob+`"`)
+	info, err := os.Lstat(cut)
+	require.NoError(t, err)
+	assert.Positive(t, info.Size(), "the cache holds the object again")
+	gitIn(t, filepath.Dir(stores[0]), "", "cat-file", "-p", blob)
 }
 
 // Transient Git read errors on the v3 serving node cannot make it push or

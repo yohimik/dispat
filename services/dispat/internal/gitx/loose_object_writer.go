@@ -6,6 +6,7 @@ package gitx
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/zlib"
 	"context"
 	"errors"
@@ -91,7 +92,42 @@ const (
 	looseObjectUnreadableErrorFormat = "%w: the loose object file %s does not hold the object: %w"
 	looseObjectContentMismatchText   = "its content differs"
 	looseObjectTrailingContentText   = "it holds more than the object"
+
+	looseObjectLogObjectField   = "object"
+	looseObjectLogReasonField   = "reason"
+	looseObjectLogFileModeField = "mode"
+	looseObjectUnheldFileText   = "a loose object file in this node's cache did not hold its object; the object is written again"
+	looseObjectUnheldKeptText   = "a loose object name in this node's cache is no regular file; the write is left to git"
+	looseObjectUnheldFailedText = "a loose object file in this node's cache that did not hold its object could not be written again"
+	// looseObjectUnflushed is a write of one object that is not flushed to
+	// disk, as every object of an unsynced write.
+	looseObjectUnflushed = false
 )
+
+// heldObjects is what the store holds under the names of a write's objects
+// when the write starts.
+type heldObjects struct {
+	// isHeld marks each object the store holds already.
+	isHeld []bool
+	// unheld is, for a regular file in a dispensable cache that is not the
+	// whole object of its name, why it is not: the write replaces it.
+	unheld map[int]error
+}
+
+// looseObjectUnheldError is a loose object file that does not hold the
+// object of its name, and what was found wrong with it.
+type looseObjectUnheldError struct {
+	path  string
+	cause error
+}
+
+func (e looseObjectUnheldError) Error() string {
+	return fmt.Errorf(looseObjectUnreadableErrorFormat, errObjectWriteLeftToGit, e.path, e.cause).Error()
+}
+
+func (e looseObjectUnheldError) Unwrap() []error {
+	return []error{errObjectWriteLeftToGit, e.cause}
+}
 
 // objectTypesReadable answers the type of each object a store holds, and
 // transportAbsentObjectText for one it does not hold.
@@ -103,6 +139,8 @@ type looseObjectWriterOptions struct {
 	store   looseObjectStore
 	objects objectTypesReadable
 	log     zerolog.Logger
+	// isDispensable marks a node's own cache (LocalGitx.MarkDispensableCache).
+	isDispensable bool
 }
 
 // looseObjectWriter writes message objects as loose object files, the way git
@@ -119,12 +157,16 @@ type looseObjectWriter struct {
 	store   looseObjectStore
 	objects objectTypesReadable
 	log     zerolog.Logger
+	// isDispensable replaces a loose file that does not hold its object, as
+	// a node's own cache may; any other store leaves it to git.
+	isDispensable bool
 	// flush syncs one open file or folder to disk.
 	flush func(*os.File) error
 }
 
 func newLooseObjectWriter(options looseObjectWriterOptions) *looseObjectWriter {
-	return &looseObjectWriter{store: options.store, objects: options.objects, log: options.log, flush: (*os.File).Sync}
+	return &looseObjectWriter{store: options.store, objects: options.objects, log: options.log,
+		isDispensable: options.isDispensable, flush: (*os.File).Sync}
 }
 
 // objectReference is an object a message names and the type it must have.
@@ -140,6 +182,7 @@ func (w *looseObjectWriter) writeObjects(ctx context.Context, request transportO
 	}
 	held, err := w.findHeldObjects(ctx, request)
 	if err != nil {
+		w.replaceUnheldFiles(ctx, request, held)
 		return err
 	}
 	if request.isSynced {
@@ -154,14 +197,44 @@ func (w *looseObjectWriter) writeObjects(ctx context.Context, request transportO
 			return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
 		}
 		started := time.Now()
-		if !held[index] {
-			if err := w.writeObject(object, compressor, request.isSynced); err != nil {
+		if !held.isHeld[index] {
+			if err := w.writeObject(object, compressor, held.unheld[index]); err != nil {
 				return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
 			}
 		}
-		w.logObjectWritten(request, index, held[index], time.Since(started))
+		w.logObjectWritten(request, index, held.isHeld[index], time.Since(started))
 	}
 	return nil
+}
+
+// replaceUnheldFiles writes again the unheld files a write found before the
+// write is left to git, which keeps such a file and fails over it. Each one
+// is the object the write brings under its own name, so it depends on
+// nothing else of the write, and git then finds it whole.
+func (w *looseObjectWriter) replaceUnheldFiles(ctx context.Context, request transportObjectWrite, held heldObjects) {
+	if len(held.unheld) == 0 || ctx.Err() != nil {
+		return
+	}
+	compressor, err := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
+	if err != nil {
+		w.log.Debug().Err(err).Msg(looseObjectUnheldFailedText)
+		return
+	}
+	for _, index := range slices.Sorted(maps.Keys(held.unheld)) {
+		object := request.objects[index]
+		path := w.formatObjectPath(object.oid)
+		temporary, err := w.prepareObject(object, compressor, request.isSynced)
+		if err == nil {
+			err = w.publishPrepared(object, temporary, held.unheld[index])
+		}
+		if err == nil && request.isSynced {
+			err = w.syncPath(filepath.Dir(path))
+		}
+		if err != nil {
+			w.log.Debug().Err(err).Str(looseObjectLogObjectField, object.oid).Str(looseObjectLogFileField, path).
+				Msg(looseObjectUnheldFailedText)
+		}
+	}
 }
 
 // writeSyncedObjects writes a synced write in three passes. Each object goes
@@ -172,7 +245,7 @@ func (w *looseObjectWriter) writeObjects(ctx context.Context, request transportO
 // last. So every object is on disk before its name is, as when each one is
 // written and flushed in turn, while the write waits for the disk a few
 // times rather than once for each object.
-func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request transportObjectWrite, held []bool) error {
+func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request transportObjectWrite, held heldObjects) error {
 	compressors := make([]*zlib.Writer, looseObjectSyncedWriteWorkers)
 	for index := range compressors {
 		compressor, err := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
@@ -198,7 +271,7 @@ func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request tran
 			errs[index] = err
 			return
 		}
-		if held[index] {
+		if held.isHeld[index] {
 			// A held file may be one an earlier copy wrote and never synced.
 			errs[index] = w.syncPath(w.formatObjectPath(object.oid))
 		} else {
@@ -215,11 +288,11 @@ func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request tran
 	for _, layer := range request.formatLayers() {
 		runLooseObjectWorkers(layer.end-layer.start, looseObjectSyncedWriteWorkers, func(_, offset int) {
 			index := layer.start + offset
-			if held[index] {
+			if held.isHeld[index] {
 				return
 			}
 			started := time.Now()
-			errs[index] = w.publishPrepared(request.objects[index], temporaries[index])
+			errs[index] = w.publishPrepared(request.objects[index], temporaries[index], held.unheld[index])
 			temporaries[index] = looseObjectNoTemporaryName
 			tooks[index] += time.Since(started)
 		})
@@ -229,7 +302,7 @@ func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request tran
 				return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, errs[index])
 			}
 			folders[filepath.Dir(w.formatObjectPath(object.oid))] = true
-			w.logObjectWritten(request, index, held[index], tooks[index])
+			w.logObjectWritten(request, index, held.isHeld[index], tooks[index])
 		}
 	}
 	// The folders hold the new names; the store holds any new folder, so it
@@ -373,15 +446,21 @@ func isPlainEntryName(name string) bool {
 // rest, so an object is streamed through it only when it is held outside the
 // loose objects. A loose file that does not hold its object, such as the
 // empty or cut file an unsynced write leaves after a power loss, leaves the
-// write to git, which neither trusts nor replaces it.
-func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transportObjectWrite) ([]bool, error) {
+// write to git, which neither trusts nor replaces it. A node's own cache is
+// the exception: it is dispensable, so such a file there, when it is a
+// regular file, is replaced by the object the write brings. There every loose
+// file of the write is looked at before the write is declined, so the unheld
+// files it answers can be replaced before git is asked; elsewhere the first
+// decline ends the look.
+func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transportObjectWrite) (heldObjects, error) {
+	held := heldObjects{isHeld: make([]bool, len(request.objects)), unheld: make(map[int]error)}
 	references, err := collectObjectReferences(request)
 	if err != nil {
-		return nil, err
+		return held, err
 	}
-	held := make([]bool, len(request.objects))
 	var asked []string
 	var askedOwn []int
+	var declined error
 	renewalErrors := make(map[int]error)
 	for index, object := range request.objects {
 		// Git renews the time of an object it is asked to write again, so
@@ -392,16 +471,31 @@ func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transpo
 			err = fsx.SetModificationTime(path, time.Now())
 		}
 		if err == nil {
-			held[index] = true
+			held.isHeld[index] = true
+			continue
+		}
+		var unheld looseObjectUnheldError
+		if errors.As(err, &unheld) && w.isUnheldFileReplaceable(path, object.oid) {
+			// The object is written loose again, whatever else holds it,
+			// so the reader is not asked about it.
+			held.unheld[index] = unheld.cause
 			continue
 		}
 		if errors.Is(err, errObjectWriteLeftToGit) {
-			return nil, err
+			// Only a cache replaces unheld files, so only a cache reads on.
+			if !w.isDispensable {
+				return held, err
+			}
+			declined = cmp.Or(declined, err)
+			continue
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			renewalErrors[index] = err
 		}
 		asked, askedOwn = append(asked, object.oid), append(askedOwn, index)
+	}
+	if declined != nil {
+		return held, declined
 	}
 	var askedReferences []objectReference
 	for _, reference := range references {
@@ -411,7 +505,7 @@ func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transpo
 			continue
 		}
 		if objectType != reference.objectType {
-			return nil, fmt.Errorf(looseObjectReferenceErrorFormat, errObjectWriteLeftToGit, reference.oid, reference.objectType)
+			return held, fmt.Errorf(looseObjectReferenceErrorFormat, errObjectWriteLeftToGit, reference.oid, reference.objectType)
 		}
 	}
 	if len(asked) == 0 {
@@ -419,12 +513,12 @@ func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transpo
 	}
 	types, err := w.objects.readObjectTypes(ctx, asked)
 	if err != nil {
-		return nil, fmt.Errorf(looseObjectLookupErrorFormat, errObjectWriteLeftToGit, err)
+		return held, fmt.Errorf(looseObjectLookupErrorFormat, errObjectWriteLeftToGit, err)
 	}
 	own, named := types[:len(askedOwn)], types[len(askedOwn):]
 	for index, reference := range askedReferences {
 		if named[index] != reference.objectType {
-			return nil, fmt.Errorf(looseObjectReferenceErrorFormat, errObjectWriteLeftToGit, reference.oid, reference.objectType)
+			return held, fmt.Errorf(looseObjectReferenceErrorFormat, errObjectWriteLeftToGit, reference.oid, reference.objectType)
 		}
 	}
 	for index, objectType := range own {
@@ -433,21 +527,43 @@ func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transpo
 		}
 		object := request.objects[askedOwn[index]]
 		if err := renewalErrors[askedOwn[index]]; err != nil {
-			return nil, fmt.Errorf(looseObjectRenewalErrorFormat, errObjectWriteLeftToGit, object.oid, err)
+			return held, fmt.Errorf(looseObjectRenewalErrorFormat, errObjectWriteLeftToGit, object.oid, err)
 		}
 		// Another write to the same store can land the loose file between
 		// the look at the file and the lookup, so the file is read again
 		// before the object is judged to be in a pack.
 		isLoose, err := w.isLooseNow(object)
 		if err != nil {
-			return nil, err
+			return held, err
 		}
 		if !isLoose {
-			return nil, fmt.Errorf(looseObjectPackedErrorFormat, errObjectWriteLeftToGit, object.oid)
+			return held, fmt.Errorf(looseObjectPackedErrorFormat, errObjectWriteLeftToGit, object.oid)
 		}
-		held[askedOwn[index]] = true
+		held.isHeld[askedOwn[index]] = true
 	}
 	return held, nil
+}
+
+// isUnheldFileReplaceable reports whether a loose object file found not to
+// hold its object may be replaced: only in a dispensable cache, and only a
+// regular file. A name that is a folder or a link is kept, and said so at
+// debug, since git fails over it for good.
+func (w *looseObjectWriter) isUnheldFileReplaceable(path, oid string) bool {
+	if !w.isDispensable {
+		return false
+	}
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode().IsRegular() {
+		return true
+	}
+	event := w.log.Debug().Str(looseObjectLogObjectField, oid).Str(looseObjectLogFileField, path)
+	if err != nil {
+		event = event.Err(err)
+	} else {
+		event = event.Stringer(looseObjectLogFileModeField, info.Mode())
+	}
+	event.Msg(looseObjectUnheldKeptText)
+	return false
 }
 
 // isLooseNow reads an object's loose file again once the store said it holds
@@ -627,7 +743,7 @@ func verifyLooseObject(path string, object transportObject) error {
 	}
 	defer func() { _ = file.Close() }()
 	unreadable := func(cause error) error {
-		return fmt.Errorf(looseObjectUnreadableErrorFormat, errObjectWriteLeftToGit, path, cause)
+		return looseObjectUnheldError{path: path, cause: cause}
 	}
 	inflated, err := zlib.NewReader(bufio.NewReaderSize(file, looseObjectWriteBuffer))
 	if err != nil {
@@ -668,15 +784,15 @@ func readExpected(actual io.Reader, expected []byte) error {
 	return nil
 }
 
-// writeObject stores one object the store does not hold. Another writer of
-// the same object may finish first: its file stays, and it must hold the
-// object, or the write is left to git.
-func (w *looseObjectWriter) writeObject(object transportObject, compressor *zlib.Writer, isSynced bool) error {
-	temporary, err := w.prepareObject(object, compressor, isSynced)
+// writeObject stores one object of an unsynced write that the store does not
+// hold. Another writer of the same object may finish first: its file stays,
+// and it must hold the object, or the write is left to git.
+func (w *looseObjectWriter) writeObject(object transportObject, compressor *zlib.Writer, unheld error) error {
+	temporary, err := w.prepareObject(object, compressor, looseObjectUnflushed)
 	if err != nil {
 		return err
 	}
-	return w.publishPrepared(object, temporary)
+	return w.publishPrepared(object, temporary, unheld)
 }
 
 // prepareObject writes one object to a new temporary file beside its final
@@ -700,9 +816,21 @@ func (w *looseObjectWriter) prepareObject(object transportObject, compressor *zl
 
 // publishPrepared gives a prepared temporary file the object's name. Another
 // writer of the same object may finish first: its file stays, and it must
-// hold the object, or the write is left to git.
-func (w *looseObjectWriter) publishPrepared(object transportObject, temporary string) error {
+// hold the object, or the write is left to git. A file found not to hold the
+// object, unheld being why, is replaced in one rename, so the name never
+// stands empty, and the replacement is reported once it is done; a file a
+// concurrent writer put there meanwhile holds the same object.
+func (w *looseObjectWriter) publishPrepared(object transportObject, temporary string, unheld error) error {
 	path := w.formatObjectPath(object.oid)
+	if unheld != nil {
+		err := os.Rename(temporary, path)
+		w.removeTemporary(temporary)
+		if err == nil {
+			w.log.Warn().Str(looseObjectLogObjectField, object.oid).Str(looseObjectLogFileField, path).
+				Str(looseObjectLogReasonField, unheld.Error()).Msg(looseObjectUnheldFileText)
+		}
+		return err
+	}
 	isExisting, err := publishObject(temporary, path)
 	if err == nil && isExisting {
 		err = verifyLooseObject(path, object)

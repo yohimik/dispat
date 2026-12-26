@@ -703,6 +703,10 @@ type LocalGitx struct {
 	// environment git's own local transport gives the remote side (see
 	// local_remote.go).
 	isForeignRepository bool
+	// isDispensableCache marks a node's own cache, which nothing recovers
+	// from: a loose file in it that does not hold its object is replaced
+	// rather than left to git (see MarkDispensableCache).
+	isDispensableCache bool
 }
 
 var _ Gitx = (*LocalGitx)(nil)
