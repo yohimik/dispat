@@ -2463,6 +2463,18 @@ which shape a fleet gets. Behaviour is unchanged: the topology still preserves e
 only at free endpoints, refuses a cycle or a branch, and proposes one joining edge per repair round. The earlier entries
 keep the name they were written with.
 
+## 2026-12-27: A roster member no link reaches is reported as W334
+
+A linked composition walks the fleet links from the entry, so a roster member no link reaches from there takes no part
+in the run, and nothing said so. A release started on the unlinked side of a one-sided link composed that repository
+alone and could release a provider without reaching its consumer; only a configuration computation noticed. Section
+27.11 now lists a third recoverable finding, `W334`: a roster member that some composed repository names and that no
+fleet link from the entry reaches, unless it is excluded through `repositoryOverrides` or a link finding already names
+it. It is reported once per member, with the rosters that name it, and the run continues. The registry in section 16
+has the row, and conformance vector 34 covers the one-sided link from both ends. `verify-math.wls` models fleets as
+link graphs, takes the reached set as the closure from the entry and checks the unreached set on five fleets and on
+every two-sided link graph over four repositories with full rosters: a connected one reports none from any entry.
+
 ## 2026-12-27: A bare ssh account in a link URL is accepted
 
 Section 27.11 refused any link URL carrying user information, because `.gitmodules` is committed and pushed. That also

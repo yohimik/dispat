@@ -7077,6 +7077,7 @@ The VCS adapter diagnostics `E320`–`E329`, `W320` and `W321` are defined in th
 | `W331` | The release lock is switched off by an explicit unsafe setting, for every repository the warning names. |
 | `W332` | A fleet link is declared by only one of its two repositories, so a release starting at the other end composes a smaller fleet. |
 | `W333` | A participant's roster does not name every member of the composed fleet, so a release starting there plans without them. |
+| `W334` | A roster member that some composed repository names is reached by no fleet link from the entry, is not excluded through `repositoryOverrides` and is not already named by a link finding, so the run neither plans, locks nor releases it. |
 
 Errors (`E`) MUST be reported. Their blast radius depends on the code:
 
@@ -10729,12 +10730,16 @@ additional links only after it checks out a previously unavailable peer. If such
 topology, the computation MUST fail and leave already staged edits for operator review; it MUST NOT roll those edits
 back or delete any link.
 
-**Recoverable findings.** Two conditions are reported without stopping composition or release; an incomplete
+**Recoverable findings.** Three conditions are reported without stopping composition or release; an incomplete
 `compute --write` repair still fails as specified above. `W332` is a fleet link only one of its
 two repositories declares: the fleet still composes from the declaring end, and a release started at the other end
 would compose a smaller fleet. `W333` is a participant whose roster does not name every member of the composed fleet,
-because a repository that has not heard of a peer cannot plan a boundary across it. Both are what a configuration
-computation repairs.
+because a repository that has not heard of a peer cannot plan a boundary across it. `W334` is a roster member that
+some composed repository names and that no fleet link from the entry reaches, when it is neither excluded through
+`repositoryOverrides` nor already named by a link finding, such as an uninitialized link a configuration
+computation reports: nothing in it is planned, locked or released by the run, and a release started on the unlinked
+side of a one-sided link does not reach its consumer. `W334` names the member and the composed repositories whose
+rosters name it, once per member. All three are what a configuration computation repairs.
 
 ### 27.12 Linked peer conformance vectors
 
@@ -10816,6 +10821,10 @@ computation repairs.
 33. A newly linked checkout reveals a roster entry absent from the original composition. After the selected
     link is staged, compute **lists the remaining roster suggestion**. `--write` reports incomplete repair and
     requires another invocation for the new configuration edit; `--interactive` displays it without accepting it.
+34. Peers `api` and `sdk` name each other in their rosters, and only `api` links `sdk`. A run started in `sdk`
+    **composes `sdk` alone, reports `W334` for `api`, and continues**; a run started in `api` composes both and reports
+    `W332`, not `W334`. A roster member excluded through `repositoryOverrides`, or one a link finding already names,
+    is not reported as `W334`, and a member two composed rosters name is reported once.
 
 ---
 

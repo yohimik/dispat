@@ -4015,6 +4015,53 @@ requireTrue["expected objective, D and E on the same path: paths (3, 1) and (1, 
 requireTrue["expected objective, classical additivity: two histories of probability 1/4 add to 1/2, while amplitudes 1/2 and -1/2 give |sum|^2 = 0 against a sum of squares of 1/2",
   1/4 + 1/4 == 1/2 && Abs[1/2 + (-1/2)]^2 == 0 && Abs[1/2]^2 + Abs[-1/2]^2 == 1/2];
 
+(* Section 27.11, W334: a roster member that some composed repository names and
+   that no fleet link from the entry reaches. A fleet is a directed link graph,
+   {from, to} meaning `from` holds a link to `to`; rosters are {repository,
+   members} pairs. The reached set is the closure of the entry along links, not
+   entering a repository excluded through repositoryOverrides or one a link
+   finding names (a declared link whose checkout is missing during a
+   configuration computation); the unreached set is every roster member a
+   reached repository names, minus the reached, the excluded and those a link
+   finding names. *)
+fleetReached[links_, entry_, excluded_, findings_] := FixedPoint[
+  Function[reached, Union[reached, Cases[links,
+    {from_, to_} /; MemberQ[reached, from] && !MemberQ[excluded, to] && !MemberQ[findings, to] :> to]]],
+  {entry}];
+fleetUnreached[rosters_, links_, entry_, excluded_, findings_] := Module[
+  {reached = fleetReached[links, entry, excluded, findings]},
+  Complement[Union @@ Join[{{}}, Last /@ Select[rosters, MemberQ[reached, First[#]] &]],
+    reached, excluded, findings]];
+fleetNamedBy[rosters_, links_, entry_, excluded_, findings_, peer_] := Module[
+  {reached = fleetReached[links, entry, excluded, findings]},
+  Sort[First /@ Select[rosters, MemberQ[reached, First[#]] && MemberQ[Last[#], peer] &]]];
+fleetBoth[pairs_] := Join[pairs, Reverse /@ pairs];
+fleetFullRosters[repos_] := Table[{r, DeleteCases[repos, r]}, {r, repos}];
+
+requireTrue["W334 on five fleets: a two-sided star and a two-sided chain report none from any entry; a one-sided link reports the linker from the unlinked side and nothing from the linking side; an excluded peer is not reported, and the same fleet without the exclusion reports it; a peer named by two rosters is reported once, named by both; a peer a link finding names is not reported again",
+  Module[{star, chain, apiSdk = {"api", "sdk"}, web3 = {"api", "sdk", "web"}},
+    star = fleetBoth[{{"api", "sdk"}, {"api", "web"}}];
+    chain = fleetBoth[{{"a", "b"}, {"b", "c"}}];
+    AllTrue[web3, fleetUnreached[fleetFullRosters[web3], star, #, {}, {}] === {} &] &&
+    AllTrue[{"a", "b", "c"}, fleetUnreached[fleetFullRosters[{"a", "b", "c"}], chain, #, {}, {}] === {} &] &&
+    fleetUnreached[fleetFullRosters[apiSdk], {{"api", "sdk"}}, "sdk", {}, {}] === {"api"} &&
+    fleetUnreached[fleetFullRosters[apiSdk], {{"api", "sdk"}}, "api", {}, {}] === {} &&
+    fleetUnreached[fleetFullRosters[web3], fleetBoth[{{"api", "sdk"}}], "api", {"web"}, {}] === {} &&
+    fleetUnreached[fleetFullRosters[web3], fleetBoth[{{"api", "sdk"}}], "api", {}, {}] === {"web"} &&
+    fleetUnreached[fleetFullRosters[web3], fleetBoth[{{"sdk", "web"}}], "sdk", {}, {}] === {"api"} &&
+    fleetNamedBy[fleetFullRosters[web3], fleetBoth[{{"sdk", "web"}}], "sdk", {}, {}, "api"] === {"sdk", "web"} &&
+    fleetUnreached[fleetFullRosters[apiSdk], {{"api", "sdk"}}, "api", {}, {"sdk"}] === {}]];
+
+fleetRepos = {"a", "b", "c", "d"};
+fleetGraphs = fleetBoth /@ Subsets[Subsets[fleetRepos, {2}]];
+fleetConnected = Select[fleetGraphs, Length[fleetReached[#, "a", {}, {}]] == 4 &];
+requireTrue["W334, every two-sided link graph over four repositories with full rosters (64): the 38 connected ones report none from any entry, and each of the 26 others reports a non-empty set from every entry",
+  Length[fleetGraphs] == 64 && Length[fleetConnected] == 38 &&
+    AllTrue[fleetConnected, Function[links,
+      AllTrue[fleetRepos, fleetUnreached[fleetFullRosters[fleetRepos], links, #, {}, {}] === {} &]]] &&
+    AllTrue[Complement[fleetGraphs, fleetConnected], Function[links,
+      AllTrue[fleetRepos, fleetUnreached[fleetFullRosters[fleetRepos], links, #, {}, {}] =!= {} &]]]];
+
 (* Section 27.11, a fleet link URL that could carry a credential. The URL is
    committed in .gitmodules, so the rule is a predicate over a row {scheme,
    user, password, readable, scp, local}: the scheme a "scheme://" value
