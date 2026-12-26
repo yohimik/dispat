@@ -191,7 +191,7 @@ Some package managers have no reader implemented. Each item below notes the pars
 
 ## Requirements
 
-Go 1.25 or later.
+Go 1.27 or later.
 
 ## Licence
 
