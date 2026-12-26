@@ -9934,7 +9934,7 @@ them:
    packages it declares or whose configurations it imports. Sections 27.1–27.10 specify this mode. They call the
    repository that holds the entry configuration the **control repository**, and the linked repositories its sources.
 3. **Discovered histories.** Every repository states its own identity, and the engine discovers the participating
-   histories and their configurations by walking fleet links whose shape is a topology, minimal or star. Section 27.11
+   histories and their configurations by walking fleet links whose shape is a topology, chain or star. Section 27.11
    specifies this mode. No repository is the control repository, and a star topology does not make its centre one.
 
 Existing configurations of the second mode retain their established behavior.
@@ -10320,7 +10320,7 @@ replace the ancestry walk of the repository the boundary lies in.
 Settlement cost is a property of the link tree and not of the package graph. The routes from one consumer to the
 repositories its plan read form a subtree, and an engine SHOULD settle that subtree once, with one commit in each
 repository that has a next hop in it, not once per route. A package therefore settles with at most `Q - 1` commits,
-and with at most `Y` when it reads one repository. A completed `minimal` path and a compatible `star` each use
+and with at most `Y` when it reads one repository. A completed `chain` and a compatible `star` each use
 `Q - 1` undirected links, the fewest that connect `Q` peers. They differ in `Y`: a path has `Y = Q - 1`, while a
 star has `Y = 2` for `Q >= 3` (and `Y = Q - 1` for `Q <= 2`). The path shape is a requested topology, not a
 minimum-hop or minimum-latency claim. A pin
@@ -10436,7 +10436,7 @@ fleet links are not walked, and no other repository is planned, locked, settled 
 that the fleet was skipped, because a release commit written by such a run carries no cross-repository evidence.
 
 **CI entry points.** Any participating peer MAY be the entry repository for a CI release, including a star leaf
-or any node of a minimal tree. Implementations MUST NOT require a hub or any other distinguished peer as the
+or any node of a chain. Implementations MUST NOT require a hub or any other distinguished peer as the
 exclusive entry point. Link topology determines discovery and evidence routes, not permission to initiate a
 release. A deployment MAY configure one CI entry point or several; repository-specific entry workflows MAY
 call a shared reusable workflow, and workflow definitions need not reside in the entry repository. Neither
@@ -10535,7 +10535,7 @@ For an example that does compose, the identity `|E| = |V| - 1` is preserved by o
 edge counts add and vertex counts add minus one. Its singleton and `K2` bases therefore give the
 tree edge-count result by induction. This does not transfer star hop bounds, chain scheduling bounds
 or runtime correctness to other trees without their own closure proofs. In particular, the requested
-`minimal` topology remains a path with endpoint-only joins and branch/cycle refusal; a mathematical
+`chain` topology remains a path with endpoint-only joins and branch/cycle refusal; a mathematical
 decomposition grants no permission to flatten an existing branching topology or change its semantics.
 
 For this fleet, substitute `n = Q` and count each two-sided peer link once. Representing each undirected
@@ -10650,7 +10650,7 @@ per repository by following the same routes the boundary evidence uses, and eval
 repository that revision records no link for projects to its whole reachable history, exactly as an absent gitlink
 does under §27.8. `--since all` still selects every package.
 
-**Configuration computation.** `compute --topology minimal` is the default and requires a spanning path over
+**Configuration computation.** `compute --topology chain` is the default and requires a spanning path over
 the known enabled fleet. It MUST preserve existing links, reject an existing cycle (`E338`), and refuse a
 known vertex with more than two fleet-link neighbours: adding links cannot turn a branch into a path.
 Before adding a joining link, it MUST ensure the known links form a *linear forest*: each component is an
@@ -10675,7 +10675,7 @@ endpoint ties by folded identity. A singleton's one
 vertex can accept two links, one at a time. A preview proposes at most one *new joining edge* in a repair
 round; missing reverse declarations, checkout initializations and roster repairs are separate suggestions.
 When a declared existing link lacks its checkout, preview proposes initialization before a new joining edge;
-the checkout is then materialized and the forest rechecked. In `minimal` mode, `--write` initializes
+the checkout is then materialized and the forest rechecked. In `chain` mode, `--write` initializes
 missing checkouts before new joins, applies a writable endpoint join, recomposes the fleet and computes
 the next join. It MUST recheck for cycles, branches and newly discovered membership
 before each round; if newly discovered links conflict with the path, it fails and leaves earlier staged
@@ -10705,7 +10705,7 @@ repository-local policy and record ownership. In either mode, a new forward link
 chosen owning repository's own roster names the peer; otherwise composition would ignore the new gitlink.
 Compute proposes the missing owner-roster declaration first, then recomposes before proposing that link.
 Each proposed joining edge MUST preserve a forest; when repair is
-complete, `minimal` MUST form a path and `star` MUST form a compatible star over the known fleet, without the
+complete, `chain` MUST form a path and `star` MUST form a compatible star over the known fleet, without the
 second route `E338` refuses. A proposed missing half joins no pair the links do not already join, so it
 adds no route. Applying it creates a checkout for one half of each link and declares the other half inside that
 checkout without fetching it, pinned at a revision the declaring repository's remote can serve; a declaring repository
@@ -10777,7 +10777,7 @@ computation repairs.
     name it in `W331`. Disabling another peer's lock is non-conforming.
 22. Incomparable revisions in two repositories require one winner for a package in a third. **`E334`.** No unit of any
     peer can resolve it, because every unit is repository-local.
-23. A roster names four repositories and one compatible link exists. With `--topology minimal`, **preserve that link,
+23. A roster names four repositories and one compatible link exists. With `--topology chain`, **preserve that link,
     propose one joining link from a free endpoint in the first repair round, then recompose and propose the remaining
     joining link**. The completed path has three links. With `--topology star`, **propose direct links from every peer
     to the entry**, or error if the existing link cannot fit that star. Neither mode removes or converts a link.
@@ -10796,14 +10796,14 @@ computation repairs.
     serve both.** A window is keyed by the repository it ranges over and the boundary revision, not by the owner of
     the package that reads it; two boundaries that differ remain two windows.
 30. Composed repositories `a`, `b`, `c`, `d`, `e` are linked in a chain in that order, and the roster also names `z`,
-    which nothing links. `--topology minimal` **proposes exactly one joining link from a free endpoint, `a` or `e`,
+    which nothing links. `--topology chain` **proposes exactly one joining link from a free endpoint, `a` or `e`,
     to `z`**; the completed path has diameter 5. Linking `c` to `z` would branch and MUST be refused. A second
     joining link or a link between two members of the chain is non-conforming.
-31. A known fleet link graph is acyclic but a peer has three link neighbours. `--topology minimal` **refuses the
+31. A known fleet link graph is acyclic but a peer has three link neighbours. `--topology chain` **refuses the
     topology before writing**: preserving those links cannot produce a path. `--topology star` follows its own
     entry-hub compatibility rule; this vector does not require rejecting a compatible star.
 32. Four roster identities have no links, only the entry is initially composed, and later checkouts reveal no
-    further members or incompatible links. `--topology minimal` **previews at most one joining edge**, then
+    further members or incompatible links. `--topology chain` **previews at most one joining edge**, then
     `--write` materializes and recomposes after each join until the fixed known fleet is a path with three
     links and diameter 3. `--interactive` **does not silently accept** the links
     discovered after its accepted first-round suggestion.

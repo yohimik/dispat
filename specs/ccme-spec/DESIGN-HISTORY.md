@@ -2453,3 +2453,12 @@ A removal that fails or is not reached leaves the receipt for the next run, and 
 stops further publication. The removal drops the last sign that the run which wrote the receipt may have left other
 writes undone, so the implementation should say so. The fourth case now says that it covers any other receipt, as the
 third does, so a tagged receipt matches only the first. No conformance vector changes.
+
+## 2026-12-26: The chain topology is named chain
+
+Section 27.11 and its conformance vectors now name the default link topology of `compute` `chain`; it was named
+`minimal`. The shape it requires is a chain, a spanning path over the known enabled fleet. "Minimal" described a
+property, the fewest links that connect the fleet, which the `star` topology has as well, so the old name did not say
+which shape a fleet gets. Behaviour is unchanged: the topology still preserves existing links, joins path components
+only at free endpoints, refuses a cycle or a branch, and proposes one joining edge per repair round. The earlier entries
+keep the name they were written with.
