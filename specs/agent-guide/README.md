@@ -236,8 +236,9 @@ member) do not stop a run and are what `dispat compute` repairs; report them rat
 released that way writes its release commit without settling any link, so the next fleet-wide plan reports `E333` for
 that tag and needs an explicit `repositoryBaselines` tuple. Do not use the flag to get a release past a fleet problem.
 
-For link repair, `dispat compute --topology minimal` is the default: it preserves existing links and proposes the
-fewest additions needed to connect the roster. `--topology star` proposes a direct link from the entry repository to
+For link repair, `dispat compute --topology chain` is the default: it preserves existing links and joins free
+endpoints until the roster forms one chain, refusing an existing branch or cycle. The 1.11 release candidates called it
+`minimal`; that spelling is now refused with a pointer to `chain`. `--topology star` proposes a direct link from the entry repository to
 every peer and errors if existing links cannot fit that shape. Neither mode removes or converts links. `--write` and
 `--interactive` apply the selected suggestions under the same authorization rule described above.
 Known incompatible links are rejected before writes. A peer fetched by `--write` can expose a previously unseen link;
