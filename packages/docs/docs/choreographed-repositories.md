@@ -462,9 +462,10 @@ what it records.
 | `W331` | The release lock is off for the repositories the warning names. |
 | `W332` | A link only one of its two repositories declares. A release started at the other end would compose a smaller fleet. |
 | `W333` | A peer's roster does not name every member of the fleet, so a release started there plans without them. |
+| `W334` | A roster member no fleet link from the entry reaches, so the run leaves it out. |
 
 [Diagnostic codes](./reference/plan-errors.md#polyrepository-snapshot-and-recording-diagnostics) gives the recovery for
-each one. `W332` and `W333` are what `dispat compute` repairs.
+each one. `W332`, `W333` and `W334` are what `dispat compute` repairs.
 
 ## What to watch for
 
@@ -481,7 +482,7 @@ each one. `W332` and `W333` are what `dispat compute` repairs.
   differently. Per-package settings still come from the peer that owns the package.
 - **A roster peer no link reaches is left out, with a warning.** A run composes only what the links reach from where it
   started. Every command that composes the fleet, `status` and `release` included, warns
-  `roster peer is not part of this run` for each roster member it left out and names the repositories whose roster
+  with `W334` for each roster member it left out and names the repositories whose roster
   states it. The run still goes ahead without that peer. Started on the unlinked side of a one-sided link, a release
   never reaches its consumer. Run `dispat compute` to link the peer.
 - **A roster the fleet outgrew is a warning, not a repair.** `W333` tells you a peer cannot plan a boundary across a

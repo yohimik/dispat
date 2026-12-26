@@ -14,7 +14,7 @@ import (
 
 // unreachedPeerMessage is the warning a composition gives a roster peer no
 // link reaches.
-const unreachedPeerMessage = "roster peer is not part of this run: no fleet link reaches it from this repository, so nothing in it is planned, locked or released; run dispat compute to link it"
+const unreachedPeerMessage = "W334: roster peer is not part of this run: no fleet link reaches it from this repository, so nothing in it is planned, locked or released; run dispat compute to link it"
 
 // TestWorkspaceLogWarnsAboutARosterPeerNoLinkReaches: started on the unlinked
 // side of a one-sided link, the run composes its own repository alone, and
@@ -33,6 +33,7 @@ func TestWorkspaceLogWarnsAboutARosterPeerNoLinkReaches(t *testing.T) {
 
 	require.NotNil(t, line, "the peer left out is reported")
 	assert.Equal(t, "warn", line["level"])
+	assert.Equal(t, "W334", line["code"])
 	assert.Equal(t, "api", line["repository"])
 	assert.Equal(t, "sdk", line["entry"])
 	assert.Equal(t, []any{"sdk"}, line["namedBy"])

@@ -2926,7 +2926,7 @@ cannot make the rest of the goal pass.
 | `TestChoreographyRefusesALinkNobodyMaterialized` | A clone whose links were never initialized is `E330` naming the command that repairs it, and the same checkout composes the whole fleet once they are. |
 | `TestChoreographyIgnoresASubmoduleTheRosterDoesNotName` | A vendored submodule takes no part in the fleet: only the roster makes one a peer. |
 | `TestChoreographyReportsAOneSidedLinkAndARosterGap` | A link only one end declares is `W332` and a peer that has not heard of a fleet member is `W333`; neither refuses the run. |
-| `TestChoreographyWarnsAboutARosterPeerNoLinkReaches` | Started on the unlinked side of a one-sided link, `status` and `release` compose that repository alone and warn about the roster peer they left out, pointing at `dispat compute`; the release still runs, and from the linking side nothing is reported left out. |
+| `TestChoreographyWarnsAboutARosterPeerNoLinkReaches` | Started on the unlinked side of a one-sided link, `status` and `release` compose that repository alone and warn with `W334` about the roster peer they left out, pointing at `dispat compute`; the release still runs, and from the linking side no `W334` is reported. |
 | `TestChoreographyRefusesTheKeysOnlyAControlRepositoryOwns` | `configs`, a central commit override and a baseline naming `control` are rejected in peer-owned configuration; reserved or self-naming identities also fail validation. |
 | `TestChoreographyAbsentKeysKeepSingleRepositoryBehaviour` | A configuration naming no repository identity composes nothing and plans its own packages alone, submodules and all. |
 | `TestChoreographyReleasesOnePeerWithPolyrepoFalse` | `--polyrepo=false` is the standalone escape hatch, said out loud in the log. |

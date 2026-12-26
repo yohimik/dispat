@@ -9,9 +9,10 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
 )
 
-// UnreachedPeer is a roster member a linked composition did not reach: some
-// composed repository names it, and no fleet link from this entry leads to
-// it, so nothing in it is planned, locked or released by this run.
+// UnreachedPeer is a roster member a linked composition did not reach, which
+// is reported as W334: some composed repository names it, and no fleet link
+// from this entry leads to it, so nothing in it is planned, locked or
+// released by this run.
 type UnreachedPeer struct {
 	Name string
 	// NamedBy lists the composed repositories whose roster names the peer.

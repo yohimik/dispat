@@ -93,8 +93,9 @@ func logUnreachedRosterPeers(log zerolog.Logger, workspace *config.Workspace) {
 		entry = repository.Name
 	}
 	for _, peer := range workspace.UnreachedRosterPeers() {
-		log.Warn().Str("repository", peer.Name).Strs("namedBy", peer.NamedBy).Str("entry", entry).
-			Msg("roster peer is not part of this run: no fleet link reaches it from this repository, so nothing in it is planned, locked or released; run dispat compute to link it")
+		log.Warn().Str("code", config.DiagnosticRosterPeerUnreached).Str("repository", peer.Name).
+			Strs("namedBy", peer.NamedBy).Str("entry", entry).
+			Msg("W334: roster peer is not part of this run: no fleet link reaches it from this repository, so nothing in it is planned, locked or released; run dispat compute to link it")
 	}
 }
 

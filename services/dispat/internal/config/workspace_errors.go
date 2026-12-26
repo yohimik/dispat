@@ -26,6 +26,9 @@ const (
 	// belongs to the fleet, which is how a repository added to one roster and
 	// not the others shows up.
 	DiagnosticRosterDisagreement = "W333"
+	// DiagnosticRosterPeerUnreached reports a roster member no fleet link
+	// from the entry reaches, which the run therefore leaves out.
+	DiagnosticRosterPeerUnreached = "W334"
 )
 
 type workspaceDiagnostic struct {

@@ -191,12 +191,12 @@ func TestChoreographyReportsAOneSidedLinkAndARosterGap(t *testing.T) {
 	requireDiagnostic(t, res, "W333")
 }
 
-// unreachedPeerWarnings are the warnings one run gave for roster peers no
+// unreachedPeerWarnings are the W334 warnings one run gave for roster peers no
 // fleet link reached, by the repository each names.
 func unreachedPeerWarnings(res harness.RunResult) []string {
 	var peers []string
 	for _, event := range res.Events {
-		if event.Str("level") == "warn" && strings.HasPrefix(event.Str("message"), "roster peer is not part of this run") {
+		if event.Str("level") == "warn" && event.Code() == "W334" {
 			peers = append(peers, event.Str("repository"))
 		}
 	}
@@ -220,6 +220,7 @@ func TestChoreographyWarnsAboutARosterPeerNoLinkReaches(t *testing.T) {
 	status := sdk.StatusOK("--package", "*")
 	assert.Equal(t, []string{"sdk"}, composedRepositories(status))
 	assert.Equal(t, []string{"api"}, unreachedPeerWarnings(status))
+	requireDiagnostic(t, status, "W334")
 	assert.Contains(t, status.Stdout, "run dispat compute to link it")
 
 	release := sdk.ReleaseOK()
@@ -230,6 +231,7 @@ func TestChoreographyWarnsAboutARosterPeerNoLinkReaches(t *testing.T) {
 	linked := fleet.enter("api").StatusOK("--package", "*")
 	assert.ElementsMatch(t, []string{"api", "sdk"}, composedRepositories(linked))
 	assert.Empty(t, unreachedPeerWarnings(linked))
+	requireNoDiagnostic(t, linked, "W334")
 	requireDiagnostic(t, linked, "W332")
 }
 

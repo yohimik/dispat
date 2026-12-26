@@ -214,7 +214,7 @@ publication from an untrustworthy combined snapshot. Initial failures stop the r
 package's final pre-publish check fails that package before its publish command and gates its consumers. `E335` reports
 a post-publication record failure, `E336` prevents uncoordinated mutation, and `E337` prevents a publish or record path
 that needs an unavailable branch. Packages already published and durably recorded remain successful, and failed or
-unrecorded providers continue to block dependent work. `W330`, `W331`, `W332` and `W333` do not stop the run.
+unrecorded providers continue to block dependent work. `W330`, `W331`, `W332`, `W333` and `W334` do not stop the run.
 
 | Code | Means | What to do |
 |------|-------|------------|
@@ -232,6 +232,7 @@ unrecorded providers continue to block dependent work. `W330`, `W331`, `W332` an
 | `W331` | The release lock is switched off by an explicit unsafe setting. The warning names every repository releasing without a lock and which setting asked for it. | Confirm nothing else can release these repositories at the same time. Remove `unsafeDisableLock` and `DISPAT_UNSAFE_DISABLE_LOCK` for any repository that has a remote to coordinate through. In a choreographed fleet, a configuration setting speaks for the repository stating it alone. |
 | `W332` | A fleet link is declared by only one of its two repositories. The fleet composes from the declaring end, and a release started at the other end would compose a smaller fleet. | Run `dispat compute --write` from either end. It proposes the missing half and writes the declaration inside the checkout the declaring repository already holds, without fetching anything; commit it in that repository. A declaring repository with no remote has the half withheld with a warning, because the pin has to be a revision the peer can fetch, so add that one by hand. |
 | `W333` | A peer's roster does not name every member of the composed fleet, so a release started there plans without them. | Add the missing `repositories` entries to that peer's own configuration, with the url the fleet is fetched from. `dispat compute` writes them into the owning file once a url is known. |
+| `W334` | A roster member that some composed repository names is reached by no fleet link from the entry, so the run neither plans, locks nor releases it. The warning names the member and the repositories whose rosters name it. Members excluded through `repositoryOverrides` and members a link finding already names are not reported. | Run `dispat compute --write` and commit the link it proposes, or start the run from the repository that links the member. Remove the roster entry when the member has left the fleet. |
 
 Boundary lookup is lazy for each consumer tag and repository. A tag-only release remains usable when no applicable
 control intent affects that package. If an explicit control directive does affect it and must be ordered across the
