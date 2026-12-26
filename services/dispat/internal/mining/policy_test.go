@@ -87,6 +87,11 @@ func TestStarterAndPrivateAssignmentsRequireApproval(t *testing.T) {
 	approve := true
 	repo.AllowUnpaid = &approve
 	require.NoError(t, Eligible(config, repo, offer))
+	// economics.allowUnpaid covers every entry that sets no value of its own; an entry's false opts it out.
+	deny := false
+	unpaid := &models.MinerConfig{Economics: &models.MinerEconomics{AllowUnpaid: true}}
+	require.NoError(t, Eligible(unpaid, models.MinerRepository{URL: repo.URL}, offer))
+	require.ErrorContains(t, Eligible(unpaid, models.MinerRepository{URL: repo.URL, AllowUnpaid: &deny}, offer), "unpaid")
 	offer.IsPrivate = false
 	require.NoError(t, Eligible(config, repo, offer))
 	threshold := 1

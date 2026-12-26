@@ -37,7 +37,7 @@ const (
 	missingProjectBudgetError            = "paid assignments require a project budget"
 	rewardAboveRunBudgetError            = "reward exceeds project run budget"
 	indivisibleTaskBudgetError           = "task budget must divide exactly into shard rewards"
-	sonicRequiredForTaskError            = "paid, public or replicated tasks require Sonic"
+	sonicRequiredForTaskError            = "paid or public tasks require Sonic"
 )
 
 const (
@@ -198,8 +198,10 @@ func (s *Session) Execute(ctx context.Context, t Task) error {
 	return parent.Err()
 }
 
-// IsLocalFallback permits only an unclaimed, single, unpaid assignment.
-// Never repeat confirmed work, or an offer whose approval may have succeeded.
+// IsLocalFallback permits an unpaid Git-only assignment that no miner was approved
+// for to run on this machine, a quorum's too: the quorum checks miners against each
+// other, and the project trusts its own machine more than any of them. Never repeat
+// confirmed work, or an offer whose approval may have succeeded.
 func (s *Session) IsLocalFallback(rule models.Mining, err error) bool {
 	cfg := s.cfg
 	return errors.Is(err, errUnclaimed) && rule.Placement == "preferMiner" && rule.Shards == nil && cfg.Sonic == nil && cfg.Scheduling != nil && cfg.Scheduling.Fallback == "local" && (cfg.Participate == nil || *cfg.Participate)
@@ -434,7 +436,9 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 			return t, errors.New(bondedBudgetError)
 		}
 	}
-	if s.cfg.Sonic == nil && (!t.IsPrivate || t.Reward != zeroReward || t.MaximumMiners != 1) {
+	// Free work for pinned miners needs no chain: the first node reads every replica's sealed artifacts itself, so
+	// a quorum compares digests it computed, and nothing is paid that a commitment would have to protect.
+	if s.cfg.Sonic == nil && (!t.IsPrivate || t.Reward != zeroReward) {
 		return t, errors.New(sonicRequiredForTaskError)
 	}
 	// A release stage's outputs can be published: one unpinned miner must not decide them.

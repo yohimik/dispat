@@ -32,6 +32,7 @@ const (
 	unboundAssignmentError          = "assignment does not bind the pending request or deadline"
 	expiredAssignmentError          = "miner assignment expired before execution"
 	retiredOfferError               = "offer retired before admission"
+	gitOnlyOfferMessage             = "free offer carries no Sonic job: this miner sends no transaction for it"
 )
 
 const (
@@ -340,10 +341,11 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		if err != nil {
 			return err
 		}
-	} else if !terms.IsPrivate || terms.Reward != zeroReward || terms.MaximumMiners != 1 {
+	} else if !terms.IsPrivate || terms.Reward != zeroReward {
 		return errors.New(sonicRequiredError)
 	}
 	if chain == nil {
+		m.log.Debug().Str("offer", p.id).Msg(gitOnlyOfferMessage)
 		// The coordinator reads the signed Git history during admission.
 		// Never rely on client-supplied scores or gas costs.
 		terms.MinimumReputation, terms.MinerScore, terms.ClientScore, terms.EstimatedGas = 0, 0, 0, ""
@@ -420,7 +422,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	}
 	attempt, stop := context.WithDeadline(ctx, time.Unix(deadline, 0))
 	defer stop()
-	m.log.Info().Str("assignment", pending).Int("partition", job.Index).Msg("miner started task")
+	m.log.Info().Str("assignment", pending).Int("partition", job.Index).Bool(freeLogField, terms.isFree()).Msg("miner started task")
 	result, err := task.run(attempt, pending, checkStorage)
 	if err != nil {
 		return err

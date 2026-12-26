@@ -27,6 +27,7 @@ const (
 	minerReplacementFormat              = "miner replacement: %w"
 	unresolvedSettlementFormat          = "unresolved financial settlement for %s: %w"
 	unresolvedBondedSettlementFormat    = "unresolved bonded settlement for %s: %w"
+	gitOnlyRoundMessage                 = "free task for pinned miners runs over Git alone: no Sonic job is opened and no transaction is sent"
 )
 
 var (
@@ -57,7 +58,9 @@ type round struct {
 	secret   *[32]byte
 	keys     map[string]string
 	admitted []assignment
-	seen     map[string]bool
+	// dropped holds the keys of Git-only miners whose seat was given up: they are not admitted again.
+	dropped []string
+	seen    map[string]bool
 	// delivery outlives the job deadline: a quorum paid at expiry still delivers its artifacts.
 	delivery context.Context
 	// deliveryWindow is how long paid miners have to deliver; zero means deliveryTimeout.
@@ -67,13 +70,15 @@ type round struct {
 	reexecute func(context.Context, Work) ([32]byte, error)
 	// finalPollInterval overrides bondedPollInterval in tests.
 	finalPollInterval time.Duration
+	// firstSeen is when this node first saw each Git-only outcome, by ref name and commit.
+	firstSeen map[string]time.Time
 }
 
 type assignment struct {
-	key, oid, wallet string
-	deadline         time.Time
-	result           outcome
-	hash             [32]byte
+	key, oid, wallet, name string
+	deadline               time.Time
+	result                 outcome
+	hash                   [32]byte
 }
 
 func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome, failure error) {
@@ -93,7 +98,9 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 	r.delivery = ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(r.job.ExpiresAt, 0))
 	defer cancel()
-	if r.chain != nil {
+	if r.chain == nil {
+		r.log.Debug().Msg(gitOnlyRoundMessage)
+	} else {
 		r.job.JobID, err = r.chain.Open(ctx, r.job)
 		if err != nil {
 			return empty, err
@@ -112,7 +119,8 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 	defer r.prune(ctx)
 	r.log.Info().Str("job", r.job.JobID).Str("offer", r.advert).Msg("opened miner assignment")
 	r.seen = map[string]bool{}
-	for needed := t.Matches; needed <= t.MaximumMiners; needed++ {
+	// A seat given up over Git alone is one fewer for a disagreement.
+	for needed := t.Matches; needed+len(r.dropped) <= t.MaximumMiners; needed++ {
 		first := len(r.admitted)
 		wait, stop := context.WithTimeout(ctx, admission)
 		err = r.admit(wait, needed)
@@ -169,7 +177,9 @@ func (r *round) retire(ctx context.Context) {
 
 // receiveAll reads the outcomes of the miners admitted since first. On Sonic, a
 // miner that stays silent past its deadline is timed out and replaced while
-// admission is still possible.
+// admission is still possible. Over Git alone, a miner that misses its deadline
+// or returns no usable result gives up its seat to the next proposing miner,
+// while the offer has a seat left.
 func (r *round) receiveAll(ctx context.Context, first, needed int, admission time.Duration) error {
 	for i := first; i < len(r.admitted); {
 		err := r.receive(ctx, &r.admitted[i])
@@ -177,7 +187,13 @@ func (r *round) receiveAll(ctx context.Context, first, needed int, admission tim
 			i++
 			continue
 		}
-		if r.chain == nil || !errors.Is(err, errSilentMiner) {
+		if r.chain == nil {
+			if err := r.replace(ctx, i, needed, admission, err); err != nil {
+				return err
+			}
+			continue
+		}
+		if !errors.Is(err, errSilentMiner) {
 			return err
 		}
 		silent := r.admitted[i]
@@ -192,6 +208,25 @@ func (r *round) receiveAll(ctx context.Context, first, needed int, admission tim
 		if err != nil {
 			return fmt.Errorf(minerReplacementFormat, errors.Join(errSilentMiner, err))
 		}
+	}
+	return nil
+}
+
+// replace gives up the Git-only seat of the miner at i, which earns nothing, and
+// admits the next proposing miner. Seats given up count against the offer's
+// maximum miners, and the round's own deadline still bounds the whole task.
+func (r *round) replace(ctx context.Context, i, needed int, admission time.Duration, cause error) error {
+	if ctx.Err() != nil || len(r.admitted)+len(r.dropped) >= r.job.Terms.MaximumMiners {
+		return cause
+	}
+	missed := r.admitted[i]
+	r.log.Warn().Err(cause).Str("assignment", missed.oid).Str("miner", missed.name).Msg("replacing a miner that returned no usable result")
+	r.dropped = append(r.dropped, missed.key)
+	r.admitted = slices.Delete(r.admitted, i, i+1)
+	wait, stop := context.WithTimeout(ctx, admission)
+	defer stop()
+	if err := r.admit(wait, needed); err != nil {
+		return fmt.Errorf(minerReplacementFormat, errors.Join(cause, err))
 	}
 	return nil
 }
@@ -300,7 +335,7 @@ func (r *round) admit(ctx context.Context, count int) error {
 			if (len(r.keys) > 0 || r.job.Terms.IsPrivate) && r.keys[p.Name] != key {
 				continue
 			}
-			if slices.ContainsFunc(r.admitted, func(a assignment) bool { return key == a.key || (a.wallet != "" && a.wallet == p.Wallet) }) {
+			if slices.ContainsFunc(r.admitted, func(a assignment) bool { return key == a.key || (a.wallet != "" && a.wallet == p.Wallet) }) || slices.Contains(r.dropped, key) {
 				continue
 			}
 			if key == r.identity() {
@@ -335,8 +370,8 @@ func (r *round) admit(ctx context.Context, count int) error {
 			if err != nil {
 				return err
 			}
-			r.log.Info().Str("assignment", oid).Str("miner", p.Name).Msg("assigned miner")
-			r.admitted = append(r.admitted, assignment{key: key, oid: oid, wallet: p.Wallet, deadline: time.Unix(deadline, 0)})
+			r.log.Info().Str("assignment", oid).Str("miner", p.Name).Bool(freeLogField, r.job.Terms.isFree()).Msg("assigned miner")
+			r.admitted = append(r.admitted, assignment{key: key, oid: oid, wallet: p.Wallet, name: p.Name, deadline: time.Unix(deadline, 0)})
 			if len(r.admitted) == count {
 				return nil
 			}
@@ -350,37 +385,27 @@ func (r *round) admit(ctx context.Context, count int) error {
 }
 
 func (r *round) receive(ctx context.Context, a *assignment) error {
-	// A Git-only approval has no contract enforcing its cutoff. Bound the
-	// evidence read to that approval, independently of the overall offer.
 	parent := ctx
+	var ciphertext []byte
 	if r.chain == nil {
-		if !time.Now().Before(a.deadline) {
-			return context.DeadlineExceeded
+		if err := r.awaitOutcome(ctx, *a, &ciphertext); err != nil {
+			return err
 		}
-		wait, cancel := context.WithDeadline(ctx, a.deadline)
-		defer cancel()
-		ctx = wait
-	}
-	if r.chain != nil {
+	} else {
 		wait, cancel := context.WithDeadline(ctx, a.deadline.Add(graced(outcomeGrace)))
 		defer cancel()
 		ctx = wait
-	}
-	var ciphertext []byte
-	ref := r.job.ID + "/outcome/" + a.oid
-	if r.chain != nil {
-		ref = r.job.ID + claimInfix + a.oid
-	}
-	if _, err := r.await(ctx, r.artifacts, ref, a.key, &ciphertext); err != nil {
-		// The deadline can fall while a Git read of the evidence runs; that read then ends killed, not with
-		// the context's error. The deadline decides, whichever error the read returned.
-		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return deadlineError(r.chain != nil)
+		if _, err := r.await(ctx, r.artifacts, r.job.ID+claimInfix+a.oid, a.key, &ciphertext); err != nil {
+			// The deadline can fall while a Git read of the evidence runs; that read then ends killed, not with
+			// the context's error. The deadline decides, whichever error the read returned.
+			if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return deadlineError(true)
+			}
+			return err
 		}
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	result, err := openSealedArtifacts(ciphertext, &r.job.Recipient, r.secret)
 	if err != nil {
@@ -406,6 +431,56 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 	a.result = result
 	a.hash, err = result.digest(r.job)
 	return err
+}
+
+// awaitOutcome waits for a Git-only miner's outcome until its approval's deadline: no contract enforces that
+// cutoff, so this node does. Each poll lists every outcome of the round and records when this node first saw each
+// one. Outcomes are read one miner at a time, so one published in time while an earlier miner was awaited still
+// counts, and one this node first saw after its deadline never does.
+func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) error {
+	ref := r.job.ID + "/outcome/" + a.oid
+	wait, cancel := context.WithDeadline(ctx, a.deadline)
+	defer cancel()
+	listing := wait
+	if wait.Err() != nil {
+		// The deadline passed while an earlier miner was awaited: one look tells whether this outcome was seen in time.
+		listing = ctx
+	}
+	for {
+		refs, err := r.list(listing, r.artifacts, r.job.ID+"/outcome/*")
+		if err == nil {
+			now := time.Now()
+			if r.firstSeen == nil {
+				r.firstSeen = map[string]time.Time{}
+			}
+			for name, id := range refs {
+				if _, ok := r.firstSeen[name+"@"+id]; !ok {
+					r.firstSeen[name+"@"+id] = now
+				}
+			}
+			if id := refs[ref]; id != "" && r.firstSeen[ref+"@"+id].Before(a.deadline) {
+				key, err := r.read(ctx, r.artifacts, ref, id, into)
+				if err == nil && key != a.key {
+					err = errors.New(badSignature)
+				}
+				return err
+			}
+		}
+		// The deadline can fall while a listing runs; that listing then ends killed, not with the context's error.
+		// The deadline decides, whichever error the listing returned.
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case wait.Err() != nil:
+			return deadlineError(false)
+		case err != nil:
+			return err
+		}
+		select {
+		case <-wait.Done():
+		case <-time.After(pollInterval):
+		}
+	}
 }
 
 // deadlineError is how a miner's passed deadline ends its outcome's read: on Sonic it is a silent miner, timed out
@@ -471,8 +546,13 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 		return empty, err
 	}
 	if r.chain == nil {
-		if err := r.credit(ctx, r.admitted[0].key, proof); err != nil {
-			return empty, err
+		for _, matching := range r.admitted {
+			if matching.hash != hash {
+				continue
+			}
+			if err := r.credit(ctx, matching.key, proof); err != nil {
+				return empty, err
+			}
 		}
 		r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner artifacts")
 		return winner.result, nil
@@ -797,4 +877,13 @@ func (s *Session) partition(ctx context.Context, job Work) (outcome, error) {
 		r.reexecute = sampleReexecution
 	}
 	return r.perform(ctx, s.admission)
+}
+
+// freeLogField marks the log line of a task taken with no reward.
+const freeLogField = "free"
+
+// isFree reports whether the offer pays no reward. A malformed reward is not free: Eligible refuses it.
+func (t Offer) isFree() bool {
+	reward, err := models.ParseSonicAmount(t.Reward)
+	return err == nil && reward.Sign() == 0
 }

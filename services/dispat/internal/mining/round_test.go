@@ -4,6 +4,7 @@
 package mining
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -129,6 +130,134 @@ func TestRoundGitRetryAndDisagreement(t *testing.T) {
 			require.Equal(t, 1, h.Completed)
 			require.Equal(t, 1, h.Score)
 		})
+	}
+}
+
+// TestGitQuorumCreditsTheMatchingMinersNotTheOutvotedOne runs a free 2-of-3 round over Git alone: the first
+// admitted miner is outvoted, and only the two whose artifacts match earn a point of private history.
+func TestGitQuorumCreditsTheMatchingMinersNotTheOutvotedOne(t *testing.T) {
+	project, _ := localMailbox(t)
+	names := []string{"first", "second", "third"}
+	results := map[string]string{"first": "outvoted", "second": "agreed", "third": "agreed"}
+	workers := map[string]*mailbox{}
+	cfg := &models.MarketplaceConfig{MinerKeys: map[string]string{}}
+	for _, name := range names {
+		workers[name] = roundPeer(t)
+		cfg.MinerKeys[name] = workers[name].identity()
+	}
+	var logs bytes.Buffer
+	session := &Session{cfg: cfg, attempts: 1, key: project.private, admission: 20 * time.Second, log: zerolog.New(&logs).Level(zerolog.DebugLevel)}
+	job := Work{ID: nonce(), Project: testMailboxURL, Run: "run", Task: "build", Attempt: 1, Count: 1, Outputs: []string{"out"}, Terms: Offer{Matches: 2, MaximumMiners: 3, IsPrivate: true, TimeoutSeconds: 30, Reward: zeroReward}}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	var winner outcome
+	var attemptErr error
+	go func() {
+		defer close(done)
+		winner, attemptErr = session.attempt(ctx, job)
+	}()
+	offer, advert := roundOffer(t, ctx, workers["first"], project.identity(), "")
+	// Proposals in name order: admission takes them in that order, so the outvoted miner is admitted first.
+	pending := map[string]string{}
+	for _, name := range names {
+		oid, err := workers[name].publish(ctx, workers[name].artifacts, offer.ID+"/pending/"+nonce(), proposal{Name: name, Offer: advert})
+		require.NoError(t, err)
+		pending[name] = oid
+	}
+	delivered := make(chan error, len(names))
+	for _, name := range names {
+		go func() {
+			b := workers[name]
+			var a approval
+			oid, err := b.await(ctx, b.source, offer.ID+"/assigned/"+pending[name], project.identity(), &a)
+			if err == nil {
+				result := outcome{Offer: advert, Approval: oid, Success: true, Artifacts: artifactList{{Path: "out", Data: []byte(results[name])}}}
+				var cipher []byte
+				if cipher, err = result.seal(offer.Recipient); err == nil {
+					_, err = b.publish(ctx, b.artifacts, offer.ID+"/outcome/"+oid, cipher)
+				}
+			}
+			delivered <- err
+		}()
+	}
+	<-done
+	require.NoError(t, attemptErr)
+	require.Equal(t, "agreed", string(winner.Artifacts[0].Data))
+	for _, name := range names {
+		h, _, _, err := project.history(t.Context(), workers[name].identity())
+		require.NoError(t, err)
+		if name == "first" {
+			require.Zero(t, h.Completed, "the outvoted miner earns nothing")
+			continue
+		}
+		require.Equal(t, 1, h.Completed, name)
+		require.Equal(t, 1, h.Score, name)
+	}
+	require.Equal(t, len(names), strings.Count(logs.String(), `"free":true,"message":"assigned miner"`), "every assignment of a free task says so")
+	require.Contains(t, logs.String(), gitOnlyRoundMessage)
+	cancel()
+	for range names {
+		<-delivered
+	}
+}
+
+// TestGitQuorumReplacesASilentMinerWithTheNextProposal runs a free 2-of-3 round over Git alone: the first
+// admitted miner never answers, so the miner that proposed later takes its seat and the round completes with the
+// two that answered. The silent miner earns nothing.
+func TestGitQuorumReplacesASilentMinerWithTheNextProposal(t *testing.T) {
+	project, _ := localMailbox(t)
+	workers := map[string]*mailbox{}
+	cfg := &models.MarketplaceConfig{MinerKeys: map[string]string{}}
+	for _, name := range []string{"silent", "second", "third"} {
+		workers[name] = roundPeer(t)
+		cfg.MinerKeys[name] = workers[name].identity()
+	}
+	var logs bytes.Buffer
+	session := &Session{cfg: cfg, attempts: 1, key: project.private, admission: 20 * time.Second, log: zerolog.New(&logs).Level(zerolog.DebugLevel)}
+	job := Work{ID: nonce(), Project: testMailboxURL, Run: "run", Task: "build", Attempt: 1, Count: 1, Outputs: []string{"out"}, Terms: Offer{Matches: 2, MaximumMiners: 3, IsPrivate: true, TimeoutSeconds: 10, Reward: zeroReward}}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	var winner outcome
+	var attemptErr error
+	go func() {
+		defer close(done)
+		winner, attemptErr = session.attempt(ctx, job)
+	}()
+	offer, advert := roundOffer(t, ctx, workers["silent"], project.identity(), "")
+	propose := func(name string) string {
+		oid, err := workers[name].publish(ctx, workers[name].artifacts, offer.ID+"/pending/"+nonce(), proposal{Name: name, Offer: advert})
+		require.NoError(t, err)
+		return oid
+	}
+	answer := func(name, pending string) error {
+		b := workers[name]
+		var a approval
+		oid, err := b.await(ctx, b.source, offer.ID+"/assigned/"+pending, project.identity(), &a)
+		if err != nil || name == "silent" {
+			return err
+		}
+		result := outcome{Offer: advert, Approval: oid, Success: true, Artifacts: artifactList{{Path: "out", Data: []byte("agreed")}}}
+		cipher, err := result.seal(offer.Recipient)
+		if err == nil {
+			_, err = b.publish(ctx, b.artifacts, offer.ID+"/outcome/"+oid, cipher)
+		}
+		return err
+	}
+	// The third miner proposes only once both seats are taken: it can enter only as a replacement.
+	silent, second := propose("silent"), propose("second")
+	require.NoError(t, answer("silent", silent))
+	require.NoError(t, answer("second", second))
+	require.NoError(t, answer("third", propose("third")))
+	<-done
+	require.NoError(t, attemptErr)
+	require.Equal(t, "agreed", string(winner.Artifacts[0].Data))
+	require.Contains(t, logs.String(), "replacing a miner that returned no usable result")
+	for name, completed := range map[string]int{"silent": 0, "second": 1, "third": 1} {
+		h, _, _, err := project.history(t.Context(), workers[name].identity())
+		require.NoError(t, err)
+		require.Equal(t, completed, h.Completed, name)
 	}
 }
 

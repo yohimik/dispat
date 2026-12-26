@@ -65,7 +65,10 @@ func TestPickupRejectsOutOfScopeAndUnfundedOffers(t *testing.T) {
 		{"wrong pool", "outside this task pool", func(w *Work) { w.Miners = []string{"other"} }},
 		{"public disabled", "public mining is disabled", func(w *Work) { w.Terms.IsPrivate = false }},
 		{"unfunded", "requires Sonic", func(w *Work) { w.Terms.Reward = "1 S" }},
-		{"unverified quorum", "requires Sonic", func(w *Work) { w.Terms.MaximumMiners = 2 }},
+		{"unverified quorum", invalidPolicyError, func(w *Work) { w.Terms.MaximumMiners = 2 }},
+		// A free quorum of pinned miners needs no chain: the offer passes the Sonic gate and fails later, here on
+		// its directory, before any proposal.
+		{"free quorum", "invalid miner working directory", func(w *Work) { w.Terms.Matches, w.Terms.MaximumMiners, w.Directory = 2, 3, "missing" }},
 		{"deadline exceeded", "deadline exceeded", func(w *Work) { w.ExpiresAt = 1 }},
 		{"too slow", "exceeds miner maximum", func(w *Work) { w.Terms.TimeoutSeconds = 7200 }},
 		{"manifest mismatch", manifestMismatch, func(w *Work) { w.Manifest = w.Image }},

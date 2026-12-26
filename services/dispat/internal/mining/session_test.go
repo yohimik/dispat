@@ -124,6 +124,26 @@ func TestReleaseStageNeedsPinnedMinersOrAQuorum(t *testing.T) {
 	require.NoError(t, err, "task mining keeps its own rules")
 }
 
+func TestFreeTermsForPinnedMinersNeedNoChainAtAnyQuorum(t *testing.T) {
+	cfg := &models.MarketplaceConfig{Enabled: true, Tasks: true, Visibility: "private", MinerKeys: map[string]string{"alpha": "key"}}
+	s := NewSession("", &models.ExecutionConfig{Decentralized: cfg}, zerolog.Nop(), false)
+	for _, quorum := range []models.Verification{{RequiredMatches: 1, MaximumMiners: 1}, {RequiredMatches: 2, MaximumMiners: 2}, {RequiredMatches: 2, MaximumMiners: 3}, {RequiredMatches: 3, MaximumMiners: 3}} {
+		cfg.Verification = &quorum
+		terms, err := s.terms(models.Mining{}, models.MinerPool{}, 1)
+		require.NoError(t, err, "%d of %d", quorum.RequiredMatches, quorum.MaximumMiners)
+		require.Equal(t, Offer{Reward: zeroReward, GroupReward: zeroReward, TimeoutSeconds: s.timeout, Matches: quorum.RequiredMatches, MaximumMiners: quorum.MaximumMiners, MinimumReputation: 1, IsPrivate: true}, terms)
+		require.True(t, terms.isFree())
+	}
+	cfg.Rewards = &models.RewardConfig{PerTask: "1 S", MaximumPerRun: "1 S"}
+	_, err := s.terms(models.Mining{}, models.MinerPool{}, 1)
+	require.ErrorContains(t, err, sonicRequiredForTaskError, "paid work still needs the chain")
+	cfg.Rewards, cfg.Visibility = nil, "public"
+	_, err = s.terms(models.Mining{}, models.MinerPool{}, 1)
+	require.ErrorContains(t, err, sonicRequiredForTaskError, "work for miners nobody pinned still needs the chain")
+	require.False(t, Offer{Reward: "1 S"}.isFree())
+	require.False(t, Offer{Reward: "not an amount"}.isFree())
+}
+
 func TestMiningTerms(t *testing.T) {
 	cfg := &models.MarketplaceConfig{Enabled: true, Tasks: true, Visibility: "public", Verification: &models.Verification{RequiredMatches: 2, MaximumMiners: 3}, Rewards: &models.RewardConfig{MaximumPerRun: "40 S", PerTask: "40 S"}, Sonic: &models.SonicConfig{}}
 	s := NewSession("", &models.ExecutionConfig{Decentralized: cfg}, zerolog.Nop(), false)
