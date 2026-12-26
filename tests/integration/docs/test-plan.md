@@ -3061,6 +3061,16 @@ cannot make the rest of the goal pass.
 | `TestFinalChoreographyRefusesControlStyleConfigImports` | A choreography peer refuses a second control authority before its fleet walk and planning. |
 | `TestFleetInertUnitNamesTheLinkRemedy` | An unscoped link or follow commit keeps W131 and explains the declared scope that avoids it. |
 | `TestFleetInertUnitSilencedByADeclaredScope` | Declaring links alongside release and using chore(links) on both sides avoids W131. |
+| `TestFleetSoundOneMemberFleetReleasesUnderItsLock` | A lone linked identity releases once under its lock and leaves no lock after a repeat. |
+| `TestFleetSoundLinkedLockRefusedOnOneRemoteLeavesNoLock` | A rejected peer lock unwinds the earlier acquisition before any script and a retry publishes once. |
+| `TestFleetSoundLinkedEntriesContendForTheLock` | A second entry cannot replace any lock or publish while the first entry holds the linked fleet. |
+| `TestFleetSoundLinkedCycleIsRefusedNamingItsEdges` | A dependency cycle names both linked packages and leaves both checkouts unchanged. |
+| `TestFleetSoundPreviewVersionIsRefusedInAComposedWorkspace` | A version-specific preview refuses both forms of composition without changing any checkout. |
+| `TestFleetSoundSinceARevisionAbsentFromTheEntryIsRefused` | A peer-only revision or tag cannot select a script from the entry. |
+| `TestFleetSoundDivergedPeerIsRefusedBeforePublishing` | A divergent peer prevents publication without moving either remote or leaving a lock. |
+| `TestFleetSoundChainAndStarPublishTheSameVersions` | Two link topologies release identical versions and a repeat publishes nothing. |
+| `TestFleetSoundCredentialsNeverReachATraceLog` | Trace logs redact failed push destinations in linked and control workspaces. |
+| `TestFleetSoundComputeUnreachablePeerKeepsStagedWork` | An unreachable roster peer preserves the staged link and retry stages the missing peer exactly once. |
 
 ### Goal 61: the public modules through their exported API (`publicapi/*_test.go`)
 
