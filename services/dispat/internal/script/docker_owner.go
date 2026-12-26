@@ -119,13 +119,20 @@ func (owner taskOwner) judge(row string) taskJudgment {
 	return result
 }
 
+const dockerSweepShutdownSlack = time.Second
+
+// Reserve time for dockerRun to close its pipes and for the process to resume
+// after client shutdown.
+func dockerTaskSweepContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(parent, dockerCleanupTimeout-dockerWaitDelay-dockerSweepShutdownSlack)
+}
+
 func (r *DockerRuntime) sweepTasks(parent context.Context) {
 	owner := currentTaskOwner()
 	if owner.boot == "" || owner.namespace == "" {
 		return
 	}
-	// Leave room for dockerRun to close its pipes after cancellation.
-	ctx, cancel := context.WithTimeout(parent, dockerCleanupTimeout-dockerWaitDelay)
+	ctx, cancel := dockerTaskSweepContext(parent)
 	defer cancel()
 	r.sweepEnvironmentFiles(ctx, owner)
 	var rows bytes.Buffer

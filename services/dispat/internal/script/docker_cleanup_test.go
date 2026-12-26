@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -316,6 +317,17 @@ func TestDockerSweepIsSharedBySeparateRuntimes(t *testing.T) {
 	require.Equal(t, runs, strings.Count(f.calls(), runPrefix))
 	require.Contains(t, f.events.String(), taskListComplete)
 	require.Contains(t, f.events.String(), dockerDurationKey)
+}
+
+func TestDockerSweepDeadlineLeavesTimeForClientShutdown(t *testing.T) {
+	const sweepWorkBudget = 24 * time.Second
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := dockerTaskSweepContext(t.Context())
+		defer cancel()
+		deadline, hasDeadline := ctx.Deadline()
+		require.True(t, hasDeadline)
+		require.Equal(t, sweepWorkBudget, time.Until(deadline))
+	})
 }
 
 func TestDockerSweepTimeoutReportsDelayAndLeavesTheTaskContextUsable(t *testing.T) {
