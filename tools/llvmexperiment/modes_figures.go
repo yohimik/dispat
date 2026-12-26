@@ -79,10 +79,14 @@ type modesResult struct {
 }
 
 type modeRecord struct {
-	Mode     string      `json:"mode"`
-	Runner   string      `json:"runner"`
-	Delivery string      `json:"delivery"`
-	Runs     []modeRun   `json:"runs"`
+	Mode     string    `json:"mode"`
+	Runner   string    `json:"runner"`
+	Delivery string    `json:"delivery"`
+	Runs     []modeRun `json:"runs"`
+	// Evidence is the untimed repetitions that run dispat at debug level with
+	// Git tracing, after the timed ones: the counted columns that need those
+	// lines or traces are read from them, and no time figure is.
+	Evidence []modeRun   `json:"evidence,omitempty"`
 	Summary  modeSummary `json:"summary"`
 }
 
@@ -224,10 +228,37 @@ func (result *modesResult) addRun(row modesRow, run modeRun) {
 	}
 }
 
+// addEvidence keeps one row's untimed evidence repetition.
+func (result *modesResult) addEvidence(row modesRow, run modeRun) {
+	for index := range result.Modes {
+		if record := result.Modes[index]; record.Mode == row.Mode && record.Runner == row.Runner && record.Delivery == row.Delivery {
+			result.Modes[index].Evidence = append(result.Modes[index].Evidence, run)
+			return
+		}
+	}
+}
+
 func (result *modesResult) summarize() {
 	for index := range result.Modes {
-		result.Modes[index].Summary = summarizeRuns(result.Modes[index].Runs)
+		result.Modes[index].Summary = summarizeRecord(result.Modes[index])
 	}
+}
+
+// summarizeRecord is a row's summary: every time figure from its timed
+// repetitions alone, and every counted column from its evidence repetitions
+// where it has any, from the timed ones otherwise (a record from before the
+// evidence repetitions, or a tool that has none).
+func summarizeRecord(record modeRecord) modeSummary {
+	summary := summarizeRuns(record.Runs)
+	if len(record.Evidence) == 0 {
+		return summary
+	}
+	counted := summarizeRuns(record.Evidence)
+	summary.CoordinatorGitPerTask, summary.ExecutorGitPerTask = counted.CoordinatorGitPerTask, counted.ExecutorGitPerTask
+	summary.RefsCreated, summary.CoordinatorPlans, summary.ExecutorPlans = counted.RefsCreated, counted.CoordinatorPlans, counted.ExecutorPlans
+	summary.EffectCommandBytes, summary.InterpretedSegmentTasks = counted.EffectCommandBytes, counted.InterpretedSegmentTasks
+	summary.PreparationEvents, summary.ProposalsPerClaim = counted.PreparationEvents, counted.ProposalsPerClaim
+	return summary
 }
 
 func summarizeRuns(runs []modeRun) modeSummary {
@@ -310,11 +341,12 @@ func sumCounts(counts map[string]int) int {
 }
 
 type modesMeasurement struct {
-	Directory string
-	Cell      modesCell
-	Tool      string
-	Run       modeRun
-	Window    modesWindow
+	Directory  string
+	Cell       modesCell
+	Tool       string
+	Run        modeRun
+	Window     modesWindow
+	IsEvidence bool
 }
 
 // measureModesRun turns one repetition's evidence into its figures. Only a
@@ -350,7 +382,7 @@ func measureModesRun(request modesMeasurement) modeRun {
 		return run
 	}
 	run.ExecutorsReadySeconds = executorsReady(coordinatorLog, len(request.Window.Nodes))
-	counts, err := readModeCounts(request.Directory, request.Window, len(records))
+	counts, err := readModeCounts(request.Directory, request.Window, len(records), request.IsEvidence)
 	if err != nil {
 		run.Status, run.Reason, run.WallSeconds = failedStatus, err.Error(), nil
 		return run
@@ -552,7 +584,10 @@ func firstPlanDigest(path string) string {
 	return ""
 }
 
-func readModeCounts(directory string, window modesWindow, taskRecords int) (*modeCounts, error) {
+// readModeCounts reads a dispat repetition's counted columns. A timed
+// repetition runs without Git tracing, so it has no Git process counts; an
+// evidence repetition must have them.
+func readModeCounts(directory string, window modesWindow, taskRecords int, isEvidence bool) (*modeCounts, error) {
 	counts := &modeCounts{GitProcesses: map[string]int{}, GitProcessesPerTask: map[string]float64{}, PlansComputed: map[string]int{}}
 	roles := append([]string{coordinatorRole}, window.Nodes...)
 	for _, role := range roles {
@@ -563,7 +598,8 @@ func readModeCounts(directory string, window modesWindow, taskRecords int) (*mod
 		counts.PlansComputed[role] = len(messagesOf(readStampedLog(filepath.Join(directory, name)), planReadyMessage))
 	}
 	var processes map[string]gitProcessCount
-	if err := readJSON(filepath.Join(directory, gitProcessesFileName), &processes); err != nil {
+	err := readJSON(filepath.Join(directory, gitProcessesFileName), &processes)
+	if err != nil && (isEvidence || !errors.Is(err, os.ErrNotExist)) {
 		return nil, fmt.Errorf("mode run has no readable Git process counts: %w", err)
 	}
 	for role, count := range processes {
@@ -847,11 +883,11 @@ func modesChecks(cell modesCell, tool string, result modesResult) []check {
 	for _, mode := range result.Modes {
 		if mode.Mode == localMode {
 			checks = append(checks, check{Name: fmt.Sprintf(checkLocalCompletedFormat, mode.Mode, result.RepetitionsPlanned),
-				OK: len(mode.Runs) == result.RepetitionsPlanned && areRunsComplete(mode.Runs, nil)})
+				OK: len(mode.Runs) == result.RepetitionsPlanned && areRunsComplete(mode.Runs, nil) && areRunsComplete(mode.Evidence, nil)})
 			continue
 		}
 		checks = append(checks, check{Name: fmt.Sprintf(checkCompletedFormat, mode.Mode, result.RepetitionsPlanned),
-			OK: len(mode.Runs) == result.RepetitionsPlanned && areRunsComplete(mode.Runs, nodes)})
+			OK: len(mode.Runs) == result.RepetitionsPlanned && areRunsComplete(mode.Runs, nodes) && areRunsComplete(mode.Evidence, nodes)})
 	}
 	if isDependentShape(cell) && !cell.IsRelease {
 		checks = append(checks, check{Name: checkChainOrderText, OK: isOrderHonoured(result.Modes)})

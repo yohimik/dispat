@@ -22,27 +22,31 @@ const (
 	modesRunDirectoryName        = "run"
 	modesEvidenceDirectoryName   = "runs"
 	modesEvidenceDirectoryFormat = "%s-r%d"
-	coordinatorRole              = "coordinator"
-	coordinatorLogFileName       = "coordinator.log"
-	nodeLogFileFormat            = "%s.log"
-	traceFileFormat              = "trace-%s.json"
-	windowFileName               = "window.json"
-	refsBeforeFileName           = "refs-before.txt"
-	refsAfterFileName            = "refs-after.txt"
-	graphRootFileName            = "graph-root.json"
-	gitProcessesFileName         = "git-processes.json"
-	graphRefPrefix               = "refs/heads/dispat-graph-"
-	ledgerRefPrefix              = "refs/heads/dispat-ledger-"
-	ledgerEventPath              = "dispat/choreography-ledger.json"
-	ledgerEventsFileName         = "ledger-events.jsonl"
-	graphRootPath                = "dispat/choreography-graph-root.json"
-	modesTimeoutStatus           = "timeout"
-	stampFormat                  = "%.6f\t%s\n"
-	modesWindowBoundary          = "before the executors start through the coordinator's exit and the harness's check that every held task left its record; excludes fixture preparation and executor shutdown"
-	modesClockDescription        = "task start and end are wall-clock readings of the one host every process of the cell runs on; the window and log stamps are the harness's monotonic clock"
-	modesTrialOutputErrorText    = "mode cell output must be new; earlier trials are immutable"
-	modesRunFailedErrorFormat    = "mode cell %s did not hold its expectations"
-	modesRunTimeoutErrorFormat   = "the repetition did not finish within its %s limit: %w"
+	// An evidence repetition's folder: untimed, at debug level with Git
+	// tracing, numbered after the timed repetitions it is not one of.
+	modesUntimedDirectoryFormat = "%s-evidence%d"
+	modesEvidenceRepetitions    = 1
+	coordinatorRole             = "coordinator"
+	coordinatorLogFileName      = "coordinator.log"
+	nodeLogFileFormat           = "%s.log"
+	traceFileFormat             = "trace-%s.json"
+	windowFileName              = "window.json"
+	refsBeforeFileName          = "refs-before.txt"
+	refsAfterFileName           = "refs-after.txt"
+	graphRootFileName           = "graph-root.json"
+	gitProcessesFileName        = "git-processes.json"
+	graphRefPrefix              = "refs/heads/dispat-graph-"
+	ledgerRefPrefix             = "refs/heads/dispat-ledger-"
+	ledgerEventPath             = "dispat/choreography-ledger.json"
+	ledgerEventsFileName        = "ledger-events.jsonl"
+	graphRootPath               = "dispat/choreography-graph-root.json"
+	modesTimeoutStatus          = "timeout"
+	stampFormat                 = "%.6f\t%s\n"
+	modesWindowBoundary         = "before the executors start through the coordinator's exit and the harness's check that every held task left its record; excludes fixture preparation and executor shutdown"
+	modesClockDescription       = "task start and end are wall-clock readings of the one host every process of the cell runs on; the window and log stamps are the harness's monotonic clock"
+	modesTrialOutputErrorText   = "mode cell output must be new; earlier trials are immutable"
+	modesRunFailedErrorFormat   = "mode cell %s did not hold its expectations"
+	modesRunTimeoutErrorFormat  = "the repetition did not finish within its %s limit: %w"
 	// A remote-cache row that timed out once is not run again in the cell:
 	// a hung client or cache costs one run timeout per row, not one per
 	// repetition, so the four of the gate scope cost at most four.
@@ -153,6 +157,16 @@ func runModesCampaign(parent context.Context, args []string) error {
 			record.Steps = append(record.Steps, step{Name: fmt.Sprintf(modesEvidenceDirectoryFormat, name, repetition), Exit: run.Exit, Seconds: valueOrZero(run.WallSeconds)})
 		}
 	}
+	for repetition := 1; repetition <= evidenceRepetitionsOf(settings.Tool); repetition++ {
+		for _, row := range rows {
+			name := rowName(settings.Tool, row)
+			run := runModesRepetition(ctx, modesRepetition{Settings: settings, Row: row, Repetition: repetition, Work: work, Transcript: transcript, IsEvidence: true})
+			fmt.Fprintf(transcript, "%s evidence %d: %s %s\n", name, repetition, run.Status, run.Reason)
+			fmt.Fprintf(os.Stdout, "%s %s evidence %d: %s\n", cellID, name, repetition, run.Status)
+			result.addEvidence(row, run)
+			record.Steps = append(record.Steps, step{Name: fmt.Sprintf(modesUntimedDirectoryFormat, name, repetition), Exit: run.Exit})
+		}
+	}
 	result.summarize()
 	record.Checks = modesChecks(settings.Cell, settings.Tool, result)
 	record.Passed = areChecksHeld(record.Checks)
@@ -204,6 +218,20 @@ type modesRepetition struct {
 	Repetition int
 	Work       string
 	Transcript io.Writer
+	// IsEvidence marks an untimed repetition that runs dispat at debug level
+	// with Git tracing; a timed one runs at dispat's default level, untraced,
+	// as every other tool runs.
+	IsEvidence bool
+}
+
+// evidenceRepetitionsOf is how many untimed evidence repetitions a tool's
+// rows run after the timed ones: dispat's, whose counted columns need its
+// debug lines and Git traces; none for a tool whose columns need neither.
+func evidenceRepetitionsOf(tool string) int {
+	if tool == dispatTool {
+		return modesEvidenceRepetitions
+	}
+	return 0
 }
 
 // runModesRepetition runs one cold repetition and returns its record. A
@@ -212,6 +240,9 @@ type modesRepetition struct {
 func runModesRepetition(ctx context.Context, request modesRepetition) modeRun {
 	name := rowName(request.Settings.Tool, request.Row)
 	evidence := fmt.Sprintf(modesEvidenceDirectoryFormat, name, request.Repetition)
+	if request.IsEvidence {
+		evidence = fmt.Sprintf(modesUntimedDirectoryFormat, name, request.Repetition)
+	}
 	run := modeRun{Repetition: request.Repetition, Status: failedStatus, Evidence: filepath.ToSlash(filepath.Join(modesEvidenceDirectoryName, evidence)), Tasks: []modeTask{}}
 	directory := filepath.Join(request.Settings.Output, modesEvidenceDirectoryName, evidence)
 	if err := os.MkdirAll(directory, directoryMode); err != nil {
@@ -225,7 +256,7 @@ func runModesRepetition(ctx context.Context, request modesRepetition) modeRun {
 	if writeErr := writeJSON(filepath.Join(directory, windowFileName), window); writeErr != nil && window.Reason == "" {
 		window.Reason = writeErr.Error()
 	}
-	return measureModesRun(modesMeasurement{Directory: directory, Cell: request.Settings.Cell, Tool: request.Settings.Tool, Run: run, Window: window})
+	return measureModesRun(modesMeasurement{Directory: directory, Cell: request.Settings.Cell, Tool: request.Settings.Tool, Run: run, Window: window, IsEvidence: request.IsEvidence})
 }
 
 // modesWindow is what the harness itself observed about one repetition.
@@ -410,7 +441,6 @@ func exitCodeOf(err error) int {
 // coordinator to its exit. The caller stops the choreographers after it has
 // closed the window. A local run starts no choreographer.
 func executeDispatRepetition(ctx context.Context, execution modesExecution, logs *stampedLogs) (*peerProcesses, error) {
-	settings := execution.Request.Settings
 	peerContext, cancel := context.WithCancel(ctx)
 	peers := &peerProcesses{Cancel: cancel}
 	for _, node := range executorsOf(execution) {
@@ -419,7 +449,7 @@ func executeDispatRepetition(ctx context.Context, execution modesExecution, logs
 			return peers, err
 		}
 		process := makeCommand(peerContext, command{Dir: node.Root, Name: dispatTool, Output: output,
-			Env:  append(append([]string{}, execution.Environment...), traceEnvironment(execution.Fixture, node.Name)),
+			Env:  append(append([]string{}, execution.Environment...), traceEnvironment(execution, node.Name)...),
 			Args: []string{"choreographer", "--state-dir", node.State, "--idle-timeout", strconv.Itoa(modesWorkerIdleTimeoutSeconds)}})
 		if err := process.Start(); err != nil {
 			return peers, fmt.Errorf("mode cell executor %s could not start: %w", node.Name, err)
@@ -430,6 +460,16 @@ func executeDispatRepetition(ctx context.Context, execution modesExecution, logs
 	if err != nil {
 		return peers, err
 	}
+	return peers, runCommand(ctx, command{Dir: execution.Fixture.Coordinator, Name: dispatTool, Output: output, Args: coordinatorArgs(execution),
+		Env: append(append([]string{}, execution.Environment...), traceEnvironment(execution, coordinatorRole)...)})
+}
+
+// coordinatorArgs is the first node's command line: JSON at dispat's default
+// level in a timed repetition, as every other tool runs at its own, and debug
+// in an evidence repetition, for the first node's line per claim decision
+// that proposals per accepted claim are counted from.
+func coordinatorArgs(execution modesExecution) []string {
+	settings := execution.Request.Settings
 	args := []string{"run", buildScriptName, "--since", "all"}
 	if settings.Cell.IsRelease {
 		args = []string{"release"}
@@ -437,11 +477,11 @@ func executeDispatRepetition(ctx context.Context, execution modesExecution, logs
 	if execution.Request.Row.Mode != localMode {
 		args = append(args, "--distribution-mode", execution.Request.Row.Mode, "--return-endpoint", settings.ReturnEndpoint)
 	}
-	// Debug, for the first node's line per claim decision that
-	// proposals per accepted claim are counted from.
-	args = append(args, "--log-format", "json", "--log-level", "debug")
-	return peers, runCommand(ctx, command{Dir: execution.Fixture.Coordinator, Name: dispatTool, Output: output, Args: args,
-		Env: append(append([]string{}, execution.Environment...), traceEnvironment(execution.Fixture, coordinatorRole))})
+	args = append(args, "--log-format", "json")
+	if execution.Request.IsEvidence {
+		args = append(args, "--log-level", "debug")
+	}
+	return args
 }
 
 // executorsOf is the choreographers a repetition starts: none in a local run.
@@ -452,8 +492,13 @@ func executorsOf(execution modesExecution) []nodeFixture {
 	return execution.Fixture.Nodes
 }
 
-func traceEnvironment(fixture modesFixture, role string) string {
-	return "GIT_TRACE2_EVENT=" + filepath.Join(fixture.Root, fmt.Sprintf(traceFileFormat, role))
+// traceEnvironment traces every Git process of a role in an evidence
+// repetition, where the Git counts are read; a timed repetition is untraced.
+func traceEnvironment(execution modesExecution, role string) []string {
+	if !execution.Request.IsEvidence {
+		return nil
+	}
+	return []string{"GIT_TRACE2_EVENT=" + filepath.Join(execution.Fixture.Root, fmt.Sprintf(traceFileFormat, role))}
 }
 
 // executeComparisonRepetition runs Nx, Lerna or Turborepo on the executors the harness
