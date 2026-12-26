@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,4 +269,46 @@ func TestPickupVerifiesSignedApprovalBeforeExecution(t *testing.T) {
 			require.Equal(t, p.id, outcome.Offer)
 		})
 	}
+}
+
+// TestLateMinerPublishesNoResultAfterItsDeadline makes a free task outlast its assignment: the command is stopped
+// at the deadline, and the miner publishes no result the first node has already stopped reading.
+func TestLateMinerPublishesNoResultAfterItsDeadline(t *testing.T) {
+	if os.Getuid() <= 0 {
+		t.Skip("requires non-root POSIX Docker client")
+	}
+	m, box, work := pickupFixture(t)
+	slow := t.TempDir()
+	t.Setenv("PATH", slow+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(slow, "docker"), []byte(`#!/bin/sh
+case "$1" in
+ buildx) echo "$MINING_INDEX";;
+ run) exec sleep 30;;
+esac
+`), 0o700))
+	public, _, err := boxkeys.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	work.Recipient = *public
+	p := postPickup(t, box, m, work)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	var picked error
+	go func() { defer close(done); picked = m.pick(ctx, p) }()
+	var pending string
+	require.Eventually(t, func() bool {
+		refs, err := box.list(ctx, box.source, work.ID+"/pending/*")
+		for _, id := range refs {
+			pending = id
+		}
+		return err == nil && pending != ""
+	}, 8*time.Second, 100*time.Millisecond)
+	// The miner polls for its approval every two seconds: leave it time to start before the deadline.
+	_, err = box.publish(ctx, box.source, work.ID+"/assigned/"+pending, approval{Pending: pending, Deadline: time.Now().Add(8 * time.Second).Unix()})
+	require.NoError(t, err)
+	<-done
+	require.EqualError(t, picked, fmt.Sprintf(lateOutcomeFormat, pending))
+	results, err := box.list(t.Context(), box.artifacts, work.ID+"/outcome/*")
+	require.NoError(t, err)
+	require.Empty(t, results, "nothing is left for the first node to prune")
 }
