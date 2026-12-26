@@ -802,11 +802,22 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 			a.logError(err).Msg("source repository verification failed")
 			return nil, err
 		}
+		// Every repository's record settings against this plan, before any
+		// hook, build or publish command: a setting that cannot record one
+		// package must not let the packages before it publish first.
+		if err := fleet.checkRecordPolicy(ctx, pl); err != nil {
+			return nil, err
+		}
 	}
 	// The branch guard fires before any GitHub verification or hook: a run on
 	// the wrong branch is refused whatever its plan says. It sits after the
 	// plan only because a blocked plan is the more fundamental refusal of the
-	// two; the git verification above it guards the plan itself.
+	// two; the git verification above it guards the plan itself. A fleet
+	// judged every repository it releases from, the entry included, in the
+	// record preflight above.
+	if fleet != nil {
+		return pl, nil
+	}
 	if err := a.checkBranchAllowed(ctx); err != nil {
 		a.log.Error().Err(err).Msg("refusing to release")
 		return nil, err

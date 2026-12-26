@@ -2318,18 +2318,19 @@ func TestPolyrepoSourcePushFailureDoesNotAdvanceControl(t *testing.T) {
 // that names a source revision nobody else can fetch is a broken checkout for
 // everyone who clones it, so the checkpoint push waits for proof that the
 // source tag is on the source remote. A source that records without
-// publishing, and a source remote that cannot be asked, both leave that proof
-// impossible: the run refuses with E335 naming the source, the source record
-// the run did write stays where it is, and no checkpoint is written or pushed.
+// publishing leaves that proof impossible whatever its remote holds, so the
+// fleet preflight refuses the plan before any package is built or published:
+// the refusal names the source and the setting to change, no source record is
+// written, and no checkpoint is written or pushed. The late E335 check on the
+// remote stays behind it for a source tag that goes missing during the run.
 func TestPolyrepoCheckpointRefusesASourceRevisionItCannotProve(t *testing.T) {
 	for _, row := range []struct {
 		name string
 		// unreachable points the source at a remote that cannot be asked.
 		unreachable bool
-		want        []string
 	}{
-		{name: "the source remote lacks the revision", want: []string{"is not available from", "lib@0.1.0", "lib-source"}},
-		{name: "the source remote cannot be asked", unreachable: true, want: []string{"lib-source"}},
+		{name: "the source remote lacks the revision"},
+		{name: "the source remote cannot be asked", unreachable: true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			control, sourceBare, controlBare := pushableFleet(t)
@@ -2353,17 +2354,18 @@ func TestPolyrepoCheckpointRefusesASourceRevisionItCannotProve(t *testing.T) {
 			control.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
 			controlBefore := control.Git("rev-parse", "HEAD")
 
+			sourceBefore := control.Git("-C", "sources/lib", "rev-parse", "HEAD")
+
 			res := control.Release()
 			assert.Equal(t, 1, res.Code)
-			assert.True(t, harness.IsCodePresent(res.Events, "E335"), "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-			for _, want := range row.want {
-				assert.Contains(t, res.Stdout+res.Stderr, want)
-			}
-			assert.Contains(t, polyrepoTags(control, "sources/lib"), "lib@0.1.0",
-				"the source record the run did write stays where it is")
-			if !row.unreachable {
-				assert.NotContains(t, control.Git("-C", sourceBare, "tag", "--list"), "lib@0.1.0")
-			}
+			out := res.Stdout + res.Stderr
+			assert.Contains(t, out, "repository lib-source does not push its release records")
+			assert.Contains(t, out, "repositoryOverrides.lib-source.commit.push")
+			assert.False(t, harness.IsCodePresent(res.Events, "E335"),
+				"E335 names a record that failed after publication; nothing was published")
+			assert.Empty(t, polyrepoTags(control, "sources/lib"), "the source record is refused before it is written")
+			assert.Equal(t, sourceBefore, control.Git("-C", "sources/lib", "rev-parse", "HEAD"))
+			assert.NotContains(t, control.Git("-C", sourceBare, "tag", "--list"), "lib@0.1.0")
 			assert.Equal(t, controlBefore, control.Git("rev-parse", "HEAD"),
 				"no checkpoint is written for a revision the source remote cannot be shown to carry")
 			assert.Equal(t, controlBefore, control.Git("-C", controlBare, "rev-parse", "refs/heads/"+harness.DefaultBranch))

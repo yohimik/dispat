@@ -15,6 +15,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/globx"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
@@ -455,24 +456,32 @@ func (w *workspaceRecorder) verifyPublishBranch(ctx context.Context, rel *plan.R
 	control.mu.Lock()
 	defer control.mu.Unlock()
 
-	checkpoint := sourceCommit
-	if !checkpoint {
-		pin := rel.ExportedCommit()
-		if pin == "" {
-			pin, err = source.git.HeadSHA(ctx)
-			if err != nil {
-				return err
-			}
-		}
-		checkpoint, err = controlSourceDiffers(ctx, control, source, pin)
-		if err != nil {
-			return err
-		}
+	checkpoint, err := checkpointNeeded(ctx, control, source, rel, sourceCommit)
+	if err != nil {
+		return err
 	}
 	if checkpoint {
 		return config.WithDiagnostic("E337", fmt.Errorf("E337: repository %s is detached; set commit.branch before publishing a release that needs a control checkpoint", control.repo.Name))
 	}
 	return nil
+}
+
+// checkpointNeeded answers whether recording rel moves the control gitlink of
+// its source: always when the source writes a release commit, and otherwise
+// when the control repository pins another revision than the one the tag
+// will name.
+func checkpointNeeded(ctx context.Context, control, source *repositoryRecord, rel *plan.Release, sourceCommit bool) (bool, error) {
+	if sourceCommit {
+		return true, nil
+	}
+	pin := rel.ExportedCommit()
+	if pin == "" {
+		var err error
+		if pin, err = source.git.HeadSHA(ctx); err != nil {
+			return false, err
+		}
+	}
+	return controlSourceDiffers(ctx, control, source, pin)
 }
 
 func (w *workspaceRecorder) releaseCommitNeeded(ctx context.Context, r *repositoryRecord, rel *plan.Release) (bool, error) {
@@ -520,8 +529,7 @@ func (w *workspaceRecorder) prepare(ctx context.Context, pl *plan.Plan) error {
 			Bool("commit", r.repo.Commit.IsEnabled()).Bool("push", r.repo.Commit.IsPushEnabled()).
 			Msg("preparing repository release records")
 		r.hooks.env = env
-		owner := &App{clk: w.app.clk, root: r.repo.Root, cfg: r.repo.Config, git: r.git, log: r.git.Log}
-		if err := owner.checkBranchAllowed(ctx); err != nil {
+		if err := r.checkBranchAllowed(ctx); err != nil {
 			return fmt.Errorf("repository %s: %w", r.repo.Name, err)
 		}
 		dirs := protected[r.repo.Name]
@@ -544,6 +552,38 @@ func (w *workspaceRecorder) prepare(ctx context.Context, pl *plan.Plan) error {
 		}
 	}
 	return nil
+}
+
+// checkBranchAllowed is run.allowBranch for one repository of a fleet. A
+// checkout on a branch is judged by that branch, as a single repository is.
+// A fleet checks its links and sources out detached, so a detached checkout
+// is judged by its commit.branch, the branch its release is pushed to, and
+// refused only when it names none.
+func (r *repositoryRecord) checkBranchAllowed(ctx context.Context) error {
+	patterns := r.repo.Config.Run.AllowBranch
+	if len(patterns) == 0 {
+		return nil
+	}
+	branch, err := r.git.CurrentBranch(ctx)
+	if err != nil {
+		return err
+	}
+	allowed := strings.Join(patterns, ", ")
+	if branch == "" && r.repo.Commit != nil {
+		branch = r.repo.Commit.Branch
+		if branch != "" {
+			r.git.Log.Debug().Str("branch", branch).Msg("judging a detached checkout's branch guard by its commit.branch")
+		}
+	}
+	if branch == "" {
+		return fmt.Errorf("HEAD is detached, no commit.branch names the branch it releases to, and run.allowBranch is set; set commit.branch or check out an allowed branch (%s)", allowed)
+	}
+	for _, pattern := range patterns {
+		if globx.IsMatch(pattern, branch) {
+			return nil
+		}
+	}
+	return fmt.Errorf("branch %q is not allowed to release (run.allowBranch: %s)", branch, allowed)
 }
 
 func (w *workspaceRecorder) includeDirs(r *repositoryRecord, dirs []string) ([]string, error) {

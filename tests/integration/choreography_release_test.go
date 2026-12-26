@@ -227,6 +227,7 @@ func TestChoreographyRefusesAPackageWhoseRouteCannotRecord(t *testing.T) {
 	assert.NotZero(t, res.Code, "stdout:\n%s", res.Stdout)
 	requireDiagnostic(t, res, "E333")
 	assert.NotContains(t, api.TagList(), "api-pkg@0.1.0", "the consumer never published")
+	assert.Empty(t, tagsIn(api.Repo, ".links/sdk"), "nor did the provider: the route is refused before the first publication")
 }
 
 // TestChoreographyRecordsNothingForATagOnlyConsumer: a consumer that writes
@@ -457,6 +458,7 @@ func TestChoreographyRefusesToPushASettlementFromADetachedCheckout(t *testing.T)
 	assert.NotZero(t, res.Code, "stdout:\n%s", res.Stdout)
 	requireDiagnostic(t, res, "E337")
 	assert.NotContains(t, api.TagList(), "api-pkg@0.1.0", "nothing published")
+	assert.Empty(t, tagsIn(api.Repo, ".links/sdk"), "not even the provider before it")
 }
 
 // TestChoreographyRefusesAPinItsTargetHasNotPushed: a recorded link must
