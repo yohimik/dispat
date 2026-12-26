@@ -61,8 +61,12 @@ repository keeps its own `run` hooks, and each one runs in the root of the repos
 - `run.beforeAll` runs first for the repository the run started in, then for every other repository with its own
   configuration, in repository-name order. A failure in any of them stops the run before release work begins.
 - `run.postAll` runs for every other repository in repository-name order, then for the repository the run started in.
-- In a linked fleet, the commit and push hooks belong to the peer that commits or pushes. They run once for each
-  release commit or link settlement that peer makes, so one run can fire them several times in one peer.
+- The commit and push hooks bracket each repository's own records, in that repository's checkout and from the
+  configuration that governs it: around each source release commit, each fleet-link settlement and the control
+  checkpoint. `run.postCommit` runs once that repository's release tag is written, so it sees the tag on `HEAD`.
+- They run only around a commit or a push dispat attempts. A tag-only repository runs no commit hooks, a control
+  checkpoint that no source release moved is not attempted and runs none, and a tag push alone runs no push hooks,
+  as in a single repository.
 
 ## The branch guard
 
@@ -79,7 +83,12 @@ the branch and the patterns. This happens before any verification, hooks, or rel
 exactly as dispat found it.
 
 A `*` matches any run of characters, including separators. This means `release/*` matches `release/v2/hotfix`. A
-detached HEAD has no branch name, so it matches nothing, even a pattern as broad as `*`.
+detached HEAD has no branch name, so in a single repository it matches nothing, even a pattern as broad as `*`.
+
+Every source or peer checkout of a fleet is detached. There the guard reads the branch the repository releases to, its
+`commit.branch`, and refuses a detached repository that names none. In a fleet the guard runs once the plan is known,
+for every repository the plan records in, before any hook or build; every refused repository is named in one refusal
+line, and the release locks are given back.
 
 The guard restricts releasing, not looking. Read-only commands like `status`, `preview`, and `compute` work on any
 branch. The [step commands](../reference/releasing/steps.md) are also unguarded. They are built to run inside a release

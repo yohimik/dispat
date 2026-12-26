@@ -93,9 +93,13 @@ repositoryOverrides:
 #     revision: 6f1a9f0d2b90c8f96a4d74dcb6568fd373b22c16
 
 # The control repository's own release commit: the checkpoint of the fleet.
+# Every source without an override inherits this whole object. On CI each
+# source is a detached submodule checkout, so a repository that pushes a
+# release commit has to name the branch it pushes to.
 commit:
   enabled: true
   push: true
+  branch: main
 
 # A release takes every participating repository's release lock, in one fixed
 # order, before it plans, and gives them back in reverse.

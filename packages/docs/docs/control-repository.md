@@ -62,6 +62,7 @@ dependencies:
 commit:
   enabled: true
   push: true
+  branch: main
 
 repositoryOverrides:
   sdk-source:
@@ -70,6 +71,9 @@ repositoryOverrides:
       push: true
       branch: main
 ```
+
+On CI every source is a detached submodule checkout, so each repository that pushes a release commit names the branch
+it pushes to. `api-source` and `web-source` inherit the control's policy, `branch` included.
 
 Package and space paths are relative to the control repository. dispat assigns each package to the Git repository
 containing it, and all of the package must stay inside that repository.
@@ -221,10 +225,9 @@ ordered across the tag, its control position needs the same ordinary checkpoint 
 
 Source and control commits remain optional. dispat follows the effective `commit.enabled` value for each repository and
 never creates an empty commit just to mark the run. With commits disabled, a successful package receives its normal tag
-in the owning source repository. That tag stays local: a repository with commits disabled pushes no tags in a control
-fleet, even with `commit.push` on, and dispat does not warn about it. Without a control checkpoint, a later plan has
-no evidence for a cross-repository boundary and reports `E333` until you add `repositoryBaselines` tuples. Enable
-commits in every source that must publish its tags.
+in the owning source repository, and with `push` on that tag is pushed to the source's remote. Such a tag-only release
+records no gitlink transition, so the next release of a consumer in another repository needs an explicit
+[`repositoryBaselines`](#when-a-boundary-needs-help) tuple, otherwise it reports `E333`.
 
 Use `repositoryOverrides` when one source needs different commit behavior. Keys are exact `.gitmodules` names:
 
@@ -253,6 +256,12 @@ layer. Participation stays centrally owned for every source, imported or not.
 `commit.branch` names the existing branch that receives a release commit when a pinned source checkout is detached and
 needs a branch push. A detached tag-only operation or local commit that pushes no branch does not need it. Branches are
 never force-pushed.
+
+Once the plan is known, and before any hook, build or publication, dispat checks every repository's record settings
+against everything the plan will record. A detached repository that must push without `commit.branch` (`E337`), a
+source release a pushed control checkpoint would name while that source keeps its records local, a branch guard that
+refuses a repository: each is reported, and the run refuses in one error line that names every repository and the
+setting to change. The release locks are given back. The checks made while recording stay in place behind it.
 
 When a source release writes files and commits them, dispat records and pushes that source result before moving the
 control gitlink. A control commit can checkpoint the resulting gitlink transitions only after the source commit and

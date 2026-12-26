@@ -297,8 +297,8 @@ The recording rules are:
 - **Settlement publishes no artifact.** An interruption leaves ordinary commits. The next run skips matching pins
   and pushes a recorded head if the remote does not yet have it.
 - **It is all or nothing per package.** If a repository on the route has release commits disabled while the consumer's
-  repository has them enabled, dispat refuses that package with `E333` before it publishes, rather than publishing a
-  release whose evidence stops halfway.
+  repository has them enabled, dispat refuses the release with `E333` before the first package publishes, rather
+  than publishing a release whose evidence stops halfway.
 - **Overlapping routes cannot deadlock publication.** Settlement takes the required publish lanes in repository-name
   order and releases all but the consumer's own before publishing.
 
@@ -335,6 +335,13 @@ If it differs from the checked-out branch, it must not be behind either.
 Every linked checkout is detached, because that is what `git submodule update` leaves behind. A repository that must
 push what it records therefore needs `commit.branch`, and `E337` stops the release before publication without one.
 Give every peer a `commit.branch` in its own configuration.
+
+These settings are checked for the whole fleet once the plan is known, before any hook, build or publication: a
+repository on a route with commits disabled, a detached repository that would push without `commit.branch`, and a
+link a pushing repository would record to a peer that keeps its own release commits local, so the pin would name a
+revision nobody else can fetch. Every problem found is reported in one error line naming the repository and the
+setting to change, and nothing is published. A peer revision that its remote turns out not to hold when the link is
+recorded is still refused there, before the consumer publishes.
 
 ## When a boundary needs help
 

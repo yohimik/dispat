@@ -160,6 +160,12 @@ stays out of every package's history even under a tag format broad enough to mat
 repository-name order, and gives them back in reverse. The lock covers the whole combined
 workspace, so independent per-repository locks do not make two fleet runs safe.
 
+When one of those locks is refused, the run gives back the ones it took and reads the lock of every repository it did
+not reach, without taking any. It refuses with one `E336` line whose `repositories` and `remotes` fields name every
+repository whose remote holds the lock, beside the `repository`, `remote`, `tag` and `remedy` a single repository's
+refusal carries. A fleet stranded by a killed run is therefore cleared in one pass: confirm the run named in each tag
+has stopped, as above, then delete the tag on each listed remote and release again.
+
 ## Turning it off
 
 For a repository with no remote to coordinate through, disable the lock in its configuration:
