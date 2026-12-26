@@ -436,7 +436,8 @@ baseline a distributed run has to beat, and the one row in which the tools sched
 Campaigns recorded before this release have no local row.
 
 Turborepo runs in these cells as Nx and Lerna do: it has no distributed executor, so it runs the harness's static
-splits, one `turbo run build` per executor checkout, with no cache and the same dependencies as the Nx target. Its
+splits, one `turbo run build` per executor checkout, with no cache outside [reading C](#what-each-row-runs) and the
+same dependencies as the Nx target. Its
 fixture adds only what Turborepo needs, a `turbo.json` and a `packageManager` field in the workspace manifest, so the
 Nx and Lerna fixtures are unchanged. Campaigns recorded before Turborepo joined have no Turborepo rows. The 084e7d5f
 figures quoted above include it; the older ones predate it.
@@ -463,11 +464,118 @@ through `bun run`, 7 ms through `pnpm run` and under 1 ms through `sh -c`. pnpm'
 tasks through Nx's executor too; measured that way on the Mac it finished after Nx in every cell, so the campaign runs
 Lerna through `npm run build` alone.
 Reading B rows run only the splits that were each tool's fastest and its local run: in `wide` and `long` the
-`manual-split`, in `chain` the `serial` run, in `skew` the `round-robin` and `best-split`, in `ladder` the `waves`
-and in `chains` the `best-split`. The other splits lost by more than two seconds at commit 084e7d5f, more than the
+`manual-split`, in `chain` the `serial` run, in `skew` and `chains` the `best-split`, and in `ladder` the `waves`. The other splits lost by more than two seconds at commit 084e7d5f, more than the
 package manager's starts on their critical executor. Campaigns recorded before these rows have reading A rows for Nx, Lerna and
 Turborepo and reading B rows for dispat, and no row to compare either with: a record that names no runner ran the
 tool's default, the hold command for dispat and `npm run build` for the others.
+
+Readings A and B make the command line equal, not the work. In their Nx, Lerna and Turborepo rows each executor's
+checkout is cloned before the window opens, and after each executor exits the harness copies its output files into the
+first checkout itself, so those rows contain no transport of the source or of the outputs. dispat's nodes start with
+a configuration file alone, receive the source through the mailbox inside the window, and return every output to the
+first node, which checks it. Reading C gives every tool that work, done by the tool's own documented way of sharing a
+build between machines: its remote cache. The **Source and outputs** column says how each row delivered them.
+
+| Source and outputs | Rows | Reading |
+|---|---|---|
+| the harness: executors cloned before the window, outputs copied to the first checkout after it | every split of Nx, Lerna and Turborepo in readings A and B | **A** or **B**, by what each task runs as |
+| each executor clones inside the window; outputs through the tool's remote cache, restored by a run on the first checkout | Turborepo through `bun run build` and Nx through `nx:run-commands`, in the split that was each tool's fastest distributed one | **C** |
+| dispat's mailbox inside the window; every output returned to the first node and checked | every distributed dispat row | **C**, and A or B by what each task runs as |
+| one checkout: nothing to deliver | every `local` row | **A** or **B** |
+
+Reading C runs the split that was each tool's fastest distributed one in reading B: `manual-split` in `wide` and
+`long`, `serial` in `chain`, `best-split` in `skew` and `chains`, and `waves` in `ladder`. That split is not always
+the tool's fastest run. Nx's run on one machine was as fast as its fastest split or faster in every cell, and
+Turborepo's through bun in `wide`, `chain`, `long` and `ladder`. A run on one machine has nothing to deliver, so it
+belongs to reading C as it is. A tool's figure in any reading is therefore its fastest run of the cell in that reading,
+a split or its run on one machine, and a comparison of reading C never shows a tool slower than its own run on one
+machine. A reading C row of Nx or Turborepo runs these steps, all inside the window:
+
+1. Each executor clones the source into an empty folder, as a fresh CI machine does: `git clone -q --single-branch
+   --no-tags` of the fixture's origin, the repository dispat's nodes use as their mailbox, named by its path on the
+   same host. The harness then links the image's tools into the clone, as on a machine that has run its install.
+2. Each executor runs its share as in reading B, with the tool's cache at its defaults: local and remote, read and
+   written. `turbo run build` runs without `--cache=local:,remote:`, and `nx run-many` without `--skip-nx-cache` and
+   with `NX_SKIP_NX_CACHE` unset. Every task misses the empty cache, runs, and uploads its outputs.
+3. The first checkout, which holds the source before the window as dispat's first node does, runs the tool over every
+   package: `turbo run build` at Turborepo's default concurrency, or `nx run-many -t build --parallel=3`, Nx's default
+   in place of the fixture's one slot per executor. Every task is a cache hit, and the tool restores its outputs into
+   that checkout.
+4. The window closes when that run has exited and the harness has found every task recorded once and every package's
+   output in the first checkout with the content its build wrote. A task the restore run does not find in the cache
+   runs again and records twice, which fails the repetition. The harness also reads the cache's own record of the
+   repetition and fails it unless every package's outputs were uploaded once, accepted, and served once.
+
+The window closes at the same event for every tool: the first checkout's own process has exited and the harness has
+found every output there. For dispat that process is the first node's run; for a reading C row it is the restore run.
+In reading C each executor has exited before the restore run starts, because the restore can only find what the
+executors uploaded, and Turborepo finishes its uploads as it exits. dispat's nodes are long-lived services that wait
+for the next run, as a CI runner does, so they are stopped after the window. That favours dispat by the time
+between the last build's end and the restore run's start, which the evidence records for every repetition.
+
+The build is cached in reading C alone. Turborepo's `turbo.json` declares each package's output as
+`$TURBO_ROOT$/artifacts/<package>/**`, because the held build writes it at the repository root, and Turborepo caches
+an output outside the package only through `$TURBO_ROOT$`. Nx's build target is cached with the output it already
+declared. Every machine has a home of its own, because Nx 24 keeps its local cache under the home: with one home the
+checkouts of the one host would share a local cache that no two machines share.
+
+The remote cache is a small HTTP server inside the harness, started before the window on the same host, empty, one per
+repetition. It keeps every artifact as one file in the repetition's folder, written under a temporary name and renamed
+once all its declared bytes have arrived, the counterpart of dispat's mailbox read and written in place on the same
+host. It implements the routes the pinned clients use: from Turborepo's [Remote Cache
+API](https://turborepo.dev/docs/openapi), the status, artifact reads, uploads and usage events, and `HEAD` of an
+artifact, which the specification describes and Turborepo 2.11.17 does not send; from Nx's [self-hosted cache
+specification](https://nx.dev/docs/kb/self-hosted-caching), `GET` and `PUT` of `/v1/cache/{hash}`, with 409 for a
+hash already stored. An Nx upload is linked into place, so of two uploads of one hash the first is kept. Turborepo reaches it through `TURBO_API`, `TURBO_TOKEN` and `TURBO_TEAM`, Nx through
+`NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, the variables each tool's
+documentation names. The token is the repetition's secret. Nothing is sent to a hosted service, and no account or
+licence is used: Nx's documentation describes building your own cache server "using the OpenAPI specification" and
+names no licence for it, and Nx 24.2.1 uses it with `NX_NO_CLOUD=true`. Nx's documentation says of that variable that
+no remote cache will be used; an Nx that did so would rebuild on the first checkout and fail every Nx and Lerna
+reading C row. A reading C row that times out once runs no further repetition in its cell, so a hung client or cache
+costs one run timeout per row. Lerna runs its tasks and its cache through Nx,
+so its rows would repeat Nx's; Lerna, and Turborepo through `npm run build`, run reading C by hand with `--delivery
+remote-cache`.
+
+Every setting of the caches stays at the tool's default. Turborepo compresses each artifact as a gzip tarball and
+signs none: `remoteCache.signature` is off unless `turbo.json` turns it on, so no `TURBO_REMOTE_CACHE_SIGNATURE_KEY`
+is set. It sends no preflight request and keeps its default timeouts. Nx's self-hosted cache has no signature setting.
+The rows still differ in what they guarantee and what they cost:
+
+- dispat signs its graph and ledger, checks every output it receives against them and flushes the mailbox at its
+  durability points. Neither cache's artifacts are signed, and the cache server flushes nothing.
+- The cache is plain HTTP on loopback; dispat's return endpoint is HTTPS on loopback.
+- The splits are still the harness's, fixed before the run, and `best-split` knows every duration. dispat schedules
+  the tasks itself.
+- The clone reads the origin by its path on the same host, so Git links its objects rather than copying them, as dispat
+  reads the mailbox in place. A clone over a network would cost both sides more.
+- The harness links the installed tools into each clone, and dispat's nodes start with dispat installed; neither row
+  installs anything.
+- The harness is the comparison tools' coordinator, for free: it starts each executor, each wave of `waves` and the
+  restore run as soon as the step before has exited. This favours Nx and Turborepo, most in `ladder`.
+- Each executor's exit, with Turborepo's last uploads, is inside the window, while dispat's nodes are stopped after it.
+  This favours dispat, as described above.
+- Every artifact is a few hundred bytes, and a cache moves each output twice, up and down, where dispat returns it
+  once. At this size neither costs anything measurable, so reading C measures round trips, not bytes; a real output
+  would cost a cache more.
+- The cache is up before the window opens, while dispat's return endpoint starts inside it. This favours Nx and
+  Turborepo.
+- Nx and Lerna run with `NX_DAEMON=false`, `NX_TUI=false` and `CI=true` in every reading, and every tool with its
+  telemetry off. A CI machine runs without the Nx daemon; on a developer machine with the daemon up, Nx's later waves
+  in `ladder` could start sooner.
+- dispat's timed repetitions run at its default log level with no Git tracing, as every other tool runs; the
+  untimed evidence repetitions below run it at debug level with Git tracing.
+
+Every row is held to the same result: the harness checks that each package's output is in the first checkout with the
+content its build wrote, for dispat, for the remote-cache rows and for the harness's copy alike.
+
+After the timed repetitions, each dispat row runs one evidence repetition. It runs the first node at
+`--log-level debug` and every dispat process with `GIT_TRACE2_EVENT`, which the counted columns need, and it is not
+timed: no window, first build start, readiness or hand-off figure is read from it, and it is not in any median.
+Every counted column of a dispat row, from Git processes per task to first-node interpreted tasks, is read from it.
+The record keeps it apart from the timed repetitions, as `evidence`, and its folder is `runs/<row>-evidence1/`. A
+failed evidence repetition fails the cell as a failed timed one does. Records from before these repetitions ran the
+timed repetitions at debug level with Git tracing.
 
 <ExperimentsModesTable />
 
@@ -477,14 +585,14 @@ tool's default, the hold command for dispat and `npm run build` for the others.
 | `chain` | 12 packages in a chain, each build held 100 ms; root budget 12 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `serial`, the whole chain on one executor in dependency order, and `local`; Changesets `unsupported` |
 | `release` | a 6-package chain release; each build waits for its provider's publication (`isBuildWaitingPublish`); every package has a first-only sign step; builds and publications held 100 ms; the publication writes a file | dispat in all three modes and `local`; Nx, Lerna, Turborepo and Changesets `unsupported`: none has a distributed release executor that gates a consumer's build on its provider's publication |
 | `narrow` | `wide` with a root budget of 3, below its 16 tasks: the shape in which a distributed `dispat run` used to stall | dispat in all three modes and `local`; a stall is a timed-out trial and fails the cell |
-| `skew` | 16 independent packages: the first 2 builds held 4 s, the other 14 held 100 ms; root budget 16 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest first onto the less loaded executor, knowing every duration) and `local`; Changesets `unsupported` |
+| `skew` | 16 independent packages: the first 2 builds held 4 s, the other 14 held 100 ms; root budget 16 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split` (halves by package order), `best-split` (longest first onto the less loaded executor, knowing every duration) and `local`; Changesets `unsupported`. A split by turns gives each executor exactly the packages `best-split` gives it, so it is not run again; campaigns recorded before have a `round-robin` row with the same assignment |
 | `long` | 8 independent packages, each build held 2 s; root budget 8 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split`, four packages per executor, and `local`; Changesets `unsupported` |
 | `ladder` | 5 levels of 2 packages, each package depending on both packages of the level before it, builds held 1 s; root budget 10 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `waves` (one level at a time, one package per executor, a stop after each level), `serial` and `local`; Changesets `unsupported` |
 | `chains` | chains of 1, 2, 4 and 8 packages, each build held 750 ms, then 4 independent packages held 250 ms: 19 packages; root budget 19 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest total first, knowing every duration), each keeping a chain on one executor, `waves` (one depth at a time) and `local`; Changesets `unsupported` |
 
 A dispat cell runs its three modes and `local`, and its `npm run build` rows, in one container, three repetitions
-each, interleaved and in rotated order; an Nx or Turborepo cell runs its splits through both of its runners the same
-way. Every repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
+each, interleaved and in rotated order; an Nx or Turborepo cell runs its splits through both of its runners, and its
+reading C row, the same way. Every repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
 median with its range and sample count. A failed or timed-out repetition has no duration and counts as a trial.
 
 Before publication, the release workflow runs these cells on the checkout's own binary in a lane of its own, beside
@@ -492,8 +600,11 @@ the test lanes and the release experiments, and a failed dispat cell blocks the 
 in a job beside its test lanes when a change reaches dispat, the harness or the experiments package.
 
 - **Each task runs as**: what started every task of the row, and its reading, as [above](#what-each-row-runs).
-- **Window**: from before the executors start until the coordinator, or every comparison executor, has exited and every
-  held task has left its record. Executor shutdown is outside it.
+- **Source and outputs**: how the row's source reached its executors and their outputs the first checkout, and
+  whether the row belongs to reading C. A record written before this column reads as the harness's copy for a split
+  of Nx, Lerna or Turborepo, the mailbox for distributed dispat and nothing to deliver for `local`.
+- **Window**: from before the executors start until the coordinator, every comparison executor, or in reading C the
+  restore run, has exited and every held task has left its record. dispat's executor shutdown is outside it.
 - **First build start**: each repetition's, not only a median. Campaigns recorded before this release show it at one
   of two distant values, because a node put a task whose first claim was refused at the end of its queue. A node now
   proposes such a task again first, so the values sit together. Every repetition's value stays in the table so a
@@ -502,7 +613,7 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
 - **Hand-off per hop**: in a chain, from the end of what a build waits for (its provider's build, or its publication in
   the release) to the start of that build.
 - **Git processes per task**: Git processes each role started, from `GIT_TRACE2_EVENT`, Git's own helpers included,
-  over the cell's held tasks.
+  over the cell's held tasks, read from the evidence repetition.
 - **Refs created**: refs the run added to the origin.
 - **Plans**: `release plan ready` lines in the coordinator's log and in the executors' logs. Interpretation plans again
   on every node.
@@ -510,8 +621,8 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
   that reads prepared inputs, mostly before any executor proposes that task. An interpretation run whose tasks take
   their inputs from the pinned snapshots signs none.
 - **Proposals per accepted claim**: the claim proposals the orchestrator decided, over the claims the ledger accepted.
-  Each decision is a `claim accepted` or `claim refused` line in the orchestrator's log, which the harness runs at
-  `--log-level debug`; a refusal as not ready, which the ledger does not record, is counted, and a proposal sent again
+  Each decision is a `claim accepted` or `claim refused` line in the orchestrator's log, which the evidence repetition
+  runs at `--log-level debug`; a refusal as not ready, which the ledger does not record, is counted, and a proposal sent again
   after a lost reply counts once. A continuation, the claim a node sends with its result, is one proposal too, and has
   its own lines: `continuation admitted at the package settlement transaction's tip` or `continuation refused`. A run in
   which every task is claimed at its first proposal reports 1. Evidence recorded without those lines shows no figure.
@@ -526,7 +637,7 @@ applies, and fails when one is refused. A slower mode is a record, not a failure
 those tools, as in the other experiments.
 
 `manual-split` and `serial` are the harness's own fixed assignment. They have no scheduling, transport or
-verification, and the harness copies their outputs back. They are a lower bound for this graph, not a competing
+verification, and in readings A and B the harness copies their outputs back. They are a lower bound for this graph, not a competing
 scheduler. Every process of a cell runs on one host, so task start and end times share one wall clock with the
 window. Every node names the mailbox, the fixture's origin, by its absolute path on that host, so dispat reads and
 writes it [in place](../configuration/execution.md#endpoint), without `git push`, `git fetch` or `git ls-remote`, and an

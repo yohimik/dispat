@@ -355,7 +355,7 @@ llvmexperiment modes --cell <wide|chain|release|narrow|skew|long|ladder|chains> 
 | `chain`   | 12 packages in a chain, builds held 100 ms, root budget 12                                           | all three modes, `local`  | `serial`, the chain on one executor; `local` | `unsupported` |
 | `release` | a 6-package chain release, consumer builds wait for the provider's publication, a first-only sign step per package, builds and publications held 100 ms | all three modes, `local` | `unsupported`: no distributed release executor that gates builds on publications | `unsupported` |
 | `narrow`  | `wide` with a root budget of 3                                                                       | all three modes, `local`  | as `wide`                                   | `unsupported` |
-| `skew`    | 16 independent packages, the first 2 builds held 4 s and the other 14 held 100 ms, root budget 16    | all three modes, `local`  | `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest first onto the less loaded executor), `local` | `unsupported` |
+| `skew`    | 16 independent packages, the first 2 builds held 4 s and the other 14 held 100 ms, root budget 16    | all three modes, `local`  | `manual-split` (halves by package order), `best-split` (longest first onto the less loaded executor; a split by turns gives each executor the same packages, so it is not run again), `local` | `unsupported` |
 | `long`    | 8 independent packages, builds held 2 s, root budget 8                                               | all three modes, `local`  | `manual-split`, four packages per executor; `local` | `unsupported` |
 | `ladder`  | 5 levels of 2 packages, each depending on both packages of the level before, builds held 1 s       | all three modes, `local`  | `waves` (a level at a time, one package per executor, a stop after each level), `serial`, `local` | `unsupported` |
 
@@ -405,8 +405,8 @@ remote-cache row adds `-remote-cache` before `-r<n>`.
 
 The campaign runs dispat's `npm` rows for compilation in every cell the tools share and for all three modes in
 `wide`, and Nx's `direct` and Turborepo's `bun` rows for the splits that were each tool's fastest and its `local` run:
-`manual-split` in `wide` and `long`, `serial` in `chain`, `round-robin` and `best-split` in `skew`, `waves` in
-`ladder` and `best-split` in `chains`. The other splits lose by more than a second, more than the package manager's
+`manual-split` in `wide` and `long`, `serial` in `chain`, `best-split` in `skew`, `waves` in `ladder` and
+`best-split` in `chains`. The other splits lose by more than a second, more than the package manager's
 starts on their critical executor. Lerna runs its tasks through Nx, so its `direct` rows would repeat Nx's; `--runner
 direct` runs them by hand. The release and narrow cells keep each tool's default runner.
 
@@ -423,8 +423,10 @@ the first checkout:
 | `none`         | one checkout, nothing to deliver                                                            | every `local` row             | A or B |
 
 The campaign runs reading C as `manual-split` in `wide` and `long`, `serial` in `chain`, `best-split` in `skew` and
-`chains` and `waves` in `ladder`: the fastest distributed split of reading B for both tools (in `skew` `round-robin`
-and `best-split` give each executor the same packages). `--delivery remote-cache` runs every distributed mode that way by hand, with
+`chains` and `waves` in `ladder`: the fastest distributed split of reading B for both tools. That split is not always
+the tool's fastest run: Nx's `local` was as fast or faster in every cell, and Turborepo's through bun in four. A
+`local` run has nothing to deliver, so it stands in reading C as it is, and a tool's figure in any reading is its
+fastest split or its `local` run, whichever is faster (`fastestRun` in the docs plugin). `--delivery remote-cache` runs every distributed mode that way by hand, with
 `--runner` for Turborepo's `npm` row or Lerna. A remote-cache row runs, inside the window:
 
 1. on each executor, `git clone -q --single-branch --no-tags <origin> <empty folder>` from the origin dispat's nodes
@@ -438,15 +440,21 @@ and `best-split` give each executor the same packages). `--delivery remote-cache
    `parallel: 1`) or `lerna run build`, over every package: every task is a cache hit and its outputs are restored.
 
 The window closes when that run has exited and every task left one record. A task the restore run misses runs again
-and records twice, which fails the repetition. The fixture caches the build in reading C alone: each package's
+and records twice, which fails the repetition, and the cache's record must show one accepted upload and one served
+download per package, or the repetition fails. This is the event at which dispat's window closes too: the first
+checkout's own process has exited and holds every output. Each executor exits before the restore starts, since the
+restore finds only what the executors uploaded; dispat's nodes are long-lived and are stopped after the window, which
+favours dispat by the time from the last build's end to the restore run's start. A remote-cache row that times out
+once runs no further repetition in its cell, so a hung client costs one run timeout per row. The fixture caches the build in reading C alone: each package's
 `turbo.json` entry (`p01#build`) names `$TURBO_ROOT$/artifacts/p01/**`, since the held build writes at the root and
 Turborepo caches outside the package only through `$TURBO_ROOT$`, and the Nx target sets `cache: true`. Every machine
 gets its own `HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME`, because Nx 24 keeps its local cache under the home.
 
 The remote cache is the harness's own HTTP server on `127.0.0.1`, started before the window, empty, one per
 repetition, closed after it. It stores each artifact as a file under the repetition's folder, renamed into place once
-every declared byte has arrived, and answers only what the pinned clients send: Turborepo's status, artifact `GET`,
-`HEAD` and `PUT` and usage events under `/v8/artifacts` ([Remote Cache API](https://turborepo.dev/docs/openapi)), and
+every declared byte has arrived (an Nx upload is linked into place, so the first of two uploads of a hash is kept),
+and implements the routes the pinned clients use: Turborepo's status, artifact `GET`, `HEAD` (in the specification,
+not sent by Turborepo 2.11.17) and `PUT` and usage events under `/v8/artifacts` ([Remote Cache API](https://turborepo.dev/docs/openapi)), and
 Nx's `GET` and `PUT` of `/v1/cache/{hash}`, with 409 for a stored hash ([self-hosted cache
 specification](https://nx.dev/docs/kb/self-hosted-caching)), behind a bearer token, the repetition's secret.
 Turborepo finds it through `TURBO_API`, `TURBO_TOKEN` and `TURBO_TEAM`, Nx and Lerna through
@@ -457,7 +465,15 @@ self-hosted cache has no signature setting. What still differs: dispat signs its
 against them and flushes the mailbox, while neither cache signs and the server flushes nothing; the cache is plain
 HTTP and dispat's return endpoint HTTPS, both on loopback; the splits are still the harness's, `best-split` with
 every duration known; and a clone by path links Git's objects as dispat reads its mailbox in place, where a network
-would cost both more.
+would cost both more. Also unequal, each with the side it favours: the harness is the comparison tools' free
+coordinator, starting each executor, wave and the restore run the moment the step before exits (Nx and Turborepo,
+most in `ladder`); each executor's exit and Turborepo's last uploads are inside the window while dispat's nodes are
+stopped after it (dispat); artifacts are a few hundred bytes, moved up and down by a cache where dispat returns an
+output once, so reading C measures round trips, not bytes (neither, at this size); the cache is up before the window
+while dispat's return endpoint starts inside it (Nx and Turborepo); Nx and Lerna run with `NX_DAEMON=false`,
+`NX_TUI=false` and `CI=true` in every reading (neither on a CI machine; a daemon could start Nx's later `ladder` waves
+sooner); and dispat's timed repetitions run at its default log level, untraced, as every tool does, with debug lines
+and Git traces only in its untimed evidence repetitions.
 
 Every row of a sweep is held to one result: each package's output in the first checkout with the content its build
 wrote, whoever delivered it.
@@ -478,11 +494,17 @@ The narrow cell is the shape in which a distributed `dispat run` used to stall: 
 The campaign runs it for dispat alone, since the other tools' fixed split never meets a root budget. A stall shows as
 a `timeout` trial and fails the campaign.
 
+After its timed repetitions, each dispat row runs one evidence repetition, `runs/<row>-evidence1/`, kept in the
+record's `evidence` list: the first node at `--log-level debug` and every dispat process with `GIT_TRACE2_EVENT`. It
+is not timed. The summary takes no time figure from it and every counted column from it; a record without evidence
+repetitions takes its counts from the timed ones, which before these repetitions ran at debug level with tracing. A
+failed evidence repetition fails the cell.
+
 Each repetition keeps its evidence in `runs/<mode>-r<n>/` (or `runs/<mode>-<runner>-r<n>/`): the coordinator's and executors' logs with the harness's
 receive time in seconds before each line, `records.jsonl`, `window.json`, the origin's refs before and after,
 `graph-root.json` (the signed graph every executor fetches), `ledger-events.jsonl` (the kind, task and node of every
-signed ledger event) and `git-processes.json` (Git processes per role and subcommand, reduced from
-`GIT_TRACE2_EVENT`). A remote-cache row keeps `cache-requests.json`, every request the cache answered with its status,
+signed ledger event) and, in an evidence repetition, `git-processes.json` (Git processes per role and subcommand,
+reduced from `GIT_TRACE2_EVENT`). A remote-cache row keeps `cache-requests.json`, every request the cache answered with its status,
 bytes and times after the window opened, the restore run's log as `coordinator.log`, and in each executor's log the
 harness's lines where its clone started and ended. The verdict's `modes` object holds every repetition's figures, each read back from that folder:
 
@@ -506,7 +528,7 @@ harness's lines where its clone started and ended. The verdict's `modes` object 
 | `counts.interpretedSegmentTasks` | tasks the carrier labels with hybrid's interpreted segment                                  |
 
 Each mode's `summary` holds every figure's median, range and sample count over its completed repetitions, and how
-many it excluded. The report recomputes the counts and the window's spread from the repetitions and refuses a
+many it excluded; its counted columns come from the evidence repetitions where the mode has any. The report recomputes the counts and the window's spread from the repetitions and refuses a
 summary that differs, a failed or timed-out repetition with a duration, and an unsupported cell that ran a mode.
 
 Campaigns recorded before this release show the first build start at one of two distant values in every mode: a

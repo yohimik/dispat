@@ -168,6 +168,15 @@ Turborepo through bun, and each later task on an executor started 42 to 61 ms af
 in `ladder`, against 7 to 11 ms on Turborepo's splits. Hybrid and interpretation were measured through both runners in `wide` and
 `long` only, once: both were behind Turborepo in both readings.
 
+In both readings the Nx, Lerna and Turborepo executors' checkouts are cloned before the run starts and the harness
+copies their outputs to the first checkout, while dispat's nodes receive the source and return every output inside
+the run. A third reading, C, has Turborepo and Nx clone the source inside the run and deliver the outputs through
+their own remote cache, as the [experiments page](./internals/experiments.mdx#what-each-row-runs) describes. Its first
+measurement, on the same Mac, added a small fraction of the gap to Turborepo's and Nx's runs and left dispat behind
+Turborepo in every cell. Against Nx's reading C split dispat was ahead in `long` and `ladder` and slightly behind in the
+other four. A run on one machine delivers nothing, so each tool's reading C figure is the faster of its split and that
+run. The delivery does not explain the gap. The figures of reading C follow a full campaign.
+
 This table replaces one measured at commit 48dea18d, the median of nine repetitions from three campaigns, where `wide`
 took 4.43 s in compilation and lost to Nx's and Lerna's splits by about a second. That run named the mailbox by its
 `file://` URL, so the change from it includes the move to a mailbox read in place as well as the engine's changes.
