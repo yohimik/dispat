@@ -119,7 +119,7 @@ func TestRoundGitRetryAndDisagreement(t *testing.T) {
 			h, _, _, err := project.history(ctx, workers["first"].identity())
 			require.NoError(t, err)
 			if tc.replicas == 2 {
-				require.ErrorContains(t, attemptErr, "settlement disputed")
+				require.EqualError(t, attemptErr, "no matching miner quorum: the results of 2 miners disagree")
 				require.Empty(t, proofs)
 				require.Zero(t, h.Completed)
 				return
@@ -258,6 +258,71 @@ func TestGitQuorumReplacesASilentMinerWithTheNextProposal(t *testing.T) {
 		h, _, _, err := project.history(t.Context(), workers[name].identity())
 		require.NoError(t, err)
 		require.Equal(t, completed, h.Completed, name)
+	}
+}
+
+// TestGitRoundFailureNamesTheMinerAndTheDeadline runs free rounds over Git alone that end without a quorum. The
+// error names the miner that left its assignment unanswered by its key's start, the assignment, the task and the
+// deadline that passed, and how many results arrived of how many the quorum needs.
+func TestGitRoundFailureNamesTheMinerAndTheDeadline(t *testing.T) {
+	const answers, silent = "answers", "silent"
+	for _, tc := range []struct {
+		name             string
+		matches, maximum int
+		// miners propose in this order, each once the one before it was assigned.
+		miners []string
+		want   string
+	}{
+		{"one of one", 1, 1, []string{silent}, `miner silent (key %s) sent no usable result for assignment %s of task "build": its assignment deadline passed; 0 of 1 required results arrived`},
+		{"two of two", 2, 2, []string{answers, silent}, `miner silent (key %s) sent no usable result for assignment %s of task "build": its assignment deadline passed; 1 of 2 required results arrived`},
+		{"two of three", 2, 3, []string{answers, silent}, `miner silent (key %s) sent no usable result for assignment %s of task "build": its assignment deadline passed; 1 of 2 required results arrived; no other miner claimed the task before the admission deadline`},
+		{"fewer claimed than required", 2, 2, []string{answers}, `miner admission: only 1 of 2 required miners claimed task "build" before the admission deadline`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, _ := localMailbox(t)
+			workers := map[string]*mailbox{}
+			cfg := &models.MarketplaceConfig{MinerKeys: map[string]string{}}
+			for _, name := range []string{answers, silent} {
+				workers[name] = roundPeer(t)
+				cfg.MinerKeys[name] = workers[name].identity()
+			}
+			session := &Session{cfg: cfg, attempts: 1, key: project.private, admission: 12 * time.Second, log: zerolog.Nop()}
+			job := Work{ID: nonce(), Project: testMailboxURL, Run: "run", Task: "build", Attempt: 1, Count: 1, Outputs: []string{"out"}, Terms: Offer{Matches: tc.matches, MaximumMiners: tc.maximum, IsPrivate: true, TimeoutSeconds: 8, Reward: zeroReward}}
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			done := make(chan struct{})
+			var attemptErr error
+			go func() {
+				defer close(done)
+				_, attemptErr = session.attempt(ctx, job)
+			}()
+			offer, advert := roundOffer(t, ctx, workers[answers], project.identity(), "")
+			assigned := ""
+			for _, name := range tc.miners {
+				b := workers[name]
+				pending, err := b.publish(ctx, b.artifacts, offer.ID+"/pending/"+nonce(), proposal{Name: name, Offer: advert})
+				require.NoError(t, err)
+				var a approval
+				oid, err := b.await(ctx, b.source, offer.ID+"/assigned/"+pending, project.identity(), &a)
+				require.NoError(t, err)
+				if name == silent {
+					assigned = oid
+					continue
+				}
+				result := outcome{Offer: advert, Approval: oid, Success: true, Artifacts: artifactList{{Path: "out", Data: []byte("agreed")}}}
+				cipher, err := result.seal(offer.Recipient)
+				require.NoError(t, err)
+				_, err = b.publish(ctx, b.artifacts, offer.ID+"/outcome/"+oid, cipher)
+				require.NoError(t, err)
+			}
+			<-done
+			want := tc.want
+			if assigned != "" {
+				want = fmt.Sprintf(tc.want, workers[silent].identity()[:8], assigned[:12])
+			}
+			require.EqualError(t, attemptErr, want)
+			require.NotContains(t, attemptErr.Error(), workers[silent].identity()[8:], "only the start of a key is shown")
+		})
 	}
 }
 

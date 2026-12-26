@@ -120,7 +120,9 @@ The rest of the setup is the one in [Running tasks on miners](../configuration/m
   installs it only when `requiredMatches` results have the same digest. When the first two of a 2 of 3 differ, it
   admits a third. When an admitted miner misses its assignment's deadline, reports a failure or returns a result the
   first node cannot use, its seat goes to the next pinned miner that proposed, while the quorum has a seat left. The
-  miner that left earns nothing. A 1 of 1, 2 of 2 or 3 of 3 has no seat left, so such a miner fails the task.
+  miner that left earns nothing. A 1 of 1, 2 of 2 or 3 of 3 has no seat left, so such a miner fails the task. The
+  error names the miner by the start of its key, the assignment and the deadline that passed, and counts the results
+  that arrived.
 - `visibility: private` with the miners pinned in `minerKeys`. Work for miners nobody pinned, and any reward, needs a
   `sonic` block, and then every step of every job is a transaction.
 - `minReputation: 0` for new miners. A free task is scored in the project's own Git history, which starts at zero
@@ -140,7 +142,7 @@ sends no transaction for it.
 A free quorum needs dispat 1.11 or later on the first node and on every miner. A one-miner task works across
 versions. An older miner refuses a free quorum's offer with the warning `paid or public job requires Sonic` and
 proposes nothing. The run then ends with `miner admission: no miner claimed the task before the admission deadline`
-when every miner is older, or with `miner admission: context deadline exceeded` when one of two is.
+when every miner is older, or with `miner admission: only 1 of 2 required miners claimed task` when one of two is.
 
 ### Opt in or out as a miner
 

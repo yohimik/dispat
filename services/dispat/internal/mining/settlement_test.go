@@ -297,12 +297,13 @@ func TestSilentMinerDeadlineDuringAnEvidenceReadTimesItOut(t *testing.T) {
 }
 
 // TestGitOnlyDeadlineDuringAnEvidenceReadEndsTheRead: without a contract the
-// same killed read ends as the approval's deadline, as one that starts late does.
+// same killed read ends as the approval's deadline, as one that starts late does,
+// and says that this deadline passed.
 func TestGitOnlyDeadlineDuringAnEvidenceReadEndsTheRead(t *testing.T) {
 	r := settlementRound(t, nil)
 	stallingEvidenceListings(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	late := assignment{key: roundPeer(t).identity(), oid: "late", deadline: time.Now().Add(time.Second)}
-	require.ErrorIs(t, r.receive(ctx, &late), context.DeadlineExceeded)
+	require.ErrorIs(t, r.receive(ctx, &late), errMissedDeadline)
 }

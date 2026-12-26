@@ -312,6 +312,10 @@ func TestFreeMinerKilledDuringItsTaskLeavesNothingToRecover(t *testing.T) {
 	n.start(miner, "miner")
 	failed := n.wait(n.project)
 	require.NotEqual(t, 0, failed.Code, "the killed miner's assignment passes its deadline: %s%s", failed.Stdout, failed.Stderr)
+	failure := failed.Stdout + failed.Stderr
+	require.Contains(t, failure, "miner alpha (key "+n.identities["alpha"].public[:8]+") sent no usable result for assignment ", "the error names the miner")
+	require.Contains(t, failure, "its assignment deadline passed; 0 of 1 required results arrived", "and the deadline that passed")
+	require.NotContains(t, failure, `"error":"context deadline exceeded"`)
 	code, output := n.runReport()
 	require.Equal(t, 0, code, "the restarted miner serves the next run: %s\n%s", output, n.logs(miner))
 	require.Equal(t, freeReport, n.installed())

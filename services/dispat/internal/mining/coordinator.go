@@ -24,6 +24,10 @@ const (
 	unreadableArtifactsRepositoryFormat = "cannot read artifacts repository: %w"
 	minerAdmissionFormat                = "miner admission: %w"
 	unmatchedQuorumError                = "no matching miner quorum, settlement disputed"
+	unmatchedGitQuorumFormat            = "no matching miner quorum: the results of %d miners disagree"
+	missedAssignmentFormat              = "miner %s (key %s) sent no usable result for assignment %s of task %q: %w; %d of %d required results arrived"
+	unfilledAdmissionFormat             = "only %d of %d required miners claimed task %q before the admission deadline"
+	unreplacedMinerFormat               = "%w; no other miner claimed the task before the admission deadline"
 	minerReplacementFormat              = "miner replacement: %w"
 	unresolvedSettlementFormat          = "unresolved financial settlement for %s: %w"
 	unresolvedBondedSettlementFormat    = "unresolved bonded settlement for %s: %w"
@@ -34,6 +38,7 @@ var (
 	errUnclaimed      = errors.New("no miner claimed the task before the admission deadline")
 	errSettledFailure = errors.New("miner reported command failure")
 	errSilentMiner    = errors.New("confirmed miner published no outcome before its deadline")
+	errMissedDeadline = missedDeadlineError{}
 )
 
 const (
@@ -124,8 +129,8 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 		first := len(r.admitted)
 		wait, stop := context.WithTimeout(ctx, admission)
 		err = r.admit(wait, needed)
-		if err != nil && !r.approvalStarted && errors.Is(wait.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			err = errUnclaimed
+		if err != nil && errors.Is(wait.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			err = r.unfilled(needed)
 		}
 		stop()
 		if err != nil {
@@ -156,7 +161,43 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 			}
 		}
 	}
+	if r.chain == nil {
+		return empty, fmt.Errorf(unmatchedGitQuorumFormat, len(r.admitted))
+	}
 	return empty, errors.New(unmatchedQuorumError)
+}
+
+// unfilled says how far admission got when its deadline passed. Only a task no miner was approved for is
+// unclaimed, and may fall back to local work.
+func (r *round) unfilled(needed int) error {
+	if !r.approvalStarted {
+		return errUnclaimed
+	}
+	return fmt.Errorf(unfilledAdmissionFormat, len(r.admitted), needed, r.job.Task)
+}
+
+// unanswered says which miner left the task without a usable result, and how far the quorum got: results read,
+// and results the other admitted miners have published.
+func (r *round) unanswered(ctx context.Context, missed assignment, cause error) error {
+	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	refs, err := r.list(lookup, r.artifacts, r.job.ID+"/outcome/*")
+	arrived := 0
+	for _, a := range r.admitted {
+		if a.oid != missed.oid && (a.hash != [32]byte{} || err == nil && refs[r.job.ID+"/outcome/"+a.oid] != "") {
+			arrived++
+		}
+	}
+	return fmt.Errorf(missedAssignmentFormat, missed.name, shortKey(missed.key), shortObject(missed.oid), r.job.Task, cause, arrived, r.job.Terms.Matches)
+}
+
+// shortKey is the start of a miner's public key: enough to tell pinned keys apart in an error.
+func shortKey(key string) string {
+	return key[:min(len(key), 8)]
+}
+
+func shortObject(oid string) string {
+	return oid[:min(len(oid), 12)]
 }
 
 // Only the coordinator can remove its own exact offer. Leave all signed
@@ -216,17 +257,20 @@ func (r *round) receiveAll(ctx context.Context, first, needed int, admission tim
 // admits the next proposing miner. Seats given up count against the offer's
 // maximum miners, and the round's own deadline still bounds the whole task.
 func (r *round) replace(ctx context.Context, i, needed int, admission time.Duration, cause error) error {
-	if ctx.Err() != nil || len(r.admitted)+len(r.dropped) >= r.job.Terms.MaximumMiners {
-		return cause
-	}
 	missed := r.admitted[i]
+	if ctx.Err() != nil || len(r.admitted)+len(r.dropped) >= r.job.Terms.MaximumMiners {
+		return r.unanswered(ctx, missed, cause)
+	}
 	r.log.Warn().Err(cause).Str("assignment", missed.oid).Str("miner", missed.name).Msg("replacing a miner that returned no usable result")
 	r.dropped = append(r.dropped, missed.key)
 	r.admitted = slices.Delete(r.admitted, i, i+1)
 	wait, stop := context.WithTimeout(ctx, admission)
 	defer stop()
 	if err := r.admit(wait, needed); err != nil {
-		return fmt.Errorf(minerReplacementFormat, errors.Join(cause, err))
+		if errors.Is(wait.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			return fmt.Errorf(unreplacedMinerFormat, r.unanswered(ctx, missed, cause))
+		}
+		return fmt.Errorf(minerReplacementFormat, errors.Join(r.unanswered(ctx, missed, cause), err))
 	}
 	return nil
 }
@@ -483,13 +527,21 @@ func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) er
 	}
 }
 
+// missedDeadlineError is a Git-only assignment's passed deadline. It is still a context deadline: the read ran out of
+// time.
+type missedDeadlineError struct{}
+
+func (missedDeadlineError) Error() string { return "its assignment deadline passed" }
+
+func (missedDeadlineError) Is(target error) bool { return target == context.DeadlineExceeded }
+
 // deadlineError is how a miner's passed deadline ends its outcome's read: on Sonic it is a silent miner, timed out
 // and replaced; a Git-only approval has no contract to enforce its cutoff, and the read simply ran out of time.
 func deadlineError(isSonic bool) error {
 	if isSonic {
 		return errSilentMiner
 	}
-	return context.DeadlineExceeded
+	return errMissedDeadline
 }
 
 // excuse releases a miner whose signed failure outcome matches the evidence it
