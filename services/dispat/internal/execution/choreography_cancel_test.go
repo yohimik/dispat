@@ -12,8 +12,15 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
+// compiledCancellationReservation is the task's reservation as a compiled
+// claim expects it: the reservation commit and the ledger head beside it.
+type compiledCancellationReservation struct {
+	AssignmentOID string
+	Cursor        ChoreographyEventCursor
+}
+
 func newCompiledCancellationFixture(t *testing.T) (*mailboxFixture, *GitChoreographyPersist,
-	*FirstNodeBroker, ChoreographyRunBinding, ChoreographyTaskSpec, ChoreographyAssignmentReceipt) {
+	*FirstNodeBroker, ChoreographyRunBinding, ChoreographyTaskSpec, compiledCancellationReservation) {
 	t.Helper()
 	fixture, persist, binding, spec := newChoreographyLedgerFixtureWithSettings(t,
 		choreographyLedgerFixtureSettings{AuthorityID: "0123456789abcdef0123456789abcdef",
@@ -22,7 +29,7 @@ func newCompiledCancellationFixture(t *testing.T) (*mailboxFixture, *GitChoreogr
 	broker, err := RecoverFirstNodeBroker(t.Context(), choreographyFixtureBrokerOptions(persist))
 	require.NoError(t, err)
 	return fixture, persist, broker, binding, spec,
-		ChoreographyAssignmentReceipt{AssignmentOID: spec.ReservationOID,
+		compiledCancellationReservation{AssignmentOID: spec.ReservationOID,
 			Cursor: choreographyFixtureStartCursor(t, persist)}
 }
 

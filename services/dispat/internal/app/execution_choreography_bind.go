@@ -139,9 +139,6 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 		return nil, err
 	}
 	a.choreographyBound = choreographyBoundRuntimeState
-	if err := a.bindFirstLocalWorker(c, broker, verifyFirst); err != nil {
-		return nil, err
-	}
 	if err := a.bindTaskReturnHandler(c, broker, opts.ReturnChannel); err != nil {
 		return nil, err
 	}

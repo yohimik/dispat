@@ -127,9 +127,6 @@ type Coordinator struct {
 	choreographySummary     sync.Map // task name -> choreographyTaskSummary
 	choreographyReadyFrames sync.Map // task name -> first-node compiled ready frame
 	nativeWriterLanes       sync.Map // repository name -> *sync.Mutex
-	// LocalChoreographer executes one already durable v3 assignment through
-	// the same signed claim/result return path as a remote peer.
-	LocalChoreographer func(context.Context, string, ChoreographyEventCursor) error
 
 	// mailboxes is one open mailbox per link, opened by the caller so that
 	// this type never decides what a local object store is.

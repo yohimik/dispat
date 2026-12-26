@@ -35,8 +35,6 @@ const (
 	choreographyGitDuplicateOrEmptyPersistedCompiledTemplateError                                         = "execution: duplicate or empty persisted compiled template"
 	choreographyGitInvalidLocalAuthorityTaskSpecificationError                                            = "execution: invalid local authority task specification"
 	choreographyGitInvalidFirstNodeTaskSpecificationError                                                 = "execution: invalid first-node task specification"
-	choreographyGitInvalidCompiledAssignmentError                                                         = "execution: invalid compiled assignment"
-	choreographyGitCompiledAssignmentHasNoCanonicalTaskOrSlotError                                        = "execution: compiled assignment has no canonical task or slot"
 	choreographyGitInvalidLocalAuthorityOutcomeError                                                      = "execution: invalid local authority outcome"
 	choreographyGitReadyFrameNamesNoCanonicalTaskOrInputError                                             = "execution: ready frame names no canonical task or input"
 	choreographyGitClaimNamesNoTaskInTheCompleteSignedGraphRootError                                      = "execution: claim names no task in the complete signed graph root"
@@ -58,12 +56,6 @@ const (
 	choreographyGitInvalidCompiledCancellationError                                                       = "execution: invalid compiled cancellation"
 	choreographyGitCancellationAssignmentDiffersFromActiveAttemptError                                    = "execution: cancellation assignment differs from active attempt"
 	choreographyGitCancellationClaimIsNotDescendedFromOfferedAssignmentError                              = "execution: cancellation claim is not descended from offered assignment"
-	choreographyGitInvalidUnclaimedQueueFenceError                                                        = "execution: invalid unclaimed queue fence"
-	choreographyGitQueueFenceDiffersFromOfferedAssignmentError                                            = "execution: queue fence differs from offered assignment"
-	choreographyGitInvalidUnclaimedQueueDecisionError                                                     = "execution: invalid unclaimed queue decision"
-	choreographyGitFinalQueueDecisionLacksItsExactPreHookFenceError                                       = "execution: final queue decision lacks its exact pre-hook fence"
-	choreographyGitFinalQueueDecisionHasNoSignedCancellationError                                         = "execution: final queue decision has no signed cancellation"
-	choreographyGitQueueDecisionDiffersFromOfferedAssignmentError                                         = "execution: queue decision differs from offered assignment"
 	choreographyGitInvalidCancellationAcknowledgementError                                                = "execution: invalid cancellation acknowledgement"
 	choreographyGitCancellationRefIsNotAtTheObservedCancelError                                           = "execution: cancellation ref is not at the observed cancel"
 	choreographyGitExpectedASignedCancellationError                                                       = "execution: expected a signed cancellation"
@@ -103,7 +95,6 @@ const (
 	choreographyGitSingleEligibleNode                                                                     = 1
 	choreographyGitLedgerRootSequence                                                         uint64      = 0
 	choreographyGitFirstAttempt                                                                           = 1
-	choreographyGitNoSlotSequence                                                             uint64      = 0
 	choreographyGitSeekStartOffset                                                            int64       = 0
 	choreographyGitResultCopyBufferBytes                                                                  = 32 << 10
 	choreographyGitResultReadOverflowBytes                                                    int64       = 1
@@ -279,85 +270,6 @@ func NewGitChoreographyPersist(opts GitChoreographyOptions) (*GitChoreographyPer
 // read before is refused now.
 func (g *GitChoreographyPersist) taskDocumentLimit(task string) int64 {
 	return max(returnReplyLimit, g.templates[task].Limits.MaxManifestBytes)
-}
-
-// PersistAssignment atomically publishes one compiled placement on its one
-// logical task ref, the selected node's precreated index and the signed
-// ledger. It reserves no capacity; only a later accepted Claim does that.
-func (g *GitChoreographyPersist) PersistAssignment(ctx context.Context,
-	offer ChoreographyAssignmentOffer) (ChoreographyAssignmentReceipt, error) {
-	if err := g.opts.VerifyFirst(ctx); err != nil {
-		return ChoreographyAssignmentReceipt{}, err
-	}
-	a := offer.Assignment
-	if a == nil || a.Protocol != ChoreographyProtocolVersion ||
-		a.Run != g.opts.Binding.Run || a.Generation != g.opts.Binding.Generation ||
-		a.PlanDigest != g.opts.Binding.PlanDigest || a.Task == choreographyGitAbsentState || a.Node == choreographyGitAbsentState ||
-		a.GraphDigest != g.opts.Binding.GraphDigest || a.BootstrapOID != g.opts.BootstrapOID ||
-		a.Attempt < choreographyGitFirstAttempt || offer.ExpectedTaskOID == choreographyGitAbsentState {
-		return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyGitInvalidCompiledAssignmentError)
-	}
-	spec := g.tasks[a.Task]
-	if spec.Task == choreographyGitAbsentState || spec.Branch != a.Branch || spec.Kind != a.Kind || spec.Stage != a.Stage ||
-		(offer.SlotBranch == choreographyGitAbsentState) != (offer.OldSlotOID == choreographyGitAbsentState) ||
-		(offer.SlotBranch == choreographyGitAbsentState && offer.SlotSequence != choreographyGitNoSlotSequence) ||
-		(offer.SlotBranch != choreographyGitAbsentState && offer.SlotSequence == choreographyGitNoSlotSequence) {
-		return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyGitCompiledAssignmentHasNoCanonicalTaskOrSlotError)
-	}
-	mailbox := g.opts.Mailbox
-	document, err := json.Marshal(offer)
-	if err != nil {
-		return ChoreographyAssignmentReceipt{}, err
-	}
-	sum := sha256.Sum256(document)
-	identity := hex.EncodeToString(sum[:])
-	assignmentOID, slotOID := g.pendingOfferOIDs(identity)
-	if assignmentOID == choreographyGitAbsentState {
-		assignmentOID, err = mailbox.PrepareAssignmentOnReservation(ctx, a, offer.ExpectedTaskOID)
-		if err != nil {
-			return ChoreographyAssignmentReceipt{}, err
-		}
-	}
-	if offer.SlotBranch != choreographyGitAbsentState && slotOID == choreographyGitAbsentState {
-		notice := &SlotNotice{Header: Header{Protocol: ChoreographyProtocolVersion,
-			Kind: KindSlot, Run: a.Run, Generation: a.Generation,
-			PlanDigest: a.PlanDigest, Task: a.Task, Attempt: a.Attempt,
-			Node: a.Node, Branch: offer.SlotBranch,
-			IssuedAt: time.Now().UTC().Format(time.RFC3339)},
-			BootstrapOID: g.opts.BootstrapOID,
-			Sequence:     offer.SlotSequence, TaskBranch: a.Branch, AssignmentOID: assignmentOID}
-		slotOID, err = mailbox.PrepareSlotNotice(ctx, notice, offer.OldSlotOID)
-		if err != nil {
-			return ChoreographyAssignmentReceipt{}, err
-		}
-	}
-	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
-		Identity: identity, TaskBranch: a.Branch,
-		OldTaskOID: offer.ExpectedTaskOID, NewTaskOID: assignmentOID,
-		SlotBranch: offer.SlotBranch, OldSlotOID: offer.OldSlotOID, NewSlotOID: slotOID,
-		Event: ChoreographyEvent{Kind: ChoreographyAssignmentOffered, Task: a.Task,
-			Attempt: a.Attempt, Node: a.Node, TaskOID: assignmentOID,
-			PriorTaskOID: offer.ExpectedTaskOID, SlotBranch: offer.SlotBranch,
-			PriorSlotOID: offer.OldSlotOID, SlotOID: slotOID,
-			InputsDigest: CompiledClaimInputDigest(assignmentOID)},
-	}); err != nil {
-		return ChoreographyAssignmentReceipt{}, err
-	}
-	cursor, err := g.LedgerHead(ctx)
-	if err != nil {
-		return ChoreographyAssignmentReceipt{}, err
-	}
-	return ChoreographyAssignmentReceipt{AssignmentOID: assignmentOID, SlotOID: slotOID,
-		Cursor: cursor}, nil
-}
-
-func (g *GitChoreographyPersist) pendingOfferOIDs(identity string) (task, slot string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if mutation, found := g.pending.findMutation(identity); found {
-		return mutation.NewTaskOID, mutation.NewSlotOID
-	}
-	return choreographyGitAbsentState, choreographyGitAbsentState
 }
 
 func (g *GitChoreographyPersist) acceptedCursor(digest string) ChoreographyEventCursor {
@@ -973,126 +885,6 @@ func (g *GitChoreographyPersist) PersistCancel(ctx context.Context,
 	}
 	return ChoreographyCancellationReceipt{OID: oid,
 		CancelReplyDeadlineUTC: c.CancelReplyDeadlineUTC}, nil
-}
-
-// PersistQueueFence revokes a final unclaimed offer before any failure hook.
-// The signed Cancel wins Assignment's exact CAS against a late Claim, while
-// the ledger has no terminal event until the hook has settled.
-func (g *GitChoreographyPersist) PersistQueueFence(ctx context.Context,
-	f ChoreographyQueueFence) (string, error) {
-	if err := g.opts.VerifyFirst(ctx); err != nil {
-		return choreographyGitAbsentState, err
-	}
-	if f.ChoreographyRunBinding != g.opts.Binding || f.Task == choreographyGitAbsentState ||
-		f.Attempt < choreographyGitFirstAttempt || f.Node == choreographyGitAbsentState || f.AssignmentOID == choreographyGitAbsentState ||
-		g.tasks[f.Task].Branch != f.Branch {
-		return choreographyGitAbsentState, fmt.Errorf(choreographyGitInvalidUnclaimedQueueFenceError)
-	}
-	m := g.opts.Mailbox
-	view, err := m.OpenCarriedAssignment(ctx, f.AssignmentOID, g.taskDocumentLimit(f.Task))
-	if err != nil {
-		return choreographyGitAbsentState, err
-	}
-	a := view.Assignment
-	if a.Protocol != ChoreographyProtocolVersion || a.Run != f.Run ||
-		a.Generation != f.Generation || a.PlanDigest != f.PlanDigest ||
-		a.GraphDigest != f.GraphDigest || a.Task != f.Task ||
-		a.Branch != f.Branch || a.Attempt != f.Attempt || a.Node != f.Node {
-		return choreographyGitAbsentState, fmt.Errorf(choreographyGitQueueFenceDiffersFromOfferedAssignmentError)
-	}
-	header := a.Header
-	header.IssuedAt = time.Now().UTC().Format(time.RFC3339)
-	withdrawal := Withdrawal{Header: header, Assignment: f.AssignmentOID, Tip: f.AssignmentOID}
-	document, err := json.Marshal(withdrawal)
-	if err != nil {
-		return choreographyGitAbsentState, err
-	}
-	sum := sha256.Sum256(document)
-	identity := hex.EncodeToString(sum[:])
-	oid := g.pendingTaskOID(identity)
-	if oid == choreographyGitAbsentState {
-		oid, err = m.commitMessage(ctx, MessageCancel, document, []string{f.AssignmentOID}, nil)
-		if err != nil {
-			return choreographyGitAbsentState, err
-		}
-	}
-	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
-		Identity: identity, TaskBranch: f.Branch,
-		OldTaskOID: f.AssignmentOID, NewTaskOID: oid,
-		Event: ChoreographyEvent{Kind: ChoreographyQueueFenced, Task: f.Task,
-			Attempt: f.Attempt, Node: f.Node, TaskOID: oid,
-			PriorTaskOID: f.AssignmentOID},
-	}); err != nil {
-		return choreographyGitAbsentState, err
-	}
-	return oid, nil
-}
-
-// PersistUnclaimedDecision advances a queued attempt to a signed retry or
-// final decision. A final decision's parent is the pre-hook queue fence.
-func (g *GitChoreographyPersist) PersistUnclaimedDecision(ctx context.Context,
-	d ChoreographyDecision) (string, error) {
-	if err := g.opts.VerifyFirst(ctx); err != nil {
-		return choreographyGitAbsentState, err
-	}
-	if d.ChoreographyRunBinding != g.opts.Binding || !d.Unclaimed || d.Task == choreographyGitAbsentState ||
-		d.Attempt < choreographyGitFirstAttempt || d.Node == choreographyGitAbsentState || d.ResultOID == choreographyGitAbsentState || d.Succeeded ||
-		g.tasks[d.Task].Branch != d.Branch || d.Retry &&
-		(d.PackageOutcome != choreographyGitAbsentState || d.OfferedOID != choreographyGitAbsentState) ||
-		!d.Retry && d.OfferedOID == choreographyGitAbsentState {
-		return choreographyGitAbsentState, fmt.Errorf(choreographyGitInvalidUnclaimedQueueDecisionError)
-	}
-	m := g.opts.Mailbox
-	assignmentOID := d.ResultOID
-	if !d.Retry {
-		assignmentOID = d.OfferedOID
-		parents, err := m.plumbing.CommitParents(ctx, d.ResultOID)
-		if err != nil || len(parents) != choreographyGitClaimCarrierParentCount || parents[choreographyGitFirstParentIndex] != d.OfferedOID {
-			return choreographyGitAbsentState, fmt.Errorf(choreographyGitFinalQueueDecisionLacksItsExactPreHookFenceError)
-		}
-		fence, err := m.readTree(ctx, d.ResultOID)
-		if err != nil || fence.kind != MessageCancel {
-			return choreographyGitAbsentState, fmt.Errorf(choreographyGitFinalQueueDecisionHasNoSignedCancellationError)
-		}
-	}
-	view, err := m.OpenCarriedAssignment(ctx, assignmentOID, g.taskDocumentLimit(d.Task))
-	if err != nil {
-		return choreographyGitAbsentState, err
-	}
-	a := view.Assignment
-	if a.Run != d.Run || a.Generation != d.Generation ||
-		a.PlanDigest != d.PlanDigest || a.GraphDigest != d.GraphDigest ||
-		a.Protocol != ChoreographyProtocolVersion || a.Task != d.Task ||
-		a.Branch != d.Branch || a.Attempt != d.Attempt || a.Node != d.Node {
-		return choreographyGitAbsentState, fmt.Errorf(choreographyGitQueueDecisionDiffersFromOfferedAssignmentError)
-	}
-	document, err := json.Marshal(d)
-	if err != nil {
-		return choreographyGitAbsentState, err
-	}
-	sum := sha256.Sum256(document)
-	identity := hex.EncodeToString(sum[:])
-	oid := g.pendingTaskOID(identity)
-	if oid == choreographyGitAbsentState {
-		oid, err = m.commitMessage(ctx, choreographyDecisionKind, document, []string{d.ResultOID}, nil)
-		if err != nil {
-			return choreographyGitAbsentState, err
-		}
-	}
-	kind := ChoreographyTerminal
-	if d.Retry {
-		kind = ChoreographyRetryReady
-	}
-	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
-		Identity: identity, TaskBranch: d.Branch,
-		OldTaskOID: d.ResultOID, NewTaskOID: oid,
-		Event: ChoreographyEvent{Kind: kind, Task: d.Task, Attempt: d.Attempt,
-			Node: d.Node, TaskOID: oid, PriorTaskOID: d.ResultOID,
-			Package: g.tasks[d.Task].Package, PackageOutcome: d.PackageOutcome},
-	}); err != nil {
-		return choreographyGitAbsentState, err
-	}
-	return oid, nil
 }
 
 func (g *GitChoreographyPersist) PersistAck(ctx context.Context, p ChoreographyAckProposal) (ChoreographyReceipt, error) {

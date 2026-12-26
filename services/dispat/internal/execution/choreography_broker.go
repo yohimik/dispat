@@ -33,7 +33,6 @@ const (
 	choreographyFailurePartSnapshot                                                            = "snapshot"
 	choreographyFailurePartPlacement                                                           = "placement"
 	choreographyFailureDigestHexSize                                                           = sha256.Size * 2
-	choreographyOfferBlockedPackageError                                                       = "execution: compiled offer names blocked package"
 	choreographyPreparedIdentityMismatchError                                                  = "execution: claim prepared input differs from signed ready-frame identity"
 	choreographyResolvedPreparedMismatchFormat                                                 = "execution: task %q prepared input differs from first-node state: proposed %q, resolved %q"
 	choreographyResolvedPredecessorMismatchFormat                                              = "execution: task %q predecessor result identities differ from first-node state: proposed %q, resolved %q"
@@ -72,22 +71,11 @@ const (
 	choreographyBrokerOutcomeSkipped                                                           = "skipped"
 	choreographyBrokerOutcomeCancelled                                                         = "cancelled"
 	choreographyBrokerOutcomeRecordBlocked                                                     = "record-blocked"
-	choreographyBrokerClaimWonTheQueuedAssignmentError                                         = "execution: claim won the queued assignment"
 	choreographyBrokerFatalChoreographyInputBindingError                                       = "execution: fatal choreography input binding"
 	choreographyBrokerResultWonTheCancellationRaceError                                        = "execution: result won the cancellation race"
 	choreographyBrokerTaskAlreadyFinalBeforeCancellationError                                  = "execution: logical task finality won the cancellation race"
-	choreographyBrokerCompiledOfferHasNoAssignmentError                                        = "execution: compiled offer has no assignment"
-	choreographyBrokerCompiledOfferDiffersFromReadyTaskError                                   = "execution: compiled offer differs from ready task"
-	choreographyBrokerCompiledTaskIsBlockedByPreparedProviderNamedErrorFormat                  = "execution: compiled task is blocked by prepared provider %s"
-	choreographyBrokerCompiledOfferNamesBlockedPackageCauseErrorFormat                         = "execution: compiled offer names blocked package: %w"
-	choreographyBrokerCompiledSlotDoesNotMatchSelectedNodeError                                = "execution: compiled slot does not match selected node"
-	choreographyBrokerCompiledAssignmentHasNoDurableReceiptError                               = "execution: compiled assignment has no durable receipt"
 	choreographyBrokerCancellationDoesNotNameAnActiveClaimError                                = "execution: cancellation does not name an active claim"
 	choreographyBrokerCancellationHasNoDurableTaskRefError                                     = "execution: cancellation has no durable task ref"
-	choreographyBrokerQueueFenceDoesNotNameAnUnclaimedOfferError                               = "execution: queue fence does not name an unclaimed offer"
-	choreographyBrokerQueueFenceHasNoDurableTaskRefError                                       = "execution: queue fence has no durable task ref"
-	choreographyBrokerQueueDecisionDoesNotNameAnUnclaimedOfferError                            = "execution: queue decision does not name an unclaimed offer"
-	choreographyBrokerQueueDecisionHasNoDurableTaskRefError                                    = "execution: queue decision has no durable task ref"
 	choreographyBrokerIncompleteFirstNodeBrokerConfigurationError                              = "execution: incomplete first-node broker configuration"
 	choreographyBrokerInvalidStageBudgetError                                                  = "execution: invalid stage budget"
 	choreographyBrokerInvalidNodeCapacityError                                                 = "execution: invalid node capacity"
@@ -153,8 +141,6 @@ const (
 	choreographyBrokerReceiptQueryNamesAnotherTaskRefError                                     = "execution: receipt query names another task ref"
 )
 
-var errChoreographyClaimWon = errors.New(choreographyBrokerClaimWonTheQueuedAssignmentError)
-
 // ErrChoreographyBindingFatal means trusted effective-input resolution failed
 // after exact graph readiness. The broker signs RunStopping before returning it.
 var ErrChoreographyBindingFatal = errors.New(choreographyBrokerFatalChoreographyInputBindingError)
@@ -204,10 +190,7 @@ type ChoreographyTaskSpec struct {
 // PersistDecision records retry or finality on that same task ref before the
 // indexed graph or capacity ledger changes.
 type ChoreographyPersistable interface {
-	PersistAssignment(context.Context, ChoreographyAssignmentOffer) (ChoreographyAssignmentReceipt, error)
 	PersistCancel(context.Context, ChoreographyCancellation) (ChoreographyCancellationReceipt, error)
-	PersistQueueFence(context.Context, ChoreographyQueueFence) (string, error)
-	PersistUnclaimedDecision(context.Context, ChoreographyDecision) (string, error)
 	PersistClaim(context.Context, ChoreographyClaimProposal) (ChoreographyReceipt, error)
 	PersistRefusal(context.Context, ChoreographyClaimProposal, string) (ChoreographyReceipt, error)
 	PersistResult(context.Context, ChoreographyResultProposal, *os.File) (ChoreographyReceipt, error)
@@ -222,23 +205,6 @@ type ChoreographyPersistable interface {
 	ReadEvents(context.Context, ChoreographyEventCursor, int) (ChoreographyEventPage, error)
 	LedgerHead(context.Context) (ChoreographyEventCursor, error)
 	StopClaims(context.Context) (ChoreographyEventCursor, error)
-}
-
-// ChoreographyAssignmentOffer is the first node's compiled placement. Its
-// optional slot identifies a precreated peer index; first-local work needs
-// no remote notice but still advances the task and ledger atomically.
-type ChoreographyAssignmentOffer struct {
-	Assignment      *Assignment
-	ExpectedTaskOID string
-	SlotBranch      string
-	OldSlotOID      string
-	SlotSequence    uint64
-}
-
-type ChoreographyAssignmentReceipt struct {
-	AssignmentOID string
-	SlotOID       string
-	Cursor        ChoreographyEventCursor
 }
 
 // ChoreographyDecision is made by the first node's release/task policy after
@@ -261,17 +227,6 @@ type ChoreographyDecision struct {
 	Unclaimed      bool
 	Succeeded      bool
 	PackageOutcome string
-}
-
-// ChoreographyQueueFence revokes an exhausted unclaimed offer before a
-// package failure hook runs, without discharging graph successors yet.
-type ChoreographyQueueFence struct {
-	ChoreographyRunBinding
-	Task          string
-	Branch        string
-	Attempt       int
-	Node          string
-	AssignmentOID string
 }
 
 // ChoreographyCancellation is the first node's exact revocation of an
@@ -429,56 +384,6 @@ func choreographyPredecessorIdentity(resultOutputOID, terminalTaskOID string) st
 	return terminalTaskOID
 }
 
-// OfferAssignment applies the compilation mode's chosen placement without
-// charging capacity. The selected node must still return a signed Claim
-// receipt before executing the frame.
-func (b *FirstNodeBroker) OfferAssignment(ctx context.Context,
-	offer ChoreographyAssignmentOffer) (ChoreographyAssignmentReceipt, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	a := offer.Assignment
-	if a == nil {
-		return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyBrokerCompiledOfferHasNoAssignmentError)
-	}
-	task := b.tasks[a.Task]
-	if task == nil || task.spec.Virtual || task.spec.LocalAuthority ||
-		task.remaining != choreographyBrokerNoClaimableEdges || task.terminal || task.claim != choreographyBrokerAbsentState || task.offeredNode != choreographyBrokerAbsentState ||
-		b.stopping || b.sealed || a.Run != b.binding.Run || a.Generation != b.binding.Generation ||
-		a.PlanDigest != b.binding.PlanDigest || a.Protocol != ChoreographyProtocolVersion ||
-		a.GraphDigest != b.binding.GraphDigest ||
-		a.Attempt != task.attempt || a.Kind != task.spec.Kind || a.Stage != task.spec.Stage ||
-		a.Branch != task.spec.Branch || !slices.Contains(task.spec.EligibleNodes, a.Node) ||
-		a.Weight != task.spec.Weight ||
-		offer.ExpectedTaskOID != task.tip {
-		return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyBrokerCompiledOfferDiffersFromReadyTaskError)
-	}
-	if task.preparedBlockedBy != choreographyBrokerAbsentState {
-		return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyBrokerCompiledTaskIsBlockedByPreparedProviderNamedErrorFormat, task.preparedBlockedBy)
-	}
-	if task.spec.Kind != string(KindPrepare) && task.spec.Package != choreographyBrokerAbsentState && b.outcomePolicy != nil {
-		skip, _, err := b.outcomePolicy.ShouldSkip(task.spec.Package)
-		if err != nil {
-			return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyBrokerCompiledOfferNamesBlockedPackageCauseErrorFormat, err)
-		}
-		if skip || b.packageDead(task.spec.Package) {
-			return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyOfferBlockedPackageError)
-		}
-	}
-	if b.firstNode != choreographyBrokerAbsentState && (a.Node == b.firstNode) != (offer.SlotBranch == choreographyBrokerAbsentState) {
-		return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyBrokerCompiledSlotDoesNotMatchSelectedNodeError)
-	}
-	receipt, err := b.persist.PersistAssignment(ctx, offer)
-	if err != nil {
-		return ChoreographyAssignmentReceipt{}, err
-	}
-	if receipt.AssignmentOID == choreographyBrokerAbsentState || offer.SlotBranch != choreographyBrokerAbsentState && receipt.SlotOID == choreographyBrokerAbsentState {
-		return ChoreographyAssignmentReceipt{}, fmt.Errorf(choreographyBrokerCompiledAssignmentHasNoDurableReceiptError)
-	}
-	task.tip, task.offeredNode = receipt.AssignmentOID, a.Node
-	task.inputsDigest = CompiledClaimInputDigest(receipt.AssignmentOID)
-	return receipt, nil
-}
-
 // CancelClaim writes the exact signed Cancel before the first node treats a
 // timed-out command as stopped. Capacity remains charged until Ack or Result
 // is followed by a durable decision.
@@ -525,83 +430,6 @@ func (b *FirstNodeBroker) CancelClaim(ctx context.Context,
 		}
 	}
 	return receipt.OID, nil
-}
-
-// FenceUnclaimedOffer closes the task-ref Claim CAS before failure hooks run.
-// The task remains logically unsettled until DecideUnclaimedOffer writes the
-// terminal event after those hooks and package outcome have settled.
-func (b *FirstNodeBroker) FenceUnclaimedOffer(ctx context.Context,
-	f ChoreographyQueueFence) (string, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	task := b.tasks[f.Task]
-	if task != nil && task.claim != choreographyBrokerAbsentState && task.attempt == f.Attempt &&
-		task.spec.Branch == f.Branch {
-		return choreographyBrokerAbsentState, errChoreographyClaimWon
-	}
-	if f.ChoreographyRunBinding != b.binding || task == nil || task.terminal ||
-		task.claim != choreographyBrokerAbsentState || task.queueFence != choreographyBrokerAbsentState || task.offeredNode != f.Node ||
-		task.attempt != f.Attempt || task.spec.Branch != f.Branch ||
-		task.tip != f.AssignmentOID || f.AssignmentOID == choreographyBrokerAbsentState {
-		return choreographyBrokerAbsentState, fmt.Errorf(choreographyBrokerQueueFenceDoesNotNameAnUnclaimedOfferError)
-	}
-	oid, err := b.persist.PersistQueueFence(ctx, f)
-	if err != nil {
-		return choreographyBrokerAbsentState, err
-	}
-	if oid == choreographyBrokerAbsentState {
-		return choreographyBrokerAbsentState, fmt.Errorf(choreographyBrokerQueueFenceHasNoDurableTaskRefError)
-	}
-	task.queueFence, task.queueOffered, task.tip = oid, f.AssignmentOID, oid
-	return oid, nil
-}
-
-// DecideUnclaimedOffer advances the one logical task ref after an exact
-// queue timeout. No Claim won its CAS, so no node or budget capacity was ever
-// charged. The final exhausted attempt is held for release outcome policy.
-func (b *FirstNodeBroker) DecideUnclaimedOffer(ctx context.Context,
-	d ChoreographyDecision) error {
-	ctx = withLedgerReadStep(ctx)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	task := b.tasks[d.Task]
-	if task != nil && task.claim != choreographyBrokerAbsentState && task.attempt == d.Attempt &&
-		task.spec.Branch == d.Branch {
-		return errChoreographyClaimWon
-	}
-	if d.ChoreographyRunBinding != b.binding || task == nil || task.terminal ||
-		task.claim != choreographyBrokerAbsentState || task.offeredNode == choreographyBrokerAbsentState ||
-		d.Branch != task.spec.Branch || d.Attempt != task.attempt ||
-		d.Node != task.offeredNode || d.ResultOID != task.tip ||
-		(d.Retry && (task.queueFence != choreographyBrokerAbsentState || d.OfferedOID != choreographyBrokerAbsentState) ||
-			!d.Retry && (task.queueFence == choreographyBrokerAbsentState || d.ResultOID != task.queueFence ||
-				d.OfferedOID != task.queueOffered)) ||
-		!d.Unclaimed || d.Succeeded || d.Retry &&
-		(d.PackageOutcome != choreographyBrokerAbsentState || task.attempt >= task.spec.EffectiveMaxAttempts()) {
-		return fmt.Errorf(choreographyBrokerQueueDecisionDoesNotNameAnUnclaimedOfferError)
-	}
-	if err := b.validatePackageOutcome(task.spec.Package, d.PackageOutcome); err != nil {
-		return err
-	}
-	oid, err := b.persist.PersistUnclaimedDecision(ctx, d)
-	if err != nil {
-		return err
-	}
-	if oid == choreographyBrokerAbsentState {
-		return fmt.Errorf(choreographyBrokerQueueDecisionHasNoDurableTaskRefError)
-	}
-	task.tip, task.offeredNode, task.queueFence, task.queueOffered = oid, choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState
-	if d.Retry {
-		task.attempt++
-		task.frameReady, task.preparedInputOID = choreographyBrokerTaskFrameUnready, choreographyBrokerAbsentState
-		return nil
-	}
-	task.terminal = choreographyBrokerTaskTerminal
-	if err := b.applyPackageOutcome(task.spec.Package, d.PackageOutcome); err != nil {
-		return err
-	}
-	b.discharge(task)
-	return nil
 }
 
 // FirstNodeBroker validates a proposal against an indexed graph and budgets,

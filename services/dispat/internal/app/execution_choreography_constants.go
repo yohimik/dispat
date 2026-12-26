@@ -7,7 +7,6 @@ const (
 	choreographyAbsentFenceSequence                        = 0
 	choreographyAbsentIdentityText                         = ""
 	choreographyAmbiguousStageErrorFormat                  = "execution: ambiguous compiled stage %s"
-	choreographyAssignmentLogKey                           = "assignment"
 	choreographyBeforeAllStageName                         = "beforeAll"
 	choreographyBoundRuntimeState                          = true
 	choreographyCancelledOutcomeName                       = "cancelled"
@@ -17,7 +16,6 @@ const (
 	choreographyEmptyRunBudgetErrorFormat                  = "execution: %s run budget has no capacity"
 	choreographyFailedOutcomeName                          = "failed"
 	choreographyFailureHookName                            = "onFail"
-	choreographyFirstEndpointIndex                         = 0
 	choreographyFirstNodeState                             = true
 	choreographyFirstOnlyBlockMismatchErrorText            = "execution: first-only block names another task"
 	choreographyFirstOnlyCapacityErrorFormat               = "execution: first-only task %q exceeds first-node capacity"
@@ -48,15 +46,10 @@ const (
 	choreographyLocalAuthorityCapacityErrorFormat          = "execution: local authority task %q exceeds first-node capacity"
 	choreographyLocalAuthorityClaimMismatchErrorText       = "execution: local authority claim names another compiled task"
 	choreographyLocalAuthorityState                        = true
-	choreographyLocalDirectoryMode                         = 0o700
 	choreographyLocalEffectTaskMismatchErrorText           = "execution: local release effect names another compiled task"
 	choreographyLocalRecordingModeName                     = "local-only"
-	choreographyLocalStateCreationErrorFormat              = "execution: first-local task state cannot be created: %w"
-	choreographyLocalStateDirectoryName                    = "first-local"
-	choreographyLocalStatePersistenceErrorFormat           = "execution: first-local task state is not durable: %w"
 	choreographyLocalTagReadErrorFormat                    = "execution: local release tag %s cannot be read: %w"
 	choreographyLocalTargetReadErrorFormat                 = "execution: local release target %s cannot be read: %w"
-	choreographyLocalTaskUnsettledLogText                  = "first-local worker could not settle its offered task"
 	choreographyMissingBlockedIdentityErrorText            = "execution: blocked release task has no compiled identity or cause"
 	choreographyMissingBudgetGraphErrorText                = "execution: no compiled graph for run budgets"
 	choreographyMissingDeferredPushReceiptErrorFormat      = "execution: deferred pushed release %s has no exact durable publication receipt"
@@ -65,7 +58,6 @@ const (
 	choreographyMissingFirstCapacityErrorText              = "execution: release roster has no first-node capacity"
 	choreographyMissingInputResolverErrorText              = "execution: complete compiled graph has no signed effective-input resolver"
 	choreographyMissingJournalOwnerErrorText               = "execution: first-node run journal has no current owner"
-	choreographyMissingLocalAuthorityErrorText             = "execution: first-local choreography cannot establish its authority"
 	choreographyMissingLocalClaimReceiptErrorText          = "execution: local authority task lacks its exact signed claim receipt"
 	choreographyMissingNativeRecordErrorFormat             = "execution: successful pushed release %s has no exact native record"
 	choreographyMissingNativeTicketTaskErrorText           = "execution: first-only ticket has no compiled native task"
@@ -94,7 +86,6 @@ const (
 	choreographyOutcomeTaskPrefixText                      = "outcome:"
 	choreographyOutputPreparedState                        = true
 	choreographyOutputSettledState                         = true
-	choreographyOwnershipCheckTimeoutSeconds               = 30
 	choreographyPreparedReceiptMismatchErrorFormat         = "execution: prepared release differs from held receipt for %s"
 	choreographyPublishStageName                           = "publish"
 	choreographyPushedTagReadErrorFormat                   = "execution: pushed tag %s cannot be read: %w"
@@ -108,8 +99,6 @@ const (
 	choreographyRetainedRunState                           = true
 	choreographyRetainedSweepBudgetMismatchErrorText       = "execution: retained sweep budget differs from the captured policy"
 	choreographyRevertHookName                             = "revert"
-	choreographySeenFileExtensionText                      = ".json"
-	choreographySeenFilePrefixText                         = "seen-"
 	choreographySkipDeclinedState                          = false
 	choreographySkipHookName                               = "onSkip"
 	choreographySkippedOutcomeName                         = "skipped"
