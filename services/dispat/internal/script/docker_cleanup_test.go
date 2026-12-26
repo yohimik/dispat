@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,6 +84,8 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	t.Setenv(cleanupExitKey, cleanupNoValue)
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(cleanupScript), cleanupFileMode))
 	fixture.runner = NewDockerRuntime(fixture.root, models.Runtime{Image: imagePin}, nil, zerolog.New(&fixture.events))
+	// Each fixture represents a fresh dispat process.
+	fixture.runner.sweepStarted = new(atomic.Bool)
 	return fixture
 }
 
@@ -289,4 +292,33 @@ func TestDockerCancellationPreservesAnUnconfirmedRemoval(t *testing.T) {
 	require.ErrorIs(t, err, ErrProcessGroupUnsettled)
 	require.Regexp(t, cleanupRemovePattern, f.calls())
 	require.NotContains(t, f.calls(), "run --rm")
+}
+
+func TestDockerSweepIsSharedBySeparateRuntimes(t *testing.T) {
+	const runs = 2
+	const oneList = 1
+	const runPrefix = "run --rm"
+	f := newCleanupFixture(t)
+	other := NewDockerRuntime(f.root, models.Runtime{Image: imagePin}, nil, zerolog.New(&f.events))
+	require.Same(t, &processSweepStarted, other.sweepStarted)
+	other.sweepStarted = f.runner.sweepStarted
+	f.run()
+	f.runner = other
+	f.run()
+	require.Equal(t, oneList, strings.Count(f.calls(), cleanupListPrefix))
+	require.Equal(t, runs, strings.Count(f.calls(), runPrefix))
+	require.Contains(t, f.events.String(), taskListComplete)
+	require.Contains(t, f.events.String(), dockerDurationKey)
+}
+
+func TestDockerSweepTimeoutReportsDelayAndLeavesTheTaskContextUsable(t *testing.T) {
+	const warning = "could not list Docker tasks for cleanup"
+	f := newCleanupFixture(t)
+	expired, cancel := context.WithDeadline(t.Context(), time.Unix(cleanupPastSeconds, cleanupPastSeconds))
+	defer cancel()
+	f.runner.sweepTasks(expired)
+	require.Contains(t, f.events.String(), warning)
+	require.Contains(t, f.events.String(), dockerDurationKey)
+	require.NoError(t, t.Context().Err())
+	f.run()
 }

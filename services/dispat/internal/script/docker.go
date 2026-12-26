@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -125,6 +126,11 @@ func dockerPullReference(image string) string {
 	return name + dockerDigestDelimiter + digest
 }
 
+// Every frame can construct several runtimes. Only the first eligible image
+// runtime in this process scans for abandoned tasks. Other frames need not
+// wait for the Docker listing or for cleanup to finish.
+var processSweepStarted atomic.Bool
+
 // DockerRuntime owns one resolved image, even across multiple commands in a frame.
 type DockerRuntime struct {
 	root          string
@@ -132,6 +138,7 @@ type DockerRuntime struct {
 	shell         []string
 	log           *logger.Logger
 	validate      sync.Once
+	sweepStarted  *atomic.Bool
 	validationErr error
 	image         string
 	nested        bool
@@ -147,7 +154,7 @@ func NewDockerRuntime(root string, runtime models.Runtime, shell []string, log z
 	if len(shell) == 0 {
 		shell = DefaultShell()
 	}
-	return &DockerRuntime{root: root, runtime: runtime, shell: shell, log: logbridge.FromZerolog(log)}
+	return &DockerRuntime{sweepStarted: &processSweepStarted, root: root, runtime: runtime, shell: shell, log: logbridge.FromZerolog(log)}
 }
 
 // IsolateBuilder makes every dispat:build task create and remove its own
@@ -196,7 +203,7 @@ func (r *DockerRuntime) prepare(ctx context.Context) error {
 		r.log.Warn(dockerWarning, logger.Str(dockerImageKey, pinned))
 	}
 	r.image = pinned
-	if r.runtime.Build == nil {
+	if r.runtime.Build == nil && r.sweepStarted.CompareAndSwap(false, true) {
 		r.sweepTasks(ctx)
 	}
 	r.log.Debug(dockerRuntimeDebug, logger.Str(dockerImageKey, pinned))

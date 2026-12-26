@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/yohimik/kit/pkg/logger"
 )
@@ -44,6 +45,7 @@ const (
 	taskNoncePattern   = "^[0-9a-f]{32}$"
 	taskPIDBits        = 31
 	taskLineSeparator  = "\n"
+	taskListComplete   = "listed Docker tasks for cleanup"
 	taskListWarning    = "could not list Docker tasks for cleanup"
 	taskRemovalWarning = "could not remove an abandoned Docker task"
 	taskRemovalInfo    = "removed an abandoned Docker task"
@@ -122,15 +124,18 @@ func (r *DockerRuntime) sweepTasks(parent context.Context) {
 	if owner.boot == "" || owner.namespace == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(parent, dockerCleanupTimeout)
+	// Leave room for dockerRun to close its pipes after cancellation.
+	ctx, cancel := context.WithTimeout(parent, dockerCleanupTimeout-dockerWaitDelay)
 	defer cancel()
 	r.sweepEnvironmentFiles(ctx, owner)
 	var rows bytes.Buffer
 	args := []string{taskListCommand, taskListAllFlag, taskListFullFlag, taskFilterFlag, taskMarkerFilter, taskFormatFlag, taskListFormat}
+	started := time.Now()
 	if err := dockerRun(ctx, args, dockerProcess{stdout: &rows, env: dockerClientEnvironment(os.Environ(), nil)}); err != nil {
-		r.log.Warn(taskListWarning)
+		r.log.Warn(taskListWarning, logger.Duration(dockerDurationKey, time.Since(started)))
 		return
 	}
+	r.log.Debug(taskListComplete, logger.Duration(dockerDurationKey, time.Since(started)))
 	for row := range strings.SplitSeq(rows.String(), taskLineSeparator) {
 		if ctx.Err() != nil {
 			return
@@ -145,7 +150,7 @@ func (r *DockerRuntime) sweepTasks(parent context.Context) {
 			continue
 		}
 		if err := dockerRun(ctx, []string{taskRemovalCommand, taskForceFlag, candidate.id}, dockerProcess{env: dockerClientEnvironment(os.Environ(), nil)}); err != nil {
-			r.log.Warn(taskRemovalWarning, id)
+			r.log.Warn(taskRemovalWarning, id, logger.Duration(dockerDurationKey, time.Since(started)))
 			continue
 		}
 		r.log.Info(taskRemovalInfo, id)
