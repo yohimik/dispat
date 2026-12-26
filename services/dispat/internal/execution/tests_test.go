@@ -5,17 +5,13 @@ package execution
 
 // A stage that is neither the build nor the publish, the test stage here, as
 // the generic stage path places and runs it: where it may run, what its
-// assignment asks for back, what a node calls it, where the summary sorts it,
-// and what a frame placed on this machine does.
+// assignment asks for back, what a node calls it and where the summary sorts
+// it.
 
 import (
-	"context"
-	"errors"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -74,46 +70,4 @@ func TestANodeRunsATestsFrameUnderItsOwnName(t *testing.T) {
 	assert.Equal(t, "test", resolveAssignmentStage(KindStage, release.StageRequest{Stage: "test"}))
 	assert.Empty(t, resolveAssignmentStage(KindBuild, release.StageRequest{Stage: "build"}),
 		"a build assignment reads exactly as it always has")
-}
-
-// localTestsCoordinator is a run with no worker at all, so every frame it
-// places runs on this machine.
-func localTestsCoordinator() *Coordinator {
-	return &Coordinator{Run: "run-1", Log: zerolog.Nop(), outputs: newOutputRegistry(),
-		Pool: NewPool(nil, nil, LocalNode{Name: "here", Capacity: 1}, zerolog.Nop())}
-}
-
-// testsRequest is the test frame of one package pinned to this machine.
-func testsRequest() release.StageRequest {
-	space := &model.Space{RunOnly: &public.RunOnly{Build: public.RunOnlyOrchestrator, Publish: public.RunOnlyOrchestrator}}
-	return release.StageRequest{Stage: "test", Descriptor: testsStage(),
-		Release: &plan.Release{Pkg: &model.Package{Name: "core", Space: space}}}
-}
-
-// TestATestsFramePlacedHereRunsTheLocalSequence: the frame placed on this
-// machine runs the executor's own sequence and names no node, its failure is
-// reported in the executor's own words, and the slot it held is given back on
-// both paths.
-func TestATestsFramePlacedHereRunsTheLocalSequence(t *testing.T) {
-	coordinator := localTestsCoordinator()
-	ran := 0
-	outcome, err := coordinator.Stage(t.Context(), testsRequest(), func(context.Context) (string, error) {
-		ran++
-		return "", nil
-	}, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 1, ran)
-	assert.Empty(t, outcome.Node, "a frame this run kept names no worker")
-
-	failure := errors.New("exit 1")
-	outcome, err = coordinator.Stage(t.Context(), testsRequest(), func(context.Context) (string, error) {
-		return "tests script failed", failure
-	}, nil)
-	require.ErrorIs(t, err, failure)
-	assert.Equal(t, "tests script failed", outcome.LocalFailure)
-
-	_, err = coordinator.Stage(t.Context(), testsRequest(), func(context.Context) (string, error) {
-		return "", nil
-	}, nil)
-	require.NoError(t, err, "the slot of a failed frame was given back")
 }

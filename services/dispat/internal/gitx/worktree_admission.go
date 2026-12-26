@@ -114,8 +114,8 @@ const (
 // on a context nothing cancels; one that did not get it is not run and fails.
 // Only a removal after a slot was returned lets other work pass until
 // its close window. A replacement checkout, a retry of the same attempt,
-// a local frame and a preview all wait for cleanup, so their removals
-// keep their place from the start.
+// and a preview all wait for cleanup, so their removals keep their place
+// from the start.
 //
 // The order holds across processes as well, because another process can use
 // the same repository at the same moment: `dispat preview` adds a history
@@ -160,8 +160,6 @@ const (
 	RemovalBeforeRetry
 	// RemovalOfDiscard clears an earlier claim before the same attempt.
 	RemovalOfDiscard
-	// RemovalOfFrame runs before an isolated frame returns.
-	RemovalOfFrame
 	// RemovalOfHistory runs before preview returns.
 	RemovalOfHistory
 	// RemovalAfterSlot may yield until the close window of its bound.

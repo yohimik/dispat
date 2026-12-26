@@ -163,7 +163,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 	if err := coordinator.Preflight(ctx, work.resolvePlatforms(covered)); err != nil {
 		return coordinator, a.reportSweepRefusal(err)
 	}
-	if err := a.openDispatch(ctx, coordinator, work.pl, work.runner); err != nil {
+	if err := a.openDispatch(ctx, coordinator, work.pl); err != nil {
 		return coordinator, a.reportSweepRefusal(err)
 	}
 	if len(covered) > choreographyNoEntriesCount {

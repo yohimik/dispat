@@ -137,10 +137,11 @@ func TestACancelledWaiterLeavesThePreparationRunning(t *testing.T) {
 }
 
 // TestAConsumerNamesTheProviderItCouldNotBuild: the failure a consumer's build
-// is failed with says which provider was missing and carries the integrity
-// code, because the operator's next question is which package to go and look
-// at.
+// is failed with says which provider was missing and carries the provider's
+// own failure, because the operator's next question is which package to go
+// and look at.
 func TestAConsumerNamesTheProviderItCouldNotBuild(t *testing.T) {
+	refusal := errors.New("no frame")
 	coordinator := preparingCoordinator(
 		func(string) []InputPackage {
 			return []InputPackage{
@@ -148,17 +149,17 @@ func TestAConsumerNamesTheProviderItCouldNotBuild(t *testing.T) {
 				{Package: "assets", Path: "packages/assets", IsPrepared: true},
 			}
 		},
-		func(string) (*PreparedProvider, error) { return nil, errors.New("no frame") })
+		func(string) (*PreparedProvider, error) { return nil, refusal })
+	failed := &preparation{done: make(chan struct{}), err: refusal}
+	close(failed.done)
+	coordinator.preparations["assets"] = failed
 
-	err := coordinator.prepareProviderOutputs(t.Context(), "ui:build", preparedRequest("ui"))
+	err := coordinator.requirePreparedProviderOutputs("ui:build", preparedRequest("ui"))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "assets")
-	assert.Contains(t, err.Error(), "ui")
-	var coded interface{ DiagnosticCode() string }
-	require.ErrorAs(t, err, &coded)
-	assert.Equal(t, CodeIntegrity, coded.DiagnosticCode())
-	assert.Equal(t, CategoryIntegrity, DiagnosticCategory(err))
+	assert.Contains(t, err.Error(), "ui:build")
+	assert.ErrorIs(t, err, refusal)
 }
 
 // TestAReleasingProviderIsNeverPrepared: a provider this run releases is built
@@ -175,7 +176,7 @@ func TestAReleasingProviderIsNeverPrepared(t *testing.T) {
 			return &PreparedProvider{Request: preparedRequest(name)}, nil
 		})
 
-	require.NoError(t, coordinator.prepareProviderOutputs(t.Context(), "ui:build", preparedRequest("ui")))
+	require.NoError(t, coordinator.requirePreparedProviderOutputs("ui:build", preparedRequest("ui")))
 	assert.Empty(t, asked, "nothing was built for a provider the run is releasing")
 	assert.Empty(t, coordinator.PreparedRecords())
 }

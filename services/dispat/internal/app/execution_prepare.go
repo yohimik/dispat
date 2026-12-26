@@ -25,20 +25,11 @@ package app
 // secret is expanded on the node that runs the command and never in a mailbox.
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
-	"github.com/yohimik/dispat/services/dispat/internal/script"
-)
-
-// The two hooks that bracket a build frame, under the names an operator wrote
-// them and a log reports them.
-const (
-	beforeBuildStage = "beforeBuild"
-	postBuildStage   = "postBuild"
 )
 
 // resolvePreparedProviders answers, for one provider this run does not
@@ -47,8 +38,7 @@ const (
 // The workspace listing is built once here for the same reason the run builds
 // it once: it depends on the plan alone, and one preparation per provider is
 // the most this run will ask for.
-func (a *App) resolvePreparedProviders(pl *plan.Plan,
-	runner script.Runnerx) func(string) (*execution.PreparedProvider, error) {
+func (a *App) resolvePreparedProviders(pl *plan.Plan) func(string) (*execution.PreparedProvider, error) {
 	wsVars := release.WorkspaceEnv(pl, a.log)
 	return func(packageName string) (*execution.PreparedProvider, error) {
 		rel := pl.Releases[packageName]
@@ -72,54 +62,8 @@ func (a *App) resolvePreparedProviders(pl *plan.Plan,
 		}
 		return &execution.PreparedProvider{
 			Request: request,
-			Here: func(ctx context.Context) (string, error) {
-				return a.runPreparedFrame(ctx, runner, request)
-			},
 		}, nil
 	}
-}
-
-// runPreparedFrame runs one prepared provider's build frame in this checkout,
-// and answers the sentence naming the part that failed.
-//
-// The three sequences are the build stage's own, fail-fast and in order, and
-// the exports accumulate across them exactly as they do for a stage the run is
-// releasing: a beforeBuild hook that exported a value is a hook whose value
-// the build script reads. They accumulate onto a carrier of their own rather
-// than onto the plan's release, because a package this run is not releasing
-// must not come out of the run carrying outputs nobody released it with.
-func (a *App) runPreparedFrame(ctx context.Context, runner script.Runnerx,
-	request release.StageRequest) (string, error) {
-	rel := request.Release
-	carried := &plan.Release{}
-	for _, part := range []struct {
-		label    string
-		stage    string
-		commands []string
-	}{
-		{beforeBuildStage + " hook failed", beforeBuildStage, request.Frame.Before},
-		{execution.StageBuild + " script failed", execution.StageBuild, request.Frame.Commands},
-		{postBuildStage + " hook failed", postBuildStage, request.Frame.After},
-	} {
-		if len(part.commands) == 0 {
-			continue
-		}
-		log := a.log.With().Str("package", rel.Pkg.Name).Str("stage", part.stage).Logger()
-		log.Debug().Int("commands", len(part.commands)).
-			Msg("preparing the build outputs of a package this run does not release")
-		dir, activeRunner, env, outputPaths := release.ResolveLocalStageExecution(
-			ctx, request.Dir, runner, formatPreparedEnv(request, part.stage, carried))
-		activeRunner = a.stageRunner(rel.Pkg.Space, part.stage, activeRunner)
-		exported, err := release.Sequence{
-			Runner: activeRunner, Dir: dir, Stage: part.stage, Commands: part.commands,
-			Env: env, OutputPaths: outputPaths, Log: log, FailFast: true,
-		}.RunCollectingOutputs(ctx, rel.Pkg.Name+":"+part.stage)
-		release.MergeOutputs(carried, exported)
-		if err != nil {
-			return part.label, err
-		}
-	}
-	return "", nil
 }
 
 // reportPreparedProviders names every provider this run built without
@@ -142,14 +86,4 @@ func (a *App) reportPreparedProviders(coordinator *execution.Coordinator) {
 		}
 		event.Msg("provider prepared, not released")
 	}
-}
-
-// formatPreparedEnv is the environment one sequence of a prepared frame runs
-// under: the configuration's own pairs expanded from this machine, then the
-// computed pairs, then the stage being run and what the frame has exported so
-// far. The order is the one every script of a release already runs under, so a
-// computed DISPAT_* variable always wins a name clash.
-func formatPreparedEnv(request release.StageRequest, stage string, carried *plan.Release) []string {
-	computed := append(append([]string{}, request.Env...), "DISPAT_STAGE="+stage)
-	return release.StaticEnv(request.StaticEnv, append(computed, carried.OutputVars()...))
 }

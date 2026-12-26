@@ -494,16 +494,10 @@ func (c *Coordinator) FolderWriteHistory(repository string) FolderWriteHistory {
 // A kept folder is never an input state a build did not read. Every capture
 // a build is recorded against is also what it runs on: a node's task, the
 // first node's own included, materializes that commit as a detached worktree
-// (Checkout.Materialize), and a frame isolated on this machine is a worktree
-// of the commit its manifest names (runIsolatedHere). So the remembered
-// snapshot a publication is revalidated against, the input identity a signed
-// result carries and the outputs a later task reuses all hold the folder as
-// the command's check read it, which is what the build read. Only a frame run
-// in this checkout itself (runHere, a package with no declared output roots)
-// reads the live tree, a running command's in-progress files included, as on
-// one machine; it is recorded against no capture (PreparedSnapshot stays
-// empty, so its check compares the planned head at no clock reading), and it
-// signs no result and admits no outputs. After a command whose end was not
+// (Checkout.Materialize). So the remembered snapshot a publication is
+// revalidated against, the input identity a signed result carries and the
+// outputs a later task reuses all hold the folder as the command's check read
+// it, which is what the build read. After a command whose end was not
 // captured its check compares that folder strictly, as a read of the
 // command's revalidation capture would be (§28.3).
 func (c *Coordinator) captureKeepingRunningFolders(ctx context.Context, source Source, except string) (string, error) {

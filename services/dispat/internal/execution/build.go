@@ -30,7 +30,6 @@ const (
 	buildNoRepositoryName                     = ""
 	buildNoPackageName                        = ""
 	buildNoTaskID                             = ""
-	buildNoPreferredNode                      = ""
 	buildNoCanonicalEndpoint                  = ""
 	buildNoCapturedRepositoriesCount          = 0
 	buildNoPackageDirectory                   = ""
@@ -87,8 +86,7 @@ type Dispatch struct {
 	// Prepare describes the build frame of one provider this run does not
 	// release, so that its declared outputs can be produced without a release
 	// being invented for it (§28.5). It answers the frame as a node receives
-	// it and the same frame as this process runs it, because where that frame
-	// is placed is the pool's decision and not the caller's.
+	// it.
 	Prepare func(packageName string) (*PreparedProvider, error)
 	// Store is the object store of assignments and worker results. Source and
 	// local result commits are imported here before their carrier is signed.
@@ -217,48 +215,33 @@ func (c *Coordinator) cleanPreparationRoots(ctx context.Context, packageName str
 	return fmt.Errorf("execution: source repository of %s is absent from its input closure", packageName)
 }
 
-// Stage places one package's frame of a delegable stage and runs it where it
-// was placed. The request's descriptor decides what differs between stages:
-// the runOnly value that places the frame, what a node is given first, whether
-// its outputs are admitted, and which local authority runs its commands.
+// Stage runs the one frame of a delegable stage that stays on this machine:
+// the publication, against this checkout, after the package's admitted
+// outputs are installed into it. Every other stage frame is a task of the
+// signed task graph that an admitted node claims, so a request for one that
+// reaches Stage has no reservation and is refused.
 //
-// A stage reading its providers' outputs has the providers this run does not
-// release prepared before a node slot is taken: a consumer holding a slot
-// while it waits for a preparation would wait for capacity it occupies. It
-// holds the run-wide slot the task graph gave it meanwhile, which keeps the
-// preparations inside the build budget. A frame placed here then runs against
-// this checkout; one placed on a node needs its input state prepared, offered
-// and fetched back. A stage reading the package's own outputs prefers the node
-// that produced them, whose cache already holds the objects.
+// A stage reading its providers' outputs is refused before anything runs
+// when a provider this run does not release has no prepared outputs.
 func (c *Coordinator) Stage(ctx context.Context, request release.StageRequest,
 	here release.LocalFrame, _ func(context.Context) error) (release.StageOutcome, error) {
 	descriptor := request.Descriptor
-	task := request.Release.Pkg.Name + ":" + request.Stage
-	if c.choreographyBroker != nil {
-		if request.TaskID == buildNoTaskID {
-			return release.StageOutcome{FailedPart: release.PartInputs},
-				fmt.Errorf(buildCompiledStageMissingTaskReason)
-		}
-		task = request.TaskID
+	if request.TaskID == buildNoTaskID {
+		return release.StageOutcome{FailedPart: release.PartInputs},
+			fmt.Errorf(buildCompiledStageMissingTaskReason)
 	}
+	task := request.TaskID
 	if !descriptor.IsPreparing {
 		if err := c.refreshPreparedOutputRoots(ctx, request); err != nil {
 			return release.StageOutcome{FailedPart: release.PartInputs}, err
 		}
 	}
 	if descriptor.Inputs == release.InputsProviderOutputs {
-		var err error
-		if c.choreographyBroker != nil {
-			err = c.requirePreparedProviderOutputs(task, request)
-		} else {
-			err = c.prepareProviderOutputs(ctx, task, request)
-		}
-		if err != nil {
+		if err := c.requirePreparedProviderOutputs(task, request); err != nil {
 			return release.StageOutcome{FailedPart: release.PartInputs}, err
 		}
 	}
 	space := request.Release.Pkg.Space
-	placement := resolveDescriptorPlacement(descriptor, space)
 	if descriptor.Placement == release.PlacementByPublish || request.Stage == StagePublish {
 		if len(space.BuildOutputs) > 0 {
 			if err := c.prepareLocalPublishInputs(ctx, request); err != nil {
@@ -267,24 +250,7 @@ func (c *Coordinator) Stage(ctx context.Context, request release.StageRequest,
 		}
 		return c.publishHere(ctx, here)
 	}
-	if c.choreographyBroker != nil {
-		return release.StageOutcome{}, fmt.Errorf(buildCompiledStageMissingReservationError, task)
-	}
-	preferred := buildNoPreferredNode
-	if descriptor.Inputs == release.InputsOwnOutputs {
-		preferred = c.producerOf(request)
-	}
-	return c.placeTask(ctx, task, placement, space.BuildPlatforms, preferred,
-		func(ctx context.Context, lease *Lease, attempt int) (release.StageOutcome, error) {
-			if lease.IsLocal {
-				if len(space.BuildOutputs) > 0 {
-					return c.runIsolatedHere(ctx, localIsolatedFrame{
-						lease: lease, task: task, attempt: attempt, request: request, here: here})
-				}
-				return c.runHere(ctx, lease, task, request, here)
-			}
-			return c.dispatchStage(ctx, lease, resolveStageKind(descriptor), task, attempt, request)
-		})
+	return release.StageOutcome{}, fmt.Errorf(buildCompiledStageMissingReservationError, task)
 }
 
 func (c *Coordinator) refreshPreparedOutputRoots(ctx context.Context, request release.StageRequest) error {
@@ -435,28 +401,6 @@ func splitTaskName(task string) (packageName, stage string) {
 	return task, ""
 }
 
-// dispatchStage prepares one package's input state, offers its frame to the
-// node the pool chose and waits for that node to report.
-//
-// The kind is the assignment's rather than the frame's: a build this run
-// releases and a build of a provider it does not are the same frame executed
-// under the same rules, and the word is what tells a reader of the mailbox,
-// of the branch names and of the log which of the two it is looking at.
-func (c *Coordinator) dispatchStage(ctx context.Context, lease *Lease, kind, task string,
-	attempt int, request release.StageRequest) (release.StageOutcome, error) {
-	if kind == KindPublish || request.Descriptor.IsAuthorized {
-		lease.Release()
-		return release.StageOutcome{}, NewDiagnostic(CodeAuthority, CategoryAuthority,
-			"publication cannot be delegated to a worker")
-	}
-	frame, err := c.prepareFrame(ctx, lease.Node, request)
-	if err != nil {
-		lease.Release()
-		return release.StageOutcome{}, c.refuseTask(task, lease.Node, attempt, err)
-	}
-	return c.runTask(ctx, lease, kind, task, attempt, frame.dir, frame.repositories, frame.inputs, request)
-}
-
 // preparedFrame is what a node needs before one frame can be offered to it:
 // the package's folder in its checkout, the prepared input state of every
 // repository it reads, and the output sets to install.
@@ -513,24 +457,6 @@ func (c *Coordinator) carrySourceInputs(ctx context.Context,
 		})
 	}
 	return repositories, nil
-}
-
-// runTask offers one assignment and waits for its terminal result, settling
-// the node slot exactly once whichever way the attempt ends.
-func (c *Coordinator) runTask(ctx context.Context, lease *Lease, kind, task string, attempt int,
-	dir string, repositories []AssignmentRepository, inputs []AssignmentInput,
-	request release.StageRequest) (release.StageOutcome, error) {
-	outcome := release.StageOutcome{Node: lease.Node}
-	offer, err := c.offerAssignment(ctx, lease, task,
-		c.formatAssignment(lease.Node, kind, task, attempt, dir, repositories, inputs, request))
-	if err != nil {
-		return outcome, err
-	}
-	defer offer.observer.forget(offer.branch)
-	return c.awaitResult(ctx, lease, task, attempt, kind, outcome, offer,
-		func(ctx context.Context, outcome release.StageOutcome, reply taskReply, branch string) (release.StageOutcome, error) {
-			return c.readTaskOutcome(ctx, task, attempt, outcome, reply.result, reply.commit, branch, request)
-		})
 }
 
 // resultReader turns one accepted terminal result into what the attempt

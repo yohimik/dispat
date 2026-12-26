@@ -19,7 +19,7 @@ func (a *App) includePreparedReleaseGraph(pl *plan.Plan, compiled *release.Compi
 	}
 	prepared, err := execution.DiscoverChoreographyPreparedTasks(compiled.ReservationStages(),
 		execution.ChoreographyPreparedDiscovery{
-			Inputs: a.resolveOutputProviders(pl), Prepare: a.resolvePreparedProviders(pl, nil),
+			Inputs: a.resolveOutputProviders(pl), Prepare: a.resolvePreparedProviders(pl),
 		})
 	if err != nil {
 		return err

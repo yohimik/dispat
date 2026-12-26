@@ -28,24 +28,6 @@ func requireInterruptedNotRejected(t *testing.T, err error, log string) {
 	assert.Contains(t, log, admissionInterruptedMessage)
 }
 
-// TestInterruptedLocalCaptureRejectsNothing: a run cancelled while this
-// machine captures what its own frame produced reports the cancellation. It
-// used to log "outputs rejected" with the integrity code and no reason.
-func TestInterruptedLocalCaptureRejectsNothing(t *testing.T) {
-	admissions := newStageAdmissions(t)
-	admissions.write(t, "dist/value.txt", "new\n", 0o644)
-	admissions.coordinator.dispatch.Inputs = func(string) []InputPackage { return nil }
-	request := admissions.request(StageBuild)
-	request.Dir = admissions.pkgDir
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	err := admissions.coordinator.admitLocalOutputs(ctx, "core:build", request)
-
-	requireInterruptedNotRejected(t, err, admissions.log.String())
-	assert.Nil(t, admissions.coordinator.outputs.find("core"))
-}
-
 // TestInterruptedSweepAdmissionRejectsNothing: a run cancelled while a
 // sweep's set is checked reports the cancellation on a debug line, never the
 // refusal's warning. The summary keeps the word the task's settlement

@@ -19,7 +19,6 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
-	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
 // closurePlan is a plan reduced to what the output closure reads: who provides
@@ -167,7 +166,7 @@ func TestAPreparedFrameIsTheProvidersOwnBuildFrame(t *testing.T) {
 	space.PostBuildScript = []string{"echo after"}
 	space.Env = []string{"TOKEN=$NPM_TOKEN"}
 
-	prepared, err := app.resolvePreparedProviders(pl, &script.ShellRunner{Log: zerolog.Nop()})("tools")
+	prepared, err := app.resolvePreparedProviders(pl)("tools")
 
 	require.NoError(t, err)
 	assert.Equal(t, execution.StageBuild, prepared.Request.Stage)
@@ -181,7 +180,6 @@ func TestAPreparedFrameIsTheProvidersOwnBuildFrame(t *testing.T) {
 	for _, pair := range prepared.Request.Env {
 		assert.NotContains(t, pair, "$NPM_TOKEN", "no declared pair was resolved here")
 	}
-	require.NotNil(t, prepared.Here)
 }
 
 // TestAnInputClosureIsMaterializedOutsideIn: a node creates one worktree per
@@ -233,7 +231,7 @@ func TestAPlanWithoutTheProviderCannotPrepareIt(t *testing.T) {
 	app := &App{root: filepath.FromSlash("/work"), log: zerolog.Nop()}
 	pl := outputPlan(nil, nil, nil, nil)
 
-	prepared, err := app.resolvePreparedProviders(pl, &script.ShellRunner{Log: zerolog.Nop()})("vendored")
+	prepared, err := app.resolvePreparedProviders(pl)("vendored")
 
 	require.Error(t, err)
 	assert.Nil(t, prepared)

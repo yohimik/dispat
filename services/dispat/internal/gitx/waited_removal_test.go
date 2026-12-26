@@ -17,7 +17,6 @@ func TestWaitedRemovalCannotBePassedByASecondFetch(t *testing.T) {
 		"default":            RemovalInOrder,
 		"failed checkout":    RemovalBeforeRetry,
 		"discarded checkout": RemovalOfDiscard,
-		"local frame":        RemovalOfFrame,
 		"history":            RemovalOfHistory,
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -47,22 +47,10 @@ const (
 
 // PreparedProvider is one provider's build frame as this run would execute it
 // without releasing it.
-//
-// Both halves are needed because the placement is decided after the frame is
-// described: `runOnly` and `buildPlatforms` are the provider's own, so a
-// prepared build obeys them exactly as its release build would, and the frame
-// therefore has to be ready to travel or to be run here before anybody knows
-// which it will be.
 type PreparedProvider struct {
 	// Request is the frame as a node receives it, in the same shape a release
 	// build of the same package travels in.
 	Request release.StageRequest
-	// Here is the frame as this process runs it, which is what a placement on
-	// the orchestrator executes. It is the caller's own sequence rather than
-	// this package's, so a prepared build that stayed at home runs the
-	// commands the same runner would have run for any other script of the
-	// repository.
-	Here release.LocalFrame
 }
 
 // PreparedRecord is what one prepared provider contributes to the run's
@@ -112,36 +100,6 @@ type preparation struct {
 	err  error
 }
 
-// prepareProviderOutputs makes sure every provider output this build reads is
-// present before a command of it starts.
-//
-// For a provider this run releases there is nothing to do: its own admission
-// installed its outputs into this checkout and named them to every node that
-// needs them, whichever machine built it. What is left is the provider this
-// run does NOT release and whose outputs a consumer still needs, and that is
-// what is built here.
-//
-// A provider that could not be prepared fails its consumer at the build
-// stage, naming the provider: the bytes the consumer was going to read do not
-// exist, so there is nothing for it to build against and no reason to start a
-// command that would fail on a missing folder.
-func (c *Coordinator) prepareProviderOutputs(ctx context.Context, task string,
-	request release.StageRequest) error {
-	consumer := request.Release.Pkg.Name
-	for _, provider := range c.dispatch.Inputs(consumer) {
-		if !provider.IsPrepared {
-			continue
-		}
-		if err := c.ensurePrepared(ctx, provider.Package); err != nil {
-			return NewIdentifiedDiagnostic(Identity{Run: c.Run, Task: task},
-				CodeIntegrity, CategoryIntegrity,
-				"%s reads the build outputs of %s, which this run does not release and could not build: %w",
-				consumer, provider.Package, err)
-		}
-	}
-	return nil
-}
-
 // requirePreparedProviderOutputs only observes graph-predecessor preparation.
 // A v3 consumer must never start a provider recursively while holding its own
 // graph budget or physical placement; the effective graph runs providers as
@@ -182,7 +140,7 @@ func (c *Coordinator) ensurePrepared(ctx context.Context, packageName string) (e
 		if value := recover(); value != nil {
 			pending.err = fmt.Errorf(preparationProviderPanicErrorFormat, packageName, value)
 		}
-		if pending.err != nil && c.choreographyBroker != nil {
+		if pending.err != nil {
 			settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), release.RecordTimeout)
 			if blockErr := c.BlockPreparedTask(settleCtx, packageName); blockErr != nil {
 				pending.err = fmt.Errorf(preparationSignedFinalityErrorFormat, pending.err, blockErr)
@@ -290,54 +248,21 @@ func (c *Coordinator) prepareProvider(ctx context.Context, packageName string) (
 	// A preparation is the provider's build frame, so it reads, produces and
 	// is placed as the build does.
 	prepared.Request.Descriptor = release.BuildStage()
-	var prerequisiteErr error
-	if c.choreographyBroker != nil {
-		prerequisiteErr = c.requirePreparedProviderOutputs(task, prepared.Request)
-	} else {
-		prerequisiteErr = c.prepareProviderOutputs(ctx, task, prepared.Request)
-	}
+	prerequisiteErr := c.requirePreparedProviderOutputs(task, prepared.Request)
 	if prerequisiteErr != nil {
 		return preparationMissingIdentity, prerequisiteErr
 	}
-	space := prepared.Request.Release.Pkg.Space
-	if c.choreographyBroker != nil {
-		_, runErr := c.runChoreographyPrepared(ctx, task, prepared.Request)
-		if _, accepted := c.choreographyPending.Load(task); accepted {
-			// An unreleasing provider has task finality but no release-package
-			// outcome. Its failed terminal is a required-input blocker in the
-			// shared broker/frontier graph.
-			settleErr := c.SettleChoreographyTask(ctx, task, preparationMissingIdentity)
-			if settleErr != nil {
-				return c.Local.Name, fmt.Errorf(preparationSettlementErrorFormat, packageName, settleErr)
-			}
+	_, runErr := c.runChoreographyPrepared(ctx, task, prepared.Request)
+	if _, accepted := c.choreographyPending.Load(task); accepted {
+		// An unreleasing provider has task finality but no release-package
+		// outcome. Its failed terminal is a required-input blocker in the
+		// shared broker/frontier graph.
+		settleErr := c.SettleChoreographyTask(ctx, task, preparationMissingIdentity)
+		if settleErr != nil {
+			return c.Local.Name, fmt.Errorf(preparationSettlementErrorFormat, packageName, settleErr)
 		}
-		return c.Local.Name, runErr
 	}
-	node := ""
-	_, err = c.placeTask(ctx, task,
-		ResolveStagePlacement(StageBuild, space.RunOnly.ResolveBuild(), len(space.LoginScript) > 0),
-		space.BuildPlatforms, "",
-		func(ctx context.Context, lease *Lease, attempt int) (release.StageOutcome, error) {
-			c.Log.Info().Str("run", c.Run).Str("task", task).Str("package", packageName).
-				Str("version", prepared.Request.Release.Next.String()).Int("attempt", attempt).
-				Msg("building a provider this run does not release")
-			if lease.IsLocal {
-				node = c.Local.Name
-				if len(space.BuildOutputs) > 0 {
-					outcome, err := c.runIsolatedHere(ctx, localIsolatedFrame{
-						lease: lease, task: task, attempt: attempt, request: prepared.Request, here: prepared.Here})
-					if err == nil {
-						c.Log.Info().Str("run", c.Run).Str("task", task).Str("status", StatusSucceeded).
-							Msg("task finished")
-					}
-					return outcome, err
-				}
-				return c.runHere(ctx, lease, task, prepared.Request, prepared.Here)
-			}
-			node = lease.Node
-			return c.dispatchStage(ctx, lease, KindPrepare, task, attempt, prepared.Request)
-		})
-	return node, err
+	return c.Local.Name, runErr
 }
 
 // formatPrepareTask names one preparation. It is the package's name under the

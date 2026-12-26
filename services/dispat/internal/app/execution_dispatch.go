@@ -34,13 +34,8 @@ const dispatchOutputRootPathErrorFormat = "execution: resolving output root %s: 
 
 // openDispatch starts the coordinator's pollers and gives it the run's own
 // answers about repositories, folders and shells.
-//
-// The runner is the release's own rather than one assembled here: a build of a
-// provider this run does not release still runs in this workspace, so a
-// composed run's nested dispat has to see the same context and the same pins
-// it would see in any other script of the same repository.
 func (a *App) openDispatch(ctx context.Context, coordinator *execution.Coordinator,
-	pl *plan.Plan, runner script.Runnerx) error {
+	pl *plan.Plan) error {
 	rawSources := a.resolveInputSources(pl)
 	coordinatorRoots, packageRoots, err := a.dispatchOutputRoots(pl, rawSources)
 	if err != nil {
@@ -81,7 +76,7 @@ func (a *App) openDispatch(ctx context.Context, coordinator *execution.Coordinat
 		PackageOutputRoots:  packageRoots,
 		PackageRepositories: packageRepositories,
 		Inputs:              a.resolveOutputProviders(pl),
-		Prepare:             a.resolvePreparedProviders(pl, runner),
+		Prepare:             a.resolvePreparedProviders(pl),
 		Shell:               a.resolveShell,
 		OpenRepository:      a.openRepository,
 		Store:               a.git,

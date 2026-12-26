@@ -10,11 +10,13 @@ package execution
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -327,7 +329,7 @@ func (a *stageAdmissions) produce(t *testing.T) producedOutputs {
 			Generation: "generation", Node: "first", Package: "core", Version: "1.0.0",
 			Platform: Platform{OS: "linux", Arch: "amd64", Dispat: "test"}}})
 	require.NoError(t, err)
-	commit, err := a.coordinator.reportLocalResult(t.Context(), a.git, manifest)
+	commit, err := reportTestResult(t.Context(), a.coordinator, a.git, manifest)
 	require.NoError(t, err)
 	return producedOutputs{node: "first", store: a.git, commit: commit, manifest: manifest, attempt: 1}
 }
@@ -384,4 +386,26 @@ func TestEveryInstallIntoTheRunsCheckoutTakesItsTurn(t *testing.T) {
 			assert.Equal(t, "new\n", readInstalled(t, admissions.into, "dist/value.txt"))
 		})
 	}
+}
+
+// reportTestResult writes the signed result a consumer reads for a set
+// captured in store, and answers the commit it sits at.
+func reportTestResult(ctx context.Context, c *Coordinator, store *gitx.LocalGitx,
+	manifest *OutputManifest) (string, error) {
+	document, err := json.Marshal(Result{
+		Header: Header{
+			Protocol: ProtocolVersion, Kind: KindBuild, Run: c.Run,
+			PlanDigest: c.PlanDigest, Task: manifest.Task, Attempt: manifest.Attempt,
+			Generation: c.Generation, Node: c.Local.Name,
+			IssuedAt: time.Now().UTC().Format(time.RFC3339),
+		},
+		Status:   StatusSucceeded,
+		Platform: manifest.Platform,
+		Outputs:  manifest,
+	})
+	if err != nil {
+		return "", err
+	}
+	return formatMessageCommit(ctx, store, c.Signer, MessageResult, document, nil,
+		carriedOutputs(manifest))
 }

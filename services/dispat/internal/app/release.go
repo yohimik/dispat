@@ -274,13 +274,12 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	if err != nil {
 		return nil, err
 	}
-	// The runner every script of this run goes through, assembled before the
-	// dispatch because a prepared provider's build is one of them.
+	// The runner every script of this run goes through.
 	runner := a.releaseRunner(fleet)
 	if coordinator != nil {
 		// The pool passed: from here the run owns one poller per endpoint, and
 		// the deferred close above stops them before it deletes the refs.
-		if err := a.openDispatch(ctx, coordinator, pl, runner); err != nil {
+		if err := a.openDispatch(ctx, coordinator, pl); err != nil {
 			a.logError(err).Msg("execution inputs could not be prepared")
 			return nil, err
 		}

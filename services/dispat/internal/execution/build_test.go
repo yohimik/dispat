@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -185,19 +186,23 @@ func TestOutputsOfAPlacedAgainTaskAreAdmittedUnderItsOwnAttempt(t *testing.T) {
 	})
 	require.NoError(t, err)
 	coordinator := &Coordinator{Run: "run-1", PlanDigest: "digest", Generation: "generation",
-		Limits: testLimits, outputs: newOutputRegistry()}
-	request := release.StageRequest{Release: &plan.Release{
-		Pkg: &model.Package{Name: "core", Dir: fixture.pkgDir, Space: &model.Space{BuildOutputs: []string{"dist"}}},
+		Limits: testLimits, outputs: newOutputRegistry(), dispatch: Dispatch{
+			Sources:        func(string) []Source { return []Source{{Name: "app", Path: ".", Dir: fixture.dir}} },
+			OpenRepository: func(string) *gitx.LocalGitx { return fixture.git },
+		}}
+	request := release.StageRequest{Dir: t.TempDir(), Release: &plan.Release{
+		Pkg: &model.Package{Name: "core", Repository: "app", Dir: fixture.pkgDir,
+			Space: &model.Space{BuildOutputs: []string{"dist"}}},
 	}}
 
 	err = coordinator.admitOutputs(t.Context(), "core:build", producedOutputs{
-		node: "build-a", store: fixture.git, manifest: manifest, attempt: 2, isInstalledHere: true,
+		node: "build-a", store: fixture.git, manifest: manifest, attempt: 2,
 	}, request)
 
 	require.NoError(t, err, "the set of attempt 2 is admitted as attempt 2's")
 	require.NotNil(t, coordinator.outputs.find("core"))
 	err = coordinator.admitOutputs(t.Context(), "core:build", producedOutputs{
-		node: "build-a", store: fixture.git, manifest: manifest, attempt: 1, isInstalledHere: true,
+		node: "build-a", store: fixture.git, manifest: manifest, attempt: 1,
 	}, request)
 	assert.Equal(t, ReasonOutputIdentity, OutputFaultReason(err),
 		"and a set bound to another attempt than the one that answered is still refused")

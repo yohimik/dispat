@@ -127,15 +127,7 @@ func (r *outputRegistry) find(packageName string) *admittedOutputs {
 }
 
 // producedOutputs is one output set on its way into the run's record: where
-// its bytes are, how a consumer would be pointed at them, and whether this
-// checkout still has to receive them.
-//
-// It exists so that admission is one function for both producers. A worker's
-// set arrives through a mailbox and has to be installed here before anything
-// that reads the working tree runs; a set this machine built is already in
-// the working tree it was captured from, and installing it would be copying a
-// folder over itself. Everything else about admitting the two is identical,
-// and the point of one function is that it cannot become two rules.
+// its bytes are and how a consumer would be pointed at them.
 type producedOutputs struct {
 	node     string
 	store    *gitx.LocalGitx
@@ -146,9 +138,6 @@ type producedOutputs struct {
 	// unclaimed produces its outputs under its second or third attempt, and a
 	// set held to the first would be refused for being exactly what it is.
 	attempt int
-	// isInstalledHere says the bytes are already where this checkout needs
-	// them, which is true of exactly one producer: this machine.
-	isInstalledHere bool
 }
 
 // admitOutputs holds one producer's outputs to the plan's own declaration and
@@ -175,12 +164,10 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 		return c.describeFailedAdmission(ctx, task, produced.node, err)
 	}
 	took := time.Now()
-	if !produced.isInstalledHere {
-		if err := c.installLocally(ctx, request, InstallRequest{
-			Git: produced.store, Manifest: produced.manifest, Objects: validated.Objects,
-		}); err != nil {
-			return c.describeFailedAdmission(ctx, task, produced.node, err)
-		}
+	if err := c.installLocally(ctx, request, InstallRequest{
+		Git: produced.store, Manifest: produced.manifest, Objects: validated.Objects,
+	}); err != nil {
+		return c.describeFailedAdmission(ctx, task, produced.node, err)
 	}
 	accepted := &admittedOutputs{
 		node:   produced.node,
@@ -198,13 +185,8 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 		Int("files", validated.Files).Int64("bytes", validated.Bytes).Dur("took", time.Since(took))
 	admitted := c.Log.Info().Str("run", c.Run).Str("task", task).
 		Str("package", request.Release.Pkg.Name).Int("files", validated.Files).Int64("bytes", validated.Bytes)
-	// A set this machine produced names no worker: the writer of the line is
-	// the node it is about, and gate 7b's rule is that `worker` names another
-	// node or nothing at all.
-	if !produced.isInstalledHere {
-		verified = verified.Str("worker", produced.node)
-		admitted = admitted.Str("worker", produced.node)
-	}
+	verified = verified.Str("worker", produced.node)
+	admitted = admitted.Str("worker", produced.node)
 	verified.Msg("outputs verified")
 	admitted.Msg("outputs admitted")
 	return nil
