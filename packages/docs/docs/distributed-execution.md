@@ -1122,13 +1122,12 @@ read is not treated as lock loss.
 
 ### A worker stops answering
 
-An unclaimed compute task can be withdrawn through an exact task decision and made ready again. Once an attempt is claimed,
-passing its deadline removes that node from the pool. Its slot is not reused and downstream packages are not
-attempted. A claimed task is never retried on another node within the same run; the next run builds it again.
+A compute task that no node has claimed holds no node's slot. Once an attempt is claimed, passing its deadline removes
+that node from the pool. Its slot is not reused and downstream packages are not attempted. A claimed task is never
+retried on another node within the same run; the next run builds it again.
 
-A slot becomes available again only after a result, an acknowledged withdrawal, or proof that an unclaimed
-offer can no longer be claimed. Writing cancellation under an exact lease supplies that
-proof without a worker acknowledgement. Silence alone does not: the task may still be running.
+A slot becomes available again only after a result or an acknowledged cancellation. Silence alone does not: the task
+may still be running.
 
 ### A node cannot read the run
 
