@@ -432,6 +432,13 @@ job records, the start-up check passes and logs one warning with the chain ID an
 <dir> holds <N> job records written before it was bound to a marketplace; the first marketplace that writes to it
 takes them: finish those jobs with their marketplace first`.
 
+The pool check and the turnout count read the juror pool's and the jury's events from the marketplace's creation
+block on, and keep their place in the journal after every 256 blocks, so a read cut short by a deadline, a rate limit
+or a restart resumes where it stopped. They find the creation block by reading the marketplace's code at past blocks.
+An endpoint that does not serve past state leaves it unknown: the first read then starts at block 0, logs the warning
+`The Sonic endpoint does not serve the marketplace's code at past blocks, so its creation block is unknown`, and moves
+up to the creation block as soon as an endpoint answers.
+
 ## Inspect failures
 
 - If no miner picks up an offer, compare the exact repository URLs, pinned public keys, platform,

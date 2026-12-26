@@ -17,6 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
 
@@ -29,6 +30,8 @@ const (
 	bondedContractsError  = "Sonic marketplace did not return valid stake and jury addresses"
 	changedVoteError      = "Sonic juror vote for this round was already journaled with another digest"
 	eventPageFormat       = "Sonic events of %s unavailable for blocks %d..%d: %w"
+	// unknownCreationBlockMessage warns that a first scan reads every page since block 0.
+	unknownCreationBlockMessage = "The Sonic endpoint does not serve the marketplace's code at past blocks, so its creation block is unknown: the first juror pool and turnout scans read from block 0 and resume where they stop. An endpoint that serves past state starts them at the creation block"
 	// A juror reads at most this many of its tickets per round; more bond than that buys no more seats.
 	maximumTicketScan = 4096
 )
@@ -764,32 +767,48 @@ func (c *Client) RevealedVotes(ctx context.Context, id [32]byte, from, to uint64
 	return votes, err
 }
 
-// pagesAny visits logs whose first topic is any of topics[0].
-func (c *Client) pagesAny(ctx context.Context, address common.Address, topics [][]common.Hash, from, to uint64, visit func(*ethereumLog) error) error {
-	return c.scan(ctx, address, topics, from, to, visit, func(topic common.Hash) bool { return slices.Contains(topics[0], topic) })
-}
-
 func (c *Client) pages(ctx context.Context, address common.Address, topics [][]common.Hash, from, to uint64, visit func(*ethereumLog) error) error {
 	return c.scan(ctx, address, topics, from, to, visit, func(topic common.Hash) bool { return topic == topics[0][0] })
 }
 
 func (c *Client) scan(ctx context.Context, address common.Address, topics [][]common.Hash, from, to uint64, visit func(*ethereumLog) error, isWanted func(common.Hash) bool) error {
-	for from <= to {
-		last := min(from+logPageBlocks-1, to)
-		c.cfg.Log.Trace().Uint64("from", from).Uint64("to", last).Str("contract", address.Hex()).Msg("Reading Sonic events")
-		logs, err := c.rpc.FilterLogs(ctx, ethereum.FilterQuery{FromBlock: new(big.Int).SetUint64(from), ToBlock: new(big.Int).SetUint64(last), Addresses: []common.Address{address}, Topics: topics})
+	return c.scanLogs(ctx, logScan{address: address, topics: topics, from: from, to: to, visit: visit, isWanted: isWanted})
+}
+
+// logScan is one paged read of a contract's events.
+type logScan struct {
+	address  common.Address
+	topics   [][]common.Hash
+	from, to uint64
+	visit    func(*ethereumLog) error
+	isWanted func(common.Hash) bool
+	// afterPage, when set, runs once a page's events were visited, with the page's last block: a journaled scan
+	// saves its cursor there, so an interrupted scan resumes after the last page it finished.
+	afterPage func(last uint64) error
+}
+
+func (c *Client) scanLogs(ctx context.Context, s logScan) error {
+	for from := s.from; from <= s.to; {
+		last := min(from+logPageBlocks-1, s.to)
+		c.cfg.Log.Trace().Uint64("from", from).Uint64("to", last).Str("contract", s.address.Hex()).Msg("Reading Sonic events")
+		logs, err := c.rpc.FilterLogs(ctx, ethereum.FilterQuery{FromBlock: new(big.Int).SetUint64(from), ToBlock: new(big.Int).SetUint64(last), Addresses: []common.Address{s.address}, Topics: s.topics})
 		if err != nil {
-			return fmt.Errorf(eventPageFormat, address.Hex(), from, last, endpointCause(err))
+			return fmt.Errorf(eventPageFormat, s.address.Hex(), from, last, endpointCause(err))
 		}
 		for i := range logs {
-			if logs[i].Address != address || logs[i].Removed || len(logs[i].Topics) == 0 || !isWanted(logs[i].Topics[0]) {
+			if logs[i].Address != s.address || logs[i].Removed || len(logs[i].Topics) == 0 || !s.isWanted(logs[i].Topics[0]) {
 				continue
 			}
-			if err := visit(&logs[i]); err != nil {
+			if err := s.visit(&logs[i]); err != nil {
 				return err
 			}
 		}
-		if last == to {
+		if s.afterPage != nil {
+			if err := s.afterPage(last); err != nil {
+				return err
+			}
+		}
+		if last == s.to {
 			break
 		}
 		from = last + 1
@@ -797,10 +816,53 @@ func (c *Client) scan(ctx context.Context, address common.Address, topics [][]co
 	return nil
 }
 
+// scanStart is the block a journaled event scan continues from: next, moved up to the marketplace's creation block
+// once that block is known, since no event of the marketplace's contracts precedes it. It reports whether the
+// creation block is known; an endpoint that refuses the code of past blocks leaves next as it is, to try again on
+// the next scan.
+func (c *Client) scanStart(ctx context.Context, next, head uint64) (uint64, bool, error) {
+	created, err := c.creationBlock(ctx, head)
+	var answer rpc.Error
+	switch {
+	case errors.As(err, &answer):
+		c.cfg.Log.Debug().Uint64("next", next).Str("marketplace", c.market.Hex()).Err(err).Msg("Sonic endpoint refused the code of a past block; the event scan continues without the marketplace's creation block")
+		if next == 0 {
+			c.cfg.Log.Warn().Str("marketplace", c.market.Hex()).Msg(unknownCreationBlockMessage)
+		}
+		return next, false, nil
+	case err != nil:
+		return 0, false, fmt.Errorf(causeFormat, cursorUnavailableError, endpointCause(err))
+	}
+	c.cfg.Log.Debug().Uint64("created", created).Uint64("next", next).Str("marketplace", c.market.Hex()).Msg("Sonic event scan starts no earlier than the marketplace's creation block")
+	return max(next, created), true, nil
+}
+
+// creationBlock is the first block up to head in which the marketplace has code, found by bisection: its stake
+// vault is created in the same transaction, and its jury attaches to it there.
+func (c *Client) creationBlock(ctx context.Context, head uint64) (uint64, error) {
+	low, high := uint64(0), head
+	for low < high {
+		middle := low + (high-low)/2
+		code, err := c.rpc.CodeAt(ctx, c.market, new(big.Int).SetUint64(middle))
+		if err != nil {
+			return 0, err
+		}
+		c.cfg.Log.Trace().Uint64("block", middle).Bool("hasCode", len(code) > 0).Str("marketplace", c.market.Hex()).Msg("Reading the Sonic marketplace's code at a past block")
+		if len(code) > 0 {
+			high = middle
+		} else {
+			low = middle + 1
+		}
+	}
+	return low, nil
+}
+
 // jurorPool is the journaled scan of JurorBonded events: every wallet's latest bond.
 type jurorPool struct {
 	Next  uint64
 	Bonds map[string]*big.Int
+	// IsStartKnown is set once Next was moved up to the marketplace's creation block.
+	IsStartKnown bool
 }
 
 // JurorPool returns the current juror bond of every wallet that ever bonded, zero for one that left, reading only the JurorBonded events since its last scan.
@@ -828,9 +890,18 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 	if err != nil {
 		return nil, err
 	}
-	topics := [][]common.Hash{{metadata.Events[bindings.StakeJurorBondedEventName].ID}}
-	if pool.Next <= head {
-		err = c.pages(ctx, c.stake, topics, pool.Next, head, func(log *ethereumLog) error {
+	bonded := metadata.Events[bindings.StakeJurorBondedEventName].ID
+	if pool.Next > head {
+		return pool.Bonds, nil
+	}
+	if !pool.IsStartKnown {
+		if pool.Next, pool.IsStartKnown, err = c.scanStart(ctx, pool.Next, head); err != nil {
+			return nil, err
+		}
+	}
+	err = c.scanLogs(ctx, logScan{address: c.stake, topics: [][]common.Hash{{bonded}}, from: pool.Next, to: head,
+		isWanted: func(topic common.Hash) bool { return topic == bonded },
+		visit: func(log *ethereumLog) error {
 			event, err := c.vault.UnpackJurorBondedEvent(log)
 			if err != nil {
 				return err
@@ -838,14 +909,15 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 			// A wallet that left stays listed with no bond: a job created while it still bonded seats from that bond.
 			pool.Bonds[event.Account.Hex()] = event.Bond
 			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		pool.Next = head + 1
-		if err := writeRecord(path, pool); err != nil {
-			return nil, err
-		}
+		},
+		afterPage: func(last uint64) error {
+			pool.Next = last + 1
+			c.cfg.Log.Trace().Uint64("next", pool.Next).Str("contract", c.stake.Hex()).Msg("Saving the Sonic juror pool cursor")
+			return writeRecord(path, pool)
+		},
+	})
+	if err != nil {
+		return nil, err
 	}
 	return pool.Bonds, nil
 }
@@ -911,6 +983,8 @@ type turnoutCursor struct {
 	Rounds []RoundTurnout
 	// Seated holds, per job and round, the seat holders not yet seen voting.
 	Seated map[string][]string
+	// IsStartKnown is set once Next was moved up to the marketplace's creation block.
+	IsStartKnown bool
 }
 
 // Turnout returns the latest seated jury rounds with their seats and revealed seats, read incrementally from the
@@ -934,6 +1008,11 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 	head, err := c.Head(ctx)
 	if err != nil || cursor.Next > head {
 		return cursor.Rounds, err
+	}
+	if !cursor.IsStartKnown {
+		if cursor.Next, cursor.IsStartKnown, err = c.scanStart(ctx, cursor.Next, head); err != nil {
+			return nil, err
+		}
 	}
 	metadata, err := bindings.JuryMetaData.ParseABI()
 	if err != nil {
@@ -974,7 +1053,15 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 		}
 		return nil
 	}
-	if err = c.pagesAny(ctx, c.jury, [][]common.Hash{{drawn, revealed}}, cursor.Next, head, visit); err != nil {
+	err = c.scanLogs(ctx, logScan{address: c.jury, topics: [][]common.Hash{{drawn, revealed}}, from: cursor.Next, to: head, visit: visit,
+		isWanted: func(topic common.Hash) bool { return topic == drawn || topic == revealed },
+		afterPage: func(last uint64) error {
+			cursor.Next = last + 1
+			c.cfg.Log.Trace().Uint64("next", cursor.Next).Str("contract", c.jury.Hex()).Msg("Saving the Sonic turnout cursor")
+			return writeRecord(path, cursor)
+		},
+	})
+	if err != nil {
 		return nil, err
 	}
 	if len(cursor.Rounds) > participationRounds {
@@ -993,6 +1080,5 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 		}
 		cursor.Rounds[i].RevealEnd = r.RevealEnd
 	}
-	cursor.Next = head + 1
 	return cursor.Rounds, writeRecord(path, cursor)
 }

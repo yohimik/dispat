@@ -103,6 +103,8 @@ type Node struct {
 	withheld    map[common.Hash]*types.Receipt
 	// controls hold, break and record single signed transactions, for the settlement races.
 	controls settlementControls
+	// history is how state read at an earlier block is answered.
+	history pastState
 }
 
 // Sent is one applied transaction.
@@ -462,13 +464,13 @@ func (s *ethService) BlockNumber() hexutil.Uint64 { return hexutil.Uint64(s.n.He
 
 func (s *ethService) GasPrice() *hexutil.Big { return (*hexutil.Big)(big.NewInt(gasPriceWei)) }
 
-func (s *ethService) GetCode(address common.Address, _ string) hexutil.Bytes {
+func (s *ethService) GetCode(address common.Address, tag string) (hexutil.Bytes, error) {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
 	if code, isKnown := s.n.codes[address]; isKnown {
-		return code
+		return s.n.codeAt(code, tag)
 	}
-	return []byte{1}
+	return s.n.codeAt([]byte{1}, tag)
 }
 
 func (s *ethService) GetTransactionCount(account common.Address, _ string) hexutil.Uint64 {
