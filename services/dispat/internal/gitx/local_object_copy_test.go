@@ -144,6 +144,87 @@ func TestLocalRemoteFetchOverAnEmptyLooseObject(t *testing.T) {
 	}
 }
 
+// writeLooseObjectWithTrailingBytes puts the root's whole loose file of an
+// object into a store with bytes after its zlib stream, which git refuses as
+// garbage at the end of the loose object.
+func writeLooseObjectWithTrailingBytes(t *testing.T, f *writeFixture, objects, oid string) {
+	t.Helper()
+	whole, err := os.ReadFile(filepath.Join(f.root, ".git", "objects", oid[:2], oid[2:]))
+	require.NoError(t, err)
+	path := filepath.Join(objects, oid[:2], oid[2:])
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	if _, err := os.Lstat(path); err == nil {
+		require.NoError(t, os.Chmod(path, 0o644))
+	}
+	require.NoError(t, os.WriteFile(path, append(whole, "after the stream"...), 0o444))
+}
+
+// TestLocalRemoteWriteOverABoundaryCommitWithBytesAfterItsStream: the
+// commit a branch of the repository points at is loose with bytes after its
+// stream, so git cannot read it whole. The copy does not stop at it as a
+// commit the repository holds: the write goes to git, which refuses it as
+// over file://, and the branch stays.
+func TestLocalRemoteWriteOverABoundaryCommitWithBytesAfterItsStream(t *testing.T) {
+	for _, strategy := range remoteStrategies {
+		t.Run(strategy.name, func(t *testing.T) {
+			f := newWriteFixture(t)
+			f.seed(t, map[string]string{"refs/heads/dispat-a": f.second})
+			writeLooseObjectWithTrailingBytes(t, f, filepath.Join(f.bare, "objects"), f.second)
+			git, _ := newLoggedGitx(f.root)
+			defer git.CloseLocalRemotes()
+
+			err := git.PushAdvance(t.Context(), strategy.address(f.bare), f.third, "dispat-a", f.second)
+			assert.NotEqual(t, "applied", classifyPushError(err))
+			assert.Equal(t, map[string]string{"refs/heads/dispat-a": f.second}, f.refs(t))
+		})
+	}
+}
+
+// TestLocalRemoteOverALooseObjectWithBytesAfterItsStream: a loose file that
+// inflates to its whole object and goes on after the stream is one git
+// cannot read. A write into a repository and a fetch into a checkout end as
+// git's do over file://, with no ref set, and a node's cache writes the
+// object again and fetches it.
+func TestLocalRemoteOverALooseObjectWithBytesAfterItsStream(t *testing.T) {
+	for _, strategy := range remoteStrategies {
+		t.Run("write, "+strategy.name, func(t *testing.T) {
+			f := newWriteFixture(t)
+			f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
+			writeLooseObjectWithTrailingBytes(t, f, filepath.Join(f.bare, "objects"), revParse(t, f.root, f.third+"^{tree}"))
+			git, _ := newLoggedGitx(f.root)
+			defer git.CloseLocalRemotes()
+			err := git.PushAdvance(t.Context(), strategy.address(f.bare), f.third, "dispat-a", f.first)
+			assert.ErrorIs(t, err, ErrRemoteRefused)
+			assert.Equal(t, map[string]string{"refs/heads/dispat-a": f.first}, f.refs(t))
+		})
+		for _, isNodeCache := range []bool{false, true} {
+			t.Run(fmt.Sprintf("fetch, %s, node cache %v", strategy.name, isNodeCache), func(t *testing.T) {
+				f := newFetchFixture(t)
+				objects := filepath.Join(f.checkout, ".git", "objects")
+				tree := revParse(t, f.root, f.third+"^{tree}")
+				writeLooseObjectWithTrailingBytes(t, f.writeFixture, objects, tree)
+				git, log := newFetchingGitx(f.checkout)
+				if isNodeCache {
+					git.MarkDispensableCache()
+				}
+				defer git.CloseObjectReader()
+				defer git.CloseLocalRemotes()
+				err := git.FetchRefs(t.Context(), strategy.address(f.bare), []string{"dispat-a"})
+				if !isNodeCache {
+					require.Error(t, err)
+					assert.Empty(t, readRefMap(t, f.checkout, TransportRefPrefix))
+					return
+				}
+				require.NoError(t, err, log.String())
+				requireReadableGraph(t, f.checkout, f.third)
+				if strategy.isDirect {
+					requireReplacedLooseObject(t, objects, tree, looseObjectTrailingBytesText, log.String())
+				}
+			})
+		}
+	}
+}
+
 // truncateLooseObject leaves the first half of an object's loose file of the
 // root under its name in a store, as a power loss after an unsynced write can.
 func truncateLooseObject(t *testing.T, f *fetchFixture, objects, oid string) {

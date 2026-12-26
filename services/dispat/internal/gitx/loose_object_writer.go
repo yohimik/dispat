@@ -92,6 +92,7 @@ const (
 	looseObjectUnreadableErrorFormat = "%w: the loose object file %s does not hold the object: %w"
 	looseObjectContentMismatchText   = "its content differs"
 	looseObjectTrailingContentText   = "it holds more than the object"
+	looseObjectTrailingBytesText     = "it holds bytes after its compressed stream"
 
 	looseObjectLogObjectField   = "object"
 	looseObjectLogReasonField   = "reason"
@@ -646,31 +647,12 @@ func (w *looseObjectWriter) holdsLooseCommit(oid string) bool {
 }
 
 // isLooseObjectWhole reports whether a loose object file inflates whole into
-// an object of the given type that hashes to oid.
+// an object of the given type that hashes to oid, as the cache's check reads
+// it (readLooseFile). The file's size is not asked for: it only lets a cut
+// file be judged before it is read, and this check reads one small commit.
 func isLooseObjectWhole(file io.Reader, oid, format, objectType string) bool {
-	inflated, err := zlib.NewReader(bufio.NewReaderSize(file, looseObjectWriteBuffer))
-	if err != nil {
-		return false
-	}
-	defer func() { _ = inflated.Close() }()
-	buffered := bufio.NewReaderSize(inflated, looseObjectWriteBuffer)
-	header, err := buffered.ReadSlice(looseObjectHeaderTerminator)
-	if err != nil {
-		return false
-	}
-	kind, sizeText, isHeader := strings.Cut(string(header[:len(header)-1]), looseObjectHeaderSeparator)
-	size, err := strconv.Atoi(sizeText)
-	if !isHeader || kind != objectType || err != nil || size < 0 || size > looseObjectMaximumBytes {
-		return false
-	}
-	content := make([]byte, size)
-	if _, err := io.ReadFull(buffered, content); err != nil {
-		return false
-	}
-	if extra, err := io.ReadFull(buffered, make([]byte, 1)); extra > 0 || !errors.Is(err, io.EOF) {
-		return false
-	}
-	return formatObjectID(format, kind, content) == oid
+	object, err := readLooseFile(file, format, looseFileSizeUnknown)
+	return err == nil && object.kind == objectType && object.oid == oid
 }
 
 // collectObjectReferences is every object the message names and does not
@@ -733,9 +715,10 @@ func (w *looseObjectWriter) formatObjectPath(oid string) string {
 
 // verifyLooseObject reads a loose object file back whole and answers nil
 // when it holds the object, fs.ErrNotExist when there is no file, and
-// errObjectWriteLeftToGit when the file holds anything else or cannot be
-// inflated. The content is compared byte for byte, which also proves the
-// name, since the name is the hash of the content.
+// errObjectWriteLeftToGit when the file holds anything else, cannot be
+// inflated, or has bytes after its compressed stream. The content is
+// compared byte for byte, which also proves the name, since the name is the
+// hash of the content.
 func verifyLooseObject(path string, object transportObject) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -745,7 +728,8 @@ func verifyLooseObject(path string, object transportObject) error {
 	unreadable := func(cause error) error {
 		return looseObjectUnheldError{path: path, cause: cause}
 	}
-	inflated, err := zlib.NewReader(bufio.NewReaderSize(file, looseObjectWriteBuffer))
+	compressed := bufio.NewReaderSize(file, looseObjectWriteBuffer)
+	inflated, err := zlib.NewReader(compressed)
 	if err != nil {
 		return unreadable(err)
 	}
@@ -764,7 +748,19 @@ func verifyLooseObject(path string, object transportObject) error {
 	case !errors.Is(err, io.EOF):
 		return unreadable(err)
 	}
+	if !isStreamEnd(compressed) {
+		return unreadable(errors.New(looseObjectTrailingBytesText))
+	}
 	return nil
+}
+
+// isStreamEnd reports whether a loose object file ends where its zlib stream
+// ended, as git requires: it refuses a file with bytes after the stream as
+// "garbage at end of loose object". zlib reads a buffered file byte by byte,
+// so the buffer stands right after the stream's checksum.
+func isStreamEnd(compressed *bufio.Reader) bool {
+	_, err := compressed.ReadByte()
+	return errors.Is(err, io.EOF)
 }
 
 // readExpected reads as many bytes as expected holds and answers an error

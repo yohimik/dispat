@@ -30,6 +30,9 @@ const (
 	// bytes inflates to no more than 1032 n. A file too small for the size
 	// its header states is cut, and is judged without being read on.
 	cacheDeflateMaximumRatio = 1032
+	// looseFileSizeUnknown is the size of a loose file whose size the reader
+	// did not ask for.
+	looseFileSizeUnknown = 0
 
 	// The first git whose fetch takes --refetch: it fetches as a new clone
 	// would, with no negotiation, so an object below a commit the cache
@@ -315,8 +318,9 @@ func (s *looseFileSource) fail(reason error) error {
 // states and the id its header and content hash to. It streams the content
 // through the hash, after a look at the size the header states: a file
 // whose compressed bytes cannot inflate to that size is cut, and is not read
-// on. compressedBytes is the file's size, or 0 when it is not known. A read
-// error of the file is a looseFileReadError.
+// on. compressedBytes is the file's size, or looseFileSizeUnknown. A file
+// with anything after its stream is not well formed. A read error of the
+// file is a looseFileReadError.
 func readLooseFile(file io.Reader, format string, compressedBytes int64) (looseFileObject, error) {
 	source := &looseFileSource{reader: file}
 	compressed := bufio.NewReaderSize(source, looseObjectWriteBuffer)
@@ -338,7 +342,7 @@ func readLooseFile(file io.Reader, format string, compressedBytes int64) (looseF
 	if !isLooseObjectType(kind) {
 		return looseFileObject{}, fmt.Errorf(looseFileTypeErrorFormat, kind)
 	}
-	if compressedBytes > 0 && size > compressedBytes*cacheDeflateMaximumRatio {
+	if compressedBytes > looseFileSizeUnknown && size > compressedBytes*cacheDeflateMaximumRatio {
 		return looseFileObject{}, errors.New(looseFileTooSmallErrorText)
 	}
 	digest := newObjectHash(format)
@@ -357,6 +361,11 @@ func readLooseFile(file io.Reader, format string, compressedBytes int64) (looseF
 		return looseFileObject{}, errors.New(looseFileLengthErrorText)
 	case !errors.Is(err, io.EOF):
 		return looseFileObject{}, source.fail(err)
+	}
+	// git refuses a file with anything after the stream where it reads an
+	// object whole; the stricter rule is the one kept.
+	if !isStreamEnd(compressed) {
+		return looseFileObject{}, source.fail(errors.New(looseObjectTrailingBytesText))
 	}
 	return looseFileObject{kind: kind, oid: hex.EncodeToString(digest.Sum(nil))}, nil
 }

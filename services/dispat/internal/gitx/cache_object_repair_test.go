@@ -544,7 +544,7 @@ func TestCheckPathInsideSaysWhy(t *testing.T) {
 
 // TestReadLooseFileJudgesEveryDamage: of the files a commit, a tree and a
 // blob can be left as, only the whole file reads as its object; a cut, empty
-// or zero-filled file does not; a file
+// or zero-filled file, and one with bytes after its stream, do not; a file
 // whose header states more than its bytes can inflate to is not read on;
 // and a read error of the file is told from a malformed stream.
 func TestReadLooseFileJudgesEveryDamage(t *testing.T) {
@@ -561,6 +561,7 @@ func TestReadLooseFileJudgesEveryDamage(t *testing.T) {
 			"empty":       nil,
 			"truncated":   whole[:len(whole)/2],
 			"zero filled": make([]byte, len(whole)),
+			"trailing":    append(append([]byte{}, whole...), 0),
 		} {
 			object, err := readLooseFile(bytes.NewReader(damaged), transportObjectFormatSHA1, int64(len(damaged)))
 			assert.Error(t, err, "%s, %s: %v", kind.name, name, object)
@@ -570,6 +571,9 @@ func TestReadLooseFileJudgesEveryDamage(t *testing.T) {
 		_, err = readLooseFile(&failingReader{content: whole[:len(whole)/2]}, transportObjectFormatSHA1, 0)
 		var unreadable *looseFileReadError
 		assert.True(t, errors.As(err, &unreadable), "%s: %v", kind.name, err)
+		// A read that fails after the whole stream does not end the file.
+		_, err = readLooseFile(&failingReader{content: whole}, transportObjectFormatSHA1, 0)
+		assert.True(t, errors.As(err, &unreadable), "%s, read error after the stream: %v", kind.name, err)
 	}
 	var stated bytes.Buffer
 	compressor := zlib.NewWriter(&stated)
