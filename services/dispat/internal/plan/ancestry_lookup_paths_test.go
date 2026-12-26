@@ -2,6 +2,7 @@ package plan
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -72,4 +73,23 @@ func TestAncestryAcrossRepositoriesAsksTheControlSnapshot(t *testing.T) {
 	require.True(t, cp.ancestorLookup(source, control))
 	delete(cp.controlStates, ancestryHeadID)
 	require.False(t, cp.ancestorLookup(source, control))
+}
+
+func TestAncestryMemoEvictsWithoutChangingReachability(t *testing.T) {
+	const retentionLimit = 65536
+	git := &unavailableAncestry{fakeGit: newFakeGit(), failure: gitx.ErrNoAncestry}
+	cp := computation{git: git, ctx: t.Context(), ancNoGit: map[string]bool{}, linked: ancestryLinkedState, ancCache: make(map[[2]string]bool), parents: map[string][]string{
+		ancestryHeadID:         {ancestryIntermediateID, ancestryIntermediateID},
+		ancestryIntermediateID: {ancestryPriorID},
+	}}
+	for i := range retentionLimit {
+		cp.ancCache[[2]string{strconv.Itoa(i), ancestryHeadID}] = false
+	}
+	require.False(t, cp.ancestorOrSelf("", ancestryHeadID))
+	require.Len(t, cp.ancCache, retentionLimit)
+	require.True(t, cp.ancestorOrSelf(ancestryPriorID, ancestryHeadID))
+	require.Len(t, cp.ancCache, ancestryLinkCount)
+	require.True(t, cp.ancCache[[2]string{ancestryPriorID, ancestryHeadID}])
+	require.False(t, cp.ancestorOrSelf(ancestryPeerName, ancestryHeadID))
+	require.Equal(t, ancestryLinkCount, git.queries)
 }
