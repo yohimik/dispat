@@ -79,6 +79,16 @@ const choreographyLedgerCursorInvalidErr = "execution: invalid choreography even
 const choreographyLedgerCursorOutsideErr = "execution: event cursor is outside the signed ledger"
 const choreographyLedgerStopBeforeSealErr = "execution: claim admission must stop before run seal"
 const choreographyLedgerActiveClaimSealErr = "execution: active claim must settle before run seal"
+
+// choreographyLedgerNoEvents, choreographyLedgerLastEventOffset and
+// choreographyLedgerNormalSeal read the last event of a ledger and ask for
+// the rule of a normal seal.
+const (
+	choreographyLedgerNoEvents        = 0
+	choreographyLedgerLastEventOffset = 1
+	choreographyLedgerNormalSeal      = false
+)
+
 const choreographyLedgerUnfinishedTaskSealErr = "execution: unfinished task prevents normal run seal"
 const choreographyLedgerUnfinishedTaskSealErrorFormat = "%w: task %q has no terminal"
 const choreographyLedgerUnfinishedEffectSealErrorFormat = "execution: unfinished local effect %q prevents normal run seal"
@@ -550,10 +560,32 @@ func (g *GitChoreographyPersist) SealRun(ctx context.Context, abort bool) (Chore
 		return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerStopBeforeSealErr)
 	}
 	g.mu.Lock()
+	refusal := g.sealRefusalLocked(g.events, abort)
+	g.mu.Unlock()
+	if refusal != nil {
+		return ChoreographyEventCursor{}, refusal
+	}
+	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
+		Identity: choreographyLedgerSealIdentityPrefix + head.OID, ExpectedLedgerOID: head.OID,
+		NewTaskOID: g.opts.BootstrapOID,
+		Event: ChoreographyEvent{Kind: ChoreographyRunSealed, Task: choreographyRunTaskID,
+			TaskOID: g.opts.BootstrapOID, Aborted: abort},
+	}); err != nil {
+		return ChoreographyEventCursor{}, err
+	}
+	return g.LedgerHead(ctx)
+}
+
+// sealRefusalLocked is why a run seal may not be signed over these events,
+// or nil: an active claim refuses any seal; a normal seal is also refused by
+// an unfinished task, an unfinished local effect or a terminal still owing
+// its package settlement. SealRun applies it to the ledger, and
+// AbortedSealOfCompletedRun to the events an aborted seal closed.
+func (g *GitChoreographyPersist) sealRefusalLocked(events []ChoreographyEvent, abort bool) error {
 	active := make(map[string]bool, len(g.tasks))
 	done := make(map[string]bool, len(g.tasks)+len(g.localTasks))
 	pendingTaskPackages := make(map[string]bool, len(g.tasks))
-	for _, event := range g.events {
+	for _, event := range events {
 		key := choreographyLedgerTaskClaimKeyPrefix + event.Task
 		if event.PickupID != choreographyLedgerMissingIdentity {
 			key = choreographyLedgerPickupClaimKeyPrefix + event.PickupID
@@ -579,8 +611,7 @@ func (g *GitChoreographyPersist) SealRun(ctx context.Context, abort bool) (Chore
 	}
 	for task := range active {
 		if active[task] {
-			g.mu.Unlock()
-			return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerActiveClaimSealErr)
+			return fmt.Errorf(choreographyLedgerActiveClaimSealErr)
 		}
 	}
 	if !abort {
@@ -594,14 +625,12 @@ func (g *GitChoreographyPersist) SealRun(ctx context.Context, abort bool) (Chore
 			}
 		}
 		if unfinished != choreographyLedgerMissingIdentity {
-			g.mu.Unlock()
-			return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnfinishedTaskSealErrorFormat,
+			return fmt.Errorf(choreographyLedgerUnfinishedTaskSealErrorFormat,
 				errChoreographyUnfinishedTask, unfinished)
 		}
 		for task := range g.localTasks {
 			if !done[task] {
-				g.mu.Unlock()
-				return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnfinishedEffectSealErrorFormat, task)
+				return fmt.Errorf(choreographyLedgerUnfinishedEffectSealErrorFormat, task)
 			}
 		}
 		unsettled := choreographyLedgerMissingIdentity
@@ -611,21 +640,34 @@ func (g *GitChoreographyPersist) SealRun(ctx context.Context, abort bool) (Chore
 			}
 		}
 		if unsettled != choreographyLedgerMissingIdentity {
-			g.mu.Unlock()
-			return ChoreographyEventCursor{}, fmt.Errorf(choreographyLedgerUnsettledTaskPackageSealErrorFormat,
+			return fmt.Errorf(choreographyLedgerUnsettledTaskPackageSealErrorFormat,
 				errChoreographyUnsettledTaskPackage, unsettled)
 		}
 	}
-	g.mu.Unlock()
-	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
-		Identity: choreographyLedgerSealIdentityPrefix + head.OID, ExpectedLedgerOID: head.OID,
-		NewTaskOID: g.opts.BootstrapOID,
-		Event: ChoreographyEvent{Kind: ChoreographyRunSealed, Task: choreographyRunTaskID,
-			TaskOID: g.opts.BootstrapOID, Aborted: abort},
-	}); err != nil {
-		return ChoreographyEventCursor{}, err
+	return nil
+}
+
+// AbortedSealOfCompletedRun reports whether the ledger ends with an aborted
+// run seal over events that allow a normal seal: every task reached its
+// terminal, no claim is active and no terminal owes its package settlement.
+// A binary before the executor-owned exemption wrote such a seal for a
+// completed run; a run that was cut short or still had work never passes.
+func (g *GitChoreographyPersist) AbortedSealOfCompletedRun(ctx context.Context) (bool, error) {
+	head, err := g.LedgerHead(ctx)
+	if err != nil {
+		return false, err
 	}
-	return g.LedgerHead(ctx)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.events) == choreographyLedgerNoEvents {
+		return false, nil
+	}
+	last := g.events[len(g.events)-choreographyLedgerLastEventOffset]
+	if last.Kind != ChoreographyRunSealed || !last.Aborted || last.Sequence != head.Sequence {
+		return false, nil
+	}
+	return g.sealRefusalLocked(g.events[:len(g.events)-choreographyLedgerLastEventOffset],
+		choreographyLedgerNormalSeal) == nil, nil
 }
 
 func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {

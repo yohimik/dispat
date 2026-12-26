@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rs/zerolog"
+
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -50,6 +52,8 @@ const (
 	retainedReleaseFinalityReadErrorFormat                = "execution: retained release finality cannot be read: %w"
 	retainedReleaseFinalityGapError                       = "execution: retained release finality has a gap"
 	retainedReleaseMissingNormalSealError                 = "execution: prior release has no normal signed run seal"
+	retainedReleaseCompletedAbortedSealMessage            = "prior distributed run finished every task but an earlier dispat sealed it as aborted; " +
+		"retiring it as normally sealed"
 )
 
 // reconcileCompletedRelease retires only a normally sealed generation. It
@@ -188,7 +192,7 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 	}); err != nil {
 		return fmt.Errorf(retainedReleaseBrokerReplayErrorFormat, err)
 	}
-	localEffects, err := requireNormalRetainedSeal(ctx, persist)
+	localEffects, err := requireNormalRetainedSeal(ctx, persist, a.log, identity.Run)
 	if err != nil {
 		return err
 	}
@@ -379,8 +383,13 @@ func pinnedLiveRepositoryPath(root string, repositories []execution.AssignmentRe
 	return retainedRunAbsentValueText, fmt.Errorf(retainedReleaseMissingRepositoryErrorFormat, name)
 }
 
-func requireNormalRetainedSeal(ctx context.Context, persist *execution.GitChoreographyPersist) (
-	[]execution.ChoreographyEvent, error) {
+// requireNormalRetainedSeal is the local terminals of a run whose ledger
+// ends with a normal signed seal. An aborted seal over a run whose every task
+// finished, as a binary before the executor-owned seal exemption wrote it,
+// counts as the normal seal the same events allow now; any other aborted
+// seal, or none, is refused.
+func requireNormalRetainedSeal(ctx context.Context, persist *execution.GitChoreographyPersist,
+	log zerolog.Logger, run string) ([]execution.ChoreographyEvent, error) {
 	var cursor execution.ChoreographyEventCursor
 	var last execution.ChoreographyEvent
 	var local []execution.ChoreographyEvent
@@ -403,9 +412,19 @@ func requireNormalRetainedSeal(ctx context.Context, persist *execution.GitChoreo
 		}
 		cursor = page.Cursor
 		if !page.More {
-			if cursor != page.Head || last.Kind != execution.ChoreographyRunSealed || last.Aborted ||
+			if cursor != page.Head || last.Kind != execution.ChoreographyRunSealed ||
 				last.Sequence != cursor.Sequence {
 				return nil, fmt.Errorf(retainedReleaseMissingNormalSealError)
+			}
+			if last.Aborted {
+				completed, err := persist.AbortedSealOfCompletedRun(ctx)
+				if err != nil {
+					return nil, fmt.Errorf(retainedReleaseFinalityReadErrorFormat, err)
+				}
+				if !completed {
+					return nil, fmt.Errorf(retainedReleaseMissingNormalSealError)
+				}
+				log.Info().Str(execution.ChoreographyRunLogField, run).Msg(retainedReleaseCompletedAbortedSealMessage)
 			}
 			return local, nil
 		}

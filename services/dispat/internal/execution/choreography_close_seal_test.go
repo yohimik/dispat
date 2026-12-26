@@ -304,3 +304,59 @@ func closeSealUnsettledTerminal(t *testing.T, fixture *mailboxFixture, persist *
 		Attempt: 1, Node: closeSealFirstNode, ResultOID: result.OID, Succeeded: true}))
 	require.True(t, broker.tasks[spec.Task].pendingPackageSettlement)
 }
+
+// TestChoreographyAbortedSealOfCompletedRun: an aborted run seal counts as
+// the seal of a completed run only when the events it closed allow a normal
+// seal, as an older binary's seal of a run whose version task settled itself.
+// An aborted seal over an unfinished task or over a terminal owing its package
+// settlement, and a normal seal, never do.
+func TestChoreographyAbortedSealOfCompletedRun(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		run       func(t *testing.T) (*GitChoreographyPersist, *FirstNodeBroker)
+		abort     bool
+		completed bool
+	}{
+		{name: "a version task's terminal sealed aborted", run: closeSealVersionLedger,
+			abort: choreographyCloseAbortedSeal, completed: true},
+		{name: "a version task's terminal sealed normally", run: closeSealVersionLedger,
+			abort: choreographyCloseNormalSeal},
+		{name: "a task never finished", run: func(t *testing.T) (*GitChoreographyPersist, *FirstNodeBroker) {
+			_, persist, _, _ := newChoreographyLedgerFixture(t, ChoreographyTaskSpec{Task: closeSealIdleTask})
+			broker, err := RecoverFirstNodeBroker(t.Context(), choreographyFixtureBrokerOptions(persist))
+			require.NoError(t, err)
+			return persist, broker
+		}, abort: choreographyCloseAbortedSeal},
+		{name: "a terminal owes its package settlement", run: func(t *testing.T) (*GitChoreographyPersist, *FirstNodeBroker) {
+			fixture, persist, binding, spec := newChoreographyLedgerFixture(t,
+				ChoreographyTaskSpec{Task: closeSealPackagedTask, Package: closeSealPackage})
+			opts := choreographyFixtureBrokerOptions(persist)
+			opts.OutcomePolicy = preparedBrokerPolicy{}
+			broker, err := RecoverFirstNodeBroker(t.Context(), opts)
+			require.NoError(t, err)
+			closeSealUnsettledTerminal(t, fixture, persist, broker, binding, spec)
+			return persist, broker
+		}, abort: choreographyCloseAbortedSeal},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			persist, broker := row.run(t)
+			_, err := broker.StopClaims(t.Context())
+			require.NoError(t, err)
+			_, err = persist.SealRun(t.Context(), row.abort)
+			require.NoError(t, err)
+			require.Equal(t, row.abort, closeSealLastEvent(persist).Aborted)
+
+			completed, err := persist.AbortedSealOfCompletedRun(withLedgerReadStep(t.Context()))
+
+			require.NoError(t, err)
+			require.Equal(t, row.completed, completed)
+		})
+	}
+}
+
+// closeSealVersionLedger is closeSealVersionRun's ledger and broker.
+func closeSealVersionLedger(t *testing.T) (*GitChoreographyPersist, *FirstNodeBroker) {
+	t.Helper()
+	_, persist, c := closeSealVersionRun(t)
+	return persist, c.choreographyBroker
+}

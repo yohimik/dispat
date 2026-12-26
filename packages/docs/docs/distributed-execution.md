@@ -1257,6 +1257,14 @@ If the orchestrator has already been upgraded, install the previous release on i
 its coordination refs to get past the refusal: they are what proves which publications and records the sealed run
 completed.
 
+An earlier dispat could seal a completed run as aborted when the orchestrator ran a first-only task of a package
+itself, such as a consumer's version step or a sign step. If that orchestrator stopped before it retired the run, the
+next release from the checkout refused with `execution: prior release has no normal signed run seal`. Run the command
+again with this release: when every task of the sealed run reached its end and none still owes its package
+settlement, it logs `prior distributed run finished every task but an earlier dispat sealed it as aborted` at info
+level, retires the run as if it were sealed normally, and then does its own work. A run that stopped before its tasks
+finished is still refused with the same message, and its journal and coordination refs stay in place.
+
 ### Cleanup and leftover branches
 
 Revoking an expired attempt or withdrawing one at shutdown waits at most `timeouts.cancel`. Closing coordination

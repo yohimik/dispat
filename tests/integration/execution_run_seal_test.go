@@ -35,6 +35,11 @@ const (
 	sealRetiredBuilds = "retiring the run built nothing"
 	sealSignScript    = "sign"
 	sealSoloPackage   = "core"
+	sealLedgerKind    = "choreography-ledger"
+	// sealNormalTail and sealAbortedTail end the run seal event of a ledger
+	// document, normal and aborted, after its task commit.
+	sealNormalTail  = `"taskOid":%q}`
+	sealAbortedTail = `"taskOid":%q,"aborted":true}`
 )
 
 // sealShape is one release whose seal is read: its packages, the edges
@@ -197,6 +202,69 @@ func TestExecutionFailedCompilationReleaseIsSealedNormally(t *testing.T) {
 			require.ElementsMatch(t, tags, rig.repo.TagList(), "the tags are the first release's")
 		})
 	}
+}
+
+// TestExecutionCompletedReleaseSealedAbortedByAnOlderBinaryIsRetired: a
+// dispat before the executor-owned seal exemption sealed a completed
+// four-package release as aborted, because its consumers' version tasks
+// settle without a package settlement, and its first node died before it
+// retired the run. The ledger's last event is rewritten here as that binary
+// signed it. The next release with this binary reads the aborted seal over a
+// run whose every task finished as the normal seal those events allow,
+// retires the run, exits 0 and builds and publishes nothing again.
+func TestExecutionCompletedReleaseSealedAbortedByAnOlderBinaryIsRetired(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	shape := sealShape{name: "four packages", packages: executionWorkspacePackages,
+		deps: executionWorkspaceDependencies(), nodes: []string{executionNode}, build: models.RunOnlyWorker}
+	rig := newSealRig(t, shape)
+	node := rig.startWorker(executionWorkerConfig(rig.mailbox,
+		func(settings *models.ExecutionConfig) { settings.Concurrency = models.Int(sealNodeCapacity) }), 0)
+	defer stopAll(t, []*executionWorker{node})
+	first := rig.release()
+	require.Equal(t, 0, first.Code, "stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr)
+	sealAbortAsOlderBinary(t, rig)
+	kind, aborted := sealLedgerHead(t, rig)
+	require.Equal(t, sealKind, kind)
+	require.True(t, aborted, "the ledger ends with the older binary's aborted seal")
+
+	builds, tags := len(rig.runs()), rig.repo.TagList()
+	locator := sealRetainRun(t, rig)
+	second := rig.release()
+
+	require.Equal(t, 0, second.Code, "the completed run is retired\nstdout:\n%s\nstderr:\n%s",
+		second.Stdout, second.Stderr)
+	require.NotContains(t, second.Stdout+second.Stderr, restartUnsealedRunError)
+	_, err := os.Stat(locator)
+	require.ErrorIs(t, err, os.ErrNotExist, "the run locator was retired")
+	require.Equal(t, builds, len(rig.runs()), sealRetiredBuilds)
+	require.ElementsMatch(t, tags, rig.repo.TagList(), "retiring the run published nothing")
+}
+
+// sealAbortAsOlderBinary replaces the normal run seal at the ledger's tip by
+// the aborted seal an older binary signed over the same events: the same
+// parents and document, with the event marked aborted, signed with the run's
+// secret.
+func sealAbortAsOlderBinary(t *testing.T, rig *executionRig) {
+	t.Helper()
+	refs := executionProtocolRefs(t, rig.mailbox, sealLedgerPrefix)
+	require.Len(t, refs, 1)
+	ref := "refs/heads/" + refs[0]
+	head := strings.TrimSpace(bareGit(t, rig.mailbox, "rev-parse", ref))
+	document := bareGit(t, rig.mailbox, "cat-file", "blob", head+":"+sealLedgerFile)
+	var record struct {
+		Event struct {
+			TaskOID string `json:"taskOid"`
+		} `json:"event"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(document), &record))
+	normal := fmt.Sprintf(sealNormalTail, record.Event.TaskOID)
+	require.Equal(t, 1, strings.Count(document, normal), "the seal event ends with its task: %s", document)
+	parents := strings.Fields(bareGit(t, rig.mailbox, "show", "-s", "--format=%P", head))
+	forger := &executionFakeOrchestrator{t: t, mailbox: rig.mailbox}
+	forged := forger.commit(executionMessageOptions{secret: executionSecret, kind: sealLedgerKind, isSigned: true},
+		[]byte(strings.Replace(document, normal, fmt.Sprintf(sealAbortedTail, record.Event.TaskOID), 1)),
+		parents...)
+	bareGit(t, rig.mailbox, "update-ref", ref, forged, head)
 }
 
 // sealAttempts is how many times the fixture recorded a script of pkg, on
