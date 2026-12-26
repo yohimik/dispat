@@ -620,7 +620,7 @@ func (w *Worker) reportUnstartedContinuation(ctx context.Context, run *workerCom
 	go func() {
 		defer w.running.Done()
 		defer w.endTask()
-		defer func() { <-w.slots }()
+		defer w.releaseTaskSlot(task)
 		reportCtx, done := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		defer done()
 		_, err := w.ensurePickupPending(reportCtx, task)
