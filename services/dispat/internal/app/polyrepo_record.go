@@ -828,7 +828,8 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 		failures = append(failures, err)
 	}
 	var pin string
-	if r.repo.Commit.IsEnabled() && rel.ExportedCommit() == "" {
+	isCommitAttempted := r.repo.Commit.IsEnabled() && rel.ExportedCommit() == ""
+	if isCommitAttempted {
 		var err error
 		pin, err = w.commitWithHooks(ctx, hooks, r, []string{rel.Pkg.Dir}, rel, rel.TagName())
 		if err != nil {
@@ -841,6 +842,11 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 	if err != nil {
 		failures = append(failures, err)
 		return fmt.Errorf("repository %s tag %s: %w", r.repo.Name, rel.TagName(), errors.Join(failures...))
+	}
+	// postCommit observes the release commit and its tag, as in a single
+	// history, so it waits for the tag.
+	if isCommitAttempted {
+		hooks.run(r.hooks, "postCommit", r.repo.Config.Run.PostCommit)
 	}
 	r.admitRecordedRelease(pinned)
 	// A repository with release commits disabled and push on pushes its tags
@@ -904,17 +910,25 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 }
 
 func (w *workspaceRecorder) commit(ctx context.Context, r *repositoryRecord, dirs []string, rel *plan.Release, tag string) (string, error) {
-	return w.commitWithHooks(ctx, recordHooks{ctx: ctx, observer: ctx}, r, dirs, rel, tag)
+	hooks := recordHooks{ctx: ctx, observer: ctx}
+	pin, err := w.commitWithHooks(ctx, hooks, r, dirs, rel, tag)
+	if err != nil {
+		return "", err
+	}
+	hooks.run(r.hooks, "postCommit", r.repo.Config.Run.PostCommit)
+	return pin, nil
 }
 
+// commitWithHooks makes one release commit between beforeCommit and
+// afterCommit. postCommit is the caller's, because it follows the tag.
 func (w *workspaceRecorder) commitWithHooks(ctx context.Context, hooks recordHooks, r *repositoryRecord, dirs []string, rel *plan.Release, tag string) (string, error) {
 	hooks.run(r.hooks, "beforeCommit", r.repo.Config.Run.BeforeCommit)
 	msg := renderCommitMessage(r.repo.Commit.MessageFormat, []string{rel.Pkg.Name}, []string{tag})
 	var committed bool
 	var pin string
 	// The lock covers the head check, the commit and the pin that records it,
-	// and is released before the afterCommit and postCommit hooks, which are
-	// user scripts. An inner function rather than an unlock on each path: a
+	// and is released before the afterCommit hook and the caller's
+	// postCommit, which are user scripts. An inner function rather than an unlock on each path: a
 	// panic between the two would hold the repository for the life of the
 	// process and every later transaction of it there would wait for it.
 	err := func() error {
@@ -949,7 +963,6 @@ func (w *workspaceRecorder) commitWithHooks(ctx context.Context, hooks recordHoo
 		r.git.Log.Info().Str("commitMessage", msg).Msg("created release commit")
 	}
 	hooks.run(r.hooks, "afterCommit", r.repo.Config.Run.AfterCommit)
-	hooks.run(r.hooks, "postCommit", r.repo.Config.Run.PostCommit)
 	return pin, nil
 }
 
@@ -1106,21 +1119,44 @@ func pushCheckpoint(ctx context.Context, push checkpointPush) error {
 }
 
 func (w *workspaceRecorder) commitCheckpoint(ctx context.Context, hooks recordHooks, control, source *repositoryRecord, rel *plan.Release, tag string) (string, error) {
-	hooks.run(control.hooks, "beforeCommit", control.repo.Config.Run.BeforeCommit)
+	// read verifies both repositories and answers whether the gitlink moves.
+	// It runs with both held, first to decide whether a checkpoint is
+	// attempted at all, which is what the commit hooks bracket, and again
+	// after a beforeCommit hook, which runs with neither held and may move
+	// either.
+	read := func() (bool, error) {
+		if err := control.verifyExpectedHead(ctx); err != nil {
+			return false, err
+		}
+		if err := verifyPinnedSource(ctx, source, rel, tag); err != nil {
+			return false, err
+		}
+		return controlSourceDiffers(ctx, control, source, rel.ExportedCommit())
+	}
 	unlock, err := gitx.AcquireMutations(ctx, source.git, control.git)
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
-	if err := control.verifyExpectedHead(ctx); err != nil {
-		return "", err
-	}
-	if err := verifyPinnedSource(ctx, source, rel, tag); err != nil {
-		return "", err
-	}
-	needed, err := controlSourceDiffers(ctx, control, source, rel.ExportedCommit())
+	defer func() { unlock() }()
+	needed, err := read()
 	if err != nil {
 		return "", err
+	}
+	if !needed {
+		control.git.Log.Debug().Str("repository", source.repo.Name).Str("revision", rel.ExportedCommit()).
+			Msg("control gitlink already names the recorded source revision; no checkpoint attempted")
+		return "", nil
+	}
+	if beforeCommit := control.repo.Config.Run.BeforeCommit; len(beforeCommit) > 0 {
+		unlock()
+		hooks.run(control.hooks, "beforeCommit", beforeCommit)
+		if unlock, err = gitx.AcquireMutations(ctx, source.git, control.git); err != nil {
+			unlock = func() {}
+			return "", err
+		}
+		if needed, err = read(); err != nil {
+			return "", err
+		}
 	}
 	if !needed {
 		control.git.Log.Debug().Str("repository", source.repo.Name).Str("revision", rel.ExportedCommit()).
