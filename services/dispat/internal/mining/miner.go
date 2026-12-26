@@ -33,7 +33,7 @@ const (
 	expiredAssignmentError          = "miner assignment expired before execution"
 	retiredOfferError               = "offer retired before admission"
 	gitOnlyOfferMessage             = "free offer carries no Sonic job: this miner sends no transaction for it"
-	lateOutcomeFormat               = "assignment %s passed its deadline before its result was published; the first node no longer reads it"
+	lateOutcomeFormat               = "assignment %s passed its deadline before result publication was confirmed"
 )
 
 const (
@@ -55,6 +55,7 @@ const (
 	// A paid miner keeps settling and delivering for this long after the job's expiry.
 	deliveryGrace           = 10 * time.Minute
 	claimInfix              = "/claim/"
+	outcomeInfix            = "/outcome/"
 	minerFailureErrorFormat = "miner command failed for %s"
 	unpaidResultError       = "Sonic job ended without paying this miner's result"
 	irreproducibleError     = "a second run under another time zone, locale, path and CPU share gave a different digest"
@@ -453,10 +454,17 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	}
 	if chain == nil {
 		// The first node stops reading at the deadline and prunes the job: a later result would stay for good.
-		if attempt.Err() != nil {
-			return fmt.Errorf(lateOutcomeFormat, pending)
+		err = attempt.Err()
+		if err == nil {
+			_, err = box.publish(attempt, box.artifacts, job.ID+outcomeInfix+oid, ciphertext)
 		}
-		if _, err = box.publish(ctx, box.artifacts, job.ID+"/outcome/"+oid, ciphertext); err != nil {
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(attempt.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf(lateOutcomeFormat, pending)
+			}
 			return err
 		}
 		if !result.Success {

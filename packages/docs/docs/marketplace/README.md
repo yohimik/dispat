@@ -122,7 +122,9 @@ The rest of the setup is the one in [Running tasks on miners](../configuration/m
   first node cannot use, its seat goes to the next pinned miner that proposed, while the quorum has a seat left. The
   miner that left earns nothing. A 1 of 1, 2 of 2 or 3 of 3 has no seat left, so such a miner fails the task. The
   error names the miner by the start of its key, the assignment and the deadline that passed, and counts the results
-  that arrived.
+  the first node observed in time. The first node must see a result in Git before the assignment's deadline. A
+  result pushed shortly before the cutoff can miss the quorum if the first node is paused or its Git connection
+  stalls.
 - `visibility: private` with the miners pinned in `minerKeys`. Work for miners nobody pinned, and any reward, needs a
   `sonic` block, and then every step of every job is a transaction.
 - `minReputation: 0` for new miners. A free task is scored in the project's own Git history, which starts at zero

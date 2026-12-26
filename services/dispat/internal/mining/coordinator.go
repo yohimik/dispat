@@ -83,8 +83,10 @@ type round struct {
 	// finalPollInterval overrides bondedPollInterval in tests.
 	finalPollInterval time.Duration
 	// firstSeen is when this node first saw each Git-only outcome, by ref name and commit.
-	firstSeen map[string]time.Time
+	firstSeen map[outcomeRef]time.Time
 }
+
+type outcomeRef struct{ name, commit string }
 
 type assignment struct {
 	key, oid, wallet, name string
@@ -137,7 +139,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 		wait, stop := context.WithTimeout(ctx, admission)
 		err = r.admit(wait, needed)
 		if err != nil && errors.Is(wait.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			err = r.unfilled(needed)
+			err = r.unfilled(needed, err)
 		}
 		stop()
 		if err != nil {
@@ -176,7 +178,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 
 // unfilled says how far admission got when its deadline passed. Only a task no miner was approved for is
 // unclaimed, and may fall back to local work.
-func (r *round) unfilled(needed int) error {
+func (r *round) unfilled(needed int, cause error) error {
 	floor, completed := r.job.Terms.MinimumReputation, ""
 	if r.job.MinimumCompletedJobs > 0 {
 		completed = fmt.Sprintf(completedJobsFloorFormat, r.job.MinimumCompletedJobs)
@@ -192,8 +194,16 @@ func (r *round) unfilled(needed int) error {
 	if r.belowFloor > 0 {
 		err = fmt.Errorf(belowFloorFormat, err, floor, completed, r.belowFloor)
 	}
-	return err
+	return unfilledAdmissionError{error: err, cause: cause}
 }
+
+// Preserve admission's original error classification while giving the user the claimed and required counts.
+type unfilledAdmissionError struct {
+	error
+	cause error
+}
+
+func (e unfilledAdmissionError) Unwrap() error { return e.cause }
 
 // unclaimedError is admission that approved no miner, for a reason more precise than errUnclaimed's.
 type unclaimedError struct{ error }
@@ -202,15 +212,14 @@ func (e unclaimedError) Is(target error) bool {
 	return target == errUnclaimed
 }
 
-// unanswered says which miner left the task without a usable result, and how far the quorum got: results read,
-// and results the other admitted miners have published.
-func (r *round) unanswered(ctx context.Context, missed assignment, cause error) error {
-	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer cancel()
-	refs, err := r.list(lookup, r.artifacts, r.job.ID+"/outcome/*")
+// A fresh listing after the deadline could count late results and extend a finished round.
+func (r *round) unanswered(missed assignment, cause error) error {
 	arrived := 0
 	for _, a := range r.admitted {
-		if a.oid != missed.oid && (a.hash != [32]byte{} || err == nil && refs[r.job.ID+"/outcome/"+a.oid] != "") {
+		if a.oid == missed.oid {
+			continue
+		}
+		if a.hash != ([32]byte{}) || r.hasObservedTimelyOutcome(a) {
 			arrived++
 		}
 	}
@@ -285,7 +294,7 @@ func (r *round) receiveAll(ctx context.Context, first, needed int, admission tim
 func (r *round) replace(ctx context.Context, i, needed int, admission time.Duration, cause error) error {
 	missed := r.admitted[i]
 	if ctx.Err() != nil || len(r.admitted)+len(r.dropped) >= r.job.Terms.MaximumMiners {
-		return r.unanswered(ctx, missed, cause)
+		return r.unanswered(missed, cause)
 	}
 	r.log.Warn().Err(cause).Str("assignment", missed.oid).Str("miner", missed.name).Msg("replacing a miner that returned no usable result")
 	r.dropped = append(r.dropped, missed.key)
@@ -294,9 +303,9 @@ func (r *round) replace(ctx context.Context, i, needed int, admission time.Durat
 	defer stop()
 	if err := r.admit(wait, needed); err != nil {
 		if errors.Is(wait.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			return fmt.Errorf(unreplacedMinerFormat, r.unanswered(ctx, missed, cause))
+			return fmt.Errorf(unreplacedMinerFormat, r.unanswered(missed, cause))
 		}
-		return fmt.Errorf(minerReplacementFormat, errors.Join(r.unanswered(ctx, missed, cause), err))
+		return fmt.Errorf(minerReplacementFormat, errors.Join(r.unanswered(missed, cause), err))
 	}
 	return nil
 }
@@ -388,9 +397,34 @@ func (r *round) candidates(ctx context.Context, refs map[string]string) []candid
 	return found
 }
 
+// A first miner can answer while the admission window is still open for another seat.
+// Read those outcomes with the proposals so timely results are visible during that wait.
+func (r *round) listProposals(ctx context.Context) (map[string]string, error) {
+	patterns := []string{r.job.ID + "/pending/*"}
+	if r.chain == nil {
+		for _, a := range r.admitted {
+			patterns = append(patterns, r.job.ID+outcomeInfix+a.oid)
+		}
+	}
+	refs, err := r.list(ctx, r.artifacts, patterns...)
+	if err != nil {
+		return nil, err
+	}
+	if len(patterns) > 1 {
+		now := time.Now()
+		for _, name := range patterns[1:] {
+			if commit := refs[name]; commit != "" {
+				r.rememberOutcome(outcomeRef{name: name, commit: commit}, now)
+				delete(refs, name)
+			}
+		}
+	}
+	return refs, nil
+}
+
 func (r *round) admit(ctx context.Context, count int) error {
 	for {
-		refs, err := r.list(ctx, r.artifacts, r.job.ID+"/pending/*")
+		refs, err := r.listProposals(ctx)
 		if err != nil {
 			return err
 		}
@@ -510,7 +544,7 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 // one. Outcomes are read one miner at a time, so one published in time while an earlier miner was awaited still
 // counts, and one this node first saw after its deadline never does.
 func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) error {
-	ref := r.job.ID + "/outcome/" + a.oid
+	ref := r.job.ID + outcomeInfix + a.oid
 	wait, cancel := context.WithDeadline(ctx, a.deadline)
 	defer cancel()
 	listing := wait
@@ -519,18 +553,13 @@ func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) er
 		listing = ctx
 	}
 	for {
-		refs, err := r.list(listing, r.artifacts, r.job.ID+"/outcome/*")
+		refs, err := r.list(listing, r.artifacts, r.job.ID+outcomeInfix+"*")
 		if err == nil {
 			now := time.Now()
-			if r.firstSeen == nil {
-				r.firstSeen = map[string]time.Time{}
+			for name, commit := range refs {
+				r.rememberOutcome(outcomeRef{name: name, commit: commit}, now)
 			}
-			for name, id := range refs {
-				if _, ok := r.firstSeen[name+"@"+id]; !ok {
-					r.firstSeen[name+"@"+id] = now
-				}
-			}
-			if id := refs[ref]; id != "" && r.firstSeen[ref+"@"+id].Before(a.deadline) {
+			if id := refs[ref]; id != "" && r.firstSeen[outcomeRef{name: ref, commit: id}].Before(a.deadline) {
 				key, err := r.read(ctx, r.artifacts, ref, id, into)
 				if err == nil && key != a.key {
 					err = errors.New(badSignature)
@@ -553,6 +582,25 @@ func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) er
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+func (r *round) rememberOutcome(ref outcomeRef, now time.Time) {
+	if r.firstSeen == nil {
+		r.firstSeen = map[outcomeRef]time.Time{}
+	}
+	if _, ok := r.firstSeen[ref]; !ok {
+		r.firstSeen[ref] = now
+	}
+}
+
+func (r *round) hasObservedTimelyOutcome(a assignment) bool {
+	name := r.job.ID + outcomeInfix + a.oid
+	for ref, observed := range r.firstSeen {
+		if ref.name == name && observed.Before(a.deadline) {
+			return true
+		}
+	}
+	return false
 }
 
 // missedDeadlineError is a Git-only assignment's passed deadline. It is still a context deadline: the read ran out of

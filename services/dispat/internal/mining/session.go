@@ -38,6 +38,7 @@ const (
 	rewardAboveRunBudgetError            = "reward exceeds project run budget"
 	indivisibleTaskBudgetError           = "task budget must divide exactly into shard rewards"
 	sonicRequiredForTaskError            = "paid or public tasks require Sonic"
+	unclaimedRetryFormat                 = "confirmed partition failed and its retry was unclaimed (%v): %w"
 )
 
 const (
@@ -208,11 +209,16 @@ func (s *Session) IsLocalFallback(rule models.Mining, err error) bool {
 }
 
 func (s *Session) attempt(ctx context.Context, job Work) (outcome, error) {
+	var confirmedFailure error
 	for {
 		result, err := s.partition(ctx, job)
+		if confirmedFailure != nil && errors.Is(err, errUnclaimed) {
+			return result, fmt.Errorf(unclaimedRetryFormat, err, confirmedFailure)
+		}
 		if !errors.Is(err, errSettledFailure) || s.chain != nil || job.Attempt >= s.attempts || ctx.Err() != nil {
 			return result, err
 		}
+		confirmedFailure = err
 		job.ID = nonce()
 		job.Attempt++
 		s.log.Debug().Str("task", job.Task).Int("partition", job.Index).Int("attempt", job.Attempt).Msg("retrying confirmed failed partition")
