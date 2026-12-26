@@ -239,14 +239,9 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	carrier, rootOID, err := mailbox.ReadChoreographyGraphCarrier(joinCtx, binding,
 		notice.BootstrapOID, w.Report.Limits.MaxManifestBytes)
 	if err != nil {
-		return w.recordCompiledGraphReadFailure(ctx, compiledGraphReadFailure{
-			Notice: notice, Bootstrap: bootstrap, ReadErr: err})
-	}
-	if unavailable := w.compiledUnavailable[notice.Run]; unavailable != nil {
-		if unavailable.channel != nil {
-			unavailable.channel.client.Close()
-		}
-		delete(w.compiledUnavailable, notice.Run)
+		branches := []string{FormatChoreographyGraphRootBranch(binding.Run), FormatChoreographyLedgerBranch(binding.Run)}
+		return w.recordCompiledRunReadFailure(ctx, compiledRunReadFailure{Notice: notice, Bootstrap: bootstrap,
+			Branches: branches, ReadErr: err})
 	}
 	if rootOID != notice.GraphRootOID || carrier.AlgorithmVersion != bootstrap.AlgorithmVersion ||
 		carrier.LogicalDescriptorDigest != binding.GraphDigest {
@@ -263,8 +258,10 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	}
 	_, roster, err := ReadChoreographyLedgerRoot(joinCtx, mailbox, binding, notice.BootstrapOID)
 	if err != nil {
-		return compiledNoSelectionProgress, err
+		return w.recordCompiledRunReadFailure(ctx, compiledRunReadFailure{Notice: notice, Bootstrap: bootstrap,
+			Branches: []string{FormatChoreographyLedgerBranch(binding.Run)}, ReadErr: err})
 	}
+	w.forgetCompiledRunReadFailures(notice.Run)
 	var interpreted *InterpretedRun
 	isInstalled := false
 	defer func() {

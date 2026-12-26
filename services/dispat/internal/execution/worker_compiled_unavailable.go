@@ -16,8 +16,12 @@ const (
 	compiledGraphDrainRefusedErrorFormat = "execution: graph-unavailability drain for node %q was refused: %s"
 	compiledGraphDrainIdentityError      = "execution: graph-unavailability drain differs from the signed run or admitted node"
 	compiledGraphDrainPageError          = "execution: graph-unavailability drain cannot verify the initialization event"
-	compiledGraphDrainedLogMessage       = "the admitted node drained after repeated failure to read the signed task graph"
+	compiledGraphDrainedLogMessage       = "the admitted node drained after repeated failure to read the run's signed graph or ledger"
+	compiledRunReadRetryLogMessage       = "an admitted node could not read the run's signed graph or ledger; the next poll reads it again"
 	compiledGraphDrainLogRunField        = "run"
+	compiledRunReadBranchesLogField      = "branches"
+	compiledRunReadAttemptLogField       = "attempt"
+	compiledRunReadLimitLogField         = "limit"
 	compiledGraphDrainNoProgress         = false
 	compiledGraphDrainProgress           = true
 )
@@ -35,9 +39,14 @@ type workerCompiledUnavailable struct {
 	drained      bool
 }
 
-type compiledGraphReadFailure struct {
+// compiledRunReadFailure is one failed read of what a node needs before it
+// can claim in a run: the signed graph with the ledger it is verified
+// against, or the roster under the ledger's root. Branches names what the
+// read fetched.
+type compiledRunReadFailure struct {
 	Notice    SlotNotice
 	Bootstrap RunBootstrap
+	Branches  []string
 	ReadErr   error
 }
 
@@ -66,8 +75,14 @@ func (w *Worker) compiledUnavailableState(notice SlotNotice) (*workerCompiledUna
 	return state, nil
 }
 
-func (w *Worker) recordCompiledGraphReadFailure(ctx context.Context,
-	failure compiledGraphReadFailure) (bool, error) {
+// recordCompiledRunReadFailure counts consecutive failed reads of a run the
+// node was admitted to; a read that succeeds forgets the count. Below the
+// limit the node warns and reads again on the next poll, from a rebuilt store
+// as after any failed poll. At the limit it drains: a node that can never
+// read the run can never claim in it, and the run would otherwise count it as
+// eligible and wait for it with no end.
+func (w *Worker) recordCompiledRunReadFailure(ctx context.Context,
+	failure compiledRunReadFailure) (bool, error) {
 	notice, bootstrap, readErr := failure.Notice, failure.Bootstrap, failure.ReadErr
 	state, err := w.compiledUnavailableState(notice)
 	if err != nil {
@@ -78,7 +93,12 @@ func (w *Worker) recordCompiledGraphReadFailure(ctx context.Context,
 	}
 	state.failures++
 	if state.failures < compiledGraphReadFailureLimit {
-		return compiledGraphDrainNoProgress, readErr
+		w.Log.Warn().Err(readErr).Str(compiledGraphDrainLogRunField, notice.Run).
+			Strs(compiledRunReadBranchesLogField, failure.Branches).
+			Int(compiledRunReadAttemptLogField, state.failures).
+			Int(compiledRunReadLimitLogField, compiledGraphReadFailureLimit).Msg(compiledRunReadRetryLogMessage)
+		w.isStorePrepared = false
+		return compiledGraphDrainNoProgress, nil
 	}
 	if state.proposal == nil {
 		if err := w.prepareCompiledUnavailableDrain(ctx, compiledUnavailableDrainPreparation{
@@ -92,37 +112,40 @@ func (w *Worker) recordCompiledGraphReadFailure(ctx context.Context,
 			fmt.Errorf(compiledGraphUnavailableErrorFormat, state.failures, err)
 	}
 	if settled {
-		w.Log.Error().Err(readErr).Str(compiledGraphDrainLogRunField, notice.Run).Msg(compiledGraphDrainedLogMessage)
+		w.Log.Error().Err(readErr).Str(compiledGraphDrainLogRunField, notice.Run).
+			Strs(compiledRunReadBranchesLogField, failure.Branches).
+			Int(compiledRunReadAttemptLogField, state.failures).Msg(compiledGraphDrainedLogMessage)
 	}
 	return settled, nil
+}
+
+// forgetCompiledRunReadFailures ends the count of a run whose signed graph
+// and ledger root the node has now read: only consecutive failures drain it.
+func (w *Worker) forgetCompiledRunReadFailures(run string) {
+	unavailable := w.compiledUnavailable[run]
+	if unavailable == nil {
+		return
+	}
+	if unavailable.channel != nil {
+		unavailable.channel.client.Close()
+	}
+	delete(w.compiledUnavailable, run)
 }
 
 func (w *Worker) prepareCompiledUnavailableDrain(ctx context.Context,
 	preparation compiledUnavailableDrainPreparation) error {
 	notice, bootstrap, state := preparation.Notice, preparation.Bootstrap, preparation.State
-	mailbox, ok := w.Mailbox.(*GitMailbox)
-	if !ok || w.NodeSlots == nil || w.Report.AuthorityID != w.NodeSlots.AuthorityID() {
+	if w.NodeSlots == nil || w.Report.AuthorityID != w.NodeSlots.AuthorityID() {
 		return fmt.Errorf(compiledGraphDrainIdentityError)
 	}
-	_, roster, err := ReadChoreographyLedgerRoot(ctx, mailbox,
-		bootstrap.ChoreographyRunBinding, notice.BootstrapOID)
-	if err != nil {
-		return err
-	}
-	index := slices.IndexFunc(roster.Nodes, func(node ChoreographyRuntimeNode) bool {
-		return node.Name == w.Node
-	})
+	// The drain does not read the signed roster again: the read that failed
+	// may be the ledger's own, and the first node accepts a drain only for
+	// the member it admitted under this name, capacity authority and epoch.
 	admitted := preparation.Admitted
 	if admitted.Name == compiledMissingIdentity {
-		admitted = ChoreographyRuntimeNode{Name: w.Node, AuthorityID: w.Report.AuthorityID,
-			Capacity: w.Report.Capacity, Platform: w.Report.OS + nodePlatformSeparator + w.Report.Arch}
+		admitted = ChoreographyRuntimeNode{Name: w.Node, AuthorityID: w.Report.AuthorityID}
 	}
-	if index < compiledFirstRosterIndex || roster.Nodes[index].First || roster.Nodes[index].Name != admitted.Name ||
-		roster.Nodes[index].AuthorityID != admitted.AuthorityID ||
-		roster.Nodes[index].Capacity != admitted.Capacity ||
-		roster.Nodes[index].Platform != admitted.Platform {
-		return fmt.Errorf(compiledGraphDrainIdentityError)
-	}
+	var err error
 	if state.channel == nil {
 		state.channel, err = w.prepareReturnChannel(bootstrap.ChoreographyRunBinding,
 			bootstrap.ReturnEndpoint, bootstrap.ReturnCertSHA256)
