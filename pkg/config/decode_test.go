@@ -184,7 +184,7 @@ func TestDecodeRefusesTwoSpellingsInAWideObject(t *testing.T) {
 // reports the same one first.
 func TestDecodeReportsTheSameMistakeEveryTime(t *testing.T) {
 	src := map[string]any{"aaa": 1, "zzz": 2, "mmm": 3}
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		_, err := decodeApp(src)
 		if err == nil || err.Error() != `unknown key "aaa"` {
 			t.Fatalf("run %d: err = %v", i, err)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -230,7 +231,7 @@ func TestDebounceCoalesces(t *testing.T) {
 		OnUpdate: seen.on,
 	})
 
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		writeFile(t, path, `{"name": "burst"}`)
 	}
 	writeFile(t, path, `{"name": "last"}`)
@@ -295,9 +296,8 @@ func TestCloseIsIdempotentAndTakesTheGoroutine(t *testing.T) {
 	}
 	// Closing twice is a no-op rather than a panic on a closed channel.
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); w.Close() }()
+	for range 4 {
+		wg.Go(func() { w.Close() })
 	}
 	wg.Wait()
 	waitForGoroutines(t, before)
@@ -394,12 +394,7 @@ func (r *recorder) events() []string {
 }
 
 func (r *recorder) has(event string) bool {
-	for _, e := range r.events() {
-		if e == event {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.events(), event)
 }
 
 // TestNegativeDebounceReloadsAtOnce: the option a test wants, where waiting
@@ -416,7 +411,7 @@ func TestNegativeDebounceReloadsAtOnce(t *testing.T) {
 	writeFile(t, path, `{"name": "second"}`)
 
 	// Every event reloads, so the value arrives and goes on arriving.
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		if seen.next(t).Name == "second" {
 			return
 		}

@@ -455,10 +455,7 @@ func jsonKeySpan(data []byte, keyPath []string) (start, end, closing int64, err 
 		if _, err := dec.Token(); err != nil {
 			return 0, 0, 0, err
 		}
-		closing = dec.InputOffset() - 1
-		if closing < before {
-			closing = before
-		}
+		closing = max(dec.InputOffset()-1, before)
 		return -1, -1, closing, nil
 	}
 }
@@ -488,7 +485,7 @@ func skipJSONValue(dec *json.Decoder) error {
 // detectJSONIndent reads the file's indent unit from its first indented line;
 // two spaces when the file gives no hint.
 func detectJSONIndent(data []byte) string {
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
 		trimmed := bytes.TrimLeft(line, " \t")
 		if len(trimmed) == 0 || len(trimmed) == len(line) {
 			continue

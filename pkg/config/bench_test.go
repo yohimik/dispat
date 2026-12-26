@@ -32,7 +32,7 @@ func benchDoc(format string, n int) string {
 	switch format {
 	case "json":
 		b.WriteString("{\n")
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if i > 0 {
 				b.WriteString(",\n")
 			}
@@ -46,7 +46,7 @@ func benchDoc(format string, n int) string {
 		}
 		b.WriteString("\n}\n")
 	case "yaml":
-		for i := 0; i < n; i++ {
+		for i := range n {
 			key := benchKey(i)
 			if i%10 == 0 {
 				fmt.Fprintf(&b, "%s:\n  name: %s\n  count: %d\n  tags: [a%d, b%d]\n", key, key, i, i, i)
@@ -55,7 +55,7 @@ func benchDoc(format string, n int) string {
 			fmt.Fprintf(&b, "%s: value%d\n", key, i)
 		}
 	case "toml":
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if i%10 != 0 {
 				fmt.Fprintf(&b, "%s = \"value%d\"\n", benchKey(i), i)
 			}
@@ -116,7 +116,7 @@ func BenchmarkReadTree(b *testing.B) {
 // one holding a small document.
 func benchChain(n int) (map[string]string, string) {
 	files := map[string]string{}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		files[fmt.Sprintf("/bench/f%d.json", i)] =
 			fmt.Sprintf(`{"next": {"$ref": "./f%d.json"}}`, i+1)
 	}
@@ -144,7 +144,7 @@ func BenchmarkRefWidth(b *testing.B) {
 	for _, width := range []int{2, 8, 32} {
 		files := map[string]string{}
 		targets := make([]string, 0, width)
-		for i := 0; i < width; i++ {
+		for i := range width {
 			name := fmt.Sprintf("./part%d.json", i)
 			targets = append(targets, strconv.Quote(name))
 			files[fmt.Sprintf("/bench/part%d.json", i)] =
@@ -170,15 +170,15 @@ func benchTrees() map[string]map[string]any {
 	dotted := make(map[string]any, benchMedium)
 	hollow := make(map[string]any, benchMedium)
 	nested := make(map[string]any, benchMedium/10)
-	for i := 0; i < benchMedium; i++ {
+	for i := range benchMedium {
 		key := benchKey(i)
 		flat[key] = "value" + strconv.Itoa(i)
 		dotted[key+".inner.leaf"] = "value" + strconv.Itoa(i)
 		hollow[key] = map[string]any{"inner": map[string]any{}}
 	}
-	for i := 0; i < benchMedium/10; i++ {
+	for i := range benchMedium / 10 {
 		level := map[string]any{}
-		for j := 0; j < 10; j++ {
+		for j := range 10 {
 			level[benchKey(j)] = "value" + strconv.Itoa(j)
 		}
 		nested[benchKey(i)] = level
@@ -239,7 +239,7 @@ func benchDecodeSrc() map[string]map[string]any {
 		"areas": map[string]any{},
 	}
 	areas := map[string]any{}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		areas[benchKey(i)] = map[string]any{
 			"path":       []any{"pkgs/" + benchKey(i)},
 			"versioning": "fixed",
@@ -315,7 +315,7 @@ func BenchmarkResolve(b *testing.B) {
 			b.Fatal(err)
 		}
 		deep := dir
-		for i := 0; i < depth; i++ {
+		for i := range depth {
 			deep = filepath.Join(deep, "d"+strconv.Itoa(i))
 		}
 		if err := os.MkdirAll(deep, 0o755); err != nil {
@@ -342,7 +342,7 @@ func BenchmarkResolve(b *testing.B) {
 func BenchmarkEnvBinding(b *testing.B) {
 	keys := make([]string, 0, 32)
 	environ := make([]string, 0, 64)
-	for i := 0; i < 32; i++ {
+	for i := range 32 {
 		key := "section" + strconv.Itoa(i) + ".value"
 		keys = append(keys, key)
 		environ = append(environ, EnvVarName("APP_", key, ".")+"=v")

@@ -262,7 +262,7 @@ func TestStringKeyedSettlesCollisionsTheSameWay(t *testing.T) {
 	if first["keep"] != "kept" {
 		t.Errorf("converted = %#v", first)
 	}
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		if got := stringKeyed(in)["1"]; got != first["1"] {
 			t.Fatalf("run %d gave %#v where the first gave %#v", i, got, first["1"])
 		}
@@ -635,7 +635,7 @@ func TestRefNestingIsCapped(t *testing.T) {
 	// A chain of exactly the cap loads, which is what makes the cap a cap: the
 	// document's own reference is the first of the references counted.
 	deep := t.TempDir()
-	for i := 0; i < DefaultMaxRefDepth-1; i++ {
+	for i := range DefaultMaxRefDepth - 1 {
 		writeFile(t, deep, fmt.Sprintf("g%d.json", i),
 			fmt.Sprintf(`{"next": {"$ref": "./g%d.json"}}`, i+1))
 	}
@@ -1012,7 +1012,7 @@ func TestConcurrentReadsAreIndependent(t *testing.T) {
 	l := NewLoader(Options{})
 
 	done := make(chan error, 8)
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		go func() {
 			tree, err := l.ReadTree(t.Context(), path)
 			if err == nil {
@@ -1021,7 +1021,7 @@ func TestConcurrentReadsAreIndependent(t *testing.T) {
 			done <- err
 		}()
 	}
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		if err := <-done; err != nil {
 			t.Errorf("read: %v", err)
 		}

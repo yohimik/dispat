@@ -102,7 +102,7 @@ func TestValidateEnvCollisionIsTheSharedSentinel(t *testing.T) {
 // sorted order, so a layer with several mistakes always reports the same one.
 func TestValidateEnvReportsTheFirstMistakeDeterministically(t *testing.T) {
 	env := map[string]string{"ZZ=1": "v", "AA=2": "v", "MM=3": "v"}
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		err := ValidateEnv("env", env)
 		if err == nil || err.Error() != `env: key "AA=2" must not contain '='` {
 			t.Fatalf("run %d: err = %v", i, err)

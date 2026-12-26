@@ -128,7 +128,7 @@ func refuseFoldDuplicates(keys []string, at string) error {
 		var folded [foldScan]string
 		for i, key := range keys {
 			fold := Fold(key)
-			for j := 0; j < i; j++ {
+			for j := range i {
 				if folded[j] == fold {
 					return &FoldCollisionError{At: objectAt(at), First: keys[j], Second: key}
 				}

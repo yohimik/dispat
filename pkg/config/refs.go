@@ -301,8 +301,7 @@ func (r *refResolver) follow(target, file, label string) (any, error) {
 
 	doc, err := r.document(path)
 	if err != nil {
-		var chain *RefChainError
-		if errors.As(err, &chain) {
+		if _, ok := errors.AsType[*RefChainError](err); ok {
 			// A chain failure already names every file involved, so the frames
 			// it unwinds through leave it as it is.
 			return nil, err

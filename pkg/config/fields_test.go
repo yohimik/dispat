@@ -29,10 +29,10 @@ func TestEveryFieldHasAKey(t *testing.T) {
 			if typ.NumField() != len(tc.table) {
 				t.Fatalf("%d fields against %d keys", typ.NumField(), len(tc.table))
 			}
-			for i := 0; i < typ.NumField(); i++ {
-				name := Fold(typ.Field(i).Name)
+			for field := range typ.Fields() {
+				name := Fold(field.Name)
 				if _, ok := tc.table[name]; !ok {
-					t.Errorf("field %s has no key %q", typ.Field(i).Name, name)
+					t.Errorf("field %s has no key %q", field.Name, name)
 				}
 			}
 		})

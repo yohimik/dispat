@@ -170,7 +170,7 @@ func TestEnvBindingStrictRefusesATypo(t *testing.T) {
 func TestEnvBindingStrictReportsTheSameTypoEveryTime(t *testing.T) {
 	b := appBinding("APP_ZZZ=1", "APP_AAA=2", "APP_MMM=3")
 	b.Strict = true
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		err := mustErr(t, b)
 		if !strings.Contains(err.Error(), "APP_AAA") {
 			t.Fatalf("run %d: %v", i, err)

@@ -14,7 +14,10 @@ package config
 // correctly. Whichever spelling the file used goes, and the override's own
 // spelling is what lands.
 
-import "strings"
+import (
+	"maps"
+	"strings"
+)
 
 // Overrides is a set of values written over a loaded configuration, keyed by
 // the delimited path of the key each one replaces. A key with no delimiter in
@@ -32,12 +35,8 @@ func MergeOverrides(base, over Overrides) Overrides {
 		return base
 	}
 	merged := make(Overrides, len(base)+len(over))
-	for k, v := range base {
-		merged[k] = v
-	}
-	for k, v := range over {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
+	maps.Copy(merged, over)
 	return merged
 }
 

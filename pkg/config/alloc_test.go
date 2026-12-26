@@ -117,7 +117,7 @@ func TestSettingsDoesNotAllocatePerLeaf(t *testing.T) {
 	l := NewLoader(Options{})
 	count := func(n int) float64 {
 		root := make(map[string]any, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			root[benchKey(i)] = "value"
 		}
 		tree := &Tree{Root: root}

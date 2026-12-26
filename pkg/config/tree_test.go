@@ -104,7 +104,7 @@ func TestSettingsIsTheSameEveryRun(t *testing.T) {
 		"z.y":   "other",
 	}
 	first := settingsOf(root, nil)
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		if got := settingsOf(root, nil); !reflect.DeepEqual(first, got) {
 			t.Fatalf("run %d gave %#v where the first gave %#v", i, got, first)
 		}
@@ -272,7 +272,7 @@ func TestOverridesReplaceALevelThatIsNotAnObject(t *testing.T) {
 func TestOverridesAreAppliedInOneOrder(t *testing.T) {
 	ov := Overrides{"a": "leaf", "a.b": "level", "a.b.c": "deeper"}
 	first := settingsOf(map[string]any{}, ov)
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		if got := settingsOf(map[string]any{}, ov); !reflect.DeepEqual(first, got) {
 			t.Fatalf("run %d gave %#v where the first gave %#v", i, got, first)
 		}
