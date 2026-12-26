@@ -3028,6 +3028,7 @@ cannot make the rest of the goal pass.
 | `TestChoreographyComputeWithholdsALinkWithNoURL` | A roster entry nothing can be fetched from is reported rather than attempted, and no folder is made for it. |
 | `TestChoreographyComputePinsTheBackLinkAtWhatTheRemoteHolds` | The other half of a link carries the remote the configuration names; a remote that does not hold the branch yet falls back to this repository's own head with a warning, and no remote at all leaves the half to the operator and shows up as `W332`. |
 | `TestChoreographyComputeRefusesARosterURLCarryingASecret` | A roster URL carrying user information is refused before anything is written, and the secret never reaches the run's output. |
+| `TestChoreographyComputeLinksThroughAnSSHAccountURL` | A roster URL spelled `ssh://git@host/path` names an account, not a secret: the link is made through it and `.gitmodules` records it as written. |
 | `TestChoreographyComputeRefusesALinkFolderOverAFile` | A peer already holding a file where the back link's folder belongs is reported by path rather than written around. |
 | `TestChoreographyComputeStopsWhenTheRepairedFleetCannotBeRead` | A peer whose configuration becomes readable only once the link exists, and which then describes a fleet this run cannot resolve, fails the command with a diagnostic and retained staged edits for review. |
 | `TestChoreographyComputeDoesNotRepeatAnInitItAlreadyMade` | The repair loop applies each change once however often the recomposed fleet proposes it again. |

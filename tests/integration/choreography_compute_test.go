@@ -428,6 +428,30 @@ func TestChoreographyComputeRefusesARosterURLCarryingASecret(t *testing.T) {
 	assert.NoFileExists(t, api.Path(".gitmodules"))
 }
 
+// TestChoreographyComputeLinksThroughAnSSHAccountURL: a hosted remote is
+// spelled ssh://git@host/path, and that user name is an account rather than a
+// secret, so the link is made and the URL is committed as written. The ssh
+// transport is a local stand-in that runs the command git asks the server for.
+func TestChoreographyComputeLinksThroughAnSSHAccountURL(t *testing.T) {
+	fleet := unlinkedFleet(t, "api", "sdk")
+	api := fleet.peer("api")
+	url := "ssh://git@fleet.invalid" + fleet.peer("sdk").remote
+	fleet.writeConfig("api", func(cfg *models.File) {
+		cfg.Repositories = []models.RepositoryLinkConfig{{Name: "sdk", URL: url, Branch: harness.DefaultBranch}}
+	})
+	api.Commit("chore: reach sdk over ssh")
+	transport := filepath.Join(t.TempDir(), "ssh")
+	require.NoError(t, os.WriteFile(transport,
+		[]byte("#!/bin/sh\nfor command; do :; done\nexec sh -c \"$command\"\n"), 0o755))
+
+	res := api.CommandEnv(append(fileProtocolEnv(), "GIT_SSH_COMMAND="+transport), "compute", "--write")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.NotContains(t, res.Stdout+res.Stderr, "carries user information")
+	assert.Contains(t, res.Stdout, "linked sdk from api at .links/sdk")
+	assert.Equal(t, url, api.Git("config", "--file", ".gitmodules", "submodule.sdk.url"))
+	assert.DirExists(t, api.Path(".links", "sdk", "packages"))
+}
+
 // TestChoreographyComputeRefusesALinkFolderOverAFile: the other half of a link
 // is an empty folder and a staged pin, and a peer already holding a file where
 // that folder belongs is reported by path rather than written around.

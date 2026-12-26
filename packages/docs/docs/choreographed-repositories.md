@@ -187,7 +187,9 @@ What `--write` does not do:
   `git submodule update --recursive` in a linked fleet: it fills that folder with a second copy of the repository you
   are standing in.
 - **It writes no roster entry without a `url`.** Supply the missing URL in the declaring configuration, then run
-  compute again. URLs containing a username and password are refused because `.gitmodules` is committed and pushed.
+  compute again. `.gitmodules` is committed and pushed, so a URL whose user part could be a credential is refused: a
+  password, any user part of an `https` URL, or a URL dispat cannot read. A bare ssh account, `ssh://git@host/path` or
+  `git@host:path`, is accepted.
 
 Commit the result in each repository and push. The fleet composes from then on.
 

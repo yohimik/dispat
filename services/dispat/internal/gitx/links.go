@@ -301,13 +301,31 @@ func (c *LocalGitx) InitSubmodule(ctx context.Context, path string) error {
 	return err
 }
 
-// requireCredentialFreeURL refuses a remote carrying user information. A fleet
-// link's URL is written into `.gitmodules`, which is committed and pushed, so
-// a password in it would be published with the repository.
+// requireCredentialFreeURL refuses a remote whose user information could be a
+// credential. A fleet link's URL is written into `.gitmodules`, which is
+// committed and pushed, so a password or token in it would be published with
+// the repository. A bare ssh account, ssh://git@host/path or the scp-like
+// git@host:path, names who logs in rather than a secret and is accepted, by
+// the rule an execution endpoint follows. A scheme-carrying value Go cannot
+// parse is refused: what cannot be read cannot be shown to hold no password.
 func requireCredentialFreeURL(remote string) error {
-	parsed, err := url.Parse(remote)
-	if err != nil || parsed.User == nil {
+	if strings.HasPrefix(remote, "/") {
 		return nil
 	}
-	return fmt.Errorf("gitx: fleet link URL %s carries user information, which a committed .gitmodules would publish", RedactURL(remote))
+	scheme, _, isURL := strings.Cut(remote, "://")
+	if !isURL {
+		if redactScpPassword(remote) == remote {
+			return nil
+		}
+		return fmt.Errorf("gitx: fleet link URL %s carries user information with a password, which a committed .gitmodules would publish", RedactURL(remote))
+	}
+	parsed, err := url.Parse(remote)
+	if err != nil {
+		// The parser's error quotes the value, which may be the password.
+		return fmt.Errorf("gitx: fleet link URL %s is not a URL dispat can read, so it cannot be shown to carry no credential", RedactURL(remote))
+	}
+	if isCredentialCarried(parsed, strings.ToLower(scheme)) {
+		return fmt.Errorf("gitx: fleet link URL %s carries user information that could be a credential, which a committed .gitmodules would publish; only a bare ssh account such as ssh://git@host is accepted", RedactURL(remote))
+	}
+	return nil
 }

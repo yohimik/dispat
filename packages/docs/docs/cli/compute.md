@@ -172,8 +172,9 @@ declaring repository's own remote can serve. A declaring repository with no remo
 warning, and you add it by hand. A missing URL, unresolved checkout initialization, or withheld reverse half
 leaves repair incomplete: `--write` exits nonzero even when it printed a warning, and keeps staged changes for
 review. Nothing is committed and no link is ever removed: each repository is left with
-staged changes for you to review and commit. A link URL carrying user information is refused, because `.gitmodules`
-is committed and pushed.
+staged changes for you to review and commit. `.gitmodules` is committed and pushed, so a link URL whose user part
+could be a credential is refused: a password, any user part of an `https` URL, or a URL dispat cannot read. A bare ssh
+account, `ssh://git@host/path` or `git@host:path`, is accepted.
 
 The `--check` flag overrides both apply modes. It writes nothing and exits `1` when any suggestion exists across any
 source, fleet links included. Use this as the CI gate for a config lagging the manifests.
