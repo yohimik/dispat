@@ -274,7 +274,7 @@ exclusion.
 
 ## Requirements
 
-Go 1.25 or later. Dependencies: `golang.org/x/mod`, `github.com/pelletier/go-toml/v2` (to re-parse a rewritten version
+Go 1.27 or later. Dependencies: `golang.org/x/mod`, `github.com/pelletier/go-toml/v2` (to re-parse a rewritten version
 catalog before it is written) and the workspace's own `pkg/manifest`.
 
 ## Licence
