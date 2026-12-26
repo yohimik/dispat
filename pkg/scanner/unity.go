@@ -130,11 +130,11 @@ func unityScan(data []byte, visit func(indent int, key, value string)) {
 		if body == "" || body[0] == '#' || body[0] == '-' {
 			continue
 		}
-		colon := strings.IndexByte(body, ':')
-		if colon < 0 {
+		before, after, ok := strings.Cut(body, ":")
+		if !ok {
 			continue
 		}
-		visit(indent, body[:colon], strings.TrimSpace(unityStripComment(body[colon+1:])))
+		visit(indent, before, strings.TrimSpace(unityStripComment(after)))
 	}
 }
 

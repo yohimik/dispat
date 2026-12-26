@@ -74,15 +74,15 @@ func iniSection(line string) (string, bool) {
 // it reads as the distinct key it is and never stands in for a plain
 // assignment of the same name.
 func iniEntry(line string) (key, value string, ok bool) {
-	eq := strings.IndexByte(line, '=')
-	if eq < 0 {
+	before, after, ok := strings.Cut(line, "=")
+	if !ok {
 		return "", "", false
 	}
-	key = strings.TrimSpace(line[:eq])
+	key = strings.TrimSpace(before)
 	if key == "" {
 		return "", "", false
 	}
-	return key, strings.TrimSpace(line[eq+1:]), true
+	return key, strings.TrimSpace(after), true
 }
 
 // iniUnquote decodes a value that should be a string. In a quoted dialect that

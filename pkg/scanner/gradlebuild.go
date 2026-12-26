@@ -1,6 +1,9 @@
 package scanner
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // A Gradle build script is a Groovy or Kotlin program, so this parser does not
 // try to understand it, it recognises the handful of statement shapes that
@@ -178,12 +181,7 @@ func gradleIdentBefore(line, masked string, i int) string {
 
 // gradleScopeHas reports an enclosing block of the given name.
 func gradleScopeHas(scope []string, name string) bool {
-	for _, s := range scope {
-		if s == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(scope, name)
 }
 
 // gradleScopeTop names the innermost enclosing block.

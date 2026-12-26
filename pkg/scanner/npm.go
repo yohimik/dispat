@@ -54,8 +54,8 @@ func parseNpm(rel string, data []byte) (Manifest, error) {
 // other ranges (registry, workspace:, git URLs) yield "".
 func npmLocalPath(rng string) string {
 	for _, prefix := range []string{"file:", "link:"} {
-		if strings.HasPrefix(rng, prefix) {
-			return strings.TrimPrefix(rng, prefix)
+		if after, ok := strings.CutPrefix(rng, prefix); ok {
+			return after
 		}
 	}
 	return ""
