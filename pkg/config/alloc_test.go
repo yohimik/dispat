@@ -54,12 +54,12 @@ func TestAllocationBudget(t *testing.T) {
 	}{
 		{
 			name:   "ReadTree/json/small",
-			budget: 73, // measured 72: the parser's own, and one map per object
+			budget: 84, // measured 83 with Go 1.27.5: the parser's own, and one map per object
 			run:    func() { allocTree, _ = small.ReadTree(ctx, "/bench/app.json") },
 		},
 		{
 			name:   "ReadTree/refDepth8",
-			budget: 233, // measured 232: nine files, each parsed and rebuilt
+			budget: 252, // measured 251 with Go 1.27.5: nine files, each parsed and rebuilt
 			run:    func() { allocTree, _ = chain.ReadTree(ctx, chainPath) },
 		},
 		{
