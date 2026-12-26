@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"os"
 	"sync"
-	"syscall"
 
 	"github.com/yohimik/kit/pkg/graceful"
 )
@@ -31,11 +29,10 @@ type processInterrupts struct {
 // interruptibleContext is canceled by the first SIGINT or SIGTERM; every later
 // one is swallowed until close. The caller defers the returned stop.
 //
-// kit ends its context with graceful.ErrSoftShutdown, which is not
-// context.Canceled and names no signal. net/http returns a request context's
-// cause as the request's error, and dispat classifies an interrupted step with
-// errors.Is(err, context.Canceled), so the context handed out carries the cause
-// signal.NotifyContext gave instead.
+// kit's cause matches context.Canceled but reads "graceful: soft shutdown
+// requested by interrupt". net/http returns a request context's cause as the
+// request's error, so the context handed out carries the cause
+// signal.NotifyContext gave instead, worded as dispat always printed it.
 func (p *processInterrupts) interruptibleContext() (context.Context, context.CancelFunc) {
 	subscription := p.listen()
 	soft, release := graceful.WithSoftShutdown(context.Background(), subscription)
@@ -76,20 +73,9 @@ func (p *processInterrupts) close() {
 type receivedSignalCause string
 
 func newReceivedSignalCause(subscription graceful.Subscriptionx) receivedSignalCause {
-	return receivedSignalCause(firstReceivedSignal(subscription).String() + receivedSignalCauseSuffix)
+	return receivedSignalCause(subscription.SoftSignal().String() + receivedSignalCauseSuffix)
 }
 
 func (c receivedSignalCause) Error() string { return string(c) }
 
 func (c receivedSignalCause) Is(target error) bool { return target == context.Canceled }
-
-// firstReceivedSignal is the signal that started the soft shutdown. kit does
-// not say which one did; with only one kind received it is that one.
-func firstReceivedSignal(subscription graceful.Subscriptionx) os.Signal {
-	select {
-	case <-subscription.Interrupt():
-		return os.Interrupt
-	default:
-		return syscall.SIGTERM
-	}
-}
