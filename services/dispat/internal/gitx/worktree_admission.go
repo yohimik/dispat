@@ -105,6 +105,9 @@ const (
 // checkouts of tasks that finish together at once. A removal waits for its
 // turn for worktreeAdmissionRemovalWaitBound at most, since it is often made
 // on a context nothing cancels; one that did not get it is not run and fails.
+// Until the last worktreeAdmissionRemovalCloseWindow of that wait it lets
+// everything else pass and holds nothing, within the process or on the lock
+// file, so a slow fetch it waits for holds up no other fetch or add.
 // That includes the removals of `dispat preview`'s history worktrees and of a
 // frame's local isolation, which wait the same way.
 //
@@ -148,6 +151,18 @@ type worktreeAdmission struct {
 // than run beside what it must not. A variable so a test can shorten it.
 var worktreeAdmissionRemovalWaitBound = time.Minute
 
+// worktreeAdmissionRemovalCloseWindow is the last part of a removal's wait,
+// in which what arrives waits behind it. Before it the removal lets every
+// other invocation pass: it enters at a moment nothing else runs or waits,
+// and holds nothing while it waits. A removal is the one invocation with
+// nothing urgent to do, while a fetch or the next task's checkout held
+// behind it stalls the run, so a fetch waits for a removal at most this
+// long, however long the fetch the removal waits for runs; and a removal
+// still enters once what ran or waited when the window opened has ended,
+// however busy the fetches keep the repository. A variable so a test can
+// change it.
+var worktreeAdmissionRemovalCloseWindow = 5 * time.Second
+
 // worktreeAdmissions is the one order every LocalGitx of this process keeps.
 var worktreeAdmissions = &worktreeAdmission{repositories: make(map[string]*admissionTurn)}
 
@@ -162,41 +177,98 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 	if kind == worktreeAdmissionNone {
 		return func() {}, nil
 	}
-	waitCtx := ctx
+	waitCtx, started := ctx, time.Now()
+	var passUntil time.Time
 	if kind == worktreeAdmissionRemoval {
 		var stop context.CancelFunc
 		waitCtx, stop = context.WithTimeout(ctx, worktreeAdmissionRemovalWaitBound)
 		defer stop()
+		passUntil = started.Add(worktreeAdmissionRemovalWaitBound - worktreeAdmissionRemovalCloseWindow)
 	}
 	common, isResolved := a.resolveCommonDir(dir)
-	turn := a.repository(common)
-	started := time.Now()
-	isWaited, err := turn.enter(waitCtx, kind)
-	if err != nil {
-		log.Trace().Err(err).Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionCommandLogKey,
-			formatWorktreeAdmissionCommand(args)).Dur(worktreeAdmissionWaitLogKey, time.Since(started)).
-			Msg(worktreeAdmissionStoppedText)
-		return func() {}, refusedAdmission(ctx, kind, err)
-	}
-	if isWaited {
-		log.Trace().Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnProcess).
-			Str(worktreeAdmissionCommandLogKey, formatWorktreeAdmissionCommand(args)).
-			Dur(worktreeAdmissionWaitLogKey, time.Since(started)).Msg(worktreeAdmissionWaitedText)
-	}
-	leaveTurn := func() { turn.leave(kind) }
-	if !isResolved {
-		return leaveTurn, nil
-	}
-	leaveFile, err := a.lockFile(waitCtx, worktreeAdmissionFileTurn{common: common, kind: kind,
-		command: formatWorktreeAdmissionCommand(args)}, log)
-	if err != nil {
+	request := worktreeAdmissionRequest{turn: a.repository(common), file: worktreeAdmissionFileTurn{common: common,
+		kind: kind, command: formatWorktreeAdmissionCommand(args)}, started: started}
+	for isFileRetried := false; ; isFileRetried = true {
+		isWaited, err := request.turn.enter(waitCtx, kind, passUntil)
+		if err != nil {
+			request.traceStopped(log, err, worktreeAdmissionTurnProcess)
+			return func() {}, refusedAdmission(ctx, kind, err)
+		}
+		if isWaited && !isFileRetried {
+			request.traceWaited(log, worktreeAdmissionTurnProcess)
+		}
+		leaveTurn := func() { request.turn.leave(kind) }
+		if !isResolved {
+			return leaveTurn, nil
+		}
+		if !time.Now().Before(passUntil) {
+			leaveFile, err := a.lockFile(waitCtx, request.file, log)
+			if err != nil {
+				leaveTurn()
+				return func() {}, refusedAdmission(ctx, kind, err)
+			}
+			return joinWorktreeAdmissionLeaves(leaveFile, leaveTurn), nil
+		}
+		// A removal that may still be passed takes the lock file only where
+		// no other process holds it, and otherwise gives its turn back while
+		// it waits, so this process's fetches go on beside the other's.
+		if leaveFile, isTaken := a.tryLockFile(request.file, log); isTaken {
+			if isFileRetried {
+				request.traceWaited(log, worktreeAdmissionTurnFile)
+			}
+			return joinWorktreeAdmissionLeaves(leaveFile, leaveTurn), nil
+		}
 		leaveTurn()
-		return func() {}, refusedAdmission(ctx, kind, err)
+		if err := awaitWorktreeAdmissionRetry(waitCtx); err != nil {
+			request.traceStopped(log, err, worktreeAdmissionTurnFile)
+			return func() {}, refusedAdmission(ctx, kind, err)
+		}
 	}
+}
+
+// worktreeAdmissionRequest is one invocation asking for its turn: the
+// repository's in-process turn, its lock file and when it started asking.
+type worktreeAdmissionRequest struct {
+	turn    *admissionTurn
+	file    worktreeAdmissionFileTurn
+	started time.Time
+}
+
+// traceWaited says at trace level that the invocation waited for turn, and
+// how long.
+func (r worktreeAdmissionRequest) traceWaited(log zerolog.Logger, turn string) {
+	log.Trace().Str(worktreeAdmissionRepoLogKey, r.file.common).Str(worktreeAdmissionTurnLogKey, turn).
+		Str(worktreeAdmissionCommandLogKey, r.file.command).Dur(worktreeAdmissionWaitLogKey, time.Since(r.started)).
+		Msg(worktreeAdmissionWaitedText)
+}
+
+// traceStopped says at trace level that the invocation stopped waiting for
+// turn, and why.
+func (r worktreeAdmissionRequest) traceStopped(log zerolog.Logger, err error, turn string) {
+	log.Trace().Err(err).Str(worktreeAdmissionRepoLogKey, r.file.common).Str(worktreeAdmissionTurnLogKey, turn).
+		Str(worktreeAdmissionCommandLogKey, r.file.command).Dur(worktreeAdmissionWaitLogKey, time.Since(r.started)).
+		Msg(worktreeAdmissionStoppedText)
+}
+
+// joinWorktreeAdmissionLeaves gives the lock file back, then the turn.
+func joinWorktreeAdmissionLeaves(leaveFile, leaveTurn func()) func() {
 	return func() {
 		leaveFile()
 		leaveTurn()
-	}, nil
+	}
+}
+
+// awaitWorktreeAdmissionRetry waits for the next attempt at another
+// process's lock file, or answers why ctx ended first.
+func awaitWorktreeAdmissionRetry(ctx context.Context) error {
+	retry := time.NewTimer(worktreeAdmissionLockRetryDelay)
+	defer retry.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-retry.C:
+		return nil
+	}
 }
 
 // refusedAdmission answers why an invocation of kind was not admitted: a
@@ -232,11 +304,7 @@ func (a *worktreeAdmission) lockFile(ctx context.Context, turn worktreeAdmission
 				Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionStoppedText)
 			return func() {}, ctx.Err()
 		}
-		if _, isSaid := a.unlocked.LoadOrStore(path, true); !isSaid {
-			log.Warn().Err(err).Str(worktreeAdmissionRepoLogKey, turn.common).
-				Str(worktreeAdmissionFileLogKey, worktreeAdmissionLockFileName).
-				Str(worktreeAdmissionOrdersLogKey, worktreeAdmissionOrdersAll).Msg(worktreeAdmissionUnlockedText)
-		}
+		a.warnUnlocked(path, turn, err, log)
 		return func() {}, nil
 	}
 	if isWaited {
@@ -244,13 +312,47 @@ func (a *worktreeAdmission) lockFile(ctx context.Context, turn worktreeAdmission
 			Str(worktreeAdmissionCommandLogKey, turn.command).Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).
 			Msg(worktreeAdmissionWaitedText)
 	}
+	return releaseWorktreeAdmissionFile(file, turn, log), nil
+}
+
+// warnUnlocked says, once per file, that the lock file at path could not be
+// locked and what that leaves unordered.
+func (a *worktreeAdmission) warnUnlocked(path string, turn worktreeAdmissionFileTurn, err error, log zerolog.Logger) {
+	if _, isSaid := a.unlocked.LoadOrStore(path, true); !isSaid {
+		log.Warn().Err(err).Str(worktreeAdmissionRepoLogKey, turn.common).
+			Str(worktreeAdmissionFileLogKey, worktreeAdmissionLockFileName).
+			Str(worktreeAdmissionOrdersLogKey, worktreeAdmissionOrdersAll).Msg(worktreeAdmissionUnlockedText)
+	}
+}
+
+// releaseWorktreeAdmissionFile answers how to give a taken lock file back.
+func releaseWorktreeAdmissionFile(file *os.File, turn worktreeAdmissionFileTurn, log zerolog.Logger) func() {
 	return func() {
 		if err := unlockWorktreeAdmissionFile(file); err != nil {
 			// The lock is dropped with the handle, or with the process at the
 			// latest, so a failed unlock costs another process a wait at most.
 			log.Debug().Err(err).Str(worktreeAdmissionRepoLogKey, turn.common).Msg(worktreeAdmissionUnlockFailedText)
 		}
-	}, nil
+	}
+}
+
+// tryLockFile takes the lock file of a repository's common folder
+// exclusively, as lockFile takes it for a removal, without waiting: it
+// answers false where another process holds it. A file that cannot be locked
+// keeps the in-process order alone, as for lockFile, and counts as taken.
+func (a *worktreeAdmission) tryLockFile(turn worktreeAdmissionFileTurn, log zerolog.Logger) (func(), bool) {
+	asked, ask := context.WithCancel(context.Background())
+	ask()
+	path := filepath.Join(turn.common, worktreeAdmissionLockFileName)
+	file, _, err := lockWorktreeAdmissionFile(asked, path, true)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return func() {}, false
+	case err != nil:
+		a.warnUnlocked(path, turn, err, log)
+		return func() {}, true
+	}
+	return releaseWorktreeAdmissionFile(file, turn, log), true
 }
 
 // repository answers the in-process turn of one repository, made on first use.
@@ -269,13 +371,16 @@ func (a *worktreeAdmission) repository(common string) *admissionTurn {
 // it, and a worktree add, prune or removal takes it alone. Waiters are
 // admitted in the order they arrived: one enters once nothing running keeps
 // it out and no earlier waiter that it may not run beside is still waiting,
-// so it only ever passes waiters it may run beside.
+// so it only ever passes waiters it may run beside, and a removal that may
+// still be passed (worktreeAdmissionRemovalCloseWindow), which gives way to
+// every other waiter.
 // A waiter therefore waits for what was running or waiting when it arrived,
-// and for nothing that arrives after it: adds, removals and fetches each get
-// their turn however busy the others keep the repository. A waiter leaves
-// when its context ends. A change of the turn wakes only the waiters that may
-// enter after it, so a waiter is woken about once for its entry rather than
-// at every entry and leave.
+// and for nothing that arrives after it, except a removal, which waits for
+// what arrives before its close window: adds, removals and fetches each get
+// their turn however busy the others keep the repository.
+// A waiter leaves when its context ends. A change of the turn wakes only the
+// waiters that may enter after it, so a waiter is woken about once for its
+// entry rather than at every entry and leave.
 type admissionTurn struct {
 	mu         sync.Mutex
 	fetches    int
@@ -287,11 +392,13 @@ type admissionTurn struct {
 }
 
 // admissionWaiter is one invocation waiting for its turn. ready is closed,
-// and isReady set, once it may enter; it looks again then.
+// and isReady set, once it may enter; it looks again then. isPassable marks
+// a removal whose close window has not opened: every other waiter passes it.
 type admissionWaiter struct {
-	kind    worktreeAdmissionKind
-	ready   chan struct{}
-	isReady bool
+	kind       worktreeAdmissionKind
+	ready      chan struct{}
+	isReady    bool
+	isPassable bool
 }
 
 func newAdmissionTurn() *admissionTurn {
@@ -299,9 +406,19 @@ func newAdmissionTurn() *admissionTurn {
 }
 
 // enter takes the turn as an invocation of kind takes it, and answers
-// whether it had to wait for it.
-func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (isWaited bool, err error) {
+// whether it had to wait for it. A removal may be passed by fetches until
+// passUntil, and keeps its place behind it.
+func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind,
+	passUntil time.Time) (isWaited bool, err error) {
 	waiter := &admissionWaiter{kind: kind, ready: make(chan struct{})}
+	var closing <-chan time.Time
+	if kind == worktreeAdmissionRemoval {
+		if pass := time.Until(passUntil); pass > 0 {
+			window := time.NewTimer(pass)
+			defer window.Stop()
+			waiter.isPassable, closing = true, window.C
+		}
+	}
 	t.mu.Lock()
 	t.waiting = append(t.waiting, waiter)
 	for {
@@ -331,6 +448,13 @@ func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (
 		isWaited = true
 		select {
 		case <-ready:
+		case <-closing:
+			// Fetches that arrive from now on wait behind the removal; the
+			// ones that passed it run out first.
+			closing = nil
+			t.mu.Lock()
+			waiter.isPassable = false
+			t.mu.Unlock()
 		case <-ctx.Done():
 			t.mu.Lock()
 			t.dropLocked(waiter)
@@ -343,7 +467,9 @@ func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (
 }
 
 // mayEnterLocked reports whether waiter may enter now: nothing running keeps
-// it out, and every waiter that arrived before it may run beside it.
+// it out, and every waiter that arrived before it may run beside it or is a
+// removal that may still be passed; such a removal enters only where no other
+// invocation waits.
 func (t *admissionTurn) mayEnterLocked(waiter *admissionWaiter) bool {
 	switch waiter.kind {
 	case worktreeAdmissionExclusive, worktreeAdmissionRemoval:
@@ -355,9 +481,21 @@ func (t *admissionTurn) mayEnterLocked(waiter *admissionWaiter) bool {
 			return false
 		}
 	}
+	if waiter.isPassable {
+		// It gives way to every other invocation that waits for the turn.
+		for _, other := range t.waiting {
+			if other != waiter && !other.isPassable {
+				return false
+			}
+		}
+		return true
+	}
 	for _, earlier := range t.waiting {
 		if earlier == waiter {
 			return true
+		}
+		if earlier.isPassable {
+			continue
 		}
 		if !worktreeAdmissionKindsShare(earlier.kind, waiter.kind) {
 			return false

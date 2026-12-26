@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -95,8 +96,10 @@ func TestWorktreeAdmissionOrdersPrunesAgainstAdds(t *testing.T) {
 // TestWorktreeAdmissionOrdersRemovalsAgainstEverything: a worktree removal
 // never runs beside an add, another removal or a fetch, each waiting for the
 // other, within this process by its turn alone too, in a folder that has no
-// lock files.
+// lock files; and in its close window, open here from the start, a fetch that
+// arrived after a waiting removal waits for it.
 func TestWorktreeAdmissionOrdersRemovalsAgainstEverything(t *testing.T) {
+	setRemovalWindows(t, worktreeAdmissionRemovalWaitBound, worktreeAdmissionRemovalWaitBound)
 	for name, dir := range map[string]string{"a repository": initRepoDir(t), "a folder that is none": t.TempDir()} {
 		t.Run(name, func(t *testing.T) {
 			admission := newTestWorktreeAdmission()
@@ -128,11 +131,13 @@ func TestWorktreeAdmissionOrdersRemovalsAgainstEverything(t *testing.T) {
 	}
 }
 
-// TestWorktreeAdmissionAdmitsWaitersInTheOrderTheyArrived: a removal that
-// waits for an add goes before an add that arrives after it, so adds that
-// follow each other without a break do not keep a removal out until they
-// stop; and a fetch that arrives behind a waiting add waits for it.
+// TestWorktreeAdmissionAdmitsWaitersInTheOrderTheyArrived: in its close
+// window, open here from the start, a removal that waits for an add goes
+// before an add that arrives after it, so adds that follow each other without
+// a break do not keep a removal out until they stop; and a fetch that arrives
+// behind a waiting add waits for it.
 func TestWorktreeAdmissionAdmitsWaitersInTheOrderTheyArrived(t *testing.T) {
+	setRemovalWindows(t, worktreeAdmissionRemovalWaitBound, worktreeAdmissionRemovalWaitBound)
 	for name, dir := range map[string]string{"a repository": initRepoDir(t), "a folder that is none": t.TempDir()} {
 		t.Run(name, func(t *testing.T) {
 			admission := newTestWorktreeAdmission()
@@ -723,7 +728,7 @@ func TestWorktreeAdmissionUnlockAnswersItsFailure(t *testing.T) {
 // waiting behind a running one, its leave wakes the first only.
 func TestWorktreeAdmissionWakesOnlyTheWaitersThatMayEnter(t *testing.T) {
 	turn := newAdmissionTurn()
-	_, err := turn.enter(t.Context(), worktreeAdmissionExclusive)
+	_, err := turn.enter(t.Context(), worktreeAdmissionExclusive, time.Time{})
 	require.NoError(t, err)
 	waiters := func() []admissionWaiter {
 		turn.mu.Lock()
@@ -737,7 +742,7 @@ func TestWorktreeAdmissionWakesOnlyTheWaitersThatMayEnter(t *testing.T) {
 	entered := make(chan struct{}, 2)
 	for count := 1; count <= 2; count++ {
 		go func() {
-			_, err := turn.enter(t.Context(), worktreeAdmissionExclusive)
+			_, err := turn.enter(t.Context(), worktreeAdmissionExclusive, time.Time{})
 			assert.NoError(t, err)
 			entered <- struct{}{}
 		}()
@@ -755,4 +760,218 @@ func TestWorktreeAdmissionWakesOnlyTheWaitersThatMayEnter(t *testing.T) {
 	<-entered
 	require.Empty(t, waiters())
 	turn.leave(worktreeAdmissionExclusive)
+}
+
+// setRemovalWindows sets a removal's bound and close window for one test.
+func setRemovalWindows(t *testing.T, bound, closing time.Duration) {
+	t.Helper()
+	previousBound, previousClosing := worktreeAdmissionRemovalWaitBound, worktreeAdmissionRemovalCloseWindow
+	worktreeAdmissionRemovalWaitBound, worktreeAdmissionRemovalCloseWindow = bound, closing
+	t.Cleanup(func() {
+		worktreeAdmissionRemovalWaitBound, worktreeAdmissionRemovalCloseWindow = previousBound, previousClosing
+	})
+}
+
+// removalAdmission is a removal asking for its turn on another goroutine:
+// entered receives its way out once it got in, refused why it did not.
+type removalAdmission struct {
+	entered chan func()
+	refused chan error
+}
+
+func admitRemovalInBackground(admission *worktreeAdmission, dir string) removalAdmission {
+	removal := removalAdmission{entered: make(chan func(), 1), refused: make(chan error, 1)}
+	go func() {
+		leave, err := admission.admit(context.Background(), dir, admissionRemove, zerolog.Nop())
+		if err != nil {
+			removal.refused <- err
+			return
+		}
+		removal.entered <- leave
+	}()
+	return removal
+}
+
+// isEnteredNow answers whether entered has a way out ready, taking it.
+func isEnteredNow(entered <-chan func()) (func(), bool) {
+	select {
+	case leave := <-entered:
+		return leave, true
+	default:
+		return nil, false
+	}
+}
+
+// TestAFetchPassesAWaitingRemoval: a fetch that arrives while a removal waits
+// for an earlier fetch runs at once instead of waiting behind the removal, so
+// a slow fetch the removal waits for holds up no other fetch of the process;
+// the removal still never runs beside a fetch: it enters once no fetch runs,
+// and a fetch that arrives then waits for it. Time is the bubble's, so
+// nothing here is decided by how fast the machine is.
+func TestAFetchPassesAWaitingRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		admission := newTestWorktreeAdmission()
+		dir := t.TempDir()
+		leaveSlow, err := admission.admit(t.Context(), dir, admissionFetch, zerolog.Nop())
+		require.NoError(t, err)
+		removal := admitRemovalInBackground(admission, dir)
+		synctest.Wait()
+		_, isEntered := isEnteredNow(removal.entered)
+		require.False(t, isEntered, "the removal waits for the running fetch")
+
+		passed := enterInBackground(admission, dir, admissionFetch)
+		synctest.Wait()
+		leavePassed, isEntered := isEnteredNow(passed)
+		require.True(t, isEntered, "a fetch passes the waiting removal")
+		leaveSlow()
+		synctest.Wait()
+		_, isEntered = isEnteredNow(removal.entered)
+		require.False(t, isEntered, "the removal waits for the fetch that passed it")
+
+		leavePassed()
+		synctest.Wait()
+		leaveRemoval, isEntered := isEnteredNow(removal.entered)
+		require.True(t, isEntered, "the removal enters once no fetch runs")
+		fetched := enterInBackground(admission, dir, admissionFetch)
+		synctest.Wait()
+		_, isEntered = isEnteredNow(fetched)
+		require.False(t, isEntered, "a fetch waits for the running removal")
+		leaveRemoval()
+		synctest.Wait()
+		leaveFetch, isEntered := isEnteredNow(fetched)
+		require.True(t, isEntered, "the fetch enters once the removal ended")
+		leaveFetch()
+	})
+}
+
+// TestAnAddPassesAWaitingRemoval: the next task's checkout, added while the
+// last task's removal waits for a fetch, does not wait for that removal: it
+// enters once the fetch ended, and the removal once the add ended.
+func TestAnAddPassesAWaitingRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		admission := newTestWorktreeAdmission()
+		dir := t.TempDir()
+		leaveFetch, err := admission.admit(t.Context(), dir, admissionFetch, zerolog.Nop())
+		require.NoError(t, err)
+		removal := admitRemovalInBackground(admission, dir)
+		synctest.Wait()
+		added := enterInBackground(admission, dir, admissionAdd)
+		synctest.Wait()
+		_, isEntered := isEnteredNow(added)
+		require.False(t, isEntered, "the add waits for the running fetch")
+
+		leaveFetch()
+		synctest.Wait()
+		leaveAdd, isEntered := isEnteredNow(added)
+		require.True(t, isEntered, "the add enters before the removal that arrived first")
+		_, isEntered = isEnteredNow(removal.entered)
+		require.False(t, isEntered, "the removal waits for the running add")
+		leaveAdd()
+		synctest.Wait()
+		leaveRemoval, isEntered := isEnteredNow(removal.entered)
+		require.True(t, isEntered, "the removal enters once nothing else runs or waits")
+		leaveRemoval()
+	})
+}
+
+// TestAWaitingRemovalGivesWayToEveryWaiterBehindIt: at a moment nothing runs,
+// a removal that may still be passed does not enter while an add or a fetch
+// that arrived after it waits, and each of those enters first, whichever of
+// them looks first; once its close window opened it enters first. The
+// background test above leaves that order to the wake-up order.
+func TestAWaitingRemovalGivesWayToEveryWaiterBehindIt(t *testing.T) {
+	for _, kind := range []worktreeAdmissionKind{worktreeAdmissionExclusive, worktreeAdmissionShared} {
+		turn := newAdmissionTurn()
+		removal := &admissionWaiter{kind: worktreeAdmissionRemoval, isPassable: true}
+		behind := &admissionWaiter{kind: kind}
+		turn.waiting = []*admissionWaiter{removal, behind}
+		require.False(t, turn.mayEnterLocked(removal), "a passable removal gives way to a waiter of kind %d", kind)
+		require.True(t, turn.mayEnterLocked(behind), "a waiter of kind %d passes the removal", kind)
+
+		removal.isPassable = false
+		require.True(t, turn.mayEnterLocked(removal), "a removal whose window closed enters first")
+		require.False(t, turn.mayEnterLocked(behind), "a waiter of kind %d waits behind a removal whose window closed", kind)
+	}
+}
+
+// TestARemovalIsNotStarvedByFetchesThatPassIt: fetches that overlap each
+// other without a moment's break pass a waiting removal only until its close
+// window opens; a fetch that arrives after that waits behind the removal, and
+// the removal enters as soon as the fetches that passed it have ended, long
+// before its bound.
+func TestARemovalIsNotStarvedByFetchesThatPassIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		admission := newTestWorktreeAdmission()
+		dir := t.TempDir()
+		started := time.Now()
+		running, err := admission.admit(t.Context(), dir, admissionFetch, zerolog.Nop())
+		require.NoError(t, err)
+		removal := admitRemovalInBackground(admission, dir)
+		passWindow := worktreeAdmissionRemovalWaitBound - worktreeAdmissionRemovalCloseWindow
+		for time.Since(started) < passWindow {
+			// The next fetch starts before the last one ends.
+			next := enterInBackground(admission, dir, admissionFetch)
+			synctest.Wait()
+			leaveNext, isEntered := isEnteredNow(next)
+			require.True(t, isEntered, "a fetch passes the removal %s into its wait", time.Since(started))
+			running()
+			running = leaveNext
+			time.Sleep(time.Second)
+		}
+		synctest.Wait()
+		late := enterInBackground(admission, dir, admissionFetch)
+		synctest.Wait()
+		_, isEntered := isEnteredNow(late)
+		require.False(t, isEntered, "a fetch that arrives in the close window waits behind the removal")
+		running()
+		synctest.Wait()
+		leaveRemoval, isEntered := isEnteredNow(removal.entered)
+		require.True(t, isEntered, "the removal enters once the fetches that passed it ended")
+		require.Less(t, time.Since(started), worktreeAdmissionRemovalWaitBound, "within its bound")
+		leaveRemoval()
+		synctest.Wait()
+		leaveLate, isEntered := isEnteredNow(late)
+		require.True(t, isEntered, "the fetch behind the removal enters once it ended")
+		leaveLate()
+	})
+}
+
+// TestAFetchWaitsForARemovalAtMostItsCloseWindow: behind a fetch that never
+// ends, a waiting removal lets every fetch pass until its close window, a
+// fetch that arrives in the window waits behind it for no longer than what
+// is left of the window, and the removal is refused at its bound without
+// having run.
+func TestAFetchWaitsForARemovalAtMostItsCloseWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		admission := newTestWorktreeAdmission()
+		dir := t.TempDir()
+		started := time.Now()
+		leaveHung, err := admission.admit(t.Context(), dir, admissionFetch, zerolog.Nop())
+		require.NoError(t, err)
+		removal := admitRemovalInBackground(admission, dir)
+		time.Sleep(worktreeAdmissionRemovalWaitBound - worktreeAdmissionRemovalCloseWindow - time.Second)
+		synctest.Wait()
+		passed := enterInBackground(admission, dir, admissionFetch)
+		synctest.Wait()
+		leavePassed, isEntered := isEnteredNow(passed)
+		require.True(t, isEntered, "a fetch passes the removal until its close window")
+		leavePassed()
+
+		time.Sleep(2 * time.Second)
+		late := enterInBackground(admission, dir, admissionFetch)
+		lateAt := time.Now()
+		synctest.Wait()
+		_, isEntered = isEnteredNow(late)
+		require.False(t, isEntered, "a fetch that arrives in the close window waits behind the removal")
+		err = <-removal.refused
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "not run: the worktree removal waited")
+		require.Equal(t, worktreeAdmissionRemovalWaitBound, time.Since(started), "refused at its bound")
+		synctest.Wait()
+		leaveLate, isEntered := isEnteredNow(late)
+		require.True(t, isEntered, "the fetch behind the refused removal enters")
+		require.LessOrEqual(t, time.Since(lateAt), worktreeAdmissionRemovalCloseWindow)
+		leaveLate()
+		leaveHung()
+	})
 }
