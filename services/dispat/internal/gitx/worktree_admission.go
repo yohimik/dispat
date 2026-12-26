@@ -42,10 +42,10 @@ const (
 	worktreeAdmissionOrdersLogKey = "orders"
 	// worktreeAdmissionOrdersAll is what the lock file orders against other
 	// processes.
-	worktreeAdmissionOrdersAll  = "worktree adds, prunes and removals against fetches and each other"
+	worktreeAdmissionOrdersAll  = "worktree adds, prunes, removals and gc against fetches and each other"
 	worktreeAdmissionWaitedText = "the git invocation waited for its turn in the repository: a worktree add, " +
-		"prune or removal waits for every other git invocation in it that takes a turn, and a fetch for a " +
-		"worktree add, prune or removal"
+		"prune, removal or gc waits for every other git invocation that takes a turn, and a fetch waits for " +
+		"a worktree add, prune, removal or gc"
 	worktreeAdmissionUnlockFailedText = "the lock file of the repository's worktree order could not be given " +
 		"back cleanly"
 	worktreeAdmissionStoppedText = "the git invocation stopped waiting for its turn in the repository"
