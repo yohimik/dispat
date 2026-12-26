@@ -47,6 +47,11 @@ Check the marketplace first: `dispat miner verify-deployment` compares the runti
 deployment, and how they name each other, with the contracts this build was made for, and exits `1` on a mismatch. A
 deposit, a juror bond rise and taking a bonded job are refused on a deployment that fails it.
 
+Before it claims a job, the miner compares the signed offer with the job on chain, and it refuses an offer that writes
+the job ID other than the chain does: `0x` and 64 lower-case hexadecimal digits. A juror digests the chain's form, so a
+result committed under another spelling could never match the jury's. The refusal begins `offer names Sonic job` and
+names the value, and the miner skips the offer with the warning `miner assignment skipped or interrupted`.
+
 Deposit native S into the marketplace's stake vault. Committing to a bonded job locks `stakeMultiple` times the share
 your commitment rank can earn. The contract admits you to a bonded slot only when your free stake covers at least the
 lock of the last rank, and refuses a commitment it cannot lock. Before it claims a job, the miner checks that its free

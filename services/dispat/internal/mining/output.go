@@ -96,7 +96,7 @@ func (o outcome) failureEvidence(work Work) ([32]byte, error) {
 		Work    Work
 		Success bool
 		Log     string
-	}{work, false, o.Log})
+	}{digestedWork(work), false, o.Log})
 	return sha256.Sum256(value), err
 }
 
@@ -110,8 +110,17 @@ func (o outcome) digest(work Work) ([32]byte, error) {
 		Work      Work
 		Success   bool
 		Artifacts []artifact
-	}{work, o.Success, o.Artifacts})
+	}{digestedWork(work), o.Success, o.Artifacts})
 	return sha256.Sum256(value), err
+}
+
+// digestedWork names the job as the chain does. A juror digests the chain's job ID; the offer's spelling of it,
+// which the chain client reads leniently, would give the miners of one result another digest than the jury.
+func digestedWork(work Work) Work {
+	if work.JobID != "" {
+		work.JobID = canonicalJobID(work.JobID)
+	}
+	return work
 }
 
 func collect(root string, outputs []string) ([]artifact, error) {

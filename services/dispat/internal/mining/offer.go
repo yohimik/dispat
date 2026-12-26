@@ -3,12 +3,21 @@ package mining
 
 import (
 	"context"
+	"encoding/hex"
+	"fmt"
 	"math/big"
+	"strings"
 	"time"
 )
 
-// acceptanceWindow is DispatMarketplace.ACCEPTANCE_SECONDS: after the disclosure window, the time left to pay.
-const acceptanceWindow = time.Minute
+const (
+	// acceptanceWindow is DispatMarketplace.ACCEPTANCE_SECONDS: after the disclosure window, the time left to pay.
+	acceptanceWindow = time.Minute
+	// jobIDPrefix starts a job ID as the chain client writes it.
+	jobIDPrefix = "0x"
+	// Values: the offer's job ID.
+	nonCanonicalJobIDFormat = "offer names Sonic job %q, but a job ID must be 0x and 64 lower-case hexadecimal digits as the chain writes it: a juror digests that form, so this miner refuses the offer before claiming it"
+)
 
 type Offer struct {
 	Reward, GroupReward                                                string
@@ -57,6 +66,21 @@ type Work struct {
 	Outputs                                                          []string
 	// SourceDateEpoch is the source commit's time, given to a bonded task as SOURCE_DATE_EPOCH.
 	SourceDateEpoch int64 `json:",omitempty"`
+}
+
+// isCanonicalJobID reports whether id is written as the chain writes a job ID. The chain client also reads other
+// spellings of the same job, but a result digest covers the offer's text, and a juror digests the chain's form.
+func isCanonicalJobID(id string) bool {
+	digits, hasPrefix := strings.CutPrefix(id, jobIDPrefix)
+	_, err := hex.DecodeString(digits)
+	return hasPrefix && err == nil && len(digits) == hashHexDigits && digits == strings.ToLower(digits)
+}
+
+func checkJobID(id string) error {
+	if !isCanonicalJobID(id) {
+		return fmt.Errorf(nonCanonicalJobIDFormat, id)
+	}
+	return nil
 }
 
 type Chainx interface {

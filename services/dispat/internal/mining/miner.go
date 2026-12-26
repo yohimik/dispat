@@ -328,6 +328,9 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	var wallet string
 	terms := job.Terms
 	if job.JobID != "" {
+		if err := checkJobID(job.JobID); err != nil {
+			return err
+		}
 		chain, err = MinerChain(ctx, m.cfg, m.log)
 		if err != nil {
 			return err

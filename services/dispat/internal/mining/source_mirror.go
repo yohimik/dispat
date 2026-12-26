@@ -58,7 +58,7 @@ func (m *mailbox) mirrorSource(ctx context.Context, mirror, source, jobID string
 	if _, err := m.git(ctx, nil, "fetch", "--no-tags", "--unshallow", m.source, source); err != nil {
 		return err
 	}
-	_, err := m.git(ctx, nil, "push", "--quiet", "--force", mirror, source+":"+sourceMirrorRefPrefix+jobID)
+	_, err := m.git(ctx, nil, "push", "--quiet", "--force", mirror, source+":"+sourceMirrorRefPrefix+canonicalJobID(jobID))
 	return err
 }
 

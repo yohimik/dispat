@@ -215,8 +215,8 @@ func (market *marketplace) Open(ctx context.Context, work Work) (string, error) 
 	return id, err
 }
 
-func matchesJob(spec sonic.JobSpec, job sonic.Job) bool {
-	return job.Status == jobStatusOpen && job.Recipe == common.Hash(spec.Recipe).Hex() && job.Policy == common.Hash(spec.Policy).Hex() &&
+func matchesJob(id string, spec sonic.JobSpec, job sonic.Job) bool {
+	return job.ID == id && job.Status == jobStatusOpen && job.Recipe == common.Hash(spec.Recipe).Hex() && job.Policy == common.Hash(spec.Policy).Hex() &&
 		job.Run == common.Hash(spec.Run).Hex() && job.Task == common.Hash(spec.Task).Hex() &&
 		spec.Reward.Cmp(job.RewardWei) == 0 && job.Partition == spec.Partition && job.Attempt == spec.Attempt &&
 		job.ExpiresAt == spec.ExpiresAt && job.TimeoutSeconds == spec.Timeout && job.MinimumReputation == spec.MinimumReputation &&
@@ -225,6 +225,9 @@ func matchesJob(spec sonic.JobSpec, job sonic.Job) bool {
 }
 
 func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, string, error) {
+	if err := checkJobID(work.JobID); err != nil {
+		return Offer{}, "", err
+	}
 	spec, err := jobSpec(work)
 	if err != nil {
 		return Offer{}, "", err
@@ -233,7 +236,7 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 	if err != nil {
 		return Offer{}, "", err
 	}
-	if !matchesJob(spec, job) {
+	if !matchesJob(work.JobID, spec, job) {
 		return Offer{}, "", errors.New(jobCommitmentError)
 	}
 	funded, err := market.client.IsFunded(ctx, common.HexToHash(work.JobID))
@@ -287,7 +290,7 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 }
 
 func (market *marketplace) Claim(ctx context.Context, id string) error {
-	_, err := market.client.Claim(sonic.WithBudget(ctx, id, nil), common.HexToHash(id))
+	_, err := market.client.Claim(sonic.WithBudget(ctx, canonicalJobID(id), nil), common.HexToHash(id))
 	return err
 }
 
@@ -310,12 +313,12 @@ func (market *marketplace) Commit(ctx context.Context, id string, digest, salt [
 			return err
 		}
 	}
-	_, err = market.client.CommitResult(sonic.WithBudget(ctx, id, nil), sonic.Result{JobID: common.HexToHash(id), Digest: digest, Salt: salt})
+	_, err = market.client.CommitResult(sonic.WithBudget(ctx, canonicalJobID(id), nil), sonic.Result{JobID: common.HexToHash(id), Digest: digest, Salt: salt})
 	return err
 }
 
 func (market *marketplace) Reveal(ctx context.Context, id string, digest, salt [32]byte) error {
-	_, err := market.client.Reveal(sonic.WithBudget(ctx, id, nil), sonic.Result{JobID: common.HexToHash(id), Digest: digest, Salt: salt})
+	_, err := market.client.Reveal(sonic.WithBudget(ctx, canonicalJobID(id), nil), sonic.Result{JobID: common.HexToHash(id), Digest: digest, Salt: salt})
 	return err
 }
 
@@ -641,7 +644,7 @@ func (market *marketplace) verifyAssignment(ctx context.Context, id, wallet stri
 }
 
 func (market *marketplace) reportFailure(ctx context.Context, id string, digest [32]byte) error {
-	_, err := market.client.ReportFailure(sonic.WithBudget(ctx, id, nil), common.HexToHash(id), digest)
+	_, err := market.client.ReportFailure(sonic.WithBudget(ctx, canonicalJobID(id), nil), common.HexToHash(id), digest)
 	return err
 }
 
