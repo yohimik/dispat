@@ -46,7 +46,7 @@ func TestInterruptedSweepAdmissionRejectsNothing(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		err = admissions.coordinator.admitSweepOutputs(ctx, "core:run", 1,
-			Result{Header: Header{Node: "build-a"}, Status: StatusSucceeded, Outputs: manifest}, "", nil,
+			Result{Header: Header{Node: "build-a"}, Status: StatusSucceeded, Outputs: manifest}, nil,
 			SweepTask{Roots: []string{"coverage"}, Request: admissions.request(KindRun)})
 		return admissions, err
 	}

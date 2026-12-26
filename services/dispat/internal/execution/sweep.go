@@ -31,7 +31,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	lib "github.com/yohimik/kit/pkg/config"
 
@@ -75,35 +74,6 @@ func (c *Coordinator) Sweep(ctx context.Context, sweep SweepTask) (release.Stage
 // sweep's own kind, so that a log, a branch name and the summary all say what
 // kind of work they are looking at.
 func formatSweepTaskName(packageName string) string { return packageName + ":" + KindRun }
-
-// formatSweepAssignment is the document one sweep task travels as: a build's
-// assignment with the swept script's commands as its whole frame, the script
-// named, no inputs, and the sweep's own roots as the outputs it captures.
-func (c *Coordinator) formatSweepAssignment(node, task string, attempt int, dir string,
-	repositories []AssignmentRepository, sweep SweepTask) *Assignment {
-	request := sweep.Request
-	branch := FormatBranch(node, KindRun, time.Now())
-	return &Assignment{
-		Header:       c.formatOrchestratorHeader(KindRun, task, attempt, node, branch),
-		Repositories: repositories,
-		Package: &AssignmentPackage{
-			Name:       request.Release.Pkg.Name,
-			Version:    request.Release.Next.String(),
-			Repository: request.Release.Pkg.Repository,
-			Dir:        dir,
-		},
-		Frame:           assignmentFrame(request, sweep.Script),
-		Script:          sweep.Script,
-		Env:             request.Env,
-		StaticEnv:       request.StaticEnv,
-		Exports:         formatExports(request.Release.Outputs),
-		Shell:           c.dispatch.Shell(request.Dir),
-		Platforms:       request.Release.Pkg.Space.BuildPlatforms,
-		Outputs:         cleanSweepRoots(sweep.Roots),
-		DeadlineSeconds: resolveTaskDeadlineSeconds(c.Timeouts.Task),
-		Limits:          c.Limits,
-	}
-}
 
 // cleanSweepRoots is the declared roots in the one spelling a manifest is
 // compared against: slash-separated, with no trailing slash.
@@ -156,7 +126,7 @@ func (c *Coordinator) readSweepOutcome(ctx context.Context, task string, attempt
 	// file is portable only after its signed manifest is admitted. A successful
 	// frame still owes a manifest whenever it declared output roots.
 	if result.Outputs != nil || reportedErr == nil {
-		if err := c.admitSweepOutputs(ctx, task, attempt, result, reply.commit, signedExports, sweep); err != nil {
+		if err := c.admitSweepOutputs(ctx, task, attempt, result, signedExports, sweep); err != nil {
 			outcome.Exports = nil
 			outcome.OutputAdmissionRejected = sweepOutputAdmissionRejected
 			if reportedErr == nil {
@@ -180,7 +150,7 @@ func (c *Coordinator) readSweepOutcome(ctx context.Context, task string, attempt
 // declaration is the entry configuration's, so a set nobody asked for
 // describes files nobody is going to merge.
 func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attempt int, result Result,
-	resultOID string, signedExports []ExportedValue, sweep SweepTask) error {
+	signedExports []ExportedValue, sweep SweepTask) error {
 	roots := cleanSweepRoots(sweep.Roots)
 	if len(roots) == 0 {
 		return nil
@@ -208,9 +178,7 @@ func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attemp
 	}
 	set := &sweepSet{
 		task: task, packageName: sweep.Request.Release.Pkg.Name, node: result.Node,
-		repository: owner, repositoryName: sweep.Request.Release.Pkg.Repository,
-		manifest: result.Outputs, resultOID: resultOID,
-		signedExports: signedExports, rehomedExports: result.Exports,
+		repository: owner, manifest: result.Outputs,
 	}
 	conflict, isConflicting := c.sweepOutputs.admit(set)
 	if isConflicting {
@@ -316,13 +284,9 @@ func (c *Coordinator) reportSweepMerge(ctx context.Context, set *sweepSet, err e
 // sweepSet is one task's admitted set, as the merge at the end of the sweep
 // reads it.
 type sweepSet struct {
-	task           string
-	packageName    string
-	node           string
-	repositoryName string
-	resultOID      string
-	signedExports  []ExportedValue
-	rehomedExports []ExportedValue
+	task        string
+	packageName string
+	node        string
 	// repository is the checkout the set merges into: the repository that owns
 	// the package, whose root the sweep's roots are relative to.
 	repository *gitx.LocalGitx
@@ -357,13 +321,12 @@ type sweepOutputs struct {
 	claims     map[string]sweepPathClaim
 	conflicted map[string]bool
 	outcomes   map[string]string
-	carried    map[sweepExportKey]sweepCarriedExport
 }
 
 // newSweepOutputs opens an empty record.
 func newSweepOutputs() *sweepOutputs {
 	return &sweepOutputs{claims: map[string]sweepPathClaim{}, conflicted: map[string]bool{},
-		outcomes: map[string]string{}, carried: map[sweepExportKey]sweepCarriedExport{}}
+		outcomes: map[string]string{}}
 }
 
 // admit records one set and answers the first path it disagrees about with a
@@ -379,17 +342,6 @@ func (r *sweepOutputs) admit(set *sweepSet) (sweepConflict, bool) {
 	defer r.mu.Unlock()
 	r.sets = append(r.sets, set)
 	r.outcomes[set.task] = OutputsAdmitted
-	for i, signed := range set.signedExports {
-		if signed.DeclaredPath == nil || i >= len(set.rehomedExports) {
-			continue
-		}
-		rehomed := set.rehomedExports[i]
-		key := sweepExportKey{Name: rehomed.Name, Value: rehomed.Value, Source: rehomed.Source}
-		prior, exists := r.carried[key]
-		if !exists || set.task < prior.set.task {
-			r.carried[key] = sweepCarriedExport{signed: signed, set: set}
-		}
-	}
 	var conflict sweepConflict
 	isConflicting := false
 	for _, entry := range set.manifest.Entries {

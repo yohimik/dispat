@@ -477,23 +477,6 @@ func (s *snapshots) closeBaselines() {
 	}
 }
 
-// rememberConsumedSnapshot records the prepared state one package's build was
-// dispatched from, which is the state of its own repository and of no other:
-// a comparison against a state of some third repository would be a comparison
-// nobody could act on.
-func (c *Coordinator) rememberConsumedSnapshot(packageName, repository string,
-	sources []Source, commits []string) {
-	for index, source := range sources {
-		if source.Name != repository {
-			continue
-		}
-		c.snapshots.mu.Lock()
-		defer c.snapshots.mu.Unlock()
-		c.snapshots.consumed[packageName] = commits[index]
-		return
-	}
-}
-
 // PreparedSnapshot is the input state one package's build consumed, and the
 // empty string for a package this run built nowhere: a build the run placed on
 // this machine read the working tree itself, and a package with no build task

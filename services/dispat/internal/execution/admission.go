@@ -308,42 +308,6 @@ func (c *Coordinator) resolveOwnerRepository(request release.StageRequest) (*git
 		request.Release.Pkg.Name, request.Release.Pkg.Repository)
 }
 
-// resolveTaskInputs is what one package's build consumes: the admitted output
-// set of every package in its provider closure that declares outputs, each
-// named on a branch the node this task is going to can fetch from.
-func (c *Coordinator) resolveTaskInputs(ctx context.Context, node, packageName string) ([]AssignmentInput, error) {
-	providers := c.dispatch.Inputs(packageName)
-	inputs := make([]AssignmentInput, 0, len(providers))
-	for _, provider := range providers {
-		admitted := c.outputs.find(provider.Package)
-		if admitted == nil {
-			// A provider that declares outputs and admitted none produced
-			// nothing this consumer can be given; whether that is allowed is
-			// the task graph's decision, not this one's.
-			c.Log.Trace().Str("run", c.Run).Str("task", packageName).
-				Str("package", provider.Package).Msg("the provider admitted no outputs")
-			continue
-		}
-		if err := c.carryAdmittedOutput(ctx, admitted); err != nil {
-			return nil, err
-		}
-		inputs = append(inputs, AssignmentInput{
-			Task: admitted.manifest.task, Package: provider.Package,
-			Commit: admitted.commit, Digest: admitted.manifest.digest, Path: provider.Path,
-		})
-	}
-	return inputs, nil
-}
-
-// carryAdmittedOutput makes one verified result reachable from the Assignment
-// commit. Its direct secondary-parent proof replaces a runtime relay branch.
-func (c *Coordinator) carryAdmittedOutput(ctx context.Context, admitted *admittedOutputs) error {
-	if admitted.store == nil {
-		return fmt.Errorf("execution: admitted output %s has no object store", admitted.manifest.task)
-	}
-	return c.dispatch.Store.ImportCommitFrom(ctx, admitted.store.Dir, admitted.commit)
-}
-
 // isAnotherNode reports whether a node a line is about is a machine other
 // than the one writing the line, which is when the line names it in
 // `worker`.

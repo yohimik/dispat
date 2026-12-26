@@ -17,9 +17,6 @@ package execution
 import (
 	public "github.com/yohimik/dispat/pkg/models"
 	"slices"
-
-	"github.com/yohimik/dispat/services/dispat/internal/model"
-	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
 const (
@@ -108,15 +105,6 @@ const (
 	StageBuild   = "build"
 	StagePublish = "publish"
 )
-
-// resolveDescriptorPlacement places a publication here and uses the build
-// preference only for other delegable frames.
-func resolveDescriptorPlacement(descriptor release.Stage, space *model.Space) Placement {
-	if descriptor.Placement == release.PlacementByPublish {
-		return PlacementOrchestrator
-	}
-	return ResolveStagePlacement(StageBuild, space.RunOnly.ResolveBuild(), len(space.LoginScript) > 0)
-}
 
 // IsDelegable reports whether a placement may leave this machine, which is
 // the one question a caller with no pool has to ask: a frame that must be

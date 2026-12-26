@@ -258,21 +258,6 @@ func (c *Coordinator) refreshPreparedOutputRoots(ctx context.Context, request re
 	return fmt.Errorf("execution: source repository of %s is absent from its input closure", name)
 }
 
-// resolveStageKind is the assignment kind a stage's frame travels under. The
-// build and the publish keep the kinds every worker has always served; any
-// other stage travels under the generic kind, which names the stage in the
-// assignment itself.
-func resolveStageKind(descriptor release.Stage) string {
-	switch descriptor.Name {
-	case StageBuild:
-		return KindBuild
-	case StagePublish:
-		return KindPublish
-	default:
-		return KindStage
-	}
-}
-
 // maxPlacementAttempts bounds how often one task is offered again after an
 // assignment nobody claimed was revoked.
 //
@@ -507,15 +492,6 @@ func canonicalPackageDir(dir string) string {
 	return filepath.Clean(dir)
 }
 
-// resolveAssignmentStage is the stage an assignment of the generic kind names,
-// and nothing for every other kind, whose kind already says what it runs.
-func resolveAssignmentStage(kind string, request release.StageRequest) string {
-	if kind != KindStage {
-		return ""
-	}
-	return request.Stage
-}
-
 // resolveDeclaredOutputs is what a task is expected to produce: a build's
 // declared roots, and nothing at all for a publication or a stage that
 // produces no output set, which consume the bytes a build already produced
@@ -526,20 +502,6 @@ func resolveDeclaredOutputs(request release.StageRequest) []string {
 		return nil
 	}
 	return request.Release.Pkg.Space.BuildOutputs
-}
-
-// resolveTaskDeadlineSeconds is the bound every node holds one attempt to,
-// stated in the assignment so that the two parties hold the same number.
-//
-// Every kind carries it, and that is the point. The orchestrator's wait
-// decides when it stops expecting an answer; this decides when the work
-// actually stops. A node that kept running past the run's own wait would be a
-// machine holding a folder, a registry session and a capacity slot for a run
-// that has already written the attempt off, and a run whose network went away
-// cannot end anything at all: the only party that can is the one the work is
-// on (§28.6).
-func resolveTaskDeadlineSeconds(wait time.Duration) int {
-	return int(wait / time.Second)
 }
 
 // watcher reads what one node wrote onto a branch of this run on its
