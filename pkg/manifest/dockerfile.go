@@ -176,7 +176,7 @@ func dockerFromFlag(f dockerField) []DockerRef {
 		base = f.start + len("--mount=")
 		at   = 0
 	)
-	for _, opt := range strings.Split(v, ",") {
+	for opt := range strings.SplitSeq(v, ",") {
 		if src, ok := strings.CutPrefix(opt, "from="); ok && src != "" {
 			start := base + at + len("from=")
 			out = append(out, DockerRef{Start: start, End: start + len(src), Text: src})
