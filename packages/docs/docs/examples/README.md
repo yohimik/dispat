@@ -78,7 +78,7 @@ Start with [Game development](./game.md) for the release graph, then choose an e
 
 | Example | What it covers |
 |---------|----------------|
-| [Worker nodes on Kubernetes](./kubernetes-workers.md) | Workers as an Indexed Job for one release, machines added for pending pods, and why CPU autoscaling does not fit. |
+| [Choreographers on Kubernetes](./kubernetes-workers.md) | Choreographers as an Indexed Job for one release, machines added for pending pods, and why CPU autoscaling does not fit. |
 
 ## Which example covers my manifest
 

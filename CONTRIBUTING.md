@@ -271,20 +271,20 @@ to coordinate through. Neither may become an implicit default.
 
 ### Releasing across machines
 
-A run that delegates work to worker nodes holds itself to four further rules, and a change that relaxes any of them is
+A run that delegates work to choreographers holds itself to four further rules, and a change that relaxes any of them is
 a release-safety regression:
 
 1. **The complete lock set precedes dispatch.** Every participating repository's lock is acquired before the plan is
    fixed, and ownership is re-verified against the remote before every new assignment and immediately after
    `beforePublish`, before the orchestrator's publication command. A lock that is gone halts attempts in flight and
    starts no new publication.
-2. **A lock bypass and worker links are refused together.** `unsafeDisableLock`, a per-repository bypass and
-   `DISPAT_UNSAFE_DISABLE_LOCK` each refuse a run that configures workers. The bypass exists for a repository with no
+2. **A lock bypass and choreographer links are refused together.** `unsafeDisableLock`, a per-repository bypass and
+   `DISPAT_UNSAFE_DISABLE_LOCK` each refuse a run that configures choreographers. The bypass exists for a repository with no
    remote to coordinate through, which is not a run that reaches other machines.
-3. **The orchestrator publishes and records.** Workers execute eligible build, test and custom stages under signed
+3. **The orchestrator publishes and records.** Choreographers execute eligible build, test and custom stages under signed
    assignments bound to the fixed plan and exact inputs; they do not replan. They return signed results over the pinned
-   HTTPS channel; the first node alone writes coordination state, runs publication and creates release tags and records. The worker publication Ready/Go
-   exchange is legacy protocol vocabulary, not an active authorization path.
+   HTTPS channel. The orchestrator alone writes canonical coordination state, runs publication and creates release tags
+   and records. “Worker publication Ready/Go” names a legacy protocol exchange.
 4. **An uncertain publication needs destination evidence.** A local publish-command error or missing tag does not prove
    that the destination lacks the artifact. Before retrying a potentially completed effect, verify the exact package,
    version and artifact identity or use a publisher whose retry is demonstrably safe for that identity. The error alone

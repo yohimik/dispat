@@ -66,7 +66,7 @@ With a build budget above one, when more packages are ready than there are free 
 chain of covered consumers behind it starts first, counted in packages. Packages whose chains are of equal length start
 in the order they became ready, and a package that needs several slots is never overtaken by one that became ready
 after it. A long chain does not wait to run alone at the end while other slots stand idle. With a budget of one,
-packages start in the order they became ready. A run whose tasks go to worker nodes is ordered by the nodes instead.
+packages start in the order they became ready. A run whose tasks go to choreographers is ordered by the nodes instead.
 The step commands `dispat changelog`, `autoversion`, `autowriter` and `autoreplacer` always start packages in the
 order they became ready, so what they list as each package finishes keeps its order.
 
@@ -75,11 +75,11 @@ shell text you typed rather than a script each package declares, one item at a t
 from, with the item described by `DISPAT_*` variables. Use `dispat run` when each package says what the work is; use
 `dispat for` when the command line does, or when the list is not packages at all.
 
-## Running on worker nodes
+## Running on choreographers {#running-on-worker-nodes}
 
-With worker links, from [`execution.choreographers`](../configuration/execution.md#choreographers) or from
+With choreographer links, from [`execution.choreographers`](../configuration/execution.md#choreographers) or from
 `--choreographer`, a sweep runs on the pool the way a release runs its builds: each package's task is placed by
-its `runOnly`, with peer nodes and the orchestrator both able to execute eligible work, and runs the script with
+its `runOnly`, with choreographers and the orchestrator both able to execute eligible work, and runs the script with
 `DISPAT_STAGE=run:<script>`. A provider's exports still reach its consumers, whichever machines they ran on. The sweep
 takes no release lock, so it neither waits for nor excludes a release of the same repositories, and it ends with one
 `task outcome` line per task naming the node it ran on, its computation, its outputs and how many values it exported,
@@ -93,7 +93,7 @@ What a delegated task writes stays on its node unless the script declares it.
 [`runOutputs`](../distributed-execution.md#running-scripts-on-workers) in the root file names the folders a script
 writes, relative to each package's repository root; after every task has answered, dispat merges the files the
 delegated tasks wrote there into this checkout, keeping every file no task wrote. Two tasks writing one path with
-different bytes fail the run with `E227` and neither file is merged. Without worker links every
+different bytes fail the run with `E227` and neither file is merged. Without choreographer links every
 task runs in this checkout, as it always has.
 
 `--distribution-mode=compilation` is the default. In `interpretation`, each admitted node independently derives
@@ -250,18 +250,18 @@ or `continue`. Either way, the command exits `1` on any failure.
 
 ### `--choreographer`
 
-Adds a worker node for this sweep, written `name` or `name=endpoint`, beside the ones
+Adds a choreographer for this sweep, written `name` or `name=endpoint`, beside the ones
 [`execution.choreographers`](../configuration/execution.md#links-named-on-the-command-line) lists. A name alone reaches the
 repository being released, whose remote is resolved when the sweep starts, and an endpoint names another mailbox. You
 can repeat it. The link is held to every rule a configured one is, and the file has to name `execution.secretEnv`. See
-[Running on worker nodes](#running-on-worker-nodes).
+[Running on choreographers](#running-on-worker-nodes).
 
 ### `--distribution-mode`
 
 Selects `compilation` (default), `interpretation` or `hybrid`. Interpretation makes every admitted node independently
 derive and verify the pinned plan and graph before choosing ready work. Hybrid compiles nonpush commands and
 reserves effect decisions for the first node after exact prerequisites settle. Unknown values are refused before task
-effects. See [Running on worker nodes](#running-on-worker-nodes).
+effects. See [Running on choreographers](#running-on-worker-nodes).
 
 <DistributionModesStatus />
 

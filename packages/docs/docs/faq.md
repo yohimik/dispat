@@ -11,7 +11,7 @@ full details. If you are looking at a warning or error, use the [diagnostic code
 - [Getting started](#getting-started): requirements, package support, and your first project.
 - [Understanding the plan](#understanding-the-plan): unexpected releases, version changes, and prereleases.
 - [Recovering and correcting](#recovering-and-correcting): failed runs, held packages, and release records.
-- [Repositories and workers](#repositories-and-workers): linking projects and sharing build work.
+- [Repositories and choreographers](#repositories-and-workers): linking projects and sharing build work.
 - [Running in CI](#running-in-ci): providers and version pinning.
 - [Design choices](#design-choices): spaces, submodules, and the single binary.
 
@@ -150,14 +150,14 @@ process and publish a correction. See [Correcting a record](./reference/correcti
 
 ### A previous run left a release lock. Can I remove it?
 
-First confirm the previous run and any workers have stopped. The lock may be protecting work that is still running,
-especially after a lost network connection. Do not delete it merely because another run cannot start.
+First confirm the previous run and its choreographers have stopped. The lock may be protecting work that is still
+running, especially after a lost network connection. Do not delete it merely because another run cannot start.
 
 The [release lock guide](./reference/releasing/release-lock.md#clearing-a-lock-that-was-left-behind) explains how to
 inspect and clear an abandoned lock. Distributed runs have
 [additional recovery checks](./reference/releasing/release-lock.md#a-lock-a-distributed-run-retained).
 
-## Repositories and workers
+## Repositories and choreographers {#repositories-and-workers}
 
 ### Can dispat release packages that live in different repositories?
 
@@ -173,17 +173,17 @@ not coordinate their dependency graphs automatically.
 
 ### Can the builds of one release run on several machines?
 
-Yes. Configure [`execution`](./configuration/execution.md) and run `dispat choreographer` on the worker machines. The machine
-that starts the release remains the orchestrator: it owns the plan, locks, authorizations, and release records.
+Yes. Configure [`execution`](./configuration/execution.md) and run `dispat choreographer` on the machines that will serve
+tasks. The machine that starts the release remains the orchestrator and owns the plan, locks, authorizations and
+release records.
 
-Workers execute assigned build, test and eligible custom stages. Publication stays on the orchestrator. Verified
-output files travel to workers that need them, so a consumer can use a provider's `dist` directory without committing
-it. Coordination uses Git
-branches, by default in the repository being released. You can configure a separate coordination repository. Workers
-poll it and do not need inbound network access.
+Choreographers execute assigned build, test and eligible custom stages. Publication stays on the orchestrator. Verified
+output files travel to the execution nodes that need them, so a consumer can use a provider's `dist` directory
+without committing it. Coordination uses Git branches, by default in the repository being released. You can
+configure a separate coordination repository. Choreographers poll it and do not need inbound network access.
 
 Start with [Distributed execution](./distributed-execution.md), including its security section before sharing signing
-credentials. A release without configured workers runs locally.
+credentials. A release without configured choreographers runs locally.
 
 ### Why doesn't choreography trigger CI jobs in each repository?
 
@@ -194,7 +194,7 @@ This gives cancellation, locking, and recovery one coordinator. Dispatching a ch
 provider-specific permissions and a way to stop every downstream job while tracking what each had already published.
 
 Use the [choreography CI setup](./choreographed-repositories.md#ci-checkout) to run that invocation. If you need more
-build machines, use [workers](./distributed-execution.md) within the same release.
+build machines, use [choreographers](./distributed-execution.md) within the same release.
 
 ## Running in CI
 

@@ -357,10 +357,12 @@ dispat if -f packages/docs/data/report.json \
   --else 'echo "no test report; run the test job first" >&2; exit 1'
 ```
 
-## Worker nodes in a pipeline
+## Choreographers in a pipeline {#worker-nodes-in-a-pipeline}
 
-For [distributed builds](../distributed-execution.md), start workers in parallel with the release job. The release
-job assigns tasks to them, and an idle timeout stops the worker jobs after the work finishes.
+For [distributed builds](../distributed-execution.md), start choreographers in parallel with the release job. The
+release job coordinates the run, and an idle timeout stops the choreographer jobs after the work finishes. The
+workflow below shows the job layout. Add `--return-endpoint` to the release command with an HTTPS address
+reachable from each choreographer runner.
 
 ```yaml
 name: Release
@@ -395,57 +397,59 @@ jobs:
           DISPAT_EXECUTION_SECRET: ${{ secrets.DISPAT_EXECUTION_SECRET }}
 ```
 
-The worker and release jobs need to agree on these settings:
+The choreographer and release jobs need to agree on these settings:
 
 - **Both jobs reach the repository being released and hold the same signing secret.** The release job's
-  `execution` object lists `build-a` and `build-b` by name alone, so their coordination branches go to the remote the
-  release takes its lock on; each worker's file names itself and that repository as its endpoint. A job that creates
-  its workers with names the committed file cannot know passes them as `--choreographer name` instead.
-- **A hosted runner needs no inbound network.** The transport is Git only: a worker polls the repository and pushes
-  its answers back, so it serves from behind NAT with no port open and no address to reach it at.
-- **A worker's Git credential writes coordination branches and nothing else.** The worker jobs reach the repository
+  `execution` object lists `build-a` and `build-b` by name alone, so their coordination branches go to the remote where the
+  release takes its lock. Each choreographer's file states its name and that repository as its endpoint. A job that creates
+  its choreographers with names the committed file cannot know passes them as `--choreographer name` instead.
+- **Choreographer runners use outbound connections.** They poll and write to the repository over Git and send
+  signed claims and results to the orchestrator's authenticated HTTPS return endpoint. The orchestrator must
+  accept those HTTPS connections.
+- **A choreographer's Git credential writes only coordination branches.** The choreographer jobs reach the repository
   with the credential their checkout persisted, and the host's branch and tag rules are what keep it from release
   branches, release tags and the lock tag. A job token is the same identity in every job of a workflow, so those rules
-  cannot tell a worker job from the release job; give the workers a credential of their own, as
-  [a machine the job creates for itself](#a-machine-the-job-creates-for-itself) does, when the rules have to.
-- **The jobs start in parallel.** The release job plans, then probes every configured worker within
-  `execution.timeouts.preflight`, so raise that timeout to cover a runner starting up and pulling its image. A node
-  that has not answered by then fails the release with `E225`, before anything is dispatched.
-- **`--idle-timeout` ends the worker jobs.** They exit `0` once the release is over, so the workflow finishes without
-  a step that cancels them. A worker whose result could not be reported, as when the release job is cancelled during
+  cannot tell a choreographer job from the release job. Give the choreographer jobs their own credential when the rules
+  require it, as [a machine the job creates for itself](#a-machine-the-job-creates-for-itself) does.
+- **The jobs start in parallel.** The release job plans, then requires each choreographer without `lateJoin: true`
+  to answer within `execution.timeouts.preflight`. Allow time for the runner to start and pull its image. A required
+  choreographer that misses that deadline causes `E225` before dispatch.
+- **`--idle-timeout` ends the choreographer jobs.** They exit `0` once the release is over, so the workflow finishes without
+  a step that cancels them. A choreographer whose result could not be reported, as when the release job is cancelled during
   its build, still stops by itself, but exits `1`: the unreported result is a failure of the node, so its job is
   marked failed.
 
-The workers need whatever their build commands call, and the secrets those commands read from the environment: a
+Choreographers need whatever their build commands call, and the secrets those commands read from the environment: a
 value written as `$NPM_TOKEN` in `env` travels as that reference and is expanded on the node. Keep publishing
-credentials off them unless a publish is deliberately delegated, and read
+credentials on the orchestrator. Read
 [the security section](../distributed-execution.md#security-what-distributed-execution-exposes-and-how-to-contain-it)
 before one secret spans machines of different trust levels.
 
-[Worker nodes on Kubernetes](../examples/kubernetes-workers.md) is the same arrangement as an Indexed Job, for a
+[Choreographers on Kubernetes](../examples/kubernetes-workers.md) is the same arrangement as an Indexed Job, for a
 cluster that adds and removes machines for the pool.
 
 ### A machine the job creates for itself
 
-A job can create a worker machine for one run and remove it afterwards. The job that runs
+A job can create a choreographer machine for one run and remove it afterwards. The job that runs
 `dispat run tests --since all` creates the machine, starts `dispat choreographer` on it with a signing secret generated
-for that run alone, and names the machine on the command line by name alone:
+for that run alone, and names the machine on the command line by name alone. Also set `--return-endpoint` on
+the sweep command to an HTTPS address the choreographer can reach. The excerpt shows how to name the node:
 
 ```sh
 dispat run tests --since all --choreographer "ci-worker-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 ```
 
 The link states no endpoint, so the machine's coordination branches go to the repository itself: the job reaches it
-with the credential its checkout persisted, which the job's `contents: write` already covers. The worker needs a
-credential of its own, and it is not the job's `GITHUB_TOKEN`, which can push the release branch and its tags. Mint an
+with the credential its checkout persisted, which the job's `contents: write` already covers. Give the
+choreographer its own credential. The release job's `GITHUB_TOKEN` can push the release branch and its tags. Mint an
 installation token of a GitHub App for the run with
 [`actions/create-github-app-token`](https://github.com/actions/create-github-app-token), once the machine exists so
 that the token's hour covers the suite; the action revokes it when the job ends. The host's rules are what confine that
 token: give the App's identity the right to create and delete `dispat-worker-*` branches and keep it out of the rules'
 bypass list for the release branch, the release tags and the lock tag.
 
-Send the signing secret and the token to the machine over a channel only its worker user reads, such as ssh, rather
-than through instance metadata. Delete the machine in an `always()` step and give it a lifetime of its own as the
+Send the signing secret and the token to the machine over a channel only the account running `dispat choreographer` can read.
+Use SSH and keep the values out of instance metadata. Delete the machine in an `always()` step and give it a lifetime of its own as the
 backstop for a job that never reaches that step, then delete any coordination branch of the run's node the sweep could
 not close, with the job's own credential. The sweep's test profiles come back to the job through `runOutputs`, so the
 coverage gate that follows reads them where a local run would have left them.
@@ -453,7 +457,7 @@ coverage gate that follows reads them where a local run would have left them.
 A snapshot of the checkout travels through the repository, and a snapshot carries every untracked file Git does not
 ignore, so refuse to start the suite while `git status` shows one, and ignore any credential file a cloud
 authentication step writes into the workspace. Two risks remain with this arrangement. A task's commands inherit the
-worker's environment, so a test on the machine can read the token. And `contents: write` also lets the token edit
+choreographer's environment, so a test on the machine can read the token. And `contents: write` also lets the token edit
 GitHub Releases, which branch and tag rules do not cover.
 
 ## Somewhere other than GitHub Actions

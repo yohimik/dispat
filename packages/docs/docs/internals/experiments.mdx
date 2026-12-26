@@ -128,10 +128,10 @@ nothing. The protocol then runs `changeset publish` on its own, the command the 
 own recovery, and the record counts it as a second run.
 
 Five more scenarios reach the same catch-up through other ways a consumer comes to be owed its provider, and every
-tool runs each of them. Under dispat, `build-distributed` repeats the `build` fault with every build on a worker node,
+tool runs each of them. Under dispat, `build-distributed` repeats the `build` fault with every build on a choreographer,
 which the release reaches through the repository being released: `execution.choreographers` names `build-a` and
-the command advertises its authenticated return endpoint. Its record matches the local cell's, and its log names the worker that ran `cli`'s build. In `deselected` the
-first run is `dispat release --package core,ui,api`, so `cli` sits the provider's release out. In `held`, `cli` is held
+the command advertises its authenticated return endpoint. Its record matches the local cell's, and its log names
+the choreographer that ran `cli`'s build. In `deselected` the first run is `dispat release --package core,ui,api`, so `cli` sits the provider's release out. In `held`, `cli` is held
 by a `Release-As: none` commit while `core` ships, and the operator resumes it with `Release-As: auto` before the
 catch-up. In each, the next full run has to find what `cli` is owed from the provider's release alone.
 
@@ -641,9 +641,9 @@ verification, and in readings A and B the harness copies their outputs back. The
 scheduler. Every process of a cell runs on one host, so task start and end times share one wall clock with the
 window. Every node names the mailbox, the fixture's origin, by its absolute path on that host, so dispat reads and
 writes it [in place](../configuration/execution.md#endpoint), without `git push`, `git fetch` or `git ls-remote`, and an
-idle worker watches its ref files between polls. Only the release remote is the origin's `file://` URL. A mailbox
+idle choreographer watches its ref files between polls. Only the release remote is the origin's `file://` URL. A mailbox
 reached over `https`, `ssh` or `file://` starts a Git process for every coordination read and write, a hosted one adds a
-network round trip to each, and its idle workers learn of a probe or a new run on their poll rhythm alone. These cells
+network round trip to each, and its idle choreographers learn of a probe or a new run on their poll rhythm alone. These cells
 measure none of that. Campaigns before commit 4a023d58 named the mailbox by its `file://` URL.
 
 ## LLVM distributed build

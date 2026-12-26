@@ -52,7 +52,7 @@ The sign stage is the package's first task, so it is the task that waits for the
 budget with the version stage and the build. A failure anywhere in the frame fails the package at the stage named
 `sign`: `DISPAT_FAILED_STAGE` and the webhook `failedStage` carry `sign`, a failing native write is logged as
 `auto-signing failed`, and `revertOnFail` rolls the folder back. `DISPAT_STAGE` carries `sign`, `beforeSign` and
-`postSign`. With [worker nodes](../distributed-execution.md) configured, the sign stage runs on the machine the release
+`postSign`. With [choreographers](../distributed-execution.md) configured, the sign stage runs on the machine the release
 was started on, because it writes the files every delegated build is snapshotted from.
 
 ## The sign stage owns the own version

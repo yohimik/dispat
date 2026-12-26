@@ -129,7 +129,7 @@ consumer that releases its own fix before a failed provider becomes available. T
 with no build artifact, the later plan can still find the missed provider delivery; with an artifact already built
 against the unavailable version, dispat blocks it with `W194` and rebuilds on the next run.
 
-A worker case runs dispat builds on a node reached through the release repository. The other tools are exercised
+A choreographer case runs dispat builds on a node reached through the release repository. The other tools are exercised
 through the local build, selection, and hold mechanisms configured by the harness. Those mechanisms are not identical:
 Nx uses `--projects`, Changesets uses `--ignore`, and the Lerna fixture uses private-package settings for a hold.
 Read the [experiment record](./internals/experiments.mdx) before treating a result as a direct feature comparison.

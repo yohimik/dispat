@@ -113,7 +113,7 @@ count, so held, withheld, or unselected packages do not; see
 
 ### `--choreographer`
 
-Adds a worker node for this run, written `name` or `name=endpoint`, beside the ones
+Adds a choreographer for this run, written `name` or `name=endpoint`, beside the ones
 [`execution.choreographers`](../configuration/execution.md#links-named-on-the-command-line) lists, which is how a pipeline
 names a machine it created a minute before the release. A name alone reaches the repository being released, and an
 endpoint names another mailbox. You can repeat it. The link is held to every rule a configured one is, the file has
@@ -141,8 +141,8 @@ this command opens no marketplace job`; the exit status does not change. See
 
 ### `--return-endpoint`, `--return-listen`
 
-When remote workers participate, `--return-endpoint` names the orchestrator's advertised authenticated
+When remote choreographers participate, `--return-endpoint` names the orchestrator's advertised authenticated
 HTTPS return channel, such as `https://runner.example:8443`. `--return-listen` optionally selects a different
-local `host:port` to bind; otherwise the listener address is derived from the advertised endpoint. Workers
+local `host:port` to bind; otherwise the listener address is derived from the advertised endpoint. Choreographers
 send claim and result requests there. They create only their own signed pending and outcome Git refs. A local-only
 release needs no return listener.

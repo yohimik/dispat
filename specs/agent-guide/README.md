@@ -753,14 +753,14 @@ using these settings; a binary from an older release needs its matching guide.
 
 A root `execution` object with a non-empty `choreographers` list makes eligible build, test and custom stages
 available to other nodes. The first node is the orchestrator. It also runs ordinary tasks, and it alone advances
-canonical task, ledger and release refs, publishes artifacts and writes release records. Other choreographers execute
+canonical task, ledger and release refs, publishes artifacts and writes release records. Choreographers execute
 eligible tasks, create their own pending/output/failed Git branches and return signed claim and result requests
-over the authenticated non-Git channel. Keep registry and release-write credentials on the orchestrator; peers
-need read access to pinned inputs, Git write access for their own pickup refs, and whatever credentials their own
-build commands require. Protect canonical and release refs from choreographer credentials at the Git host. Read
+over the authenticated non-Git channel. Keep registry and release-write credentials on the orchestrator.
+Choreographers need read access to pinned inputs, Git write access for their own pickup refs, and whatever
+credentials their own build commands require. Protect canonical and release refs from choreographer credentials at the Git host. Read
 [distributed execution](../../packages/docs/docs/distributed-execution.md) before setup.
 
-Distributed first-node and choreographer processes currently require Linux or macOS for the persistent weighted
+Distributed orchestrator and choreographer processes currently require Linux or macOS for the persistent weighted
 node-slot journal. Windows distributed execution is refused before task effects. Windows local execution without
 choreographer links and without explicit shared node capacity remains available.
 
@@ -768,7 +768,7 @@ choreographer links and without explicit shared node capacity remains available.
 graph and initializes one canonical ref for every executable logical task before work starts. Choreographers verify the
 signed compiled graph, select compatible ready tasks within their physical capacity, and propose exact claims.
 In `interpretation`, each admitted node independently derives and verifies the same plan and graph from pinned
-inputs before selecting ready tasks. In `hybrid`, a release's peers pick up compiled nonpush commands while the
+inputs before selecting ready tasks. In `hybrid`, choreographers pick up compiled nonpush commands while the
 orchestrator interprets first-only preparation and effect decisions after their exact prerequisites settle. A hybrid
 `dispat run` sweep has no first-only segment, so every task is compiled and the sweep runs as compilation does.
 Provider publication and recording can unlock a later compiled consumer build; there is no global phase barrier.
@@ -788,7 +788,7 @@ entry files at the same source commit can select different native policies, so p
 selection and relevant invocation settings between preview and release. The signed policy identity must bind
 that selection as well as the source snapshots.
 
-Set root `runOnly: [choreographer, orchestrator]` when eligible build and validation stages may use peers while
+Set root `runOnly: [choreographer, orchestrator]` when eligible build and validation stages may use choreographers while
 publication stays on the orchestrator. Scalar `runOnly: choreographer` and any choreographer publish position are
 refused. The orchestrator also prepares native inputs, checks locks and returned outputs, and runs run-level hooks
 and stages after the records. More nodes help only where the graph has ready work and transport overhead leaves
@@ -803,7 +803,7 @@ Before a release:
 
 1. Read the entry configuration's `execution.choreographers` links and any repeatable `--choreographer name` or
    `--choreographer name=endpoint` flags. These add nodes for one invocation and do not change the plan digest.
-2. Start peer nodes with `dispat choreographer` in CI or a cluster workload. A locally started process executes
+2. Start choreographers with `dispat choreographer` in CI or a cluster workload. A locally started process executes
    authorized tasks with the local machine's credentials.
    A node named in `execution.choreographers` with `lateJoin: true` may start after tasks are running; other named
    choreographers must pass preflight before effects. Set a finite `execution.timeouts.admission` for choreographer-only work.
@@ -819,7 +819,8 @@ Before a release:
    another; a build input that changed under an overlapping publication fails the run with `E234` after the package
    is published and recorded.
 3. Supply the signing secret from a secret store without reading, printing or copying its value. Keep canonical-ref,
-   native-release and publication credentials on the orchestrator; peer Git credentials allow only its own pickup refs.
+   native-release and publication credentials on the orchestrator. Each choreographer's Git credential can write only its own
+   pickup refs.
 4. Run `dispat status --distribution-mode=<mode>` with the chosen supported `compilation`, `interpretation`
    or `hybrid` mode to inspect the plan before release. Each choreographer must verify
    the signed input and graph identities before claims. A late choreographer needs a signed membership receipt before
@@ -828,7 +829,7 @@ Before a release:
    unsatisfied platform requirement. Inspect the reported cause; do not bypass the guard.
 
 After a release, read the per-task summary. It separates computation, outputs, publication and recording: a
-completed task is not a released package. A peer result or missing tag does not settle an uncertain publication;
+completed task is not a released package. A choreographer's result or missing tag does not settle an uncertain publication;
 follow the exact identity reconciliation in §19.4 and the [recovery guide](../../packages/docs/docs/reference/releasing/recovery.md).
 
 Treat leftover `dispat-task-*`, `dispat-slot-*` and preflight coordination refs as run state, not release records.

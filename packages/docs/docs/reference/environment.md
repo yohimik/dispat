@@ -62,7 +62,7 @@ command and do not require a release plan.
 | Variable | Example | Meaning |
 | --- | --- | --- |
 | `DISPAT_STAGE` | `build` | What is currently running. The spellings are listed below the table. |
-| `DISPAT_EXECUTION_NODE` | `build-a` | The name of the worker node this script is running on. It is set only on a [delegated stage](../distributed-execution.md) or a delegated [`dispat run` task](../distributed-execution.md#running-scripts-on-workers) and is absent everywhere else, so `${DISPAT_EXECUTION_NODE+x}` asks whether the work left the orchestrator. |
+| `DISPAT_EXECUTION_NODE` | `build-a` | The name of the execution node running this script in an assigned [stage](../distributed-execution.md) or [`dispat run` task](../distributed-execution.md#running-scripts-on-workers). In a distributed run, the orchestrator can run assigned tasks too. |
 | `DISPAT_OUTPUT` | *(a temp file path)* | Where the script appends `NAME=value` or `DISPAT_OUTPUT_NAME=value` lines. This lets you [export outputs](#script-outputs) for everything that runs after it. |
 | `DISPAT_OUTPUT_<NAME>` | *(exported value)* | One variable per accumulated [script output](#script-outputs). `DISPAT_OUTPUTS` lists the exported names and is set even when empty. |
 | `DISPAT_OUTPUT_SOURCE_<NAME>` | `core:build` | The script that exported or last re-exported `<NAME>`. It holds `<package>:<stage>`, or `<space>:login` for a login export. |
@@ -249,7 +249,7 @@ Unlike ordinary outputs, this export travels to later scripts under its full nam
 `DISPAT_OUTPUTS`. It reaches later scripts as a plain environment variable. The [`dispat github`](../cli/github.md)
 step command run from one of them reads the same opt-in and the same asset list out of its own environment.
 
-A stage that ran on a [worker node](../distributed-execution.md) exports the same way, and its exports are merged onto
+A stage that ran on a [choreographer](../distributed-execution.md) exports the same way, and its exports are merged onto
 the release when the node reports back, so a later stage on any machine reads them as usual. One thing cannot travel:
 `DISPAT_EXPORT_GITHUB` names paths in the checkout the node made for that task, and that checkout is gone when the
 task ends. Export assets from a stage that runs on the orchestrator.

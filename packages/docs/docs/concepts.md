@@ -312,9 +312,9 @@ unordered: `announce: { script: announce, after: build }` runs the announce befo
 them observes a release that is out and only warns. A configuration no order realises is refused before any command
 runs. See [the order of the stages](./configuration/spaces.md#the-order-of-the-stages).
 
-The build, test and publish frames, and the frames of your own stages before the records, can run on
-[worker nodes](./distributed-execution.md). The orchestrator keeps the preparing stages, the stages after the records
-and release coordination. Without configured workers, all stages run on the machine that started the release.
+Build, test and eligible custom stages can run on [choreographers](./distributed-execution.md). The orchestrator
+handles preparation, publication, release coordination and the stages after the release records. Without configured
+choreographers, all stages run on the machine that started the release.
 
 You can bracket the stages with hooks in a space's `flow`, or in a package's own `flow`, which [merges entry by
 entry](./configuration/packages.md#how-package-overrides-combine) over its space's. `flow.beforeAll`, `flow.beforeSign`,
