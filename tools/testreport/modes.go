@@ -34,8 +34,8 @@ const (
 	modesRatioFormat       = "%.1f"
 	modesProposalFormat    = "%.2f"
 	modesUnmeasuredColumns = 11
-	modesMarkdownHeader    = "\n| mode cell | tool | mode | each task runs as | completed / trials | window, median [min–max] | first build start, each repetition | executors ready | hand-off per hop | Git processes per task, coordinator / executors | refs created | plans, coordinator / executors | preparation events signed | proposals per accepted claim | effect command bytes executors receive | first-node interpreted tasks | outcome |"
-	modesMarkdownRule      = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+	modesMarkdownHeader    = "\n| mode cell | tool | mode | each task runs as | source and outputs | completed / trials | window, median [min–max] | first build start, each repetition | executors ready | hand-off per hop | Git processes per task, coordinator / executors | refs created | plans, coordinator / executors | preparation events signed | proposals per accepted claim | effect command bytes executors receive | first-node interpreted tasks | outcome |"
+	modesMarkdownRule      = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 	modesRepetitionFormat  = "r%d %.3fs"
 	modesRepetitionFailed  = "r%d %s"
 	modesDirectRunner      = "direct"
@@ -43,6 +43,15 @@ const (
 	modesBunRunner         = "bun"
 	modesPnpmRunner        = "pnpm"
 	modesDispatTool        = "dispat"
+	modesTurboTool         = "turbo"
+	modesLocalMode         = "local"
+	// A row's delivery is how its source reached the executors and their
+	// outputs the first checkout; reading C is the remote-cache rows and
+	// dispat's distributed rows.
+	modesHarnessDelivery     = "harness"
+	modesRemoteCacheDelivery = "remote-cache"
+	modesMailboxDelivery     = "mailbox"
+	modesNoDelivery          = "none"
 )
 
 var modesCells = map[string]bool{"wide": true, "chain": true, "release": true, "narrow": true, "skew": true, "long": true, "ladder": true, "chains": true}
@@ -97,10 +106,11 @@ type ModesCell struct {
 
 // ModeRecord is one mode's repetitions and their summary.
 type ModeRecord struct {
-	Mode    string      `json:"mode"`
-	Runner  string      `json:"runner,omitempty"`
-	Runs    []ModeRun   `json:"runs"`
-	Summary ModeSummary `json:"summary"`
+	Mode     string      `json:"mode"`
+	Runner   string      `json:"runner,omitempty"`
+	Delivery string      `json:"delivery,omitempty"`
+	Runs     []ModeRun   `json:"runs"`
+	Summary  ModeSummary `json:"summary"`
 }
 
 // ModeRun is one repetition. Durations exist only on a completed one.
@@ -233,13 +243,21 @@ func validateModes(result *ModesResult, tool string, isPassed bool) error {
 			problems = append(problems, fmt.Errorf("%s does not start a task with runner %q", tool, mode.Runner))
 			continue
 		}
-		if rows[mode.Mode+" "+runner] {
-			problems = append(problems, fmt.Errorf("mode %s with runner %s is recorded twice", mode.Mode, runner))
+		delivery := deliveryOf(tool, mode)
+		if !isDeliveryOf(tool, mode.Mode, delivery) {
+			problems = append(problems, fmt.Errorf("%s does not deliver mode %s through %q", tool, mode.Mode, mode.Delivery))
+			continue
 		}
-		rows[mode.Mode+" "+runner] = true
+		if rows[mode.Mode+" "+runner+" "+delivery] {
+			problems = append(problems, fmt.Errorf("mode %s with runner %s and delivery %s is recorded twice", mode.Mode, runner, delivery))
+		}
+		rows[mode.Mode+" "+runner+" "+delivery] = true
 		name := mode.Mode
 		if runner != modesRunnersByTool[tool][0] {
 			name += " " + runner
+		}
+		if delivery == modesRemoteCacheDelivery {
+			name += " " + delivery
 		}
 		problems = append(problems, prefixProblems("mode "+name, validateModeRecord(result, mode)))
 	}
@@ -439,15 +457,16 @@ func writeModesMarkdown(out *bufio.Writer, campaign Experiments) {
 			printed = true
 		}
 		if len(result.Modes) == 0 {
-			fmt.Fprintf(out, "| %s | %s | none | "+modesNotMeasuredText+" | 0 / 0 |%s %s |\n", escapePipes(result.Cell.Name), escapePipes(cell.Tool),
+			fmt.Fprintf(out, "| %s | %s | none | "+modesNotMeasuredText+" | "+modesNotMeasuredText+" | 0 / 0 |%s %s |\n", escapePipes(result.Cell.Name), escapePipes(cell.Tool),
 				strings.Repeat(" "+modesNotMeasuredText+" |", modesUnmeasuredColumns), escapePipes(modesOutcome(result)))
 			continue
 		}
 		for _, mode := range result.Modes {
 			summary := mode.Summary
-			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
 				escapePipes(result.Cell.Name), escapePipes(cell.Tool), escapePipes(modeLabel(mode.Mode)),
-				escapePipes(runnerLabel(cell.Tool, runnerOf(cell.Tool, mode))), trialsOf(result, mode),
+				escapePipes(runnerLabel(cell.Tool, runnerOf(cell.Tool, mode), deliveryOf(cell.Tool, mode))),
+				escapePipes(deliveryLabel(cell.Tool, deliveryOf(cell.Tool, mode), result.Cell.IsRelease)), trialsOf(result, mode),
 				spreadSeconds(summary.WallSeconds), firstStartsOf(mode), spreadSeconds(summary.ExecutorsReadySeconds),
 				hopsOf(result, summary), pairOf(summary.CoordinatorGitPerTask, summary.ExecutorGitPerTask, modesRatioFormat),
 				spreadCount(summary.RefsCreated, modesCountFormat), pairOf(summary.CoordinatorPlans, summary.ExecutorPlans, modesCountFormat),
@@ -482,9 +501,9 @@ func writeModesPlain(out *bufio.Writer, cell Cell) {
 	result := cell.Modes
 	fmt.Fprintf(out, "  mode cell %s: %s\n", result.Cell.Name, modesOutcome(result))
 	for _, mode := range result.Modes {
-		fmt.Fprintf(out, "  %s, each task through %s: %s trials, window %s, first build %s, executors ready %s\n", modeLabel(mode.Mode),
-			runnerLabel(cell.Tool, runnerOf(cell.Tool, mode)), trialsOf(result, mode), spreadSeconds(mode.Summary.WallSeconds), firstStartsOf(mode),
-			spreadSeconds(mode.Summary.ExecutorsReadySeconds))
+		fmt.Fprintf(out, "  %s, each task through %s, source and outputs %s: %s trials, window %s, first build %s, executors ready %s\n", modeLabel(mode.Mode),
+			runnerLabel(cell.Tool, runnerOf(cell.Tool, mode), deliveryOf(cell.Tool, mode)), deliveryLabel(cell.Tool, deliveryOf(cell.Tool, mode), result.Cell.IsRelease),
+			trialsOf(result, mode), spreadSeconds(mode.Summary.WallSeconds), firstStartsOf(mode), spreadSeconds(mode.Summary.ExecutorsReadySeconds))
 	}
 }
 
@@ -521,11 +540,67 @@ func runnerOf(tool string, mode ModeRecord) string {
 	return ""
 }
 
+// deliveryOf is how a mode record's source and outputs were delivered: the
+// one it names, or for a record written before deliveries were recorded the
+// one its tool and mode had then: none locally, dispat's mailbox, and the
+// harness's copy for a comparison split.
+func deliveryOf(tool string, mode ModeRecord) string {
+	switch {
+	case mode.Delivery != "":
+		return mode.Delivery
+	case mode.Mode == modesLocalMode:
+		return modesNoDelivery
+	case tool == modesDispatTool:
+		return modesMailboxDelivery
+	}
+	return modesHarnessDelivery
+}
+
+// isDeliveryOf reports whether a tool can have delivered a mode so: the way
+// it always did, or for a comparison split through the tool's remote cache.
+func isDeliveryOf(tool, mode, delivery string) bool {
+	if delivery == deliveryOf(tool, ModeRecord{Mode: mode}) {
+		return true
+	}
+	return delivery == modesRemoteCacheDelivery && tool != modesDispatTool && mode != modesLocalMode
+}
+
+// deliveryLabel says how a row's source reached its executors and their
+// outputs the first checkout, and names reading C, where every tool delivers
+// both inside the window by its own documented means. The release compares
+// no tool and its outputs are publications, so its mailbox rows name no
+// reading.
+func deliveryLabel(tool, delivery string, isRelease bool) string {
+	if isRelease && delivery == modesMailboxDelivery {
+		return "dispat's mailbox inside the window"
+	}
+	switch delivery {
+	case modesHarnessDelivery:
+		return "the harness: executors cloned before the window, outputs copied to the first checkout after it"
+	case modesRemoteCacheDelivery:
+		cache := "Nx's"
+		if tool == modesTurboTool {
+			cache = "Turborepo's"
+		}
+		return "each executor clones inside the window; outputs through " + cache + " remote cache, restored by a run on the first checkout (C)"
+	case modesMailboxDelivery:
+		return "dispat's mailbox inside the window; every output returned to the first node and verified (C)"
+	case modesNoDelivery:
+		return "one checkout: nothing to deliver"
+	}
+	return delivery
+}
+
 // runnerLabel says what starts each held task and which reading of the
 // comparison the row belongs to: (A) every tool starts the task with the
 // same command line, npm run build; (B) each tool starts the same hold the
-// cheapest way it supports. pnpm belongs to neither: bun starts faster.
-func runnerLabel(tool, runner string) string {
+// cheapest way it supports. pnpm belongs to neither: bun starts faster. A
+// remote-cache row belongs to reading C whatever its runner, which its
+// delivery says, so its runner is named without a reading.
+func runnerLabel(tool, runner, delivery string) string {
+	if delivery == modesRemoteCacheDelivery {
+		return plainRunnerLabel(tool, runner)
+	}
 	switch runner {
 	case modesNpmRunner:
 		return "npm run build (A: the same command line for every tool)"
@@ -538,6 +613,20 @@ func runnerLabel(tool, runner string) string {
 			return "the hold command, through sh -c (B: dispat's cheapest start)"
 		}
 		return "the hold command, through Nx's nx:run-commands (B: the tool's cheapest start)"
+	}
+	return runner
+}
+
+// plainRunnerLabel is what starts each held task, without a reading.
+func plainRunnerLabel(tool, runner string) string {
+	switch runner {
+	case modesNpmRunner, modesBunRunner, modesPnpmRunner:
+		return runner + " run build"
+	case modesDirectRunner:
+		if tool == modesDispatTool {
+			return "the hold command, through sh -c"
+		}
+		return "the hold command, through Nx's nx:run-commands"
 	}
 	return runner
 }

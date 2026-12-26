@@ -32,6 +32,8 @@ export interface ExperimentModeRecord {
   mode: string;
   /** What started each held task; a record without it used the tool's default. */
   runner?: string;
+  /** How the source and outputs were delivered; a record without it delivered them as its tool and mode always did. */
+  delivery?: string;
   runs: ExperimentModeRun[];
   summary: ExperimentModeSummary;
 }
@@ -103,6 +105,7 @@ export interface ModeRow {
   tool: string;
   mode: string;
   runner: string;
+  delivery: string;
   trials: string;
   window: string;
   firstBuild: string;
@@ -138,6 +141,17 @@ const BUN_RUNNER_LABEL = "bun run build (B: Turborepo's cheapest start)";
 const PNPM_RUNNER_LABEL = 'pnpm run build';
 const DISPAT_DIRECT_RUNNER_LABEL = "the hold command, through sh -c (B: dispat's cheapest start)";
 const NX_DIRECT_RUNNER_LABEL = "the hold command, through Nx's nx:run-commands (B: the tool's cheapest start)";
+const DISPAT_PLAIN_DIRECT_LABEL = 'the hold command, through sh -c';
+const NX_PLAIN_DIRECT_LABEL = "the hold command, through Nx's nx:run-commands";
+const PACKAGE_MANAGER_RUNNERS = ['npm', 'bun', 'pnpm'];
+const HARNESS_DELIVERY = 'harness';
+const REMOTE_CACHE_DELIVERY = 'remote-cache';
+const MAILBOX_DELIVERY = 'mailbox';
+const NO_DELIVERY = 'none';
+const HARNESS_DELIVERY_LABEL = 'the harness: executors cloned before the window, outputs copied to the first checkout after it';
+const MAILBOX_DELIVERY_LABEL = "dispat's mailbox inside the window; every output returned to the first node and verified (C)";
+const RELEASE_MAILBOX_DELIVERY_LABEL = "dispat's mailbox inside the window";
+const NO_DELIVERY_LABEL = 'one checkout: nothing to deliver';
 const MODE_CELLS = ['wide', 'chain', 'release', 'narrow', 'skew', 'long', 'ladder', 'chains'];
 const MODE_EXECUTOR_COUNT = 2;
 const FIRST_REPETITION = 1;
@@ -256,9 +270,12 @@ export function validateModes(options: ValidateModesOptions): ExperimentModes {
     requireModes({condition: (MODES_BY_TOOL[tool] ?? []).includes(record.mode) && Array.isArray(record.runs) && record.summary,
       at: recordAt, reason: `${tool} has no mode ${JSON.stringify(record.mode)}`});
     const runner = runnerOf({tool, record});
-    requireModes({condition: (RUNNERS_BY_TOOL[tool] ?? []).includes(runner) && !rows.has(`${record.mode} ${runner}`), at: recordAt,
-      reason: `${tool} has no runner ${JSON.stringify(record.runner)}, or records mode ${record.mode} with it twice`});
-    rows.add(`${record.mode} ${runner}`);
+    const delivery = deliveryOf({tool, record});
+    requireModes({condition: isDeliveryOf({tool, mode: record.mode, delivery}), at: recordAt,
+      reason: `${tool} does not deliver mode ${record.mode} through ${JSON.stringify(record.delivery)}`});
+    requireModes({condition: (RUNNERS_BY_TOOL[tool] ?? []).includes(runner) && !rows.has(`${record.mode} ${runner} ${delivery}`), at: recordAt,
+      reason: `${tool} has no runner ${JSON.stringify(record.runner)}, or records mode ${record.mode} with it and delivery ${delivery} twice`});
+    rows.add(`${record.mode} ${runner} ${delivery}`);
     const repetitions = new Set(record.runs.map((run) => run.repetition));
     requireModes({condition: repetitions.size === record.runs.length && record.runs.every((run) =>
       run.repetition >= FIRST_REPETITION && run.repetition <= result.repetitionsPlanned), at: recordAt, reason: 'repetitions are repeated or outside the plan'});
@@ -329,14 +346,75 @@ export function runnerOf(options: RunnerOfOptions): string {
   return record.runner ?? RUNNERS_BY_TOOL[tool]?.[0] ?? '';
 }
 
-interface RunnerLabelOptions { tool: string; runner: string }
+interface DeliveryOfOptions { tool: string; record: Pick<ExperimentModeRecord, 'mode' | 'delivery'> }
+/**
+ * How a record's source and outputs were delivered: the delivery it names, or
+ * for a record written before deliveries were recorded the one its tool and
+ * mode had: none locally, dispat's mailbox, the harness's copy otherwise.
+ */
+export function deliveryOf(options: DeliveryOfOptions): string {
+  const {tool, record} = options;
+  if (record.delivery !== undefined) {
+    return record.delivery;
+  }
+  if (record.mode === 'local') {
+    return NO_DELIVERY;
+  }
+  return tool === 'dispat' ? MAILBOX_DELIVERY : HARNESS_DELIVERY;
+}
+
+interface IsDeliveryOfOptions { tool: string; mode: string; delivery: string }
+/** Whether a tool can have delivered a mode so: as it always did, or a comparison split through its remote cache. */
+function isDeliveryOf(options: IsDeliveryOfOptions): boolean {
+  const {tool, mode, delivery} = options;
+  if (delivery === deliveryOf({tool, record: {mode}})) {
+    return true;
+  }
+  return delivery === REMOTE_CACHE_DELIVERY && tool !== 'dispat' && mode !== 'local';
+}
+
+interface DeliveryLabelOptions { tool: string; delivery: string; release: boolean }
+/**
+ * How a row's source reached its executors and their outputs the first
+ * checkout, naming reading C, in which every tool delivers both inside the
+ * window by its own documented means. The release compares no tool, so its
+ * mailbox rows name no reading. The report tool's deliveryLabel writes the
+ * same strings.
+ */
+export function deliveryLabel(options: DeliveryLabelOptions): string {
+  const {tool, delivery, release} = options;
+  if (delivery === MAILBOX_DELIVERY) {
+    return release ? RELEASE_MAILBOX_DELIVERY_LABEL : MAILBOX_DELIVERY_LABEL;
+  }
+  if (delivery === REMOTE_CACHE_DELIVERY) {
+    const cache = tool === 'turbo' ? "Turborepo's" : "Nx's";
+    return `each executor clones inside the window; outputs through ${cache} remote cache, restored by a run on the first checkout (C)`;
+  }
+  if (delivery === HARNESS_DELIVERY) {
+    return HARNESS_DELIVERY_LABEL;
+  }
+  return delivery === NO_DELIVERY ? NO_DELIVERY_LABEL : delivery;
+}
+
+interface RunnerLabelOptions { tool: string; runner: string; delivery?: string }
 /**
  * What started each held task, and the reading the row belongs to: (A) every
  * tool runs the same command line, (B) each tool runs the same hold the
- * cheapest way it supports. The report tool's runnerLabel writes the same strings.
+ * cheapest way it supports. A remote-cache row belongs to reading C, which
+ * its delivery names, so its runner carries no reading. The report tool's
+ * runnerLabel writes the same strings.
  */
 export function runnerLabel(options: RunnerLabelOptions): string {
-  const {tool, runner} = options;
+  const {tool, runner, delivery} = options;
+  if (delivery === REMOTE_CACHE_DELIVERY) {
+    if (PACKAGE_MANAGER_RUNNERS.includes(runner)) {
+      return `${runner} run build`;
+    }
+    if (runner === 'direct') {
+      return tool === 'dispat' ? DISPAT_PLAIN_DIRECT_LABEL : NX_PLAIN_DIRECT_LABEL;
+    }
+    return runner;
+  }
   if (runner === 'npm') {
     return NPM_RUNNER_LABEL;
   }
@@ -377,7 +455,7 @@ export function firstStartsText(options: FirstStartsOptions): string {
 }
 
 interface ModeCellsOptions { cells: ExperimentCell[] }
-/** One row per mode cell, tool, mode and runner, and one for a cell that ran no mode. */
+/** One row per mode cell, tool, mode, runner and delivery, and one for a cell that ran no mode. */
 export function modeRows(options: ModeCellsOptions): ModeRow[] {
   const {cells} = options;
   return cells.flatMap((cell) => {
@@ -387,17 +465,20 @@ export function modeRows(options: ModeCellsOptions): ModeRow[] {
     }
     const outcome = outcomeText({result});
     if (result.modes.length === 0) {
-      return [{id: cell.id, cell: result.cell.name, tool: cell.tool, mode: NO_MODE_TEXT, runner: NOT_MEASURED_TEXT, trials: '0 / 0', window: NOT_MEASURED_TEXT,
+      return [{id: cell.id, cell: result.cell.name, tool: cell.tool, mode: NO_MODE_TEXT, runner: NOT_MEASURED_TEXT, delivery: NOT_MEASURED_TEXT, trials: '0 / 0', window: NOT_MEASURED_TEXT,
         firstBuild: NOT_MEASURED_TEXT, executorsReady: NOT_MEASURED_TEXT, hop: NOT_MEASURED_TEXT, gitPerTask: NOT_MEASURED_TEXT,
         refs: NOT_MEASURED_TEXT, plans: NOT_MEASURED_TEXT, preparations: NOT_MEASURED_TEXT, proposals: NOT_MEASURED_TEXT, effectBytes: NOT_MEASURED_TEXT, interpreted: NOT_MEASURED_TEXT, outcome}];
     }
     return result.modes.map((record) => {
       const {summary} = record;
       const runner = runnerOf({tool: cell.tool, record});
-      const suffix = runner === RUNNERS_BY_TOOL[cell.tool]?.[0] ? '' : `-${runner}`;
+      const delivery = deliveryOf({tool: cell.tool, record});
+      const runnerSuffix = runner === RUNNERS_BY_TOOL[cell.tool]?.[0] ? '' : `-${runner}`;
+      const deliverySuffix = delivery === REMOTE_CACHE_DELIVERY ? `-${delivery}` : '';
       return {
-        id: `${cell.id}-${record.mode}${suffix}`, cell: result.cell.name, tool: cell.tool, mode: modeLabel({mode: record.mode}),
-        runner: runnerLabel({tool: cell.tool, runner}),
+        id: `${cell.id}-${record.mode}${runnerSuffix}${deliverySuffix}`, cell: result.cell.name, tool: cell.tool, mode: modeLabel({mode: record.mode}),
+        runner: runnerLabel({tool: cell.tool, runner, delivery}),
+        delivery: deliveryLabel({tool: cell.tool, delivery, release: result.cell.release}),
         trials: `${summary.samples} / ${result.repetitionsPlanned}`,
         window: spreadSecondsText({spread: summary.wallSeconds}),
         firstBuild: firstStartsText({record}),

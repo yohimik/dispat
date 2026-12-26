@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import test from 'node:test';
-import {firstStartsText, modeLabel, modeRows, runnerLabel, spreadOf, spreadSecondsText} from './modes.ts';
+import {deliveryLabel, deliveryOf, firstStartsText, modeLabel, modeRows, runnerLabel, spreadOf, spreadSecondsText} from './modes.ts';
 import {buildSummaryRows, buildExecutorsReady, buildFirstTaskStart, buildModeLabel} from './build.ts';
 import {llvmRows} from './llvm.ts';
 import {validateReport} from './validate.ts';
@@ -168,6 +168,42 @@ test('the chains cell validates as a dependent shape and an unknown cell is refu
   assert.notEqual(chains.hop, 'n/a', 'a chain of the cell has hand-offs to measure');
   release.modes.cell.name = 'chainz';
   assert.throws(() => validateReport(report(cells)), /fixture, status or repetitions are invalid/);
+});
+
+test('every row says how its source and outputs were delivered, and a delivery a tool lacks is refused', () => {
+  const cells = recordedCells();
+  const turbo = cells.find((cell) => cell.tool === 'nx');
+  turbo.tool = 'turbo';
+  turbo.modes.modes[0].runner = 'bun';
+  turbo.modes.modes.push({...structuredClone(turbo.modes.modes[0]), delivery: 'remote-cache'});
+  const rows = modeRows({cells: validateReport(report(cells)).experiments.cells});
+  const [harness, delivered] = rows.filter((row) => row.tool === 'turbo');
+  assert.deepEqual([harness.runner, harness.delivery], ["bun run build (B: Turborepo's cheapest start)",
+    'the harness: executors cloned before the window, outputs copied to the first checkout after it']);
+  assert.deepEqual([delivered.runner, delivered.delivery], ['bun run build',
+    "each executor clones inside the window; outputs through Turborepo's remote cache, restored by a run on the first checkout (C)"]);
+  assert.notEqual(harness.id, delivered.id);
+  assert.equal(rows.find((row) => row.cell === 'release' && row.mode === 'hybrid').delivery, "dispat's mailbox inside the window");
+  assert.equal(rows.find((row) => row.cell === 'wide' && row.tool === 'dispat').delivery,
+    "dispat's mailbox inside the window; every output returned to the first node and verified (C)");
+  assert.equal(rows.find((row) => row.tool === 'lerna').delivery, 'not measured');
+  assert.equal(deliveryOf({tool: 'nx', record: {mode: 'local'}}), 'none');
+  assert.equal(deliveryLabel({tool: 'nx', delivery: 'none', release: false}), 'one checkout: nothing to deliver');
+  assert.match(deliveryLabel({tool: 'lerna', delivery: 'remote-cache', release: false}), /Nx's remote cache/);
+  assert.equal(runnerLabel({tool: 'nx', runner: 'direct', delivery: 'remote-cache'}), "the hold command, through Nx's nx:run-commands");
+  assert.equal(runnerLabel({tool: 'dispat', runner: 'direct', delivery: 'remote-cache'}), 'the hold command, through sh -c');
+  assert.equal(runnerLabel({tool: 'nx', runner: 'other', delivery: 'remote-cache'}), 'other');
+  assert.equal(deliveryLabel({tool: 'nx', delivery: 'other', release: false}), 'other');
+  for (const [mode, delivery] of [['compilation', 'remote-cache'], ['local', 'remote-cache'], ['compilation', 'harness']]) {
+    const mutated = recordedCells();
+    const dispat = mutated.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');
+    Object.assign(dispat.modes.modes[0], {mode, delivery});
+    assert.throws(() => validateReport(report(mutated)), /does not deliver/);
+  }
+  const twice = recordedCells();
+  const dispat = twice.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');
+  Object.assign(dispat.modes.modes[1], {mode: dispat.modes.modes[0].mode, delivery: 'mailbox'});
+  assert.throws(() => validateReport(report(twice)), /twice/);
 });
 
 test('every row says what started its tasks, and a runner a tool lacks is refused', () => {

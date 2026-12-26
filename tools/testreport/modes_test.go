@@ -20,7 +20,7 @@ const (
 	modeTimedOutCell     = "modes-wide-dispat-950fbb689c632458cb0316e6779f03bb"
 	modeUnsupportedCell  = "modes-release-lerna-fb27487b942fd549ab2cb9020aae391f"
 	modeNxSplitCell      = "modes-wide-nx-47f9fbd2517c03ffdc3869235074509b"
-	modeReleaseEffectRow = "| release | dispat | hybrid | the hold command, through sh -c (B: dispat's cheapest start) | 1 / 1 | 6.067s (n=1) | r1 2.703s | 1.100s (n=1) |"
+	modeReleaseEffectRow = "| release | dispat | hybrid | the hold command, through sh -c (B: dispat's cheapest start) | dispat's mailbox inside the window | 1 / 1 | 6.067s (n=1) | r1 2.703s | 1.100s (n=1) |"
 )
 
 func TestReadExperimentsReadsModeCells(t *testing.T) {
@@ -42,9 +42,9 @@ func TestReadExperimentsReadsModeCells(t *testing.T) {
 	text := markdown.String()
 	for _, want := range []string{
 		modeReleaseEffectRow, "| 6 | 1.26 | 0 | 17 | completed |", "| 6 | 1.26 | 306 | 0 | completed |",
-		"| wide | nx | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | npm run build (A: the same command line for every tool) | 1 / 1 | 3.437s (n=1)",
-		"| n/a | n/a | completed |", "| release | lerna | none | not measured | 0 / 0 | not measured |",
-		"| wide | dispat | hybrid | the hold command, through sh -c (B: dispat's cheapest start) | 0 / 1 | not measured |",
+		"| wide | nx | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | npm run build (A: the same command line for every tool) | the harness: executors cloned before the window, outputs copied to the first checkout after it | 1 / 1 | 3.437s (n=1)",
+		"| n/a | n/a | completed |", "| release | lerna | none | not measured | not measured | 0 / 0 | not measured |",
+		"| wide | dispat | hybrid | the hold command, through sh -c (B: dispat's cheapest start) | dispat's mailbox inside the window; every output returned to the first node and verified (C) | 0 / 1 | not measured |",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the mode table does not carry %q:\n%s", want, text)
@@ -148,7 +148,7 @@ func TestALocalRunIsReadAndLabelledAsNoDistribution(t *testing.T) {
 	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
 		t.Fatal(err)
 	}
-	if want := "| release | dispat | local (one machine, the tool's own scheduler, the executors' two slots together: no distribution) | the hold command, through sh -c (B: dispat's cheapest start) | 1 / 1 |"; !strings.Contains(markdown.String(), want) {
+	if want := "| release | dispat | local (one machine, the tool's own scheduler, the executors' two slots together: no distribution) | the hold command, through sh -c (B: dispat's cheapest start) | one checkout: nothing to deliver | 1 / 1 |"; !strings.Contains(markdown.String(), want) {
 		t.Fatalf("the mode table does not carry %q:\n%s", want, markdown.String())
 	}
 }
@@ -365,8 +365,8 @@ func TestRunnersAreReadLabelledAndChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"| release | dispat | compilation | the hold command, through sh -c (B: dispat's cheapest start) | 1 / 1 |",
-		"| release | dispat | compilation | npm run build (A: the same command line for every tool) | 1 / 1 |",
+		"| release | dispat | compilation | the hold command, through sh -c (B: dispat's cheapest start) | dispat's mailbox inside the window | 1 / 1 |",
+		"| release | dispat | compilation | npm run build (A: the same command line for every tool) | dispat's mailbox inside the window | 1 / 1 |",
 		"| wide | turbo | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | bun run build (B: Turborepo's cheapest start) |",
 	} {
 		if !strings.Contains(markdown.String(), want) {
@@ -392,4 +392,84 @@ func TestRunnersAreReadLabelledAndChecked(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A row names how its source and outputs were delivered, so the remote-cache
+// rows of reading C are told apart from the harness's split of the same
+// mode and runner. A record written before deliveries were recorded reads as
+// the delivery its tool and mode had; a remote cache for dispat or a local
+// run, a delivery the tool lacks, or one row recorded twice is refused.
+func TestDeliveriesAreReadLabelledAndChecked(t *testing.T) {
+	split := readModeVerdict(t, modeNxSplitCell)
+	split["tool"] = "turbo"
+	modes := split["modes"].(map[string]any)["modes"].([]any)
+	delivered := map[string]any{}
+	content, err := json.Marshal(modes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(content, &delivered); err != nil {
+		t.Fatal(err)
+	}
+	modes[0].(map[string]any)["runner"] = "bun"
+	delivered["runner"], delivered["delivery"] = "bun", "remote-cache"
+	split["modes"].(map[string]any)["modes"] = append(modes, delivered)
+	nx := readModeVerdict(t, modeNxSplitCell)
+	nx["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["delivery"] = "remote-cache"
+	dir := t.TempDir()
+	writeModeCell(t, dir, "modes-wide-turbo-a", split)
+	writeModeCell(t, dir, "modes-wide-nx-b", nx)
+	campaign, err := readExperiments(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var markdown strings.Builder
+	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| bun run build (B: Turborepo's cheapest start) | the harness: executors cloned before the window, outputs copied to the first checkout after it | 1 / 1 |",
+		"| bun run build | each executor clones inside the window; outputs through Turborepo's remote cache, restored by a run on the first checkout (C) | 1 / 1 |",
+		"| npm run build | each executor clones inside the window; outputs through Nx's remote cache, restored by a run on the first checkout (C) | 1 / 1 |",
+	} {
+		if !strings.Contains(markdown.String(), want) {
+			t.Errorf("the mode table does not carry %q:\n%s", want, markdown.String())
+		}
+	}
+	for name, change := range map[string]func(map[string]any){
+		"a remote cache for dispat": func(v map[string]any) {
+			v["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["delivery"] = "remote-cache"
+		},
+		"a remote cache for a local run": func(v map[string]any) {
+			record := v["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)
+			record["mode"], record["delivery"] = "local", "remote-cache"
+		},
+		"the harness's copy for dispat": func(v map[string]any) {
+			v["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["delivery"] = "harness"
+		},
+		"one mode, runner and delivery twice": func(v map[string]any) {
+			records := v["modes"].(map[string]any)["modes"].([]any)
+			records[1].(map[string]any)["mode"] = records[0].(map[string]any)["mode"]
+			records[1].(map[string]any)["delivery"] = "mailbox"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict := readModeVerdict(t, modeReleaseCell)
+			change(verdict)
+			dir := t.TempDir()
+			writeModeCell(t, dir, modeReleaseCell, verdict)
+			if _, err := readExperiments(dir); err == nil {
+				t.Fatal("the impossible delivery was accepted")
+			}
+		})
+	}
+	t.Run("a mailbox for nx", func(t *testing.T) {
+		verdict := readModeVerdict(t, modeNxSplitCell)
+		verdict["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["delivery"] = "mailbox"
+		dir := t.TempDir()
+		writeModeCell(t, dir, modeNxSplitCell, verdict)
+		if _, err := readExperiments(dir); err == nil {
+			t.Fatal("a mailbox for nx was accepted")
+		}
+	})
 }
