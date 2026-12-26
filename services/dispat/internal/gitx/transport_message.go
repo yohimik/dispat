@@ -273,7 +273,7 @@ func (c *LocalGitx) WriteTransportMessage(ctx context.Context, message Transport
 		kind: message.Kind, format: format, objects: objects,
 		entries: append(innerEntries, rootEntries...), parents: message.Parents,
 	}); err != nil {
-		return "", err
+		return "", c.classifyMessageWrite(ctx, err, commit.oid)
 	}
 	// The objects are kept for a copy into a local remote, where this
 	// process wrote them as loose files.

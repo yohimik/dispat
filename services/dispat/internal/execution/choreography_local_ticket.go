@@ -117,12 +117,12 @@ func acceptFirstLocalClaim(ctx context.Context, b *FirstNodeBroker,
 		}
 		receipt, err = b.AcceptClaim(ctx, claim)
 		if err != nil {
-			settled, found, lookupErr := b.LookupReceipt(ctx, query)
-			if lookupErr != nil {
+			verdict, settled, lookupErr := judgeFailedClaimDecision(ctx, b.LookupReceipt, query)
+			switch verdict {
+			case claimDecisionUnknown:
 				return ChoreographyReceipt{}, fmt.Errorf(firstLocalClaimLookupFailedErrorFormat,
 					claim.Task, errors.Join(err, lookupErr))
-			}
-			if !found {
+			case claimDecisionUnwritten:
 				return ChoreographyReceipt{}, fmt.Errorf(firstLocalClaimNotFoundErrorFormat,
 					claim.Task, err)
 			}

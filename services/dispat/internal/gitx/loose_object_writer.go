@@ -200,7 +200,8 @@ func (w *looseObjectWriter) writeObjects(ctx context.Context, request transportO
 		started := time.Now()
 		if !held.isHeld[index] {
 			if err := w.writeObject(object, compressor, held.unheld[index]); err != nil {
-				return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
+				return &looseObjectWriteError{err: fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid,
+					w.store.directory, err)}
 			}
 		}
 		w.logObjectWritten(request, index, held.isHeld[index], time.Since(started))
@@ -282,7 +283,8 @@ func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request tran
 	})
 	for index, object := range request.objects {
 		if errs[index] != nil {
-			return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, errs[index])
+			return &looseObjectWriteError{err: fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid,
+				w.store.directory, errs[index])}
 		}
 	}
 	folders := make(map[string]bool)
@@ -300,7 +302,8 @@ func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request tran
 		for index := layer.start; index < layer.end; index++ {
 			object := request.objects[index]
 			if errs[index] != nil {
-				return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, errs[index])
+				return &looseObjectWriteError{err: fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid,
+					w.store.directory, errs[index])}
 			}
 			folders[filepath.Dir(w.formatObjectPath(object.oid))] = true
 			w.logObjectWritten(request, index, held.isHeld[index], tooks[index])
@@ -315,11 +318,11 @@ func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request tran
 	})
 	for index, folder := range synced {
 		if folderErrs[index] != nil {
-			return fmt.Errorf(looseObjectSyncErrorFormat, folder, folderErrs[index])
+			return &looseObjectWriteError{err: fmt.Errorf(looseObjectSyncErrorFormat, folder, folderErrs[index])}
 		}
 	}
 	if err := w.syncPath(w.store.directory); err != nil {
-		return fmt.Errorf(looseObjectSyncErrorFormat, w.store.directory, err)
+		return &looseObjectWriteError{err: fmt.Errorf(looseObjectSyncErrorFormat, w.store.directory, err)}
 	}
 	return nil
 }

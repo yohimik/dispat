@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
@@ -324,6 +325,9 @@ type FirstNodeBrokerOptions struct {
 	OutcomePolicy             ChoreographyOutcomePolicyx
 	Persist                   ChoreographyPersistable
 	CancelResponseDuration    time.Duration
+	// Clock is the clock that times how long the store has refused the
+	// decision on a node's claim; absent, the system clock.
+	Clock clock.Schedulerx
 	// Log receives the broker's decisions; the zero logger discards them.
 	Log zerolog.Logger
 }
@@ -492,7 +496,11 @@ type FirstNodeBroker struct {
 	admissionDeadlineUTC   string
 	invalidated            bool
 	fault                  error
-	persist                ChoreographyPersistable
+	// refusedDecisions are the node claims whose decision write the store
+	// refused, with the time of the first refusal; a refusal that comes a
+	// span after the first ends the run.
+	refusedDecisions refusedClaimDecisions
+	persist          ChoreographyPersistable
 	// preparation is the ahead preparer's state, while RunReadyPreparation
 	// runs.
 	preparation *choreographyReadyPreparation
@@ -558,6 +566,7 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 		packageState:       make(map[string]string), persist: opts.Persist,
 		budgetWake:      make(chan struct{}),
 		readAheadTokens: make(chan struct{}, choreographyReadAheadMaximumCount)}
+	b.refusedDecisions.init(opts.Clock)
 	for name, capacity := range opts.Budgets {
 		if name == choreographyBrokerAbsentState || capacity < choreographyBrokerMinimumCapacitySlots {
 			return nil, fmt.Errorf(choreographyBrokerInvalidStageBudgetError)
@@ -715,6 +724,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	defer func() {
 		if claimErr == nil {
 			b.logClaimDecision(p, claimReceipt)
+			b.forgetRefusedClaimDecision(p)
 		}
 		if claimErr == nil && claimReceipt.Accepted && b.afterClaimAccepted != nil {
 			b.afterClaimAccepted()
@@ -806,7 +816,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	if !b.executionStarted {
 		b.mu.Unlock()
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNotReady)
+		return b.refuseUnstartedClaim(ctx, p)
 	}
 	needsBindings := precheckTask != nil && precheckTask.spec.TemplateDigest != choreographyBrokerAbsentState
 	resolver := b.resolveBindings
@@ -858,7 +868,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	if judged && !verdict.IsAdmissible() {
 		b.logStaleClaim(p, verdict)
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStale)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalStale)
 	}
 	task := b.tasks[p.Task]
 	if task != nil {
@@ -876,13 +886,13 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerClaimDoesNotMatchTheIndexedTaskError)
 	}
 	if !b.executionStarted || task.remaining != choreographyBrokerNoClaimableEdges {
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNotReady)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalNotReady)
 	}
 	if b.stopping {
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStopping)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalStopping)
 	}
 	if b.sealed || b.packageDead(task.spec.Package) || task.preparedBlockedBy != choreographyBrokerAbsentState || task.terminal {
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalTerminal)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalTerminal)
 	}
 	if b.outcomePolicy != nil && task.spec.Kind != string(KindPrepare) && task.spec.Package != choreographyBrokerAbsentState {
 		skip, _, err := b.outcomePolicy.ShouldSkip(task.spec.Package)
@@ -890,20 +900,20 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			return ChoreographyReceipt{}, err
 		}
 		if skip {
-			return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNotReady)
+			return b.refuseClaimLocked(ctx, p, ChoreographyRefusalNotReady)
 		}
 	}
 	if task.claim != choreographyBrokerAbsentState || p.ExpectedOID != task.tip {
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalBusy)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalBusy)
 	}
 	if p.PickupID != choreographyBrokerAbsentState && task.pickups[p.PickupID] != nil {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerDurableClaimReceiptHasAnotherExactProposalIdentityError)
 	}
 	if b.used[task.spec.Budget]+task.spec.Weight > b.budgets[task.spec.Budget] {
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalBudgetCapacity)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalBudgetCapacity)
 	}
 	if b.nodeUsed[p.Node]+task.spec.Weight > b.nodeCaps[p.Node] {
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNodeCapacity)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalNodeCapacity)
 	}
 	if !judged {
 		head, err := b.persist.LedgerHead(ctx)
@@ -911,7 +921,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			return ChoreographyReceipt{}, err
 		}
 		if p.ExpectedLedgerOID != head.OID {
-			return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStale)
+			return b.refuseClaimLocked(ctx, p, ChoreographyRefusalStale)
 		}
 	}
 	if task.spec.TemplateDigest != choreographyBrokerAbsentState {
@@ -944,14 +954,14 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			fatal := fmt.Errorf(choreographyBrokerFatalBindingCauseFormat, ErrChoreographyBindingFatal, resolveErr)
 			_, stopErr := b.persist.StopClaims(ctx)
 			if stopErr != nil {
-				return ChoreographyReceipt{}, errors.Join(fatal, stopErr)
+				return ChoreographyReceipt{}, b.stopOnUnstoredFatalStopLocked(ctx, p, fatal, stopErr)
 			}
 			b.stopping = choreographyBrokerRunStopping
 			b.wakeBudgetWaiters()
 			if b.onFatalBinding != nil {
 				b.onFatalBinding(fatal)
 			}
-			receipt, refuseErr := b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStopping)
+			receipt, refuseErr := b.refuseClaimLocked(ctx, p, ChoreographyRefusalStopping)
 			if refuseErr != nil {
 				return ChoreographyReceipt{}, errors.Join(fatal, refuseErr)
 			}
@@ -969,13 +979,13 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 				TaskID: p.Task, Attempt: task.attempt, TaskOID: task.tip,
 				PreparedInputOID: resolved.PreparedInputOID, InputsDigest: task.inputsDigest}); err != nil {
 				b.latchFrameReadyCASFailure(err)
-				return ChoreographyReceipt{}, err
+				return ChoreographyReceipt{}, b.stopOnUnstoredClaimDecisionLocked(ctx, p, err)
 			}
 			task.frameReady, task.preparedInputOID = choreographyBrokerTaskFrameReady, resolved.PreparedInputOID
-			return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNotReady)
+			return b.refuseClaimLocked(ctx, p, ChoreographyRefusalNotReady)
 		}
 		if task.spec.NeedsPreparedInput && (!task.frameReady || task.preparedInputOID == choreographyBrokerAbsentState) {
-			return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNotReady)
+			return b.refuseClaimLocked(ctx, p, ChoreographyRefusalNotReady)
 		}
 		if p.Bindings.PreparedInputOID != task.preparedInputOID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyPreparedIdentityMismatchError)
@@ -994,7 +1004,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	if errors.Is(err, errChoreographyClaimBindingMoved) {
 		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
 			Str(ChoreographyWorkerLogField, p.Node).Msg(choreographyClaimBindingMovedMessage)
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStale)
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalStale)
 	}
 	if err != nil {
 		if errors.Is(err, errChoreographyAtomicRefused) {
@@ -1008,7 +1018,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			}
 			b.stopping = choreographyBrokerRunStopping
 			b.wakeBudgetWaiters()
-			return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStopping)
+			return b.refuseClaimLocked(ctx, p, ChoreographyRefusalStopping)
 		}
 		if errors.Is(err, gitx.ErrPushUnknown) || errors.Is(err, errChoreographyAtomicUnresolved) {
 			// The exact task and ledger CAS may still land after readback.
@@ -1018,7 +1028,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			b.fault = err
 			b.wakeBudgetWaiters()
 		}
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, b.stopOnUnstoredClaimDecisionLocked(ctx, p, err)
 	}
 	if !receipt.Accepted || receipt.Kind != choreographyClaimKind || receipt.ChoreographyRunBinding != b.binding || receipt.Task != p.Task ||
 		receipt.Attempt != p.Attempt || receipt.Node != p.Node || receipt.Branch != p.Branch ||

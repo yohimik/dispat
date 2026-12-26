@@ -1147,6 +1147,101 @@ A node can only leave a run it can reach. If it cannot read the run's notice on 
 orchestrator, the run keeps counting it and waits until you interrupt it. The node logs `the mailbox could not be
 served` at error level while this lasts.
 
+### The orchestrator cannot store a decision
+
+The orchestrator writes every claim decision into its own Git store before it answers. If its store refuses that
+write for a worker's claim, for example because the disk is full or read-only, nothing of the decision reached the
+coordination repository. The orchestrator warns
+`the store refused the decision on a node's claim; the node submits it again, and the run stops if the store still refuses it after the span`.
+The warning names the `task`, the `worker` whose claim it was, the `store` and the `span`. Its `object` is the commit
+of the message the orchestrator could not store. The object that failed and the store's reason are in `error`. The
+orchestrator answers the claim as not settled, and the worker proposes the same claim on its next poll, at most five
+seconds later.
+
+A refusal that passes does not end the run. The run ends only when the store has refused the same claim for 30
+seconds. Until then, each refusal of the claim is logged at debug with `refused_for`, how long the store has refused
+it. If the store takes the write within those 30 seconds, for example because the disk was full for a few seconds,
+the claim is decided and the run goes on. Refusals of different claims do not add up: each claim's 30 seconds start
+at its own first refusal. A claim whose decision is found stored starts over.
+
+When the worker proposes the claim 30 seconds or more after the first refusal and the store still refuses it, the
+orchestrator looks the proposal up. When the lookup finds no decision, the run stops and the release exits `1`. No new
+task starts. The orchestrator logs the stop once at error,
+`the decision on a node's claim could not be stored; the run stops`, with the `task`, the `worker`, the `store`, the
+`object`, `refused_for` and the store's reason in `error`. The run's error says
+`has no durable receipt after persistence error` and names the store, the commit and how long the store refused it.
+A worker's request answered after the stop is logged as the warning
+`a proposal was not decided because the run has ended`.
+
+A worker that stops proposing the claim before the 30 seconds pass, because it stopped or gave the claim up, does not
+end the run this way. Such a run waits for its bound on a decision the orchestrator cannot store.
+
+What the stopped run leaves depends on the store at its end:
+
+- If the store still refuses writes when the run ends, the release keeps its release lock and its run identity. Its
+  last lines are the errors `release cleanup retained its lock and evidence` and
+  `first-node run identity remains for reconciliation`. Releasing again takes the steps below.
+- If the store takes writes again by then, the release gives its lock back and those two lines are absent. Release
+  again from the same checkout. It needs none of the steps below.
+
+Packages published before the stop stay published. Their tags are where the release writes them: on the remote when
+it pushes its tags, otherwise in the stopped checkout. With `commit.enabled`, a tag is written into the same store, so
+it can be refused too. That package is then published without a tag.
+
+The orchestrator's own claim is judged without the 30 seconds. Its first failed decision whose lookup finds no
+decision fails the claim with `has no durable receipt after persistence error`, without these log lines. When a
+worker's task is still running, the run then waits for it, and ends at the latest when `timeouts.cancel` runs out, as
+before.
+
+The run stops the same way when the store refuses, for 30 seconds for the same claim, a write the decision makes
+first. That is the ready frame of a prepared input, or the stop of the run that a failed input binding writes before it
+refuses the claim, for example when the prepared input could not be written either. Refusals for every reason count,
+including one before the run's execution started and the one after a refused atomic claim. The refusals of a claim
+may be of different writes.
+
+For a worker's claim, only a write the orchestrator's own store refused counts. Every other failure leaves the claim
+undecided, however often it repeats: the orchestrator warns `a proposal was not settled; the node submits it again`,
+and the worker proposes the same claim on its next poll, as it does while it cannot reach the orchestrator. These
+failures are:
+
+- a `git` process writing to the store that was ended by a signal, for example by the kernel when memory runs out,
+  or that ran out of its own file descriptors or memory, or could not read its configuration;
+- a read of the coordination repository that failed, such as the listing of a task branch;
+- the push of a refusal whose outcome is not known, or that the repository refused;
+- a decision that waits for another proposal whose push outcome is not known;
+- a worker's request that ended before the write did;
+- a lookup of the proposal that failed.
+
+The push of an acceptance whose outcome is not known is different. It ends the run with its own error, as before.
+
+A refused write of a worker's result, and of a claim of the next task that comes with a result, is not judged this
+way: the result stays unsettled and the worker submits it again.
+
+The worker never runs a command for a claim that was not accepted. With no store, the orchestrator cannot sign the
+run's end, so the worker keeps serving until it is stopped or its `--idle-timeout` elapses. It then exits `1` with
+`worker could not settle its signed membership drain`. The slot it held for the proposal stays held after it restarts,
+because no signed answer settles it. A release that runs while the slot is held takes the release lock and waits for
+the slot without end while the node serves: the admission deadline does not end the wait, because the node is still
+eligible for the task, only busy. When the release kept its lock, the checkout that ran it refuses every later
+release with `prior release has no normal signed run seal`, as after any release that ended unsealed.
+
+To release again after a run that kept its lock:
+
+1. Make the orchestrator's store take writes again, for example by freeing disk space.
+2. On every node that served the run, check that no `dispat choreographer` for the node is running and that no
+   process of the run's tasks is still alive. Then remove the node's folder under `node-state`, as in the second step
+   under [a killed run](#a-node-keeps-capacity-after-a-killed-run), and start the node again.
+3. Check that the release process has ended, and delete the release lock as
+   [a lock a distributed run retained](./reference/releasing/release-lock.md#a-lock-a-distributed-run-retained)
+   describes.
+4. If the release does not push its tags, push the package tags the stopped run created in its checkout, for example
+   `git push origin refs/tags/alpha@0.1.0`. A fresh clone does not see a tag that stayed in the stopped checkout, so it
+   releases that package again. A release that pushes its tags needs no such step. The new run skips the packages the
+   stopped run already published and tagged. A package published without a tag is planned again at the same version:
+   see [when the destination already holds the version](./reference/releasing/recovery.md#when-the-destination-already-holds-the-version).
+5. Run the release from a fresh clone of the repository, with the same configuration and signing secret and the nodes
+   serving. The new run does not read the stopped run's branches, which stay in the coordination repository.
+
 ### A node keeps capacity after a killed run
 
 A node that was stopped while it held a task keeps that slot charged after it restarts. Each node records its slots

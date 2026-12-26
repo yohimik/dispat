@@ -79,6 +79,7 @@ const (
 	returnResultPayloadOversizeError                    = "execution: result payload exceeds limit"
 	returnResultRunMismatchError                        = "execution: result does not match pinned run"
 	returnProposalUnsettledLogMessage                   = "a proposal was not settled; the node submits it again"
+	returnProposalAfterRunEndLogMessage                 = "a proposal was not decided because the run has ended"
 	returnResultPayloadLengthChangedError               = "execution: prepared result payload length changed"
 	returnResultReceiptMismatchError                    = "execution: result receipt differs from proposal"
 	returnReceiptQueryIdentityError                     = "execution: receipt query lacks identity"
@@ -393,12 +394,23 @@ func strictJSON(data []byte, out any) error {
 	return nil
 }
 
+// resolveUnsettledLogMessage is the warning for a proposal answered as not
+// settled: the node submits it again unless the run has ended.
+func (h *choreographyReturnHandler) resolveUnsettledLogMessage(err error) string {
+	if isUnstoredClaimDecisionStop(err) {
+		return returnProposalAfterRunEndLogMessage
+	}
+	return returnProposalUnsettledLogMessage
+}
+
 func (h *choreographyReturnHandler) writeReceipt(w http.ResponseWriter, receipt ChoreographyReceipt, err error) {
 	if err != nil && !(errors.Is(err, ErrChoreographyBindingFatal) && receipt.Refused &&
 		receipt.RefusalReason == ChoreographyRefusalStopping) {
 		// An unknown Git outcome is not a rejection. The client queries the
-		// proposal ID before considering any retry.
-		h.opts.Log.Warn().Err(err).Msg(returnProposalUnsettledLogMessage)
+		// proposal ID before considering any retry. A run that ended on a
+		// decision its store refused decides nothing more, and has no other
+		// answer the node knows.
+		h.opts.Log.Warn().Err(err).Msg(h.resolveUnsettledLogMessage(err))
 		http.Error(w, returnProposalUnsettledMessage, http.StatusServiceUnavailable)
 		return
 	}

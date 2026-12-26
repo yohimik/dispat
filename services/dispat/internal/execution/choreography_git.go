@@ -48,6 +48,8 @@ const (
 	choreographyGitStoppedClaimHasNoExactDurableRefusalError                                              = "execution: stopped claim has no exact durable refusal"
 	choreographyGitStoppedRefusalCannotFenceAnInconsistentTaskRefError                                    = "execution: stopped refusal cannot fence an inconsistent task ref"
 	choreographyGitRefusalCannotFenceAnInconsistentTaskRefError                                           = "execution: refusal cannot fence an inconsistent task ref"
+	choreographyGitStoppedRefusalTaskRefUnreadableCauseErrorFormat                                        = "execution: stopped refusal cannot read the task ref it fences: %w"
+	choreographyGitRefusalTaskRefUnreadableCauseErrorFormat                                               = "execution: refusal cannot read the task ref it fences: %w"
 	choreographyGitRefusalHasNoDurableEpochFenceError                                                     = "execution: refusal has no durable epoch fence"
 	choreographyGitResultPackIsMissingError                                                               = "execution: result pack is missing"
 	choreographyGitResultPackDiffersFromSignedTransferIdentityCauseErrorFormat                            = "execution: result pack differs from signed transfer identity: %w"
@@ -616,7 +618,10 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 			return receipt, nil
 		}
 		taskTip, tipErr := g.opts.Mailbox.readRemoteTip(ctx, p.Branch)
-		if tipErr != nil || taskTip != p.ExpectedOID {
+		if tipErr != nil {
+			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitStoppedRefusalTaskRefUnreadableCauseErrorFormat, tipErr)
+		}
+		if taskTip != p.ExpectedOID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitStoppedRefusalCannotFenceAnInconsistentTaskRefError)
 		}
 		if err := g.persistAtomic(ctx, choreographyLedgerMutation{
@@ -638,7 +643,10 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 	expectedLedgerOID, claimBinding := g.claimLedgerCAS(p)
 	if !sealed && (head.OID == p.ExpectedLedgerOID || claimBinding != nil && g.isRefusalUnfencedByHead(p)) {
 		taskTip, err := g.opts.Mailbox.readRemoteTip(ctx, p.Branch)
-		if err != nil || taskTip != p.ExpectedOID {
+		if err != nil {
+			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalTaskRefUnreadableCauseErrorFormat, err)
+		}
+		if taskTip != p.ExpectedOID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalCannotFenceAnInconsistentTaskRefError)
 		}
 		err = g.persistAtomic(ctx, choreographyLedgerMutation{

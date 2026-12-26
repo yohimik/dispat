@@ -70,7 +70,7 @@ func (b *FirstNodeBroker) verifyPinnedClaimBindings(ctx context.Context, p Chore
 		Str(ChoreographyTaskLogField, p.Task).Str(ChoreographyWorkerLogField, p.Node).
 		Str(pinnedBindingExpectedLogField, expected).Str(pinnedBindingProposedLogField, p.FrameBindingsDigest).
 		Msg(pinnedBindingMismatchMessage)
-	receipt, err := b.persist.PersistRefusal(ctx, p, ChoreographyRefusalBindingsMismatch)
+	receipt, err := b.refuseClaimLocked(ctx, p, ChoreographyRefusalBindingsMismatch)
 	if err == nil {
 		// A refusal that became stale before it could be written is not the
 		// final one a replay of the ledger finds.

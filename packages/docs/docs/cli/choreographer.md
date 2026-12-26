@@ -218,6 +218,7 @@ tick and every ref inspected.
 | `SIGINT` or `SIGTERM`                              | `0`, after the tasks already claimed have finished                        |
 | `--idle-timeout` elapsed                           | `0`                                                                       |
 | a task's result could not be reported while serving | `1`, once the node stops on `--idle-timeout` or a signal                 |
+| a run the node joined has no orchestrator left to sign its leave | `1`, once the node stops on `--idle-timeout` or a signal, with `worker could not settle its signed membership drain` |
 | a required setting is missing, or the secret is unset or empty | non-zero, reported as `E225`                                   |
 | no `execution.endpoint`, and no release remote a mailbox can be found in `--root` | non-zero, reported as `E225`                |
 | the state folder is already held by another process | non-zero, reported as `E225`                                             |

@@ -127,6 +127,7 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 		ValidateJoinReport: c.CheckChoreographyJoinReport,
 		OutcomePolicy:      opts.OutcomePolicy, Persist: persist,
 		CancelResponseDuration: c.Timeouts.Cancel,
+		Clock:                  a.clk,
 		Log:                    a.log,
 	})
 	if err != nil {

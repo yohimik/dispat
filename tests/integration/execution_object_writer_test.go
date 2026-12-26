@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,87 @@ const (
 	// objectWriterFailure is an object the store did not take: its kind, its
 	// id and the store.
 	objectWriterFailure = `writing the (blob|tree|commit) object [0-9a-f]{40} into .*objects`
+	// objectWriterWorkerTask is the build of the single-package rig, which
+	// only the node runs.
+	objectWriterWorkerTask    = "core:1:"
+	objectWriterCancelSeconds = 20
+	// objectWriterPreparedMessage is the first node's debug line once a ready
+	// task's preparation is durable.
+	objectWriterPreparedMessage   = "a ready task's inputs were prepared before its first proposal"
+	objectWriterClaimAcceptedKind = "claim-accepted"
+	// objectWriterUnstoredDecisionMessage is the first node's stop on a
+	// node's claim whose decision its store refused.
+	objectWriterUnstoredDecisionMessage = "the decision on a node's claim could not be stored; the run stops"
+	objectWriterUnsettledMessage        = "a proposal was not settled; the node submits it again"
+	objectWriterUnservedMessage         = "the mailbox could not be served"
+	objectWriterUnservedRepeatsMessage  = "the mailbox could not be served again for the same cause"
+	objectWriterRepeatsField            = "suppressedRepeats"
+	// objectWriterUnservedRepeats is how many repeats of its failed polls
+	// the node logs before the scenario stops it.
+	objectWriterUnservedRepeats    = 2
+	objectWriterAfterRunEndMessage = "a proposal was not decided because the run has ended"
+	objectWriterHeldSlotMessage    = "unsettled node slots retain capacity until signed Git finality is readable"
+	// objectWriterVerdictLookup is the listing of the build's branch that
+	// judges a refused decision in a build of
+	// harness.ImmediateRefusedDecisionLDFlag: the store refuses the decision
+	// in the node's first submission, whose opening is the first listing, and
+	// again in its second, after the node's receipt query and the second
+	// opening.
+	// The failed ones up to objectWriterLastFailedLookup also cover the
+	// node's next few submissions: its receipt query and the next opening
+	// each list the branch once.
+	objectWriterVerdictLookup    = 4
+	objectWriterLastFailedLookup = 14
+	// objectWriterRefusedMessage is the first node's warning when its store
+	// refuses the decision on a node's claim the first time, and
+	// objectWriterUnjudgedMessage its debug line when the lookup after a
+	// lasting refusal cannot prove that nothing was decided.
+	objectWriterRefusedMessage = "the store refused the decision on a node's claim; " +
+		"the node submits it again, and the run stops if the store still refuses it after the span"
+	objectWriterUnjudgedMessage = "a node's claim whose decision was not stored stays unsettled; the node submits it again"
+	// objectWriterRefusedForField is how long the store had refused the
+	// claim when the first node stopped the run, in milliseconds.
+	objectWriterRefusedForField = "refused_for"
 )
+
+// objectWriterCauseObjects finds what a node leaves out of a failure's cause
+// when it compares two: object ids and digests.
+var objectWriterCauseObjects = regexp.MustCompile(`\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b`)
+
+// objectWriterObjectID is one object id.
+var objectWriterObjectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// assertRefusedOnceBeforeTheStop: the first node warned once that its store
+// refused the decision on the node's claim of the build, naming its store
+// and the message's commit, answered that claim as unsettled until the store
+// had refused it for harness.RefusedDecisionSpan, and stopped only after
+// that.
+func assertRefusedOnceBeforeTheStop(t *testing.T, res harness.RunResult, root string) {
+	t.Helper()
+	refused, unsettled, stopAt := []harness.Event{}, []int{}, -1
+	var stop harness.Event
+	for index, event := range executionEvents(res) {
+		switch event.Str("message") {
+		case objectWriterRefusedMessage:
+			refused = append(refused, event)
+		case objectWriterUnsettledMessage:
+			unsettled = append(unsettled, index)
+		case objectWriterUnstoredDecisionMessage:
+			stopAt, stop = index, event
+		}
+	}
+	require.Len(t, refused, 1, "the first refusal is warned of once\nstdout:\n%s", res.Stdout)
+	assert.Equal(t, "warn", refused[0].Str("level"))
+	assert.Equal(t, objectWriterWorkerTask, refused[0].Str("task"))
+	assert.Contains(t, refused[0].Str("store"), root, "the warning names the store")
+	assert.Regexp(t, objectWriterObjectID, refused[0].Str("object"), "the warning names the message's commit")
+	require.NotEmpty(t, unsettled, "the refusals before the span are answered as unsettled\nstdout:\n%s", res.Stdout)
+	assert.Less(t, unsettled[len(unsettled)-1], stopAt, "no proposal is said to be submitted again after the stop")
+	refusedFor, isDuration := stop[objectWriterRefusedForField].(float64)
+	require.True(t, isDuration, "the stop says how long the store refused\nstdout:\n%s", res.Stdout)
+	assert.GreaterOrEqual(t, refusedFor, float64(harness.RefusedDecisionSpan.Milliseconds()),
+		"the run stopped once the store had refused for the span")
+}
 
 // blockObjectStore has the object store of a Git folder refuse every object
 // that is not in it yet, to any user, until the answered function runs: a
@@ -326,6 +407,253 @@ func TestExecutionUnstorableFinalityRefusesAClaimDuringTheClose(t *testing.T) {
 	assert.Contains(t, reply.Stdout, objectWriterDrainMessage)
 	assert.Equal(t, "signal", findStopReason(reply), "the node served until it was asked to stop\nstdout:\n%s", reply.Stdout)
 	assertNoTemporaryObjects(t, gitDir)
+}
+
+// objectWriterWorkerClaim is one release of the single-package rig whose
+// build only the node runs, held where the first node opens its decision on
+// the node's claim of the build. The store is blocked once the build's
+// preparation is durable and the node has joined, so the decision is the
+// first write it refuses whichever of claim and preparation came first.
+type objectWriterWorkerClaim struct {
+	rig     *executionRig
+	worker  *executionWorker
+	run     *harness.Proc
+	gitDir  string
+	unblock func()
+	// next is the fault chained behind the hold, when the scenario has one.
+	next *harness.GitFault
+}
+
+// newObjectWriterWorkerRig is the single-package rig whose build only the
+// node runs.
+func newObjectWriterWorkerRig(t *testing.T) *executionRig {
+	t.Helper()
+	return newExecutionRig(t, func(cfg *models.File) {
+		cfg.RunOnly = placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator)
+		cfg.Scripts["build"] = models.Script{executionRecordingScript}
+		cfg.Execution.Timeouts.Task = executionFaultTaskTimeout
+		cfg.Execution.Timeouts.Cancel = objectWriterCancelSeconds
+	})
+}
+
+// startObjectWriterWorkerClaim starts the release on a build of span, one of
+// harness.RefusedDecisionSpanLDFlag and harness.ImmediateRefusedDecisionLDFlag,
+// with next chained behind
+// the fault that holds the listing opening the decision on the node's claim,
+// blocks the first node's store once the hold is met, and lets the decision
+// go on.
+func startObjectWriterWorkerClaim(t *testing.T, span string, next ...harness.GitFault) objectWriterWorkerClaim {
+	t.Helper()
+	rig := newObjectWriterWorkerRig(t)
+	rig.repo.UseBinary(harness.BuildVariant(t, span))
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
+	hold := harness.GitFault{Pattern: objectWriterClaimLookup(objectWriterWorkerTask),
+		ArmAfter: objectWriterGraphPattern, Nth: 1, Hold: true}
+	scenario := objectWriterWorkerClaim{rig: rig, worker: worker, gitDir: filepath.Join(rig.repo.Root, ".git")}
+	gate := harness.NewGitFault(t, hold)
+	if len(next) != 0 {
+		gate, scenario.next = harness.NewGitFaultChain(t, hold, next[0])
+	}
+	t.Cleanup(gate.Resume)
+	scenario.run = rig.repo.StartReleaseEnv(rig.env(gate.Env()...), "release", "--return-endpoint", rig.returnURL,
+		"--log-level", "debug")
+	isHeld := assert.Eventually(t, gate.IsHeld, objectWriterHoldWait, objectWriterHoldPoll)
+	isPrepared := assert.Eventually(t, func() bool {
+		stdout, _ := scenario.run.CapturedOutput()
+		return strings.Contains(stdout, objectWriterPreparedMessage)
+	}, objectWriterHoldWait, objectWriterHoldPoll)
+	isJoined := assert.Eventually(t, func() bool {
+		stdout, _ := worker.proc.CapturedOutput()
+		return strings.Contains(stdout, objectWriterJoinedMessage)
+	}, objectWriterHoldWait, objectWriterHoldPoll)
+	stdout, _ := scenario.run.CapturedOutput()
+	require.True(t, isHeld && isPrepared && isJoined, "held %t, prepared %t, joined %t\nstdout:\n%s",
+		isHeld, isPrepared, isJoined, stdout)
+	scenario.unblock = blockObjectStore(t, scenario.gitDir)
+	gate.Resume()
+	return scenario
+}
+
+// assertWorkerClaimNeverAccepted: no stage ran, and the signed ledger holds
+// no acceptance of the node's claim of the build.
+func assertWorkerClaimNeverAccepted(t *testing.T, rig *executionRig) {
+	t.Helper()
+	assert.Empty(t, rig.runs(), "no stage ran anywhere")
+	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
+		assert.False(t, event.Kind == objectWriterClaimAcceptedKind && event.Task == objectWriterWorkerTask,
+			"the node's claim of the build was never accepted: %+v", event)
+	}
+}
+
+// assertQuietUnservedMailbox: the node logs each cause its poll fails with
+// at error once while it lasts, or again with the count of the repeats left
+// out once a minute has passed, the repeats at debug, and how many there
+// were once the cause ends. A cause is its error with object ids left out, as
+// the node compares them; each is counted on its own, as the node keeps
+// several apart. It answers the repeats the node counted.
+func assertQuietUnservedMailbox(t *testing.T, reply harness.RunResult) int {
+	t.Helper()
+	cause := func(event harness.Event) string {
+		return objectWriterCauseObjects.ReplaceAllString(event.Str("error"), "")
+	}
+	repeats, counted := map[string]int{}, 0
+	for _, event := range executionEvents(reply) {
+		switch event.Str("message") {
+		case objectWriterUnservedMessage:
+			current, isKnown := repeats[cause(event)]
+			if event.Str("level") == "debug" {
+				assert.True(t, isKnown, "a repeat at debug has a cause logged before\nstdout:\n%s", reply.Stdout)
+				repeats[cause(event)]++
+				continue
+			}
+			assert.Equal(t, "error", event.Str("level"))
+			if isKnown {
+				assert.Equal(t, float64(current), event[objectWriterRepeatsField],
+					"a lasting cause is logged again with the repeats left out\nstdout:\n%s", reply.Stdout)
+				counted += current
+			}
+			repeats[cause(event)] = 0
+		case objectWriterUnservedRepeatsMessage:
+			current, isKnown := repeats[cause(event)]
+			assert.True(t, isKnown, "the cause that ended was logged before")
+			assert.Equal(t, float64(current), event[objectWriterRepeatsField], "the count is the repeats logged at debug")
+			counted += current
+			delete(repeats, cause(event))
+		}
+	}
+	for _, left := range repeats {
+		assert.Zero(t, left, "the repeats of every cause were counted when the node stopped\nstdout:\n%s", reply.Stdout)
+	}
+	return counted
+}
+
+// countUnservedRepeats is how many failed polls a serving node has logged at
+// debug as repeats of a cause.
+func countUnservedRepeats(worker *executionWorker) int {
+	stdout, _ := worker.proc.CapturedOutput()
+	count := 0
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.Contains(line, objectWriterUnservedMessage) && strings.Contains(line, `"level":"debug"`) &&
+			!strings.Contains(line, objectWriterUnservedRepeatsMessage) {
+			count++
+		}
+	}
+	return count
+}
+
+// TestExecutionUnstorableWorkerClaimDecisionStopsTheRun: the first node's
+// object store stops accepting new objects while it decides the node's claim
+// of the build, so the decision cannot be stored. Its receipt lookup proves
+// that nothing was decided, and the first node ends the run as it does when
+// the decision on its own claim cannot be stored: it logs the stop once with
+// the task, the node and the store's reason, exits 1, publishes nothing and
+// keeps the release lock and its run identity. It stops on the node's first
+// submission of the claim after the store has refused it for the span: the
+// first refusal is warned of and each refusal before the span answered as
+// unsettled, as a refusal that may pass is. The claim was never accepted,
+// so the node started no command for it. With no store to sign the run's end
+// in, the node serves until it is asked to stop and exits with the membership
+// no first node is left to settle, and it logs its failed polls once per
+// cause rather than once per poll.
+func TestExecutionUnstorableWorkerClaimDecisionStopsTheRun(t *testing.T) {
+	scenario := startObjectWriterWorkerClaim(t, harness.RefusedDecisionSpanLDFlag)
+	blocked := time.Now()
+	res := scenario.run.WaitFor(objectWriterRunWait)
+	t.Logf("the first node exited %s after its store was blocked", time.Since(blocked))
+	isRepeated := assert.Eventually(t, func() bool {
+		return countUnservedRepeats(scenario.worker) >= objectWriterUnservedRepeats
+	}, objectWriterHoldWait, objectWriterHoldPoll, "the node repeats its failed polls before it is stopped")
+	reply := stopAll(t, []*executionWorker{scenario.worker})[0]
+
+	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	var stops []harness.Event
+	for _, event := range executionEvents(res) {
+		if event.Str("message") == objectWriterUnstoredDecisionMessage {
+			stops = append(stops, event)
+		}
+	}
+	require.Len(t, stops, 1, "the stop is logged once\nstdout:\n%s", res.Stdout)
+	assert.Equal(t, "error", stops[0].Str("level"))
+	assert.Equal(t, objectWriterWorkerTask, stops[0].Str("task"))
+	assert.Equal(t, executionNode, stops[0].Str("worker"))
+	assert.Regexp(t, objectWriterFailure, stops[0].Str("error"), "the store's reason")
+	assert.Contains(t, res.Stdout, "has no durable receipt after persistence error")
+	assertWorkerClaimNeverAccepted(t, scenario.rig)
+	assert.Empty(t, executionReleasedPackages(res), "nothing was published")
+	assert.True(t, remoteHoldsLock(t, scenario.rig.origin), "the release keeps its lock for reconciliation")
+	assert.Contains(t, res.Stdout, objectWriterRetainedMessage)
+	assert.Equal(t, 1, reply.Code, "the node reports the membership it could not settle\nstdout:\n%s\nstderr:\n%s",
+		reply.Stdout, reply.Stderr)
+	assert.Contains(t, reply.Stdout, objectWriterDrainMessage)
+	assert.Equal(t, "signal", findStopReason(reply), "the node served until it was asked to stop\nstdout:\n%s", reply.Stdout)
+	require.True(t, isRepeated, "stdout:\n%s", reply.Stdout)
+	assert.GreaterOrEqual(t, assertQuietUnservedMailbox(t, reply), objectWriterUnservedRepeats,
+		"the repeats were counted when the node stopped")
+	assertRefusedOnceBeforeTheStop(t, res, scenario.rig.repo.Root)
+	assert.Contains(t, res.Stdout, objectWriterAfterRunEndMessage, "the answer after the stop says the run has ended")
+	assertNoTemporaryObjects(t, scenario.gitDir)
+}
+
+// TestExecutionUnstorableWorkerClaimDecisionIsNeverAccepted: after the run
+// stopped on the node's claim whose decision could not be stored, the store
+// accepts objects again and the release runs once more from the same
+// checkout. The first run left no seal, so the new one reconciles it first
+// and refuses, as for any release that ended unsealed: it starts no run and no
+// command and publishes nothing. The claim is still not accepted, and the
+// node, started again on the same account, still holds the slot it took for
+// the proposal, as no signed answer settled it.
+func TestExecutionUnstorableWorkerClaimDecisionIsNeverAccepted(t *testing.T) {
+	scenario := startObjectWriterWorkerClaim(t, harness.RefusedDecisionSpanLDFlag)
+	first := scenario.run.WaitFor(objectWriterRunWait)
+	stopAll(t, []*executionWorker{scenario.worker})
+	require.Equal(t, 1, first.Code, "stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr)
+	require.Contains(t, first.Stdout, objectWriterUnstoredDecisionMessage)
+	scenario.unblock()
+
+	// The same account as the first node's, whose slot for the proposal no
+	// signed answer settled.
+	worker := scenario.rig.startWorker(executionWorkerConfig(scenario.rig.mailbox), 0,
+		executionNodeHomeEnv(t, scenario.worker.stateDir)...)
+	second := scenario.rig.release()
+	reply := stopAll(t, []*executionWorker{worker})[0]
+
+	require.NotEqual(t, 0, second.Code, "stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr)
+	assert.Contains(t, second.Stdout+second.Stderr, restartUnsealedRunError)
+	assertWorkerClaimNeverAccepted(t, scenario.rig)
+	assert.Empty(t, executionReleasedPackages(second), "nothing was published")
+	for _, tag := range scenario.rig.repo.TagList() {
+		assert.NotContains(t, tag, "@", "no package version was tagged")
+	}
+	assert.True(t, remoteHoldsLock(t, scenario.rig.origin), "the release lock stays for the operator")
+	assert.Contains(t, reply.Stdout, objectWriterHeldSlotMessage, "the node's slot for the proposal stays held")
+}
+
+// TestExecutionUnstorableWorkerClaimDecisionUnknownRetries: the first node's
+// store refuses the decision on the node's claim of the build twice, in a
+// build whose span ends at once, and the receipt lookup that would judge the
+// second refusal fails, so the outcome is
+// not known. The run does not stop: the node submits the claim again, the
+// store accepts objects again meanwhile, and the release completes with the
+// build run once.
+func TestExecutionUnstorableWorkerClaimDecisionUnknownRetries(t *testing.T) {
+	lookups := harness.GitFault{Pattern: objectWriterClaimLookup(objectWriterWorkerTask),
+		ArmAfter: objectWriterGraphPattern, Nth: objectWriterVerdictLookup, Onward: true,
+		Through: objectWriterLastFailedLookup}
+	scenario := startObjectWriterWorkerClaim(t, harness.ImmediateRefusedDecisionLDFlag, lookups)
+	isJudged := assert.Eventually(t, func() bool {
+		stdout, _ := scenario.run.CapturedOutput()
+		return strings.Contains(stdout, objectWriterUnjudgedMessage)
+	}, objectWriterHoldWait, objectWriterHoldPoll)
+	scenario.unblock()
+	res := scenario.run.WaitFor(objectWriterRunWait)
+	stopAll(t, []*executionWorker{scenario.worker})
+
+	require.True(t, isJudged, "the decision refused again was left unsettled\nstdout:\n%s", res.Stdout)
+	assert.GreaterOrEqual(t, scenario.next.Matches(), objectWriterVerdictLookup, "the lookup that judges it was reached")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.NotContains(t, res.Stdout, objectWriterUnstoredDecisionMessage)
+	assert.Equal(t, 1, executionBuildCount(scenario.rig, "core"), "the build ran once: %v", scenario.rig.runs())
+	assert.Equal(t, []string{"core@0.1.0"}, scenario.rig.repo.TagList())
 }
 
 // objectWriterClaimLookup is the pattern of the listing that opens the first
