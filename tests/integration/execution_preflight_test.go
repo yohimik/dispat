@@ -220,6 +220,33 @@ func TestExecutionPreflightPassesThenReleasesLocally(t *testing.T) {
 	assert.NotContains(t, reply.Stdout, executionSecret)
 }
 
+// TestExecutionFirstNodeKilledInTheProbeRoundStartsTheNextRun: a first node
+// killed while its probe is awaited leaves the probe on the mailbox. The next
+// release in the same checkout settles the killed run's lock, deletes that
+// probe, whose signed assignment names the killed run, and completes with a
+// real node, with no step taken by hand.
+func TestExecutionFirstNodeKilledInTheProbeRoundStartsTheNextRun(t *testing.T) {
+	rig := newExecutionRig(t)
+	started := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
+	probe := executionAwaitBranch(t, rig, "probe")
+	started.Signal(syscall.SIGKILL)
+	killed := started.Wait()
+	require.NotEqual(t, 0, killed.Code)
+	require.Contains(t, rig.branches(), "refs/heads/"+probe, "the killed run left its probe")
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
+
+	res := rig.release()
+
+	worker.proc.Signal(syscall.SIGINT)
+	worker.proc.Wait()
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.Contains(t, rig.repo.TagList(), "core@0.1.0")
+	assert.NotContains(t, rig.branches(), "refs/heads/"+probe, "the next run deleted the killed run's probe")
+	assert.False(t, remoteHoldsLock(t, rig.origin), "the next run returned the lock")
+	_, isRetired := executionLine(res, "probe branches of a run that is over were deleted")
+	assert.True(t, isRetired, "stdout:\n%s", res.Stdout)
+}
+
 // TestExecutionPreflightIgnoresUnauthenticReplies: a reply this run cannot
 // authenticate is not an answer. It is logged and left where it is, and the
 // probe's own deadline is what decides how long that is tolerated, so a party

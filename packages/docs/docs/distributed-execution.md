@@ -1451,6 +1451,15 @@ are otherwise eligible for release. Local refs fetched by the run are removed re
 An internal coordination-branch failure is contained to that branch, node preflight or task. A completed run can
 report leftover coordination refs with `W244` and still exit `0`; those refs are not release records.
 
+An orchestrator that stopped while it waited for the probe answers leaves its probe branches under
+`refs/heads/dispat-worker-*`. The next `dispat release` or `dispat run` in the same checkout deletes those probes at
+the tips it read, once each probe's signed assignment names the stopped run, and then settles that run's release
+locks, before it sends its own probes. A node answers the probes it finds in the order of their names, so a probe of
+another run can keep it from a new run's probe. Where a node misses the preflight wait beside such a probe that is
+still unanswered and that the run cannot prove is over, the refusal adds it to the usual explanation: `the mailbox
+also holds unanswered probe branches of another run for this node (<branches>)`. Delete those branches once no
+orchestrator of that run is still running.
+
 For other branches from a crashed run, confirm that no process uses them and that their tips belong to the run's
 authenticated chain before deleting them. Investigate unexpected or unauthenticated tips instead of treating them as
 routine leftovers.
