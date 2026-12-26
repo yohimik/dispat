@@ -2586,3 +2586,57 @@ visited-set updates. The bounded-width assertion now reports its inner
 results with the variable unset, an explicit override and forced timeouts.
 The mathematical claims and enumeration are unchanged. Wolfram execution is
 pending.
+
+## 2026-12-26: A claim held ahead
+
+In `compilation` a node's next task started 42 to 61 ms after its previous build ended (89 ms in the ladder cell),
+where a single-machine scheduler takes 7 to 11 ms. Most of that time lies between the end of one command and the
+grant of the next claim: the outputs are captured, the Result is packed and sent, the first node accepts it and settles
+the package, and only then is the continuation decided and answered. The continuation already overlaps the claim with
+the Result; it cannot overlap it with the command, because the first node decides it at the package settlement.
+
+Section 28.3 now lets a node whose capacity is all held by running commands propose one claim more, its claim held
+ahead, decided and persisted as any claim while the command runs, and start its command as soon as the running
+command ends. Its lease intent takes over the running attempt's lease weight, as the continuation's hand-over does, but
+before that command has ended; the start, not the reservation, waits for the end. Section 28.2's charge rule gains
+its one exception: the claim held ahead is admitted beyond the node's capacity and counted apart until the next
+release of another claim of that node of at least its weight carries it. A throwaway prototype measured the reach:
+in the wide cell the time from one build's end to the next build's start fell from a median of 37.3 to 9.8 ms, in the
+long cell from 45.8 to 8.2 ms, on one machine with five runs of each.
+
+Several forms were rejected. A capacity of one more claim for every node, counted as an ordinary charge, would let
+the ledger charge a node beyond its admitted capacity, and a run beyond its budget, at positions every replaying reader
+checks; counting the claim apart, and admitting it only where another charged claim of the node can carry it, keeps
+the charge within capacity at every ledger position.
+The run budget is not exceeded at all: a claim held ahead fits it as any claim, so a run whose budget is binding
+gains nothing. A marker in the proposal would tell the first node that a claim is meant to be held ahead, but
+proposals and ledger events are decoded strictly by earlier readers, so it would need a new coordination protocol and
+lose mixed versions; the first node instead infers it from the capacity, which a conforming node never exceeds
+otherwise, and the bootstrap signs that the run admits it in a field earlier readers ignore. An earlier first node
+that resumes such a run refuses its replay at the claim held ahead before deciding anything. A claim held ahead of a
+task that depends on the running task, as in the chain and ladder cells, would gain about 14 ms per hand-off there, but
+its input identity is known only after the Result is accepted, so the claim would need a binding by a later signed
+event and a second protocol change; it is not specified.
+
+Which task a node claims ahead decides whether the schedule gets worse, and the first node does not check it: it is
+the node's private ready-task selection. Naming the node's own share entry sends the busy node the second long task in
+the skew cell (3.3 s later at zero cost); claiming ahead where the running task's settlement readies a task that waits
+only for it takes a long chain's next task away from its node (chains 1.25 s later); claiming ahead from a pool
+smaller than its takers leaves another node nothing (chains 0.5 s later). The rule takes all three conditions: no task
+the node may claim waits only for the running task, the pool holds at least as many entries as the share's takers,
+and the node names the entry the share gives the last taker. In a model of the six measured shapes with zero costs it
+completes every shape no later than without claims held ahead. It is not never-worse in general: on random graphs with
+durations drawn from 0.1 to 4 s it completes later in about 40 % of graphs at zero cost, 2 to 4 % on average with
+costs, because a claim held ahead commits a task before the node is known to run its current task long, which the
+held-up rule learns only later. A stricter pool condition removes that loss on average and most of the gain in the
+long cell with it.
+
+The model's new block enumerates every interleaving of a node that runs one task and claims another ahead, a second
+node that may claim the same task, a first-node crash between deciding and persisting, a run stop and a crash of the
+node at every step: at most one command on the node, one persisted claim of the task, the ordinary charge within the
+slot, no command without the node's own claim or after its Cancel, and the task's end reachable from every state. Its
+controls fail: a start that does not wait for the running command, a restarted node that starts its claim without a
+pending ref, a first node that does not check that the task is unclaimed, a start that does not read the task ref
+again, and a node without the share's condition. A second part replays the six shapes with and without claims held
+ahead, and each dropped condition delays the shape named above. Both pass in Mathics 10.0.1 run as a separate block,
+and have not been run in Wolfram. Vector 63 is new.

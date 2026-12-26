@@ -10916,7 +10916,10 @@ bodies; it requires no external relay service. The same configuration schema ser
 Local node capacity bounds simultaneous command tasks across runs. A run also respects its existing build,
 publish, stage, recording and owner-lane limits; adding nodes does not multiply a run-wide budget. A delegable
 command attempt consumes its applicable weighted node and run-wide budgets from accepted claim until terminal
-completion or safely acknowledged cancellation. First-only publication and native recording retain their
+completion or safely acknowledged cancellation. A claim held ahead (§28.3) is the one exception on the node: it is
+admitted beyond the node's capacity and counted apart from it until the release of another claim of that node
+carries it, and its command never starts while the command whose lease weight it took over runs, so a node's commands
+never exceed its capacity. First-only publication and native recording retain their
 owner-lane and run-wide budget accounting without a peer claim. An unanswered timeout alone never frees a
 possibly active attempt.
 An unclaimed reservation consumes no task capacity. Shared workspace writes serialize or use isolated task
@@ -11237,6 +11240,43 @@ reader verifies an attempt's finality by it and without that refusal elsewhere: 
 field added to one of them that a reader must act on is therefore bound only under a coordination protocol version
 that every earlier reader refuses before any effect, as a frame's runtime is.
 
+**Claim held ahead.** In a `compilation` run whose bootstrap signs it, a node all of whose capacity is held by running
+commands MAY propose one claim more, its claim held ahead, so that the task starts as soon as one of those commands
+ends instead of after that command's Result is accepted. A first node signs it only in `compilation`. The claim held
+ahead is an ordinary proposal: it binds its input identity, and nothing in it marks it as held ahead. Its lease intent
+takes over the weight of the lease of one of the node's running attempts of the run, its predecessor, of at least the
+claimed task's weight, while the predecessor's command still runs (the lease hand-over below). The first node admits
+a claim that the node's admitted capacity does not hold at the tip only as a claim held ahead, and only where the
+run's bootstrap signs claims held ahead, no claim of that node is held ahead already, and a claim of that node of at
+least the task's weight is charged on its capacity; the run budget admits it as any claim, and every other condition
+of the ordinary claim rule applies unchanged. Otherwise the claim is refused as over node capacity, as before. A
+claim held ahead is counted apart from the node's capacity until the first release (§28.4) after it of another claim
+of that node of at least its weight, a terminal, a retry-ready event or a pickup settlement; it is then charged on
+the weight that release frees, and its own release before that frees nothing of the node's capacity. The claims
+charged on a node's capacity therefore never exceed it, and a node holds at most one claim ahead. A ledger reader
+that checks node capacity counts claims held ahead by the same rule; one that does not implement it refuses its
+replay at the first claim held ahead, before it decides anything. Once granted, the node verifies the assignment and
+MAY materialize the task's inputs, but it creates its pending ref, and so starts the command, only once the
+predecessor's command has ended with no process of it left running, and it reads the task ref again after
+confirming the pending ref, as for any claim; where the predecessor's process group is not known stopped, the
+claimed task's command never starts on that weight, and the node reports the attempt as failed before its inputs.
+The node counts the claimed task's deadline from the grant, as it counts any other task's from its start, so the wait
+for the predecessor never extends it; a deadline that passes before the predecessor's command ended ends the attempt
+under its deadline, no command having run. A node
+holding a claim ahead sends no continuation with its predecessor's Result, whose lease takes part in a hand-over
+already, and a draining node proposes none. The node chooses the task by its private ready-task selection, by the
+share (above) taken at its feed position as for a continuation of the predecessor: it proposes a claim held ahead
+only where no task it may claim has the predecessor as its only predecessor without a terminal, and where the
+share's pool holds at least as many entries as nodes it is taken among, and it then names the entry the share
+gives the last of those nodes. That keeps a chain on its node and leaves each other node its own entry while the
+pool lasts; the first node does not check it, and a node that departs from it costs schedule, not safety. A claim
+held ahead is otherwise an accepted attempt as any other: run stopping, cancellation, drain, refusal and a first
+node's restart follow the ordinary rules. A node that restarts before it created the pending ref of its claim held
+ahead never creates it, so the attempt is one whose command never started and settles as any such attempt.
+Claims held ahead add no field to any proposal, decision, receipt or ledger event. The bootstrap field that signs
+them is one earlier readers ignore: an earlier node never proposes a claim held ahead, and an earlier first node
+never signs the field, so a newer node in its run never proposes one either.
+
 An implementation that may admit a claim bound to an earlier position MUST sign that in the run's bootstrap, so that
 a node or late joiner that does not implement this rule refuses the run before any effect, under
 `execution-configuration`, and a later process that does not implement it refuses to read or reconcile the run. An
@@ -11467,6 +11507,12 @@ verification releases its own intent, or, where the node reports the attempt it 
 attempt's lease at the finality of that attempt, and frees nothing the finishing lease still holds. No two commands ever run on
 shared weight: the continuation's command starts only after its claim is granted and its pending ref confirmed, and
 the finishing command had ended before the hand-over.
+A claim held ahead's lease intent (above) takes over the weight of its predecessor's lease in the same way, by the
+same counts and releases, while the predecessor's command still runs, where that lease is held by the same node for
+an attempt of the same run, takes part in no other hand-over and is of at least the claimed task's weight; the
+node's used capacity does not grow. No two commands run on shared weight here either: the claimed task's command
+starts only once the predecessor's command has ended with no process of it left running and its own pending ref is
+confirmed.
 A capacity increase counts only after a signed admission and local authority confirmation. A decrease or
 drain cannot fall below occupied weight or release a running lease. On first-node restart, the signed
 membership ledger and task refs reconstruct eligibility before any new claim, and local durable leases remain
@@ -12348,6 +12394,31 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     its Result by the acceptance and terminal in the ledger, releases task 1's lease at that terminal, and releases
     the intent for task 2 once the ledger shows the package settlement without a claim of task 2 or the run sealed;
     no command runs twice.
+63. A claim held ahead (§28.3): nodes A and B of one slot each, in a `compilation` run whose bootstrap signs claims
+    held ahead. A runs task 1, B runs task 5, and tasks 2, 3 and 4 are ready, unclaimed and independent of task 1.
+    A's feed shows B busy, so the share is taken among A and B over three entries, and A proposes the entry it gives
+    the last of them; its lease intent takes over task 1's lease while task 1's command runs, and A's used capacity
+    stays 1. The first node finds A's capacity full and admits the claim as held ahead, because no claim of A is held
+    ahead and task 1's claim of the same weight is charged on A; A's charged weight stays 1 and the claim is counted
+    apart. A second claim of A beyond its capacity is refused as over node capacity, and so is a claim of weight 2
+    where A holds no charged claim of weight 2. A's claim held ahead is refused as over the run budget where the
+    budget holds no further task. Once granted, A fetches and verifies the assignment and materializes the checkout,
+    creates its pending ref only after task 1's command has ended with no process left, reads the task ref again,
+    and starts the command; task 1's Result is captured and sent beside it, and A sends no continuation with it.
+    Task 1's terminal releases its claim and the claim held ahead is charged on that weight: A's charged weight stays
+    1. Where task 2 ends first, as a short task does while task 1's Result is still settling, its terminal frees
+    nothing of A's capacity and task 1's terminal later frees its weight. Where the run stops before task 1's command
+    ends, A's claim held ahead receives its Cancel, A reads it after its pending ref and acknowledges it with no
+    command started. Where task 1's process group is not known stopped, A never starts task 2's command on that
+    weight and reports task 2 as failed before its inputs. Where task 2's deadline passes before task 1's command
+    ends, A reports task 2 as failed under its deadline, no command having run. Where A restarts before task 1's command ended, A never creates task 2's pending
+    ref; the attempt settles as one whose command never started, and A's slot journal counts the shared weight once
+    until both leases settle. Where only task 2 is ready and B counts, the pool holds fewer entries than the nodes
+    it is taken among, and where task 1's settlement makes ready a task that waits only for task 1, A proposes no
+    claim held ahead and sends a continuation as before. A replaying reader that counts
+    claims held ahead rebuilds the same charges; one that does not refuses the replay at the claim held ahead. In a
+    run whose bootstrap does not sign claims held ahead, in `hybrid` and in `interpretation`, A's claim beyond its
+    capacity is refused as over node capacity and A proposes none.
 
 ### 28.9 Operational diagnostics
 

@@ -4340,6 +4340,234 @@ requireTrue["fleet link URLs, negative control: the earlier reading that refuses
     Select[linkUrlPinned, anyUser[#[[2]]] =!= #[[3]] &][[All, 1]] ===
       {"ssh://git@example.test/acme/sdk.git", "git@example.test:acme/sdk.git"}]];
 
+(* A claim held ahead (§28.3): a node whose slot is held by its running task P proposes a
+   claim of another task B, its lease intent taking over P's lease weight, and starts B's
+   command only once P's command has ended. Safety and liveness by enumeration of every
+   interleaving: node n1 (one slot) runs P and may claim B ahead; node n2 (one slot) is busy
+   with another task or free and may claim B by the ordinary rule. The first node decides,
+   may crash between deciding and persisting, and may stop the run; n1 may crash once at any
+   step, and its processes may outlive the crash. Checked: at most one command on n1, at most
+   one persisted claim of B, n1's ordinary charge within its slot and at most one claim held
+   ahead, no command without the node's own persisted claim or after its Cancel, no claim
+   ahead proposed while n2 is free, and a final state (B's terminal, P's terminal or the run
+   stopped, no command of B left running) reachable from every state without a further crash.
+   Negative controls: a start that does not wait for P's end, a restarted node that starts
+   its claim without a pending ref, a first node that does not check that B is unclaimed, a
+   start that does not read the task ref again and a node without the share's condition each
+   break the property named. Not modelled: weights other than one, several slots, a third
+   node, a process group not known stopped (whose claim ahead never starts), and the
+   deadline; the Go tests cover them. *)
+(* state: {p, known, b, claim, by, ahead, n2, stop, crashed, claims, lateRun}
+   p      P's command on n1: "run", "end", or "fin" (its terminal is written)
+   known  n1 knows P's command ended (lost at a crash)
+   b      n1's attempt of B: "none", "intent", "granted", "pending", "run", "end", "rel",
+          after a crash "orph" (no pending ref), "orphPend", "orphRun", "orphEnd"
+   claim  the ledger for B: "none", "dec" (decided, not persisted), "claimed", "refused", "term"
+   by     the node of the persisted claim: None, "n1", "n2"
+   ahead  the ledger counts n1's claim of B apart (1) or not (0)
+   n2     "busy", "free", "runB", "done"
+   stop   the run is stopping; crashed: n1 crashed; claims: persisted claims of B;
+   lateRun: a command of B started after its Cancel *)
+aheadInit[n2_] := {"run", False, "none", "none", None, 0, n2, False, False, 0, False};
+aheadSpec = "spec"; aheadNoWait = "noWait"; aheadAdopt = "adopt"; aheadNoFairness = "noFairness";
+aheadNoClaimCheck = "noClaimCheck"; aheadNoReread = "noReread";
+aheadRunning[s_] := Boole[s[[1]] === "run"] + Boole[MemberQ[{"run", "orphRun"}, s[[3]]]];
+aheadOrdinary[s_] := Boole[s[[1]] =!= "fin"] + Boole[s[[4]] === "claimed" && s[[5]] === "n1" && s[[6]] == 0];
+aheadStep[s_, rule_, withCrash_] := Module[{p = s[[1]], known = s[[2]], b = s[[3]], claim = s[[4]], by = s[[5]],
+    ahead = s[[6]], n2 = s[[7]], stop = s[[8]], crashed = s[[9]], claims = s[[10]], late = s[[11]], out = {}, set},
+  set[pairs_] := AppendTo[out, ReplacePart[s, pairs]];
+  (* n1 proposes B ahead while P runs, its lease intent on P's weight, only where its feed shows
+     n2 busy: with n2 free the share's pool of one task is smaller than its two takers *)
+  If[!crashed && p === "run" && b === "none" && claim =!= "term" && (n2 =!= "free" || rule === aheadNoFairness),
+    set[{3 -> "intent"}]];
+  (* the first node decides n1's proposal: B unclaimed and the run not stopping; P's charge
+     is the claim of n1 that admits B as held ahead *)
+  If[b === "intent" && claim === "none", If[!stop, set[{4 -> "dec"}], set[{4 -> "refused"}]]];
+  If[claim === "dec", set[{4 -> "claimed", 5 -> "n1", 6 -> If[p =!= "fin", 1, 0], 10 -> claims + 1}];
+    set[{4 -> "none"}]];
+  (* n1 reads the answer, by receipt or by the ledger *)
+  If[b === "intent" && claim === "claimed" && by === "n1", set[{3 -> "granted"}]];
+  If[b === "intent" && (claim === "refused" || claim === "term" || claim === "claimed" && by === "n2"),
+    set[{3 -> "rel"}]];
+  (* the start: the pending ref only after P's command ended, then the task ref read again *)
+  If[b === "granted" && (known || rule === aheadNoWait), set[{3 -> "pending"}]];
+  If[b === "pending",
+    If[!stop || rule === aheadNoReread, set[{3 -> "run", 11 -> late || stop}], set[{3 -> "rel", 4 -> "term"}]]];
+  If[b === "run", set[{3 -> "end"}]];
+  If[b === "end", set[{3 -> "rel", 4 -> "term", 6 -> 0}]];
+  (* P's command ends; its Result is settled later, which releases its charge to the claim ahead *)
+  If[p === "run", set[{1 -> "end", 2 -> !crashed}]];
+  If[p === "end" && !crashed, set[{1 -> "fin", 6 -> 0}]];
+  (* n2: its own task ends; free, it proposes B, the first node checks B is unclaimed *)
+  If[n2 === "busy", set[{7 -> "free"}]];
+  If[n2 === "free" && (claim === "none" || claim === "refused" || rule === aheadNoClaimCheck && claim =!= "term"),
+    set[{7 -> "runB", 4 -> "claimed", 5 -> "n2", 6 -> 0, 10 -> claims + 1}]];
+  If[n2 === "runB", set[{7 -> "done", 4 -> "term"}]];
+  (* the run stops: a claim not yet started gets its Cancel (read at the start above) *)
+  If[!stop, set[{8 -> True}]];
+  (* n1 crashes once: what it knew is lost, its leases stay; a restarted node never starts a
+     claim held ahead that has no pending ref; P and B processes may outlive the crash *)
+  If[withCrash && !crashed,
+    set[{9 -> True, 2 -> False, 3 -> Switch[b, "intent", "orph", "granted", "orph", "pending", "orphPend",
+      "run", "orphRun", "end", "orphEnd", _, b]}]];
+  If[b === "orphRun", set[{3 -> "orphEnd"}]];
+  If[rule === aheadAdopt && b === "orph" && claim === "claimed", set[{3 -> "run"}]];
+  (* after the crash the first node fences: an attempt without a pending ref is settled as never
+     started; P's and an uncertain attempt's outcome stop the run *)
+  If[crashed && b === "orph" && claim === "claimed" && by === "n1", set[{3 -> "rel", 4 -> "term", 6 -> 0}]];
+  If[crashed && !stop, set[{8 -> True}]];
+  If[crashed && p === "end", set[{1 -> "fin", 6 -> 0}]];
+  If[crashed && MemberQ[{"orphPend", "orphEnd"}, b] && stop, set[{3 -> "rel", 4 -> "term", 6 -> 0}]];
+  out];
+aheadExplore[init_, rule_, withCrash_] := Module[{all = {init}, frontier = {init}, next},
+  While[frontier =!= {},
+    next = Complement[Union[Flatten[aheadStep[#, rule, withCrash] & /@ frontier, 1]], all];
+    all = Union[all, next]; frontier = next];
+  all];
+aheadOneCommand[s_] := aheadRunning[s] <= 1;
+aheadOneClaim[s_] := s[[10]] <= 1;
+aheadNotLate[s_] := !s[[11]];
+aheadOwnClaim[s_] := (!MemberQ[{"pending", "run", "end"}, s[[3]]] || MemberQ[{"claimed", "term"}, s[[4]]] && s[[5]] === "n1") &&
+  (s[[7]] =!= "runB" || s[[5]] === "n2");
+aheadSafe[s_] := aheadOneCommand[s] && aheadOneClaim[s] && aheadOrdinary[s] <= 1 && s[[6]] <= 1 && aheadNotLate[s] &&
+  aheadOwnClaim[s];
+aheadFinal[s_] := s[[4]] === "term" && (s[[1]] === "fin" || s[[8]]) && !MemberQ[{"pending", "run", "orphRun"}, s[[3]]];
+(* liveness: from every reachable state, with no further crash, a final state is reachable;
+   computed backwards from the final states over the successors without a crash *)
+aheadLive[states_, rule_] := Module[{index, succ, good, changed = True},
+  Do[index[states[[j]]] = j, {j, Length[states]}];
+  succ = Table[(index[#] & /@ aheadStep[states[[i]], rule, False]), {i, Length[states]}];
+  good = aheadFinal /@ states;
+  While[changed,
+    changed = False;
+    Do[If[!good[[i]] && AnyTrue[succ[[i]], good[[#]] &], good[[i]] = True; changed = True], {i, Length[states]}]];
+  AllTrue[good, TrueQ]];
+(* a claim held ahead is proposed only while n2 is not free *)
+aheadFair[states_, rule_] := AllTrue[states, Function[st,
+  AllTrue[aheadStep[st, rule, True], !(st[[3]] === "none" && #[[3]] === "intent" && st[[7]] === "free") &]]];
+
+aheadStates = Table[aheadExplore[aheadInit[n2], aheadSpec, True], {n2, {"busy", "free"}}];
+requireTrue["claim held ahead: every state of both starts (n2 busy or free), a crash of n1 at every step and a first-node crash between deciding and persisting included, runs at most one command on n1, persists at most one claim of B, keeps n1's ordinary charge within its slot and at most one claim ahead, starts no command without its persisted claim or after its Cancel, proposes no claim ahead while n2 is free, and reaches the end of B from every state",
+  AllTrue[aheadStates, AllTrue[#, aheadSafe] &] && AllTrue[aheadStates, aheadLive[#, aheadSpec] &] &&
+    AllTrue[aheadStates, aheadFair[#, aheadSpec] &] &&
+    MemberQ[aheadStates[[1]], {"end", True, "run", __}] &&
+    !MemberQ[aheadStates[[2]], {_, _, "granted", __}] ];
+(* negative controls, one check each: every weakened rule must break the property it guards *)
+requireTrue["claim held ahead, negative control: a start that does not wait for the predecessor's end runs two commands on n1",
+  !AllTrue[aheadExplore[aheadInit["busy"], aheadNoWait, True], aheadOneCommand]];
+requireTrue["claim held ahead, negative control: a restarted node that starts its claim without a pending ref runs two commands on n1 and runs B without a claim of its own",
+  With[{states = aheadExplore[aheadInit["busy"], aheadAdopt, True]}, !AllTrue[states, aheadOneCommand] && !AllTrue[states, aheadOwnClaim]]];
+requireTrue["claim held ahead, negative control: a first node that does not check that B is unclaimed persists two claims of B",
+  !AllTrue[aheadExplore[aheadInit["busy"], aheadNoClaimCheck, True], aheadOneClaim]];
+requireTrue["claim held ahead, negative control: a start that does not read the task ref again starts B after its Cancel",
+  !AllTrue[aheadExplore[aheadInit["busy"], aheadNoReread, True], aheadNotLate]];
+requireTrue["claim held ahead, negative control: a node without the share's condition proposes a claim ahead while n2 is free",
+  !aheadFair[aheadExplore[aheadInit["free"], aheadNoFairness, True], aheadNoFairness]];
+
+(* Schedules of the six measured shapes (EXPERIMENT-MEASUREMENTS.md) with every cost zero:
+   two one-slot nodes, a node takes its share when idle, a finished node sends a
+   continuation for its share, and with claims held ahead a node whose slot is busy claims
+   one task ahead, which starts when its running task ends. Events at one time are taken
+   settlements first, then ends, then claims ahead, then continuations, each in node or task
+   order; a node tries a claim ahead 5 ms after a start and at every settlement. The rule:
+   no task the node may claim has P as its only predecessor without a terminal, the share's
+   pool holds at least as many entries as its takers, and the node names the entry the share
+   gives the last taker. Checked: every shape completes no later than without claims ahead,
+   every task once, and claims ahead are taken in wide, long, skew and chains. Negative
+   controls: naming the node's own share entry delays skew by 3,300 ms, dropping the first
+   condition delays chains by 1,250 ms, and dropping the pool's condition by 500 ms. With
+   costs, and on other graphs, the rule can complete later (DESIGN-HISTORY.md, 2026-12-26). *)
+aheadShapes = {
+  {"wide", Table[{250, {}}, {16}]},
+  {"long", Table[{2000, {}}, {8}]},
+  {"skew", Table[{If[i <= 2, 4000, 100], {}}, {i, 16}]},
+  {"chain", Table[{100, If[i > 1, {i - 1}, {}]}, {i, 12}]},
+  {"ladder", Table[{1000, If[i > 2, {2 Quotient[i - 1, 2] - 1, 2 Quotient[i - 1, 2]}, {}]}, {i, 10}]},
+  {"chains", Module[{out = {}, n = 0, prev},
+    Do[prev = 0; Do[n++; AppendTo[out, {If[u <= 4, 750, 250], If[prev > 0, {prev}, {}]}]; prev = n, {len}],
+      {u, 1, 8}, {len, {{1, 2, 4, 8, 1, 1, 1, 1}[[u]]}}]; out]}};
+aheadPathLengths[tasks_] := Module[{pl, succ = Table[{}, {Length[tasks]}]},
+  Do[Do[AppendTo[succ[[p]], t], {p, tasks[[t, 2]]}], {t, Length[tasks]}];
+  Do[pl[t] = 1 + Max[Append[pl /@ succ[[t]], 0]], {t, Length[tasks], 1, -1}];
+  Table[pl[t], {t, Length[tasks]}]];
+(* variant: "none" (no claim ahead, today), "rule" (the rule), "share" (the claim ahead
+   names the node's own share entry), "noReadied" (no readied-first condition), "noPool"
+   (no condition on the pool's size) *)
+aheadSchedule[tasks_, variant_] := Module[{n = Length[tasks], pl, state, remaining, claims = {{}, {}},
+    running = {None, None}, held = {None, None}, aheadCount = 0, ends, events = {}, seq = 0, pool, lastClaim, before,
+    takers, share, claimOf, start, tryAhead, tryIdle, ev, at, kind, data, t, s, m},
+  pl = aheadPathLengths[tasks];
+  remaining = Length[#[[2]]] & /@ tasks;
+  state = If[# == 0, "ready", "wait"] & /@ remaining;
+  ends = Table[0, {n}];
+  pool[] := SortBy[Select[Range[n], state[[#]] === "ready" &], {-pl[[#]], #} &];
+  lastClaim[x_] := If[claims[[x]] === {}, 0, Last[claims[[x]]]];
+  before[x_, ref_] := With[{prior = Select[claims[[x]], # < ref &]}, If[prior === {}, None, Last[prior]]];
+  takers[x_, ref_] := Module[{since = before[x, ref], y = 3 - x, room, heldUp},
+    room = running[[y]] === None && held[[y]] === None;
+    heldUp = !room && If[since === None, claims[[y]] === {}, lastClaim[y] <= since];
+    Sort[If[heldUp, {x}, {x, y}]]];
+  share[p_, x_, tk_] := p[[Floor[(First[First[Position[tk, x]]] - 1) Length[p] / Length[tk]] + 1]];
+  claimOf[x_, task_] := (seq++; AppendTo[claims[[x]], seq]; state[[task]] = "claimed"; seq);
+  start[x_, task_, sq_, time_] := (running[[x]] = {task, sq, time + tasks[[task, 1]]};
+    AppendTo[events, {time + tasks[[task, 1]], 1, x, "end", x}]);
+  tryAhead[x_] := Module[{p, tk, pick},
+    If[variant === "none" || held[[x]] =!= None || running[[x]] === None, Return[Null]];
+    If[variant =!= "noReadied" && AnyTrue[Range[n], MemberQ[tasks[[#, 2]], running[[x, 1]]] && remaining[[#]] == 1 &],
+      Return[Null]];
+    p = pool[];
+    If[p === {}, Return[Null]];
+    tk = takers[x, running[[x, 2]]];
+    If[variant =!= "noPool" && Length[p] < Length[tk], Return[Null]];
+    pick = If[variant === "share", share[p, x, tk], p[[Floor[(Length[tk] - 1) Length[p] / Length[tk]] + 1]]];
+    aheadCount++; held[[x]] = {pick, claimOf[x, pick]}];
+  tryIdle[x_, time_] := Module[{p, tk, pick, sq},
+    If[running[[x]] =!= None || held[[x]] =!= None, Return[Null]];
+    p = pool[];
+    If[p === {}, Return[Null]];
+    tk = takers[x, lastClaim[x] + 1];
+    pick = share[p, x, tk];
+    sq = claimOf[x, pick];
+    start[x, pick, sq, time];
+    AppendTo[events, {time + 5, 2, x, "ahead", x}]];
+  tryIdle[1, 0]; tryIdle[2, 0];
+  While[events =!= {},
+    ev = First[SortBy[events, {#[[1]], #[[2]], #[[3]]} &]];
+    events = DeleteCases[events, ev, {1}, 1];
+    {at, kind, data} = {ev[[1]], ev[[4]], ev[[5]]};
+    Which[
+      kind === "end",
+        {t, s} = Take[running[[data]], 2]; running[[data]] = None; ends[[t]] = at;
+        AppendTo[events, {at, 0, t, "settle", t}];
+        If[held[[data]] =!= None,
+          start[data, held[[data, 1]], held[[data, 2]], at]; held[[data]] = None;
+          AppendTo[events, {at + 5, 2, data, "ahead", data}],
+          AppendTo[events, {at, 3, 10000 data + s, "cont", {data, s}}]],
+      kind === "settle",
+        state[[data]] = "done";
+        Do[If[MemberQ[tasks[[u, 2]], data], remaining[[u]]--; If[remaining[[u]] == 0, state[[u]] = "ready"]], {u, n}];
+        tryAhead[1]; tryAhead[2],
+      kind === "cont",
+        m = data[[1]];
+        If[running[[m]] === None && held[[m]] === None,
+          If[pool[] =!= {},
+            With[{pick = share[pool[], m, takers[m, data[[2]]]]},
+              start[m, pick, claimOf[m, pick], at]; AppendTo[events, {at + 5, 2, m, "ahead", m}]]];
+          tryIdle[1, at]; tryIdle[2, at]],
+      kind === "ahead", tryAhead[data]]];
+  {Max[ends], Sort[Flatten[claims]] === Range[n] && AllTrue[ends, # > 0 &], aheadCount}];
+aheadScheduleDiffs[variant_] := Table[With[{today = aheadSchedule[shape[[2]], "none"], ahead = aheadSchedule[shape[[2]], variant]},
+  {shape[[1]], today[[1]], ahead[[1]] - today[[1]], today[[2]] && ahead[[2]], ahead[[3]]}], {shape, aheadShapes}];
+requireTrue["claim held ahead, six shapes with zero costs: wide, long, skew, chain, ladder and chains complete at 2000, 8000, 4700, 1200, 5000 and 6250 ms with and without claims held ahead, every task once, with 13, 5, 13, 0, 0 and 6 claims ahead",
+  aheadScheduleDiffs["rule"] === {{"wide", 2000, 0, True, 13}, {"long", 8000, 0, True, 5}, {"skew", 4700, 0, True, 13},
+    {"chain", 1200, 0, True, 0}, {"ladder", 5000, 0, True, 0}, {"chains", 6250, 0, True, 6}}];
+requireTrue["claim held ahead, six shapes, negative control: naming the node's own share entry delays skew by 3300 ms and no other shape",
+  aheadScheduleDiffs["share"][[All, 3]] === {0, 0, 3300, 0, 0, 0}];
+requireTrue["claim held ahead, six shapes, negative control: no readied-first condition delays chains by 1250 ms and no other shape",
+  aheadScheduleDiffs["noReadied"][[All, 3]] === {0, 0, 0, 0, 0, 1250}];
+requireTrue["claim held ahead, six shapes, negative control: no condition on the pool's size delays chains by 500 ms and no other shape",
+  aheadScheduleDiffs["noPool"][[All, 3]] === {0, 0, 0, 0, 0, 500}];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
