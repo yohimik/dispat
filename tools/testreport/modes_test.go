@@ -473,3 +473,60 @@ func TestDeliveriesAreReadLabelledAndChecked(t *testing.T) {
 		}
 	})
 }
+
+// TestEvidenceRepetitionsAreCheckedAndKeptOutOfTheWindow: a record's untimed
+// evidence repetitions are validated as repetitions are, a repeated or
+// impossible one is refused, and none of them moves the window figure.
+func TestEvidenceRepetitionsAreCheckedAndKeptOutOfTheWindow(t *testing.T) {
+	withEvidence := func(t *testing.T, change func(evidence map[string]any)) map[string]any {
+		t.Helper()
+		verdict := readModeVerdict(t, modeReleaseCell)
+		record := verdict["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)
+		content, err := json.Marshal(record["runs"].([]any)[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidence := map[string]any{}
+		if err := json.Unmarshal(content, &evidence); err != nil {
+			t.Fatal(err)
+		}
+		evidence["wallSeconds"] = 99.0
+		change(evidence)
+		record["evidence"] = []any{evidence}
+		return verdict
+	}
+	dir := t.TempDir()
+	writeModeCell(t, dir, modeReleaseCell, withEvidence(t, func(map[string]any) {}))
+	campaign, err := readExperiments(dir)
+	if err != nil {
+		t.Fatalf("a record with an evidence repetition was refused: %v", err)
+	}
+	var markdown strings.Builder
+	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(markdown.String(), "99.000s") {
+		t.Errorf("the evidence repetition entered the window:\n%s", markdown.String())
+	}
+	for name, change := range map[string]func(map[string]any){
+		"below the first":     func(evidence map[string]any) { evidence["repetition"] = 0 },
+		"failed with no word": func(evidence map[string]any) { evidence["status"] = "failed" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeModeCell(t, dir, modeReleaseCell, withEvidence(t, change))
+			if _, err := readExperiments(dir); err == nil {
+				t.Fatal("an impossible evidence repetition was accepted")
+			}
+		})
+	}
+	t.Run("an empty delivery reads as absent", func(t *testing.T) {
+		verdict := readModeVerdict(t, modeReleaseCell)
+		verdict["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["delivery"] = ""
+		dir := t.TempDir()
+		writeModeCell(t, dir, modeReleaseCell, verdict)
+		if _, err := readExperiments(dir); err != nil {
+			t.Fatalf("an empty delivery was refused: %v", err)
+		}
+	})
+}

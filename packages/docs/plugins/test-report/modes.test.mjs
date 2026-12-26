@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import test from 'node:test';
-import {deliveryLabel, deliveryOf, firstStartsText, modeLabel, modeRows, runnerLabel, spreadOf, spreadSecondsText} from './modes.ts';
+import {deliveryLabel, deliveryOf, firstStartsText, modeLabel, modeRows, runnerLabel, runnerOf, spreadOf, spreadSecondsText} from './modes.ts';
 import {buildSummaryRows, buildExecutorsReady, buildFirstTaskStart, buildModeLabel} from './build.ts';
 import {llvmRows} from './llvm.ts';
 import {validateReport} from './validate.ts';
@@ -229,4 +229,31 @@ test('every row says what started its tasks, and a runner a tool lacks is refuse
     dispat.modes.modes[1].runner = runner;
     assert.throws(() => validateReport(report(mutated)), /has no runner/);
   }
+});
+
+test('an empty runner or delivery reads as absent, as the report tool reads it', () => {
+  assert.equal(deliveryOf({tool: 'nx', record: {mode: 'manual-split', delivery: ''}}), 'harness');
+  assert.equal(deliveryOf({tool: 'dispat', record: {mode: 'compilation', delivery: ''}}), 'mailbox');
+  assert.equal(runnerOf({tool: 'turbo', record: {runner: ''}}), 'npm');
+  const cells = recordedCells();
+  cells.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat').modes.modes[0].delivery = '';
+  assert.doesNotThrow(() => validateReport(report(cells)));
+});
+
+test('evidence repetitions are read and checked like timed ones, and never enter the window', () => {
+  const cells = recordedCells();
+  const dispat = cells.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');
+  const record = dispat.modes.modes[0];
+  const window = record.summary.wallSeconds;
+  record.evidence = [{...structuredClone(record.runs[0]), repetition: 1, wallSeconds: 99}];
+  const rows = modeRows({cells: validateReport(report(cells)).experiments.cells});
+  assert.equal(rows.find((row) => row.cell === 'release' && row.mode === record.mode).window, spreadSecondsText({spread: window}));
+  const repeated = structuredClone(cells);
+  const again = repeated.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat').modes.modes[0];
+  again.evidence.push(structuredClone(again.evidence[0]));
+  assert.throws(() => validateReport(report(repeated)), /evidence repetitions/);
+  const broken = structuredClone(cells);
+  const failed = broken.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat').modes.modes[0].evidence[0];
+  Object.assign(failed, {status: 'failed', reason: ''});
+  assert.throws(() => validateReport(report(broken)), /failed repetition/);
 });

@@ -35,6 +35,8 @@ export interface ExperimentModeRecord {
   /** How the source and outputs were delivered; a record without it delivered them as its tool and mode always did. */
   delivery?: string;
   runs: ExperimentModeRun[];
+  /** Untimed repetitions at debug level with Git tracing, after the timed ones: the counted columns come from them, no time figure does. */
+  evidence?: ExperimentModeRun[];
   summary: ExperimentModeSummary;
 }
 
@@ -282,6 +284,12 @@ export function validateModes(options: ValidateModesOptions): ExperimentModes {
     for (const [runIndex, run] of record.runs.entries()) {
       validateRun({run: {...run, hopSeconds: run.hopSeconds ?? [], orderViolations: run.orderViolations ?? []}, cell, at: `${recordAt}.runs[${runIndex}]`});
     }
+    const evidence = record.evidence ?? [];
+    requireModes({condition: Array.isArray(evidence) && new Set(evidence.map((run) => run.repetition)).size === evidence.length &&
+      evidence.every((run) => run.repetition >= FIRST_REPETITION), at: recordAt, reason: 'evidence repetitions are repeated or below the first'});
+    for (const [runIndex, run] of evidence.entries()) {
+      validateRun({run: {...run, hopSeconds: run.hopSeconds ?? [], orderViolations: run.orderViolations ?? []}, cell, at: `${recordAt}.evidence[${runIndex}]`});
+    }
     validateSummary({record, at: recordAt});
   }
   return result;
@@ -343,7 +351,7 @@ interface RunnerOfOptions { tool: string; record: ExperimentModeRecord }
 /** The runner a record names, or the tool's default for a record written before runners were recorded. */
 export function runnerOf(options: RunnerOfOptions): string {
   const {tool, record} = options;
-  return record.runner ?? RUNNERS_BY_TOOL[tool]?.[0] ?? '';
+  return record.runner || (RUNNERS_BY_TOOL[tool]?.[0] ?? '');
 }
 
 interface DeliveryOfOptions { tool: string; record: Pick<ExperimentModeRecord, 'mode' | 'delivery'> }
@@ -354,7 +362,7 @@ interface DeliveryOfOptions { tool: string; record: Pick<ExperimentModeRecord, '
  */
 export function deliveryOf(options: DeliveryOfOptions): string {
   const {tool, record} = options;
-  if (record.delivery !== undefined) {
+  if (record.delivery) {
     return record.delivery;
   }
   if (record.mode === 'local') {

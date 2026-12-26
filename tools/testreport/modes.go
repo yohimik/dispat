@@ -106,10 +106,14 @@ type ModesCell struct {
 
 // ModeRecord is one mode's repetitions and their summary.
 type ModeRecord struct {
-	Mode     string      `json:"mode"`
-	Runner   string      `json:"runner,omitempty"`
-	Delivery string      `json:"delivery,omitempty"`
-	Runs     []ModeRun   `json:"runs"`
+	Mode     string    `json:"mode"`
+	Runner   string    `json:"runner,omitempty"`
+	Delivery string    `json:"delivery,omitempty"`
+	Runs     []ModeRun `json:"runs"`
+	// Evidence is the untimed repetitions run at debug level with Git
+	// tracing after the timed ones; the counted columns are read from them
+	// and no time figure is. Older records have none.
+	Evidence []ModeRun   `json:"evidence,omitempty"`
 	Summary  ModeSummary `json:"summary"`
 }
 
@@ -273,6 +277,14 @@ func validateModeRecord(result *ModesResult, mode ModeRecord) error {
 		}
 		repetitions[run.Repetition] = true
 		problems = append(problems, prefixProblems(fmt.Sprintf("repetition %d", run.Repetition), validateModeRun(result.Cell, run)))
+	}
+	evidence := map[int]bool{}
+	for _, run := range mode.Evidence {
+		if run.Repetition < 1 || evidence[run.Repetition] {
+			problems = append(problems, fmt.Errorf("evidence repetition %d is below 1 or repeated", run.Repetition))
+		}
+		evidence[run.Repetition] = true
+		problems = append(problems, prefixProblems(fmt.Sprintf("evidence repetition %d", run.Repetition), validateModeRun(result.Cell, run)))
 	}
 	return errors.Join(append(problems, validateModeSummary(mode))...)
 }
