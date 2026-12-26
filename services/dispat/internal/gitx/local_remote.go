@@ -74,6 +74,8 @@ const (
 	// settings even when its own configuration file did not change, so a
 	// setting written to a user's or the system's file is honoured within it.
 	localRemoteSettingsLifetime = time.Minute
+	// isLocalRemoteJudgedAhead says a remote is judged ahead of any write.
+	isLocalRemoteJudgedAhead = true
 
 	localRemoteOperationMessage   = "git operation answered in the local repository"
 	localRemoteJudgedLocalMessage = "the coordination remote is a local repository: its refs and objects are " +
@@ -248,24 +250,32 @@ type localRemoteJudgement struct {
 	reason string
 }
 
+// localRemoteJudging is what judgeLocalRemote is told about the judgement:
+// why the last judgement of the remote found no repository to open, and
+// whether it is made ahead of any write, which keeps and warns about no
+// path it cannot read in place.
+type localRemoteJudging struct {
+	previousReason string
+	isAhead        bool
+}
+
 // judgeLocalRemote opens remote as a local repository, or answers nil when
 // the transport has to reach it, and says which in one line. A judgement made
-// while the caller's context ended is not kept, and one that found no
-// repository to open is made again after a while; previousReason is why the
-// last judgement of remote found none.
+// while the caller's context ended is not kept, nor is one made ahead of any
+// write that found no repository, and one that found no repository to open
+// is made again after a while.
 //
 // A remote named by its path that cannot be read in place is a warning: the
 // path was chosen to be read in place, and what prevents it is the
 // operator's to remove. The same reason found again is a trace line. A
-// remote named otherwise, a judgement that is not kept because the caller's
-// context ended, and on Windows a repository whose owner is not read, are a
-// debug line. A path read in place is a debug line, or an info line when the
+// remote named otherwise, a judgement that is not kept, and on Windows a
+// repository whose owner is not read, are a debug line. A path read in place is a debug line, or an info line when the
 // judgement before it found a reason not to.
 //
 // The repository is found the way git's local transport finds it, path/.git
 // before path; a working tree there, or a path git would only reach by adding
 // a suffix, is left to the transport.
-func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote, previousReason string) (localRemoteJudgement, bool) {
+func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote string, judging localRemoteJudging) (localRemoteJudgement, bool) {
 	local, reason, isLasting := openLocalRemote(ctx, c, remote)
 	isKept := ctx.Err() == nil
 	judgement := localRemoteJudgement{local: local, reason: reason}
@@ -275,21 +285,21 @@ func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote, previousReason 
 	if local == nil {
 		level := zerolog.DebugLevel
 		switch {
-		case reason == previousReason:
+		case reason == judging.previousReason:
 			level = zerolog.TraceLevel
-		case !isKept, reason == localRemoteOwnerReason && !isRepositoryOwnerRead:
+		case !isKept, judging.isAhead, reason == localRemoteOwnerReason && !isRepositoryOwnerRead:
 		case isLocalRemotePath(remote):
 			level = zerolog.WarnLevel
 		}
 		c.Log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(remote)).Str(localRemoteReasonField, reason).
 			Msg(localRemoteJudgedTransportMessage)
-		return judgement, isKept
+		return judgement, isKept && !judging.isAhead
 	}
 	// A path judged unreadable before, whose warning and worker started line
 	// said the transport, is read in place from now on: that is said where
 	// the warning was seen.
 	level := zerolog.DebugLevel
-	if previousReason != "" {
+	if judging.previousReason != "" {
 		level = zerolog.InfoLevel
 	}
 	c.Log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(remote)).

@@ -281,4 +281,6 @@ When remote workers participate, `--return-endpoint` names the first node's adve
 return channel, such as `https://runner.example:8443`. `--return-listen` optionally selects a different local
 `host:port` to bind; otherwise the listener address is derived from the advertised endpoint. Workers send
 claim and result requests there. They create only their own signed pending and outcome Git refs; the first node
-alone advances canonical task, ledger and native refs. A local-only sweep needs no return listener.
+alone advances canonical task, ledger and native refs. A local-only sweep needs no return listener and opens none.
+A sweep with remote workers opens the listener while it computes the plan, once its run identity is durable, and
+before it writes anything signed; a plan that fails closes it again, as does an interrupt.

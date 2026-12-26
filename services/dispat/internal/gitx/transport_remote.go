@@ -138,10 +138,40 @@ func (c *LocalGitx) IsRemoteReadInPlace(ctx context.Context, remote string) bool
 	return isLocal
 }
 
+// PrepareRemoteWrites reads ahead what the first write of this checkout into
+// remote reads before it writes anything: how this checkout's objects are
+// written, whether remote is a repository read and written in place, and for
+// one that is, what its write gate checks and how its objects are written.
+// Each answer is kept exactly as that write keeps it, and expires as it does,
+// so the write asks git none of it again while the answer is young. It writes
+// nothing anywhere and reaches no other machine: a remote that is not a path
+// is not judged at all. It answers nothing, because the write asks again for
+// whatever could not be read here and fails there as it always did.
+func (c *LocalGitx) PrepareRemoteWrites(ctx context.Context, remote string) {
+	// The descriptions are read whether or not the handle shares an object
+	// reader yet: whoever opens the mailbox later makes it share one, and
+	// the description does not depend on it.
+	_, _ = c.looseObjects.resolve(ctx, c)
+	local, isLocal := c.judgeRemote(ctx, remote, isLocalRemoteJudgedAhead).(*localRepositoryRemote)
+	if !isLocal {
+		return
+	}
+	local.findWriteRefusal(ctx, true)
+	_, _ = local.repository.looseObjects.resolve(ctx, local.repository)
+}
+
 // resolveRemote answers the strategy for remote. A remote that is no
 // absolute path needs no judgement: it takes no lock, and its debug line
 // says once per handle that it is reached through the transport.
 func (c *LocalGitx) resolveRemote(ctx context.Context, remote string) remoteRefsx {
+	return c.judgeRemote(ctx, remote, !isLocalRemoteJudgedAhead)
+}
+
+// judgeRemote is resolveRemote for a write that reaches remote now, or with
+// isAhead for one that will: a path that is no repository is then neither
+// kept nor warned about, so the write that reaches it judges it again and
+// says why, as it did when nothing was judged ahead.
+func (c *LocalGitx) judgeRemote(ctx context.Context, remote string, isAhead bool) remoteRefsx {
 	transport := gitTransportRemote{git: c, remote: remote}
 	if !isLocalRemotePath(remote) {
 		c.reportURL(remote)
@@ -153,7 +183,7 @@ func (c *LocalGitx) resolveRemote(ctx context.Context, remote string) remoteRefs
 	if isJudged && (judged.expires.IsZero() || time.Now().Before(judged.expires)) {
 		return selectRemoteStrategy(judged.local, transport)
 	}
-	judgement, isKept := judgeLocalRemote(ctx, c, remote, judged.reason)
+	judgement, isKept := judgeLocalRemote(ctx, c, remote, localRemoteJudging{previousReason: judged.reason, isAhead: isAhead})
 	if judgement.local != nil {
 		// A copy into this remote reads what this handle wrote last.
 		c.recentObjects.enable()

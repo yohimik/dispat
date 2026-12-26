@@ -113,6 +113,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	// sweep with no worker links asks nothing and is named nothing, which
 	// keeps it the run it always was.
 	identity := preparedFirstRunIdentity()
+	var dispatchAhead *firstRunDispatchAhead
 	if a.cfg.Execution.IsDistributed() {
 		if err := a.checkExecutionEntry(ctx, runSweep); err != nil {
 			return err
@@ -144,6 +145,11 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 				runErr = errors.Join(runErr, finishErr)
 			}
 		}()
+		// The mailboxes are described and the return listener is started
+		// while the plan is computed; the listener binds only once the
+		// identity is durable and is closed before it is retired.
+		dispatchAhead = a.prepareFirstRunDispatchAhead(ctx, a.newFirstRunDispatchAheadRequest(opts, identity))
+		defer a.closeFirstRunDispatchAhead(dispatchAhead)
 	}
 	beforePlanning, err := a.capturePrePlanningSources(ctx)
 	if err != nil {
@@ -245,9 +251,13 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 			Selection:  selection, Options: options, RootRepository: rootRepository,
 		}
 	}
-	returnChannel, err := a.openRunReturnChannel(opts.ReturnEndpoint, opts.ReturnListen)
-	if err != nil {
-		return a.reportSweepRefusal(err)
+	var returnChannel *runReturnChannel
+	if dispatchAhead != nil {
+		channel, takeErr := dispatchAhead.take()
+		if takeErr != nil {
+			return a.reportSweepRefusal(takeErr)
+		}
+		returnChannel = channel
 	}
 	if returnChannel != nil {
 		defer func() {
