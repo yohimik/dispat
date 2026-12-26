@@ -232,9 +232,10 @@ a fleet link is not a change to any package; do not report one as pending work.
 
 `E338` means the links do not form a tree and a pair is joined twice. Ask which link to remove rather than removing
 one: a link records what a release incorporated. `E339` means an identity cannot be trusted, usually because a peer's
-own `repository` value, the rosters naming it and the submodule name linking it do not agree. `W332` (a one-sided link)
-and `W333` (a roster missing a fleet
-member) do not stop a run and are what `dispat compute` repairs; report them rather than working around them.
+own `repository` value, the rosters naming it and the submodule name linking it do not agree. `W332` (a one-sided link),
+`W333` (a roster missing a fleet member) and `W334` (a roster member no link from where the run started reaches, so
+the run leaves it out) do not stop a run and are what `dispat compute` repairs; report them rather than working around
+them.
 
 `--polyrepo=false` on an identity-linked configuration releases that repository alone and composes no fleet. A consumer
 released that way writes its release commit without settling any link, so the next fleet-wide plan reports `E333` for
