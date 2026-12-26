@@ -1002,3 +1002,34 @@ func TestAFetchWaitsForARemovalAtMostItsCloseWindow(t *testing.T) {
 		leaveHung()
 	})
 }
+
+// TestARemovalWaitingForAnotherProcessHoldsNothing: a removal waiting for
+// another process's fetch before its close window holds neither the
+// process's turn nor the lock file: a fetch of this process runs beside the
+// other's, and a third process takes the file beside both, as its fetch does
+// (and as its add would once those fetches end). The removal enters once no
+// process fetches. This is what a removal waiting for another process kept
+// before it took its turn alone, and what keeps it from stalling a run
+// behind a slow fetch of another process.
+func TestARemovalWaitingForAnotherProcessHoldsNothing(t *testing.T) {
+	root := initRepoDir(t)
+	lockFile := filepath.Join(root, ".git", worktreeAdmissionLockFileName)
+	admission := newTestWorktreeAdmission()
+	other, _, err := lockWorktreeAdmissionFile(t.Context(), lockFile, false)
+	require.NoError(t, err)
+	removal := admitRemovalInBackground(admission, root)
+	assertStillWaiting(t, removal.entered, "a removal waits for another process's fetch")
+
+	leaveFetch := requireEntered(t, enterInBackground(admission, root, admissionFetch),
+		"a fetch of this process runs beside the other process's")
+	asked, ask := context.WithCancel(t.Context())
+	ask()
+	third, _, err := lockWorktreeAdmissionFile(asked, lockFile, false)
+	require.NoError(t, err, "a third process takes the lock file beside the waiting removal")
+	require.NoError(t, unlockWorktreeAdmissionFile(third))
+	require.NoError(t, unlockWorktreeAdmissionFile(other))
+	assertStillWaiting(t, removal.entered, "the removal waits for this process's fetch")
+
+	leaveFetch()
+	requireEntered(t, removal.entered, "the removal enters once no process fetches")()
+}
