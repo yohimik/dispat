@@ -21,7 +21,7 @@ COPY packages/docs/package.json ./packages/docs/package.json
 COPY packages/cli/package.json ./packages/cli/package.json
 RUN node -e "for (const p of ['packages/docs/package.json','packages/cli/package.json']) { const v=require('./'+p); v.version='0.0.0-cache'; require('fs').writeFileSync(p, JSON.stringify(v, null, 2)+'\\n') }"
 
-FROM golang:1.26-bookworm AS counter-test
+FROM golang:1.27-bookworm AS counter-test
 WORKDIR /src
 COPY packages/docs/download-counter ./packages/docs/download-counter
 RUN cd packages/docs/download-counter \

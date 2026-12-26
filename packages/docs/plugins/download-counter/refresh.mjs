@@ -17,7 +17,7 @@ mkdirSync(output, {recursive: true});
 const result = spawnSync('docker', [
   'run', '--rm', '-e', 'GITHUB_TOKEN', '-e', 'GOWORK=off',
   '-v', `${site}download-counter:/src:ro`, '-v', `${output}:/out`, '-w', '/src',
-  'golang:1.26-bookworm', 'go', 'run', '.', '-output', '/out/downloads.json',
+  'golang:1.27-bookworm', 'go', 'run', '.', '-output', '/out/downloads.json',
 ], {env: {...process.env, GITHUB_TOKEN: token}, stdio: 'inherit'});
 if (result.error) console.error(`Cannot run the collector: ${result.error.message}`);
 if (result.status !== 0) process.exit(result.status ?? 1);
