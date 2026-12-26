@@ -552,9 +552,6 @@ func (w *scriptWork) placeTask(ctx context.Context, rel *plan.Release, seq relea
 		Script:          w.name,
 		Roots:           w.roots,
 		ContinueOnError: w.onError == OnErrorContinue,
-		Here: func(ctx context.Context) ([]plan.Output, error) {
-			return seq.RunCollectingOutputs(ctx, pkg+":"+seq.Stage)
-		},
 	})
 	release.MergeOutputs(rel, outcome.Exports)
 	return err

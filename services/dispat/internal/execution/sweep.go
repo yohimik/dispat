@@ -36,7 +36,6 @@ import (
 	lib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
-	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
@@ -63,97 +62,19 @@ type SweepTask struct {
 	// ContinueOnError permits a failed v3 task's verified partial outputs to
 	// reach later sweep tasks. It never changes the task's failed status.
 	ContinueOnError bool
-	// Here is the task as this process runs it, in this checkout, answering
-	// what its commands exported.
-	Here func(ctx context.Context) ([]plan.Output, error)
 }
 
-// Sweep places one package's sweep task and runs it where it was placed.
-//
-// The placement is the build stage's, asked of the package's own `runOnly`
-// and `buildPlatforms`: a sweep is the work a pool exists for, so `both` is
-// offered to the workers first and to this machine when none has room, and a
-// package that may only run here or only elsewhere is held to that.
+// Sweep runs one package's sweep task as a task of the signed run: an
+// admitted node claims it, this one included, and its result is waited for.
 func (c *Coordinator) Sweep(ctx context.Context, sweep SweepTask) (release.StageOutcome, error) {
 	task := formatSweepTaskName(sweep.Request.Release.Pkg.Name)
-	if c.choreographyBroker != nil {
-		return c.runChoreographySweep(ctx, task, sweep)
-	}
-	space := sweep.Request.Release.Pkg.Space
-	placement := ResolveStagePlacement(StageBuild, space.RunOnly.ResolveBuild(), len(space.LoginScript) > 0)
-	return c.placeTask(ctx, task, placement, space.BuildPlatforms, "",
-		func(ctx context.Context, lease *Lease, attempt int) (release.StageOutcome, error) {
-			if lease.IsLocal {
-				return c.sweepHere(ctx, lease, task, sweep)
-			}
-			return c.dispatchSweep(ctx, lease, task, attempt, sweep)
-		})
+	return c.runChoreographySweep(ctx, task, sweep)
 }
 
 // formatSweepTaskName names one package's sweep task: the package under the
 // sweep's own kind, so that a log, a branch name and the summary all say what
 // kind of work they are looking at.
 func formatSweepTaskName(packageName string) string { return packageName + ":" + KindRun }
-
-// sweepHere runs one sweep task in this checkout, as a sweep with no workers
-// runs every one of them.
-//
-// Nothing is captured. The task writes into the checkout the run was started
-// in, which is where every root it declares is going to be merged anyway, so
-// a capture would be a description of files that are already where they
-// belong.
-func (c *Coordinator) sweepHere(ctx context.Context, lease *Lease, task string,
-	sweep SweepTask) (release.StageOutcome, error) {
-	defer lease.Release()
-	c.Log.Info().Str("run", c.Run).Str("task", task).
-		Msg("task placed on the node that started the run")
-	exports, err := sweep.Here(ctx)
-	if err != nil {
-		return release.StageOutcome{Exports: exports, LocalFailure: "run script failed"}, err
-	}
-	c.Log.Info().Str("run", c.Run).Str("task", task).Str("status", StatusSucceeded).
-		Int("exports", len(exports)).Msg("task finished")
-	return release.StageOutcome{Exports: exports}, nil
-}
-
-// dispatchSweep offers one sweep task to the node the pool chose and waits
-// for that node to report.
-//
-// It is a build's dispatch with its inputs left out: the package's input
-// closure is captured and offered exactly as a build's is, and nothing any
-// other task produced is installed before the commands, because a sweep
-// installs nothing (§28.10).
-func (c *Coordinator) dispatchSweep(ctx context.Context, lease *Lease, task string, attempt int,
-	sweep SweepTask) (release.StageOutcome, error) {
-	request := sweep.Request
-	outcome := release.StageOutcome{Node: lease.Node}
-	sources := c.dispatch.Sources(request.Release.Pkg.Name)
-	dir, err := resolvePackageDir(sources, request)
-	if err != nil {
-		lease.Release()
-		return outcome, c.refuseTask(task, lease.Node, attempt, err)
-	}
-	commits, err := c.captureInputs(ctx, sources)
-	if err != nil {
-		lease.Release()
-		return outcome, c.refuseTask(task, lease.Node, attempt, err)
-	}
-	repositories, err := c.carrySourceInputs(ctx, sources, commits)
-	if err != nil {
-		lease.Release()
-		return outcome, c.refuseTask(task, lease.Node, attempt, err)
-	}
-	offer, err := c.offerAssignment(ctx, lease, task,
-		c.formatSweepAssignment(lease.Node, task, attempt, dir, repositories, sweep))
-	if err != nil {
-		return outcome, err
-	}
-	defer offer.observer.forget(offer.branch)
-	return c.awaitResult(ctx, lease, task, attempt, KindRun, outcome, offer,
-		func(ctx context.Context, outcome release.StageOutcome, reply taskReply, branch string) (release.StageOutcome, error) {
-			return c.readSweepOutcome(ctx, task, attempt, outcome, reply, sweep)
-		})
-}
 
 // formatSweepAssignment is the document one sweep task travels as: a build's
 // assignment with the swept script's commands as its whole frame, the script
