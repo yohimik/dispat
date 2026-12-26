@@ -155,6 +155,9 @@ An empty plan can be a valid result. Check which of these cases applies:
   `unchanged`.
 - **A commit that touched only ignored files** reports `W131` and releases nothing. See
   [what counts as a change](../configuration/change-scope.md).
+- **A commit that only moved fleet links** also reports `W131` when it has no scope. To avoid the warning on
+  future commits, set `nonPackageScopes: [release, links]` in the repository that records the move and write
+  `chore(links): follow sdk`. Keep `release` and any other existing scopes because the list replaces the default.
 - **A selection that reaches nothing.** Run `dispat release -p core` when core has no pending work, and dispat releases
   nothing and exits `0`. The filter narrows the window without replacing it. For scripts or individual step commands,
   `--since all` can include unchanged packages; `release` does not accept that flag.

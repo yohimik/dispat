@@ -78,7 +78,7 @@ func (cp *computation) resolveCommit(rec *commitRec, data *ccme.Result) {
 		// nor the set itself means anything until §13.4b has settled it.
 		if res.inert() && !(isCorrection(u) && !written) {
 			cp.warn(CodeInertUnit, "", rec.key,
-				"unit resolved to no package and is inert: "+u.Header.Raw)
+				cp.inertUnitMessage(rec, u.Header.Raw, written))
 		}
 		rec.scope[i] = res.packages
 		if !u.IsCancel() {

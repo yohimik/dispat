@@ -3059,6 +3059,8 @@ cannot make the rest of the goal pass.
 | `TestComputeStarRequiresANamedFleetEntry` | Star topology refuses an ordinary repository before writing links or configuration. |
 | `TestFinalHistoryReportsChoreographedLinkReads` | Debug workload diagnostics count real release-subject and gitlink-tree reads while preserving the settled choreography plan. |
 | `TestFinalChoreographyRefusesControlStyleConfigImports` | A choreography peer refuses a second control authority before its fleet walk and planning. |
+| `TestFleetInertUnitNamesTheLinkRemedy` | An unscoped link or follow commit keeps W131 and explains the declared scope that avoids it. |
+| `TestFleetInertUnitSilencedByADeclaredScope` | Declaring links alongside release and using chore(links) on both sides avoids W131. |
 
 ### Goal 61: the public modules through their exported API (`publicapi/*_test.go`)
 
