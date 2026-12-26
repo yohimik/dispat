@@ -231,6 +231,7 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 		return err
 	}
 	task.tip, task.terminal, task.succeeded = oid, choreographyNoClaimTaskTerminal, choreographyNoClaimTaskFailed
+	b.settleDecisionWait(taskID)
 	b.log.Error().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, taskID).
 		Str(ChoreographyPlacementLogField, string(task.spec.Placement)).
 		Str(ChoreographyDeadlineLogField, b.admissionDeadlineUTC).Msg(choreographyNoClaimExpiredMessage)

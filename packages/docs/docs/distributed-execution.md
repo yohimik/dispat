@@ -1181,8 +1181,8 @@ What the stopped run leaves depends on the store at its end:
 - If the store still refuses writes when the run ends, the release keeps its release lock and its run identity. Its
   last lines are the errors `release cleanup retained its lock and evidence` and
   `first-node run identity remains for reconciliation`. Releasing again takes the steps below.
-- If the store takes writes again by then, the release gives its lock back and those two lines are absent. Release
-  again from the same checkout. It needs none of the steps below.
+- If the store accepts writes again, an unsettled claim can still prevent sealing. Follow
+  [After the run stops](#after-the-run-stops) for both outcomes.
 
 Packages published before the stop stay published. Their tags are where the release writes them: on the remote when
 it pushes its tags, otherwise in the stopped checkout. With `commit.enabled`, a tag is written into the same store, so
@@ -1199,10 +1199,10 @@ refuses the claim, for example when the prepared input could not be written eith
 including one before the run's execution started and the one after a refused atomic claim. The refusals of a claim
 may be of different writes.
 
-For a worker's claim, only a write the orchestrator's own store refused counts. Every other failure leaves the claim
-undecided, however often it repeats: the orchestrator warns `a proposal was not settled; the node submits it again`,
-and the worker proposes the same claim on its next poll, as it does while it cannot reach the orchestrator. These
-failures are:
+For a worker's claim, only a write the orchestrator's own store refused counts toward this stop. Every other failure
+leaves the claim undecided: the orchestrator warns `a proposal was not settled; the node submits it again`, and the
+worker proposes the same claim on its next poll, as it does while it cannot reach the orchestrator. These failures
+are:
 
 - a `git` process writing to the store that was ended by a signal, for example by the kernel when memory runs out,
   or that ran out of its own file descriptors or memory, or could not read its configuration;
@@ -1215,7 +1215,53 @@ failures are:
 The push of an acceptance whose outcome is not known is different. It ends the run with its own error, as before.
 
 A refused write of a worker's result, and of a claim of the next task that comes with a result, is not judged this
-way: the result stays unsettled and the worker submits it again.
+way: the result stays unsettled and the worker submits it again. None of these failures goes on for ever: the
+[decision bound](#a-decision-that-stays-unstored) ends the run.
+
+### A decision that stays unstored
+
+A failure of the orchestrator's store or of the coordination repository in any read or write that is part of deciding
+a node's claim, continuation claim or result opens a wait for that task. An answer the protocol defines never does,
+for example a refusal or a stale claim. When a wait opens, the orchestrator warns
+`a decision on a task could not be stored; the run stops if none is stored within execution.timeouts.decision`, with
+the `task`, the `worker`, the `store` and the cause in `error`. Further failures for the task are logged at debug.
+
+Any decision for the task that the orchestrator stores ends the wait: the worker's next attempt, another node's claim,
+a written refusal, a withdrawal or the task's end. A short outage therefore costs a few polls, and the run goes on.
+
+When no decision for the task is stored within
+[`execution.timeouts.decision`](./configuration/execution.md#timeouts) of the first failure, ten minutes by default,
+the run stops at that moment. It does not wait for another attempt, so it also stops when the worker gave up, as a
+worker does once its report window has passed. The orchestrator logs
+`no decision on a task could be stored within execution.timeouts.decision; the run stops` once at error, with the
+`task`, the `worker`, the `store`, the time `waited` and the last cause in `error`. The run's error starts with
+`execution: no decision on task`. The release exits `1` and starts no new task, as after a refused write, and only one
+of the two stops ends a run. A worker's request answered after the stop is logged as the warning
+`a proposal was not decided because the run has ended`.
+
+The orchestrator's own claims and results count as a worker's. The outcome of a task the orchestrator runs under its
+own authority does not open a wait: a failure to store it stops the run at once.
+
+A request that its sender ended does not count, for example when a worker goes away or the orchestrator shuts down.
+A request's time limit counts only when it passes while a `git` process reads or writes the store or the coordination
+repository. A result upload slower than [`execution.transfer.timeout`](./configuration/execution.md#transfer) is
+answered as before and opens no wait. A write that the kernel blocks inside the orchestrator's own store delays the
+stop until the write returns. A run that already stopped admitting claims is not stopped again by the bound: it ends
+under [`execution.timeouts.cancel`](./configuration/execution.md#timeouts).
+
+### After the run stops
+
+Both stops end the run the same way, and what follows depends on whether the orchestrator can still seal the run.
+
+If it cannot, because its store still refuses writes or another task's accepted claim has not settled, the release
+keeps its release lock and its run identity. With a claim open it warns `W244`
+`active claim must settle before run seal`, and that task's command may still be running on its node. Release again
+with the steps below.
+
+If it can, it seals the run and gives the lock back. The nodes still serve the stopped run, so a release started
+while they do waits without end: the nodes' answers are refused with
+`return endpoint certificate differs from signed preflight`. Stop and start every node, then release again. No other
+step is needed.
 
 The worker never runs a command for a claim that was not accepted. With no store, the orchestrator cannot sign the
 run's end, so the worker keeps serving until it is stopped or its `--idle-timeout` elapses. It then exits `1` with

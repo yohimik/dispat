@@ -6,6 +6,7 @@ package config
 const (
 	executionAdmissionTimeoutFieldPath                = "execution.timeouts.admission"
 	executionCancelTimeoutFieldPath                   = "execution.timeouts.cancel"
+	executionDecisionTimeoutFieldPath                 = "execution.timeouts.decision"
 	executionPreflightTimeoutFieldPath                = "execution.timeouts.preflight"
 	executionTaskTimeoutFieldPath                     = "execution.timeouts.task"
 	executionTransferTimeoutFieldPath                 = "execution.transfer.timeout"

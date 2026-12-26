@@ -98,6 +98,7 @@ type ExecutionDurations struct {
 	Admission time.Duration
 	Task      time.Duration
 	Cancel    time.Duration
+	Decision  time.Duration
 	Transfer  time.Duration
 }
 
@@ -110,6 +111,7 @@ func ResolveExecutionDurations(x *ExecutionConfig) ExecutionDurations {
 		Admission: time.Duration(timeouts.Admission) * time.Second,
 		Task:      time.Duration(timeouts.Task) * time.Second,
 		Cancel:    time.Duration(timeouts.Cancel) * time.Second,
+		Decision:  time.Duration(timeouts.Decision) * time.Second,
 		Transfer:  time.Duration(x.ResolveTransfer().Timeout) * time.Second,
 	}
 }
@@ -195,6 +197,7 @@ const (
 	executionAdmissionFieldKey      = "admission"
 	executionTaskFieldKey           = "task"
 	executionCancelFieldKey         = "cancel"
+	executionDecisionFieldKey       = "decision"
 	executionMaxFilesFieldKey       = "maxfiles"
 	executionMaxBytesFieldKey       = "maxbytes"
 	executionMaxManifestBytesKey    = "maxmanifestbytes"
@@ -249,6 +252,7 @@ func executionTimeoutsFields(dst *ExecutionTimeoutsConfig) fields {
 		executionAdmissionFieldKey: executionDuration(&dst.Admission),
 		executionTaskFieldKey:      executionDuration(&dst.Task),
 		executionCancelFieldKey:    executionDuration(&dst.Cancel),
+		executionDecisionFieldKey:  executionDuration(&dst.Decision),
 	}
 }
 
@@ -328,6 +332,7 @@ func validateExecutionBounds(x *ExecutionConfig) error {
 		{executionAdmissionTimeoutFieldPath, int64(timeouts.Admission)},
 		{executionTaskTimeoutFieldPath, int64(timeouts.Task)},
 		{executionCancelTimeoutFieldPath, int64(timeouts.Cancel)},
+		{executionDecisionTimeoutFieldPath, int64(timeouts.Decision)},
 		{"execution.transfer.maxFiles", int64(transfer.MaxFiles)},
 		{"execution.transfer.maxBytes", transfer.MaxBytes},
 		{"execution.transfer.maxManifestBytes", transfer.MaxManifestBytes},
@@ -347,6 +352,7 @@ func validateExecutionBounds(x *ExecutionConfig) error {
 		{executionAdmissionTimeoutFieldPath, timeouts.Admission, public.MaxExecutionAdmissionTimeoutSeconds},
 		{executionTaskTimeoutFieldPath, timeouts.Task, MaximumExecutionTimeoutSeconds},
 		{executionCancelTimeoutFieldPath, timeouts.Cancel, MaximumExecutionTimeoutSeconds},
+		{executionDecisionTimeoutFieldPath, timeouts.Decision, MaximumExecutionTimeoutSeconds},
 		{executionTransferTimeoutFieldPath, transfer.Timeout, MaximumExecutionTimeoutSeconds},
 	} {
 		if bound.value > bound.maximum {

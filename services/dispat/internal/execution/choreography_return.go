@@ -397,7 +397,7 @@ func strictJSON(data []byte, out any) error {
 // resolveUnsettledLogMessage is the warning for a proposal answered as not
 // settled: the node submits it again unless the run has ended.
 func (h *choreographyReturnHandler) resolveUnsettledLogMessage(err error) string {
-	if isUnstoredClaimDecisionStop(err) {
+	if isRunEndingDecisionStop(err) {
 		return returnProposalAfterRunEndLogMessage
 	}
 	return returnProposalUnsettledLogMessage

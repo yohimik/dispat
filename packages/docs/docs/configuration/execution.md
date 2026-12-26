@@ -25,6 +25,7 @@ execution:
     admission: 10m
     task: 1h
     cancel: 60s
+    decision: 10m
   transfer:
     maxFiles: 20000
     maxBytes: 2GiB
@@ -437,6 +438,7 @@ that set one stops loading after the upgrade until you lower it.
 | `admission` | `600`   | the finite window, up to 604800 seconds (seven days), after successful global hooks and signed execution-start for a preauthorized late worker to join; expiry fails still-inert worker-only tasks without inventing a command result |
 | `task`      | `3600`  | one claimed task. The signed task carries the deadline and the node enforces it too. It also bounds how long a task waits for one of the `execution.concurrency` slots; a wait that ends there stops the run, which still [records every package that published](../reference/releasing/recovery.md#recover-an-interrupted-run) |
 | `cancel`    | `60`    | the wait for a withdrawn task to acknowledge. Capacity is held until it does                                 |
+| `decision`  | `600`   | how long the orchestrator may go on failing to store a decision on a task's claim, continuation claim or result, counted from the first failure. When none is stored in that time, the run stops; see [a decision that stays unstored](../distributed-execution.md#a-decision-that-stays-unstored) |
 
 Raise `preflight` when the nodes are started by the same pipeline as the release: it has to cover the time a machine
 takes to exist and answer.

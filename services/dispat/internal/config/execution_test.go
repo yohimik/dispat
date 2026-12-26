@@ -54,6 +54,9 @@ func TestLoadExecutionBoundsEveryTimeoutAtTheNamedMaximum(t *testing.T) {
 		{"execution.timeouts.cancel", func(seconds int) *ExecutionConfig {
 			return &ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Cancel: seconds}}
 		}},
+		{"execution.timeouts.decision", func(seconds int) *ExecutionConfig {
+			return &ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Decision: seconds}}
+		}},
 		{"execution.transfer.timeout", func(seconds int) *ExecutionConfig {
 			return &ExecutionConfig{Transfer: &ExecutionTransferConfig{Timeout: seconds}}
 		}},
@@ -63,7 +66,7 @@ func TestLoadExecutionBoundsEveryTimeoutAtTheNamedMaximum(t *testing.T) {
 			require.NoError(t, err)
 			durations := ResolveExecutionDurations(loaded.Execution)
 			for _, duration := range []time.Duration{durations.Preflight, durations.Task,
-				durations.Cancel, durations.Transfer} {
+				durations.Cancel, durations.Decision, durations.Transfer} {
 				require.Positive(t, duration, "no bound at the maximum overflows its duration")
 			}
 			_, err = loadModel(t, executionConfig(test.with(MaximumExecutionTimeoutSeconds+1)), "pkgs/core")
@@ -79,6 +82,8 @@ func TestLoadExecutionBoundsEveryTimeoutAtTheNamedMaximum(t *testing.T) {
 		ResolveExecutionDurations(loaded.Execution).Task, "zero keeps the default")
 	require.Equal(t, time.Duration(models.DefaultExecutionTransferTimeout)*time.Second,
 		ResolveExecutionDurations(nil).Transfer, "an omitted object inherits every default")
+	require.Equal(t, time.Duration(models.DefaultExecutionDecisionTimeout)*time.Second,
+		ResolveExecutionDurations(nil).Decision, "an omitted decision bound is the default")
 }
 
 func TestLoadExecutionMaxAttemptsIsExplicitAndBounded(t *testing.T) {
@@ -214,10 +219,10 @@ func TestLoadExecutionAcceptedShapes(t *testing.T) {
 			assert.Equal(t, models.DefaultExecutionConcurrency, loaded.Execution.ResolveConcurrency())
 		}},
 		"stated bounds": {&ExecutionConfig{
-			Timeouts: &ExecutionTimeoutsConfig{Preflight: 10, Admission: 15, Task: 20, Cancel: 30},
+			Timeouts: &ExecutionTimeoutsConfig{Preflight: 10, Admission: 15, Task: 20, Cancel: 30, Decision: 40},
 			Transfer: &ExecutionTransferConfig{MaxFiles: 1, MaxBytes: 2, MaxManifestBytes: 3, MaxPackBytes: 5, Timeout: 4},
 		}, func(t *testing.T, loaded *File) {
-			assert.Equal(t, ExecutionTimeoutsConfig{Preflight: 10, Admission: 15, Task: 20, Cancel: 30},
+			assert.Equal(t, ExecutionTimeoutsConfig{Preflight: 10, Admission: 15, Task: 20, Cancel: 30, Decision: 40},
 				loaded.Execution.ResolveTimeouts())
 			assert.Equal(t, ExecutionTransferConfig{MaxFiles: 1, MaxBytes: 2, MaxManifestBytes: 3, MaxPackBytes: 5, Timeout: 4},
 				loaded.Execution.ResolveTransfer())
@@ -310,6 +315,9 @@ func TestLoadExecutionRejections(t *testing.T) {
 		"a negative wait": {
 			&ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Task: -1}},
 			"execution.timeouts.task must be >= 0, got -1"},
+		"a negative decision bound": {
+			&ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Decision: -1}},
+			"execution.timeouts.decision must be >= 0, got -1"},
 		"a negative admission deadline": {
 			&ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Admission: -1}},
 			"execution.timeouts.admission must be >= 0, got -1"},

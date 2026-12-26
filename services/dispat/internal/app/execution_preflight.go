@@ -166,6 +166,7 @@ func (a *App) newCoordinator(ctx context.Context, generation string, ownership *
 			Preflight: durations.Preflight,
 			Task:      durations.Task,
 			Cancel:    durations.Cancel,
+			Decision:  durations.Decision,
 		}, formatTransferLimits(settings), a.log)
 	var canonicalEndpoint string
 	var canonicalMailbox *execution.GitMailbox

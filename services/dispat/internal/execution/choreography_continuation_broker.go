@@ -137,6 +137,11 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 	// branches; one listing and one fetch read both.
 	ctx = withReceiptReadStep(ctx, query.Branch, p.Branch)
 	if old, found, err := b.persist.LookupReceipt(ctx, query); err != nil || found {
+		if err != nil {
+			b.noteDecisionFailure(decisionFailure{ctx: ctx, task: continuation.Task, node: continuation.Node, err: err})
+		} else {
+			b.settleDecisionWait(continuation.Task)
+		}
 		receipt, resultErr := b.AcceptResult(ctx, p, payload)
 		if resultErr != nil || err != nil {
 			return receipt, ChoreographyContinuationAnswer{IsUnsettled: true}, resultErr
@@ -189,14 +194,19 @@ func (b *FirstNodeBroker) acceptResultDecliningContinuation(ctx context.Context,
 		return receipt, ChoreographyContinuationAnswer{IsUndecided: true}, nil
 	}
 	if old, found, lookupErr := b.persist.LookupReceipt(ctx, query); lookupErr == nil && found {
+		b.settleDecisionWait(continuation.Task)
 		return receipt, ChoreographyContinuationAnswer{Receipt: old}, nil
+	} else if lookupErr != nil {
+		b.noteDecisionFailure(decisionFailure{ctx: ctx, task: continuation.Task, node: continuation.Node, err: lookupErr})
 	}
 	refusalCtx, done := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 	defer done()
 	refusal, err := b.persist.PersistRefusal(refusalCtx, continuation, ChoreographyRefusalTerminal)
 	if err != nil {
+		b.noteDecisionFailure(decisionFailure{ctx: refusalCtx, task: continuation.Task, node: continuation.Node, err: err})
 		return receipt, ChoreographyContinuationAnswer{IsUnsettled: true}, nil
 	}
+	b.settleDecisionWait(continuation.Task)
 	return receipt, ChoreographyContinuationAnswer{Receipt: refusal}, nil
 }
 
@@ -268,6 +278,11 @@ func (b *FirstNodeBroker) registerContinuation(ctx context.Context, result chore
 		// one is never carried by its settlement.
 		entry.decided = true
 		entry.receipt, entry.err = b.persist.PersistRefusal(ctx, c, ChoreographyRefusalBusy)
+		if entry.err != nil {
+			b.noteDecisionFailure(decisionFailure{ctx: ctx, task: c.Task, node: c.Node, err: entry.err})
+		} else {
+			b.settleDecisionWait(c.Task)
+		}
 		close(entry.done)
 	}
 	b.log.Debug().Str(ChoreographyRunLogField, c.Run).Str(ChoreographyTaskLogField, result.task).
@@ -355,8 +370,11 @@ func (b *FirstNodeBroker) refuseContinuationLocked(ctx context.Context, entry *c
 	if entry.err != nil {
 		// Not durable, so not answered: the continuation stays undecided
 		// and the node settles it by resubmission.
+		b.noteDecisionFailure(decisionFailure{ctx: refusalCtx, task: entry.proposal.Task, node: entry.proposal.Node,
+			err: entry.err})
 		return
 	}
+	b.settleDecisionWait(entry.proposal.Task)
 	entry.decided = true
 	b.log.Debug().Err(entry.err).Str(ChoreographyRunLogField, entry.proposal.Run).
 		Str(ChoreographyTaskLogField, entry.proposal.Task).Str(ChoreographyWorkerLogField, entry.proposal.Node).
@@ -725,6 +743,7 @@ func (b *FirstNodeBroker) settleContinuationLocked(ctx context.Context, entry *c
 	if admitted.resolvedBindings != nil && b.onClaimAccepted != nil {
 		b.onClaimAccepted(task.spec, *admitted.resolvedBindings)
 	}
+	b.settleDecisionWait(admitted.Task)
 	entry.decided, entry.receipt = true, receipt
 	close(entry.done)
 }
@@ -742,9 +761,13 @@ func (b *FirstNodeBroker) answerFoundContinuationLocked(ctx context.Context, ent
 				b.settleContinuationLocked(ctx, entry, entry.admitted, old, choreographyContinuationNoReason)
 				return
 			}
+			b.settleDecisionWait(entry.proposal.Task)
 			entry.decided, entry.receipt = true, old
 			close(entry.done)
 			return
+		} else if lookupErr != nil {
+			b.noteDecisionFailure(decisionFailure{ctx: ctx, task: entry.proposal.Task, node: entry.proposal.Node,
+				err: lookupErr})
 		}
 	}
 	b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)

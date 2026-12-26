@@ -325,8 +325,11 @@ type FirstNodeBrokerOptions struct {
 	OutcomePolicy             ChoreographyOutcomePolicyx
 	Persist                   ChoreographyPersistable
 	CancelResponseDuration    time.Duration
-	// Clock is the clock that times how long the store has refused the
-	// decision on a node's claim; absent, the system clock.
+	// DecisionDuration bounds an unstored decision on a task. Without it
+	// or Clock there is no decision wait.
+	DecisionDuration time.Duration
+	// Clock times both decision stops. The store-refusal stop uses the
+	// system clock when this is absent.
 	Clock clock.Schedulerx
 	// Log receives the broker's decisions; the zero logger discards them.
 	Log zerolog.Logger
@@ -426,6 +429,7 @@ func (b *FirstNodeBroker) CancelClaim(ctx context.Context,
 		return choreographyBrokerAbsentState, fmt.Errorf(choreographyBrokerCancellationHasNoDurableTaskRefError)
 	}
 	task.cancel, task.tip = receipt.OID, receipt.OID
+	b.settleDecisionWait(c.Task)
 	for _, pickup := range task.pickups {
 		if pickup.claimOID == c.ClaimOID {
 			pickup.cancelOID = receipt.OID
@@ -531,6 +535,11 @@ type FirstNodeBroker struct {
 	// binding resolutions and before it waits for them: a test's seam to
 	// hold a resolution exactly until then.
 	onResolutionsStopped func()
+
+	// decisionWaits are the tasks whose decision the first node failed to
+	// store, bounded by execution.timeouts.decision; see
+	// choreography_decision_wait.go. They have a lock of their own.
+	decisionWaits decisionWaits
 }
 
 func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
@@ -567,6 +576,7 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 		budgetWake:      make(chan struct{}),
 		readAheadTokens: make(chan struct{}, choreographyReadAheadMaximumCount)}
 	b.refusedDecisions.init(opts.Clock)
+	b.decisionWaits.init(opts.DecisionDuration, opts.Clock, b.expireDecisionWait)
 	for name, capacity := range opts.Budgets {
 		if name == choreographyBrokerAbsentState || capacity < choreographyBrokerMinimumCapacitySlots {
 			return nil, fmt.Errorf(choreographyBrokerInvalidStageBudgetError)
@@ -725,6 +735,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		if claimErr == nil {
 			b.logClaimDecision(p, claimReceipt)
 			b.forgetRefusedClaimDecision(p)
+			b.settleDecisionWait(p.Task)
+		} else {
+			b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: claimErr})
 		}
 		if claimErr == nil && claimReceipt.Accepted && b.afterClaimAccepted != nil {
 			b.afterClaimAccepted()
@@ -965,6 +978,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			if refuseErr != nil {
 				return ChoreographyReceipt{}, errors.Join(fatal, refuseErr)
 			}
+			b.settleDecisionWait(p.Task)
 			return receipt, fatal
 		}
 		if task.spec.IsInputIdentityPinned() {
@@ -1336,6 +1350,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		return ChoreographyReceipt{}, err
 	}
 	if old, found, err := b.persist.LookupReceipt(ctx, query); err != nil {
+		b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: err})
 		return ChoreographyReceipt{}, err
 	} else if found {
 		if old.Kind != choreographyResultKind || old.ProposalDigest != query.ProposalDigest || old.Task != p.Task || old.Attempt != p.Attempt ||
@@ -1359,6 +1374,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 			if task.claim == p.ClaimOID {
 				task.result, task.resultOutputOID = old.OID, p.ResultDigest
 			}
+			b.settleDecisionWait(p.Task)
 			return old, nil
 		}
 		if task != nil && task.result == choreographyBrokerAbsentState && task.claim == p.ClaimOID &&
@@ -1371,6 +1387,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		if task == nil || task.result != old.OID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerPersistedResultRequiresRunStateReconciliationError)
 		}
+		b.settleDecisionWait(p.Task)
 		return old, nil
 	}
 	task := b.tasks[p.Task]
@@ -1393,6 +1410,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		}
 		receipt, settlement, err := b.persistPickupResult(ctx, task, pickup, p, payload)
 		if err != nil {
+			b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: err})
 			return ChoreographyReceipt{}, err
 		}
 		if !receipt.Accepted || receipt.Kind != choreographyResultKind ||
@@ -1402,6 +1420,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		}
 		pickup.resultReceiptOID, pickup.resultOutputOID = receipt.OID, p.ResultDigest
 		b.wakeBudgetWaiters()
+		b.settleDecisionWait(p.Task)
 		if task.claim == p.ClaimOID {
 			task.result, task.resultOutputOID = receipt.OID, p.ResultDigest
 		}
@@ -1420,6 +1439,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	}
 	receipt, err := b.persist.PersistResult(ctx, p, payload)
 	if err != nil {
+		b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: err})
 		return ChoreographyReceipt{}, err
 	}
 	if !receipt.Accepted || receipt.Terminal || receipt.Kind != choreographyResultKind || receipt.ChoreographyRunBinding != b.binding ||
@@ -1432,6 +1452,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	if p.PickupID == choreographyBrokerAbsentState {
 		task.tip = receipt.OID
 	}
+	b.settleDecisionWait(p.Task)
 	return receipt, nil
 }
 
@@ -1478,6 +1499,7 @@ func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckPropos
 			}
 			pickup.resultReceiptOID = receipt.OID
 			b.wakeBudgetWaiters()
+			b.settleDecisionWait(p.Task)
 			return receipt, nil
 		}
 	}
@@ -1503,6 +1525,7 @@ func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckPropos
 		pickup.resultReceiptOID = receipt.OID
 	}
 	task.result, task.tip, task.resultOutputOID = receipt.OID, receipt.OID, choreographyNoAcceptedResultOutputOID
+	b.settleDecisionWait(p.Task)
 	return receipt, nil
 }
 
@@ -1546,6 +1569,7 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 	b.wakeBudgetWaiters()
 	task.claim, task.cancel, task.result, task.owner = choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState
 	task.tip = decisionOID
+	b.settleDecisionWait(d.Task)
 	if d.Retry {
 		task.attempt++
 		task.resultOutputOID = choreographyNoAcceptedResultOutputOID
@@ -1590,6 +1614,7 @@ func (b *FirstNodeBroker) AcceptLocalOutcome(ctx context.Context, outcome Choreo
 		return err
 	}
 	task.terminal, task.succeeded, task.tip = choreographyBrokerTaskTerminal, outcome.Succeeded, decisionOID
+	b.settleDecisionWait(outcome.Task)
 	task.claim = choreographyBrokerAbsentState
 	b.used[task.spec.Budget] -= task.spec.Weight
 	b.nodeUsed[outcome.Node] -= task.spec.Weight
@@ -1718,6 +1743,7 @@ func (b *FirstNodeBroker) AcceptBlocked(ctx context.Context,
 	}
 	task.terminal = choreographyBrokerTaskTerminal
 	task.tip = blockedOID
+	b.settleDecisionWait(outcome.Task)
 	if err := b.applyPackageOutcome(outcome.Package, outcome.PackageOutcome); err != nil {
 		return err
 	}
@@ -1736,7 +1762,13 @@ func (b *FirstNodeBroker) LookupReceipt(ctx context.Context, q ChoreographyRecei
 	if task := b.tasks[q.Task]; task == nil || task.spec.Branch != q.Branch {
 		return ChoreographyReceipt{}, choreographyBrokerReceiptNotFound, fmt.Errorf(choreographyBrokerReceiptQueryNamesAnotherTaskRefError)
 	}
-	return b.persist.LookupReceipt(ctx, q)
+	receipt, isFound, err := b.persist.LookupReceipt(ctx, q)
+	if isFound && err == nil {
+		// The node's own lookup is how a write that landed but answered an
+		// error is learnt: its decision is stored.
+		b.settleDecisionWait(q.Task)
+	}
+	return receipt, isFound, err
 }
 
 // StopClaims publishes the durable admission fence while leaving active
@@ -1750,6 +1782,7 @@ func (b *FirstNodeBroker) StopClaims(ctx context.Context) (ChoreographyEventCurs
 	}
 	b.stopping = choreographyBrokerRunStopping
 	b.wakeBudgetWaiters()
+	b.disarmDecisionWaits()
 	return cursor, nil
 }
 

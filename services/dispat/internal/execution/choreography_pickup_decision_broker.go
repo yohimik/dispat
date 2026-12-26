@@ -57,6 +57,7 @@ func (b *FirstNodeBroker) applyPickupDecision(task *indexedChoreographyTask,
 	b.wakeBudgetWaiters()
 	pickup.settled = choreographyPickupDecisionBrokerSettled
 	task.tip = decisionOID
+	b.settleDecisionWait(task.spec.Task)
 	if task.claim == pickup.claimOID {
 		task.claim, task.cancel, task.result, task.owner =
 			choreographyPickupDecisionBrokerMissingIdentity,

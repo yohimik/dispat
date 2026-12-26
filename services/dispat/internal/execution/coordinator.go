@@ -204,6 +204,9 @@ type Timeouts struct {
 	Preflight time.Duration
 	Task      time.Duration
 	Cancel    time.Duration
+	// Decision bounds how long the first node may go on failing to store a
+	// decision for one task before the run ends.
+	Decision time.Duration
 }
 
 // NewCoordinator assembles one run's coordinator over already-open mailboxes,
