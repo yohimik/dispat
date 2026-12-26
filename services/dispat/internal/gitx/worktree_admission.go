@@ -22,11 +22,8 @@ const (
 	worktreeAdmissionPruneSubcommand  = "prune"
 	worktreeAdmissionRemoveSubcommand = "remove"
 	// worktreeAdmissionLockFileName is the file in a repository's common git
-	// folder whose advisory lock orders the processes that use it, and
-	// worktreeAdmissionRemovalLockFileName the one whose exclusive lock
-	// orders their worktree removals among themselves.
-	worktreeAdmissionLockFileName        = "dispat-worktree-admission.lock"
-	worktreeAdmissionRemovalLockFileName = "dispat-worktree-removal.lock"
+	// folder whose advisory lock orders the processes that use it.
+	worktreeAdmissionLockFileName = "dispat-worktree-admission.lock"
 
 	worktreeAdmissionLockFileMode = 0o600
 	worktreeAdmissionGitEntry     = ".git"
@@ -38,12 +35,12 @@ const (
 		"it orders against other processes is ordered within this process only"
 	worktreeAdmissionFileLogKey   = "file"
 	worktreeAdmissionOrdersLogKey = "orders"
-	// What each lock file orders against other processes.
-	worktreeAdmissionOrdersAll      = "worktree adds, prunes and removals against fetches and each other"
-	worktreeAdmissionOrdersRemovals = "worktree removals among themselves"
-	worktreeAdmissionWaitedText     = "the git invocation waited for its turn in the repository: a worktree add " +
-		"or prune waits for the fetches and removals in it, a removal for an add, prune or other removal, and a " +
-		"fetch for an add or prune"
+	// worktreeAdmissionOrdersAll is what the lock file orders against other
+	// processes.
+	worktreeAdmissionOrdersAll  = "worktree adds, prunes and removals against fetches and each other"
+	worktreeAdmissionWaitedText = "the git invocation waited for its turn in the repository: a worktree add, " +
+		"prune or removal waits for every other git invocation in it that takes a turn, and a fetch for a " +
+		"worktree add, prune or removal"
 	worktreeAdmissionUnlockFailedText = "the lock file of the repository's worktree order could not be given " +
 		"back cleanly"
 	worktreeAdmissionStoppedText = "the git invocation stopped waiting for its turn in the repository"
@@ -51,10 +48,15 @@ const (
 	// its turn reached the bound.
 	worktreeAdmissionRefusedFormat = "not run: the worktree removal waited %s for its turn in the repository: %w"
 	worktreeAdmissionTurnLogKey    = "turn"
+	worktreeAdmissionCommandLogKey = "command"
 	worktreeAdmissionWaitLogKey    = "waited"
 	worktreeAdmissionRepoLogKey    = "repository"
 	worktreeAdmissionTurnProcess   = "process"
 	worktreeAdmissionTurnFile      = "lock file"
+
+	// worktreeAdmissionCommandSeparator joins a command and its subcommand in
+	// the name a wait is logged under.
+	worktreeAdmissionCommandSeparator = " "
 )
 
 // worktreeAdmissionKind is what one git invocation is to the admission.
@@ -62,10 +64,10 @@ type worktreeAdmissionKind int
 
 const (
 	worktreeAdmissionNone worktreeAdmissionKind = iota
-	// worktreeAdmissionShared is a fetch's: beside fetches and removals.
+	// worktreeAdmissionShared is a fetch's: beside other fetches.
 	worktreeAdmissionShared
-	// worktreeAdmissionRemoval is a worktree removal's: beside fetches, alone
-	// among adds, prunes and other removals.
+	// worktreeAdmissionRemoval is a worktree removal's: alone, as an add's,
+	// but for a bounded time only.
 	worktreeAdmissionRemoval
 	// worktreeAdmissionExclusive is a worktree add's or prune's: alone.
 	worktreeAdmissionExclusive
@@ -88,19 +90,22 @@ const (
 // beside each other. A prune takes the turn a worktree add takes, so it never
 // runs beside an add whose record is still being written.
 //
-// A removal runs beside fetches, which a removal never disturbed (a HEAD that
-// is already gone is skipped by the walk rather than read as an object), but
-// never beside an add, a prune or another removal. `git worktree remove`
-// deletes the repository's worktrees folder once it is empty, and an add that
-// had just made that folder then fails to make its own record in it; and it
-// reads the record of every worktree, so a removal beside another one that is
-// deleting its record fails ("Invalid path '.git/worktrees/<name>'", "failed
-// to read .../commondir"). A node removes the checkout of the task it finished
-// while it adds the checkout of the next one, and removes the checkouts of
-// tasks that finish together at once. A removal waits for its turn for
-// worktreeAdmissionRemovalWaitBound at most, since it is often made on a
-// context nothing cancels; one that did not get it is not run and fails. That
-// includes the removals of `dispat preview`'s history worktrees and of a
+// A removal takes the turn alone as well. `git worktree remove` deletes the
+// worktree's record and then the repository's worktrees folder once it is
+// empty. Every command that lists the worktrees reads each record's
+// `commondir` and resolves the path through the record, and dies when the
+// record or the folder went away in between ("Invalid path
+// '.git/worktrees'", "Invalid path '.git/worktrees/<name>'", "failed to read
+// .../commondir"). A fetch lists them in its connectivity check, so a reply
+// fetched while the checkout of the task that had just finished on the first
+// node was removed was lost and the run interrupted; a removal beside another
+// one fails the same way; and an add that had just made the worktrees folder
+// fails to make its own record in it. A node removes the checkout of the task
+// it finished while it adds the checkout of the next one, and removes the
+// checkouts of tasks that finish together at once. A removal waits for its
+// turn for worktreeAdmissionRemovalWaitBound at most, since it is often made
+// on a context nothing cancels; one that did not get it is not run and fails.
+// That includes the removals of `dispat preview`'s history worktrees and of a
 // frame's local isolation, which wait the same way.
 //
 // The order holds across processes as well, because another process can use
@@ -115,14 +120,13 @@ const (
 // adds follow each other without a break still removes the checkouts of the
 // tasks it finished, and a waiter leaves when its context ends.
 // Across processes an advisory lock on a file in that common folder does the
-// same, shared by a fetch or a removal and exclusive for a worktree add or a
-// prune, and a removal first takes a second file's lock exclusively, which
-// orders removals among themselves. Both are taken only after the in-process
-// turn, so a process never holds the file lock exclusively while one of its
-// own fetches waits for it. The file lock gives no preference to the order
-// of arrival, as the in-process turn does: it is asked for every few
-// milliseconds, so a worktree add in one process waits for as long as
-// fetches in others keep a shared lock on the file without a moment's break.
+// same, shared by a fetch and exclusive for a worktree add, prune or removal.
+// It is taken only after the in-process turn, so a process never holds the
+// file lock exclusively while one of its own fetches waits for it. The file
+// lock gives no preference to the order of arrival, as the in-process turn
+// does: it is asked for every few milliseconds, so a worktree add or removal
+// in one process waits for as long as fetches in others keep a shared lock on
+// the file without a moment's break.
 // The kernel drops an advisory lock with the process that held it, so a
 // process that died holding one leaves no stale lock, only the empty file. A
 // folder whose filesystem gives no advisory lock, or a repository whose
@@ -169,19 +173,22 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 	started := time.Now()
 	isWaited, err := turn.enter(waitCtx, kind)
 	if err != nil {
-		log.Trace().Err(err).Str(worktreeAdmissionRepoLogKey, common).Dur(worktreeAdmissionWaitLogKey,
-			time.Since(started)).Msg(worktreeAdmissionStoppedText)
+		log.Trace().Err(err).Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionCommandLogKey,
+			formatWorktreeAdmissionCommand(args)).Dur(worktreeAdmissionWaitLogKey, time.Since(started)).
+			Msg(worktreeAdmissionStoppedText)
 		return func() {}, refusedAdmission(ctx, kind, err)
 	}
 	if isWaited {
 		log.Trace().Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnProcess).
+			Str(worktreeAdmissionCommandLogKey, formatWorktreeAdmissionCommand(args)).
 			Dur(worktreeAdmissionWaitLogKey, time.Since(started)).Msg(worktreeAdmissionWaitedText)
 	}
 	leaveTurn := func() { turn.leave(kind) }
 	if !isResolved {
 		return leaveTurn, nil
 	}
-	leaveFile, err := a.lockFiles(waitCtx, common, kind, log)
+	leaveFile, err := a.lockFile(waitCtx, worktreeAdmissionFileTurn{common: common, kind: kind,
+		command: formatWorktreeAdmissionCommand(args)}, log)
 	if err != nil {
 		leaveTurn()
 		return func() {}, refusedAdmission(ctx, kind, err)
@@ -201,63 +208,49 @@ func refusedAdmission(ctx context.Context, kind worktreeAdmissionKind, err error
 	return err
 }
 
-// lockFiles takes the lock files of a repository's common folder an
-// invocation of kind takes, and answers how to give them back. A removal
-// takes the removal file before the admission file, so that while it waits
-// for another process's removal it holds nothing that keeps other processes'
-// adds out; only removals take the removal file, so the order of the two is
-// the same for every invocation. A file that cannot be locked keeps the
-// in-process order alone for what it orders, and the other file is still
-// taken; a wait that ctx ended answers why.
-func (a *worktreeAdmission) lockFiles(ctx context.Context, common string, kind worktreeAdmissionKind,
+// worktreeAdmissionFileTurn is one invocation's turn on the lock file of a
+// repository's common folder.
+type worktreeAdmissionFileTurn struct {
+	common  string
+	kind    worktreeAdmissionKind
+	command string
+}
+
+// lockFile takes the lock file of a repository's common folder as an
+// invocation of turn.kind takes it, shared for a fetch and exclusive for
+// anything else, and answers how to give it back. A file that cannot be
+// locked keeps the in-process order alone; a wait that ctx ended answers why.
+func (a *worktreeAdmission) lockFile(ctx context.Context, turn worktreeAdmissionFileTurn,
 	log zerolog.Logger) (func(), error) {
-	type lock struct {
-		name        string
-		orders      string
-		isExclusive bool
-	}
-	admission := lock{worktreeAdmissionLockFileName, worktreeAdmissionOrdersAll, kind == worktreeAdmissionExclusive}
-	locks := []lock{admission}
-	if kind == worktreeAdmissionRemoval {
-		locks = []lock{{worktreeAdmissionRemovalLockFileName, worktreeAdmissionOrdersRemovals, true}, admission}
-	}
-	var files []*os.File
-	unlock := func() {
-		for index := len(files) - 1; index >= 0; index-- {
-			if err := unlockWorktreeAdmissionFile(files[index]); err != nil {
-				// The lock is dropped with the handle, or with the process at
-				// the latest, so a failed unlock costs another process a wait
-				// at most.
-				log.Debug().Err(err).Str(worktreeAdmissionRepoLogKey, common).Msg(worktreeAdmissionUnlockFailedText)
-			}
+	locked := time.Now()
+	path := filepath.Join(turn.common, worktreeAdmissionLockFileName)
+	file, isWaited, err := lockWorktreeAdmissionFile(ctx, path, turn.kind != worktreeAdmissionShared)
+	if err != nil {
+		if ctx.Err() != nil {
+			log.Trace().Err(ctx.Err()).Str(worktreeAdmissionRepoLogKey, turn.common).
+				Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).Str(worktreeAdmissionCommandLogKey, turn.command).
+				Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionStoppedText)
+			return func() {}, ctx.Err()
 		}
-	}
-	for _, each := range locks {
-		locked := time.Now()
-		path := filepath.Join(common, each.name)
-		file, isWaited, err := lockWorktreeAdmissionFile(ctx, path, each.isExclusive)
-		if err != nil {
-			if ctx.Err() != nil {
-				log.Trace().Err(ctx.Err()).Str(worktreeAdmissionRepoLogKey, common).
-					Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).Str(worktreeAdmissionFileLogKey, each.name).
-					Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionStoppedText)
-				unlock()
-				return func() {}, ctx.Err()
-			}
-			if _, isSaid := a.unlocked.LoadOrStore(path, true); !isSaid {
-				log.Warn().Err(err).Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionFileLogKey, each.name).
-					Str(worktreeAdmissionOrdersLogKey, each.orders).Msg(worktreeAdmissionUnlockedText)
-			}
-			continue
+		if _, isSaid := a.unlocked.LoadOrStore(path, true); !isSaid {
+			log.Warn().Err(err).Str(worktreeAdmissionRepoLogKey, turn.common).
+				Str(worktreeAdmissionFileLogKey, worktreeAdmissionLockFileName).
+				Str(worktreeAdmissionOrdersLogKey, worktreeAdmissionOrdersAll).Msg(worktreeAdmissionUnlockedText)
 		}
-		files = append(files, file)
-		if isWaited {
-			log.Trace().Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).
-				Str(worktreeAdmissionFileLogKey, each.name).Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).
-				Msg(worktreeAdmissionWaitedText)
-		}
+		return func() {}, nil
 	}
-	return unlock, nil
+	if isWaited {
+		log.Trace().Str(worktreeAdmissionRepoLogKey, turn.common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).
+			Str(worktreeAdmissionCommandLogKey, turn.command).Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).
+			Msg(worktreeAdmissionWaitedText)
+	}
+	return func() {
+		if err := unlockWorktreeAdmissionFile(file); err != nil {
+			// The lock is dropped with the handle, or with the process at the
+			// latest, so a failed unlock costs another process a wait at most.
+			log.Debug().Err(err).Str(worktreeAdmissionRepoLogKey, turn.common).Msg(worktreeAdmissionUnlockFailedText)
+		}
+	}, nil
 }
 
 // repository answers the in-process turn of one repository, made on first use.
@@ -273,10 +266,10 @@ func (a *worktreeAdmission) repository(common string) *admissionTurn {
 }
 
 // admissionTurn is one repository's turn within this process: fetches share
-// it, a removal shares it with fetches alone, and a worktree add or prune
-// takes it alone. Waiters are admitted in the order they arrived: one enters
-// once nothing running keeps it out and no earlier waiter that it may not run
-// beside is still waiting, so it only ever passes waiters it may run beside.
+// it, and a worktree add, prune or removal takes it alone. Waiters are
+// admitted in the order they arrived: one enters once nothing running keeps
+// it out and no earlier waiter that it may not run beside is still waiting,
+// so it only ever passes waiters it may run beside.
 // A waiter therefore waits for what was running or waiting when it arrived,
 // and for nothing that arrives after it: adds, removals and fetches each get
 // their turn however busy the others keep the repository. A waiter leaves
@@ -353,16 +346,12 @@ func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (
 // it out, and every waiter that arrived before it may run beside it.
 func (t *admissionTurn) mayEnterLocked(waiter *admissionWaiter) bool {
 	switch waiter.kind {
-	case worktreeAdmissionExclusive:
+	case worktreeAdmissionExclusive, worktreeAdmissionRemoval:
 		if t.isAdding || t.isRemoving || t.fetches > 0 {
 			return false
 		}
-	case worktreeAdmissionRemoval:
-		if t.isAdding || t.isRemoving {
-			return false
-		}
 	default:
-		if t.isAdding {
+		if t.isAdding || t.isRemoving {
 			return false
 		}
 	}
@@ -388,13 +377,10 @@ func (t *admissionTurn) dropLocked(waiter *admissionWaiter) {
 }
 
 // worktreeAdmissionKindsShare reports whether invocations of the two kinds
-// may run beside each other: fetches beside fetches and removals, nothing
-// beside an add or prune, and no two removals.
+// may run beside each other: fetches beside fetches, and nothing beside a
+// worktree add, prune or removal.
 func worktreeAdmissionKindsShare(one, other worktreeAdmissionKind) bool {
-	if one == worktreeAdmissionExclusive || other == worktreeAdmissionExclusive {
-		return false
-	}
-	return one != worktreeAdmissionRemoval || other != worktreeAdmissionRemoval
+	return one == worktreeAdmissionShared && other == worktreeAdmissionShared
 }
 
 // leave gives the turn back.
@@ -503,8 +489,8 @@ func isBareRepository(folder string) bool {
 }
 
 // resolveWorktreeAdmissionKind answers how an invocation takes its turn: a
-// worktree add or prune alone, a fetch beside other fetches and removals, a
-// worktree removal beside fetches alone, anything else not at all.
+// worktree add or prune alone, a worktree removal alone for a bounded time, a
+// fetch beside other fetches, anything else not at all.
 func resolveWorktreeAdmissionKind(args []string) worktreeAdmissionKind {
 	switch {
 	case len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand &&
@@ -516,4 +502,14 @@ func resolveWorktreeAdmissionKind(args []string) worktreeAdmissionKind {
 		return worktreeAdmissionShared
 	}
 	return worktreeAdmissionNone
+}
+
+// formatWorktreeAdmissionCommand names the git command of an invocation that
+// takes a turn, as its wait is logged: `fetch`, or `worktree` and its
+// subcommand.
+func formatWorktreeAdmissionCommand(args []string) string {
+	if len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand {
+		return args[0] + worktreeAdmissionCommandSeparator + args[1]
+	}
+	return args[0]
 }

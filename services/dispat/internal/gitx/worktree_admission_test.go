@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -91,11 +92,11 @@ func TestWorktreeAdmissionOrdersPrunesAgainstAdds(t *testing.T) {
 	requireEntered(t, added, "the add starts once the prune ended")()
 }
 
-// TestWorktreeAdmissionOrdersRemovalsAgainstAddsAndEachOther: a worktree
-// removal never runs beside an add or another removal, each waiting for the
-// other, and runs beside fetches, within this process by its turn alone too,
-// in a folder that has no lock files.
-func TestWorktreeAdmissionOrdersRemovalsAgainstAddsAndEachOther(t *testing.T) {
+// TestWorktreeAdmissionOrdersRemovalsAgainstEverything: a worktree removal
+// never runs beside an add, another removal or a fetch, each waiting for the
+// other, within this process by its turn alone too, in a folder that has no
+// lock files.
+func TestWorktreeAdmissionOrdersRemovalsAgainstEverything(t *testing.T) {
 	for name, dir := range map[string]string{"a repository": initRepoDir(t), "a folder that is none": t.TempDir()} {
 		t.Run(name, func(t *testing.T) {
 			admission := newTestWorktreeAdmission()
@@ -109,13 +110,20 @@ func TestWorktreeAdmissionOrdersRemovalsAgainstAddsAndEachOther(t *testing.T) {
 			leaveAdd()
 			leaveRemove := requireEntered(t, removed, "the removal starts once the add ended")
 			second := enterInBackground(admission, dir, admissionRemove)
+			requireWaiting(t, admission, dir, 1)
 			assertStillWaiting(t, second, "a removal waits for the running removal")
-			requireEntered(t, enterInBackground(admission, dir, admissionFetch), "a fetch runs beside a removal")()
+			fetched := enterInBackground(admission, dir, admissionFetch)
+			requireWaiting(t, admission, dir, 2)
+			assertStillWaiting(t, fetched, "a fetch waits for the running removal")
 			leaveRemove()
 			leaveRemove = requireEntered(t, second, "the second removal starts once the first ended")
-			leaveFetch := requireEntered(t, enterInBackground(admission, dir, admissionFetch), "and a fetch beside it")
-			leaveFetch()
+			assertStillWaiting(t, fetched, "the fetch waits for the removal that arrived before it")
 			leaveRemove()
+			leaveFetch := requireEntered(t, fetched, "the fetch starts once the removals ended")
+			removed = enterInBackground(admission, dir, admissionRemove)
+			assertStillWaiting(t, removed, "a removal waits for the running fetch")
+			leaveFetch()
+			requireEntered(t, removed, "the removal starts once the fetch ended")()
 		})
 	}
 }
@@ -168,7 +176,8 @@ func TestWorktreeAdmissionBoundsTheWaitOfARemoval(t *testing.T) {
 }
 
 // TestARemovalThatDidNotGetItsTurnIsNotRun: a worktree removal whose wait for
-// its turn reached its bound, here behind another process's removal, starts
+// its turn reached its bound, here behind another process's removal (or add,
+// or prune) holding the lock file, starts
 // no git process, leaves the worktree as it was, and says that it waited and
 // was not run; once the other removal ended it removes the worktree.
 func TestARemovalThatDidNotGetItsTurnIsNotRun(t *testing.T) {
@@ -181,7 +190,7 @@ func TestARemovalThatDidNotGetItsTurnIsNotRun(t *testing.T) {
 	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
 	require.NoError(t, plumbing.Err())
 	other, _, err := lockWorktreeAdmissionFile(t.Context(),
-		filepath.Join(root, ".git", worktreeAdmissionRemovalLockFileName), true)
+		filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
 	require.NoError(t, err)
 	invocations := GitInvocations()
 	plumbing = NewPlumbing(git)
@@ -198,62 +207,159 @@ func TestARemovalThatDidNotGetItsTurnIsNotRun(t *testing.T) {
 }
 
 // TestWorktreeAdmissionOrdersRemovalsOfOtherProcesses: another process's
-// removal, played by a lock on the removal file through a description of its
-// own, keeps this process's removal waiting, and not its fetches.
+// removal, played by an exclusive lock on the lock file through a description
+// of its own, keeps this process's removal and fetches waiting, and another
+// process's fetch, played by a shared lock, keeps this process's removal
+// waiting.
 func TestWorktreeAdmissionOrdersRemovalsOfOtherProcesses(t *testing.T) {
 	root := initRepoDir(t)
+	lockFile := filepath.Join(root, ".git", worktreeAdmissionLockFileName)
 	admission := newTestWorktreeAdmission()
-	other, _, err := lockWorktreeAdmissionFile(t.Context(),
-		filepath.Join(root, ".git", worktreeAdmissionRemovalLockFileName), true)
+	other, _, err := lockWorktreeAdmissionFile(t.Context(), lockFile, true)
 	require.NoError(t, err)
 	removed := enterInBackground(admission, root, admissionRemove)
-	requireEntered(t, enterInBackground(admission, root, admissionFetch), "a fetch does not wait for it")()
 	assertStillWaiting(t, removed, "a removal waits for another process's removal")
 	require.NoError(t, unlockWorktreeAdmissionFile(other))
-	requireEntered(t, removed, "the removal starts once the other process's ended")()
-}
+	leaveRemove := requireEntered(t, removed, "the removal starts once the other process's ended")
+	leaveRemove()
 
-// TestWorktreeAdmissionRemovalWaitingForAnotherProcessKeepsNoAddOut: a
-// removal waiting for another process's removal holds nothing that keeps a
-// third process's add out, since it takes the removal file first.
-func TestWorktreeAdmissionRemovalWaitingForAnotherProcessKeepsNoAddOut(t *testing.T) {
-	root := initRepoDir(t)
-	other, _, err := lockWorktreeAdmissionFile(t.Context(),
-		filepath.Join(root, ".git", worktreeAdmissionRemovalLockFileName), true)
+	other, _, err = lockWorktreeAdmissionFile(t.Context(), lockFile, true)
 	require.NoError(t, err)
-	removed := enterInBackground(newTestWorktreeAdmission(), root, admissionRemove)
-	assertStillWaiting(t, removed, "a removal waits for another process's removal")
-	ctx, stop := context.WithTimeout(t.Context(), worktreeAdmissionWait)
-	defer stop()
-	add, _, err := lockWorktreeAdmissionFile(ctx, filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
-	require.NoError(t, err, "a third process's add is not kept out by the waiting removal")
-	require.NoError(t, unlockWorktreeAdmissionFile(add))
+	fetched := enterInBackground(admission, root, admissionFetch)
+	assertStillWaiting(t, fetched, "a fetch waits for another process's removal")
 	require.NoError(t, unlockWorktreeAdmissionFile(other))
-	requireEntered(t, removed, "the removal starts once the other process's ended")()
+	requireEntered(t, fetched, "the fetch starts once the other process's removal ended")()
+
+	other, _, err = lockWorktreeAdmissionFile(t.Context(), lockFile, false)
+	require.NoError(t, err)
+	removed = enterInBackground(admission, root, admissionRemove)
+	assertStillWaiting(t, removed, "a removal waits for another process's fetch")
+	require.NoError(t, unlockWorktreeAdmissionFile(other))
+	requireEntered(t, removed, "the removal starts once the other process's fetch ended")()
 }
 
-// TestWorktreeAdmissionKeepsTheLockFileItCanTake: a removal whose removal
-// file cannot be locked (a folder stands at its path) still takes the
-// admission file, so other processes' adds wait for it, and says once which
-// file failed and what it orders.
-func TestWorktreeAdmissionKeepsTheLockFileItCanTake(t *testing.T) {
+// TestWorktreeAdmissionKeepsTheInProcessOrderWithoutTheLockFile: a removal
+// whose lock file cannot be locked (a folder stands at its path) still takes
+// the turn within this process, so a fetch of the process waits for it, and
+// says once which file failed and what it orders.
+func TestWorktreeAdmissionKeepsTheInProcessOrderWithoutTheLockFile(t *testing.T) {
 	root := initRepoDir(t)
-	require.NoError(t, os.Mkdir(filepath.Join(root, ".git", worktreeAdmissionRemovalLockFileName), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git", worktreeAdmissionLockFileName), 0o755))
 	admission := newTestWorktreeAdmission()
 	var log bytes.Buffer
 	for range 2 {
 		leave, err := admission.admit(t.Context(), root, admissionRemove, zerolog.New(&log))
 		require.NoError(t, err)
-		ctx, stop := context.WithTimeout(t.Context(), worktreeAdmissionWait)
-		_, _, err = lockWorktreeAdmissionFile(ctx, filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
-		stop()
-		require.ErrorIs(t, err, context.DeadlineExceeded, "another process's add waits for the removal")
+		fetched := enterInBackground(admission, root, admissionFetch)
+		assertStillWaiting(t, fetched, "a fetch waits for the removal")
 		leave()
+		requireEntered(t, fetched, "the fetch starts once the removal ended")()
 	}
 	require.Equal(t, 1, bytes.Count(log.Bytes(), []byte(worktreeAdmissionUnlockedText)), log.String())
-	require.Contains(t, log.String(), `"`+worktreeAdmissionFileLogKey+`":"`+worktreeAdmissionRemovalLockFileName+`"`)
-	require.Contains(t, log.String(), worktreeAdmissionOrdersRemovals)
+	require.Contains(t, log.String(), `"`+worktreeAdmissionFileLogKey+`":"`+worktreeAdmissionLockFileName+`"`)
+	require.Contains(t, log.String(), worktreeAdmissionOrdersAll)
 	require.Contains(t, log.String(), `"level":"warn"`)
+}
+
+// heldFetchScript is a stand-in git that holds every fetch before it runs:
+// it lists the repository's worktree records, as git's connectivity check
+// does when it starts, and once it is resumed it fails as git does when a
+// record it listed is gone by the time it reads it ("Invalid path
+// '.git/worktrees'"). Everything else is the real git.
+const heldFetchScript = `#!/bin/sh
+case "$*" in
+*" fetch "*)
+	ls "$DISPAT_HELD_FETCH_RECORDS" > "$DISPAT_HELD_FETCH_MARKS/listed" 2>/dev/null
+	: > "$DISPAT_HELD_FETCH_MARKS/started"
+	while [ ! -e "$DISPAT_HELD_FETCH_MARKS/resume" ]; do sleep 0.01; done
+	while IFS= read -r record; do
+		if [ ! -d "$DISPAT_HELD_FETCH_RECORDS/$record" ]; then
+			echo "fatal: Invalid path '$DISPAT_HELD_FETCH_RECORDS': No such file or directory" >&2
+			exit 128
+		fi
+	done < "$DISPAT_HELD_FETCH_MARKS/listed"
+	;;
+esac
+exec "$DISPAT_HELD_FETCH_REAL_GIT" "$@"
+`
+
+// TestAWorktreeRemovalWaitsForAFetchIntoItsRepository: the last linked
+// worktree of a repository is removed while a fetch into it runs, and the
+// fetch still succeeds, because the removal waits for it. `git worktree
+// remove` deletes the worktree's record and then the empty worktrees folder,
+// and a fetch that listed the record in its connectivity check died reading
+// it: a reply fetched into the first node's repository while the checkout of
+// its own task that had just finished was removed was lost, and the sweep
+// was interrupted ("Invalid path '.git/worktrees'"). The fetch is held by a
+// stand-in git that fails as git does when a record it listed went away, so
+// the interleaving is the same on every run.
+func TestAWorktreeRemovalWaitsForAFetchIntoItsRepository(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in git is a POSIX shell script")
+	}
+	root, git := initRepo(t)
+	source, _ := initRepo(t)
+	runGit(t, source, "checkout", "-q", "-b", "dispat-admission")
+	runGit(t, source, "commit", "-q", "--allow-empty", "-m", "to fetch")
+	dir := filepath.Join(t.TempDir(), "checkout")
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
+	require.NoError(t, plumbing.Err())
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	shim, marks := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(shim, "git"), []byte(heldFetchScript), 0o755))
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DISPAT_HELD_FETCH_REAL_GIT", realGit)
+	t.Setenv("DISPAT_HELD_FETCH_MARKS", marks)
+	t.Setenv("DISPAT_HELD_FETCH_RECORDS", filepath.Join(root, ".git", worktreeRemovalRecordsDir))
+
+	fetched := make(chan error, 1)
+	go func() { fetched <- git.FetchRefs(t.Context(), "file://"+source, []string{"dispat-admission"}) }()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(marks, "started"))
+		return err == nil
+	}, 10*time.Second, time.Millisecond, "the fetch started")
+	removed := make(chan error, 1)
+	go func() {
+		removal := NewPlumbing(git)
+		removal.WorktreeRemove(t.Context(), dir)
+		removed <- removal.Err()
+	}()
+	isRemovedBesideFetch, removalErr := awaitRemovalOrItsWait(t, removed, root)
+	require.NoError(t, os.WriteFile(filepath.Join(marks, "resume"), nil, 0o600))
+
+	require.NoError(t, <-fetched, "the fetch beside the removal")
+	if !isRemovedBesideFetch {
+		removalErr = <-removed
+	}
+	require.NoError(t, removalErr)
+	require.False(t, isRemovedBesideFetch, "the worktree was removed while the fetch ran")
+	require.NotContains(t, runGit(t, root, "worktree", "list", "--porcelain"), filepath.Base(dir))
+}
+
+// awaitRemovalOrItsWait answers once a worktree removal in the repository at
+// root either ended, true with its error, or waits for its turn, false.
+func awaitRemovalOrItsWait(t *testing.T, removed <-chan error, root string) (bool, error) {
+	t.Helper()
+	common, _ := worktreeAdmissions.resolveCommonDir(root)
+	turn := worktreeAdmissions.repository(common)
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case err := <-removed:
+			return true, err
+		case <-deadline:
+			require.FailNow(t, "the removal neither ended nor waited for its turn")
+		case <-time.After(time.Millisecond):
+		}
+		turn.mu.Lock()
+		isWaiting := len(turn.waiting) > 0
+		turn.mu.Unlock()
+		if isWaiting {
+			return false, nil
+		}
+	}
 }
 
 // TestWorktreesAddedBesideRemovalsAreAllAdded: worktrees added to a
@@ -352,6 +458,7 @@ func TestWorktreeAdmissionSaysWhenItWaited(t *testing.T) {
 
 	assert.Contains(t, lines.String(), worktreeAdmissionWaitedText)
 	assert.Contains(t, lines.String(), `"waited":`)
+	assert.Contains(t, lines.String(), `"command":"worktree add"`)
 }
 
 // TestWorktreeAdmissionOrdersOtherProcesses: the lock file in the
