@@ -11714,6 +11714,18 @@ preparations then written as any other, and the continuation refused. A record i
 with the chain's last record.
 A task-outcome event MUST NOT name an outcome whose task CAS did not land. Its sequence lives in signed durable state,
 not only process memory.
+The ledger holds at most one settlement of each kind for a task attempt: one pickup settlement of a pickup, and one
+settlement of the package outcome that a task's terminal, no-claim or blocked outcome, or the cancellation of an inert
+task, leaves to be settled. A first node MUST NOT append a second one. Where a write of a settlement may have landed
+while its own state was not brought up to date after it, as when the push succeeded and applying the outcome to its
+memory then failed, it reads the ledger before it writes again, and where it finds the settlement there it applies
+that record and writes nothing. A reader that replays a ledger holding a second settlement of the same kind for the
+same task, attempt and pickup treats it, where it is identical to the first in every field but its sequence, parent
+and record identity, as a repeat of the first: it applies it as already applied, so it releases no capacity, settles no
+outcome and discharges no edge a second time. A second settlement that differs from the first in any other field
+MUST be refused under `io-integrity`: the reader stops its replay at that record, before it decides anything after it,
+and a first node that meets it latches the fault of an unresolved write, which stops admission, and makes no new
+decision in the run. The rule that each node applies each event once counts a repeat with the event it repeats.
 Peers fetch from their last verified sequence, reject gaps/reordering, and replay from the signed root after
 restart. Cleanup cannot remove an unread required event. A terminal event becomes visible only once attempt
 retry/finality is decided and the Result's output is durable and verified; it MAY become visible in the same atomic
@@ -12475,6 +12487,14 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     read fails or finds either, it keeps the inert branches and refs and reports that the run's canonical refs are
     retained for exact recovery. Where both nodes pass, the inert branches may exist before the last probe reply,
     and the roster signed afterwards names exactly the two nodes.
+65. Two settlements of one task (§28.4): the first node writes the package settlement of a task whose inert
+    cancellation it wrote, the push lands, and applying the outcome to its memory then fails. Before it retries, it
+    reads the ledger, finds the settlement and applies it; the ledger holds one settlement. A ledger that an earlier
+    writer left with a second, identical settlement of that task replays to the state of the same ledger without
+    it: the package outcome is settled once and the task's edges are discharged once, and no task runs or publishes
+    twice; a pickup settlement of a claimed task repeated the same way releases its slot once. Where the second
+    settlement names another outcome, the replay is refused under `io-integrity` at that record and the first node
+    makes no new decision; a reader that applied both repeated pickup settlements would release the slot twice.
 
 ### 28.9 Operational diagnostics
 

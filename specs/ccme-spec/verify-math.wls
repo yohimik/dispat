@@ -5043,6 +5043,65 @@ requireTrue["fleet record preflight, negative controls: the example that used to
     AnyTrue[fpControlRows, fpOutcome[fpControlOld[#], fpControlRun[#]][[3]] === "E335" &]]];
 $IterationLimit = fpSavedIterationLimit;
 
+(* Section 28.4, a ledger that holds two settlements of one task. Each task t has three events:
+   its claim, which charges one slot, its pickup settlement, which releases that slot, and its
+   package settlement, which signs the package outcome and discharges the task's outgoing
+   edges. A ledger is an interleaving of the tasks' events, each task's in that order: every
+   interleaving for one and two tasks, and for three tasks every interleaving whose claims are in
+   task order (1 + 20 + 280 ledgers). Into each, one settlement is repeated at every later
+   position, identical or differing in its outcome. The reader's state is the charged slots, each
+   task's outcome and the edges discharged. Checked: replaying a ledger with an identical repeat
+   reaches the state of the same ledger without it; a differing second settlement is refused in
+   every case; and a writer that reads the ledger before it retries a settlement whose write
+   landed while its own state was not updated never appends a second one. Negative controls: a
+   reader that applies both identical records releases the slot twice or discharges the edges
+   twice, and a writer that retries without reading appends the repeat. The block raises
+   $IterationLimit and restores it at its end. *)
+dsSavedIterationLimit = $IterationLimit; $IterationLimit = 10^7;
+dsEvents[t_] := {{"claim", t, None}, {"pickup", t, "settled"}, {"package", t, "released"}};
+dsInterleavings[lists_] := If[AllTrue[lists, # === {} &], {{}},
+  Flatten[Table[If[lists[[i]] === {}, {},
+    Prepend[#, First[lists[[i]]]] & /@ dsInterleavings[ReplacePart[lists, i -> Rest[lists[[i]]]]]],
+    {i, Length[lists]}], 1]];
+dsLedgers = Join[dsInterleavings[{dsEvents[1]}], dsInterleavings[dsEvents /@ {1, 2}],
+  Select[dsInterleavings[dsEvents /@ {1, 2, 3}],
+    Function[l, Module[{c = Select[l, #[[1]] === "claim" &][[All, 2]]}, c === Sort[c]]]]];
+(* replay: state {slots, outcome per task, discharges per task}, or "refused" *)
+dsReplay[ledger_, reader_] := Module[{slots = 0, outcome, discharged, seen, state = "ok"},
+  outcome[_] = None; discharged[_] = 0; seen[_] = None;
+  Do[If[state === "ok",
+    Switch[e[[1]],
+      "claim", slots++,
+      _, Which[
+        seen[{e[[1]], e[[2]]}] === None,
+          seen[{e[[1]], e[[2]]}] = e;
+          If[e[[1]] === "pickup", slots--, outcome[e[[2]]] = e[[3]]; discharged[e[[2]]]++],
+        reader === "naive",
+          If[e[[1]] === "pickup", slots--, outcome[e[[2]]] = e[[3]]; discharged[e[[2]]]++],
+        seen[{e[[1]], e[[2]]}] === e, Null,
+        True, state = "refused"]]], {e, ledger}];
+  If[state === "refused", "refused", {slots, outcome /@ {1, 2, 3}, discharged /@ {1, 2, 3}}]];
+(* every ledger with one settlement repeated at every later position *)
+dsRepeats[ledger_, differ_] := Flatten[Table[If[ledger[[p, 1]] === "claim", {},
+  Table[Insert[ledger, If[differ, ReplacePart[ledger[[p]], 3 -> "other"], ledger[[p]]], q], {q, p + 1, Length[ledger] + 1}]],
+  {p, Length[ledger]}], 1];
+dsPairs[differ_] := Flatten[Table[{l, #} & /@ dsRepeats[l, differ], {l, dsLedgers}], 1];
+dsSame = dsPairs[False]; dsDiffer = dsPairs[True];
+requireTrue["duplicate settlement: in all 301 ledgers of up to three tasks, replaying a ledger with any one settlement repeated identically at any later position reaches the state of the ledger without the repeat",
+  Length[dsLedgers] == 301 && AllTrue[dsSame, dsReplay[#[[1]], "spec"] === dsReplay[#[[2]], "spec"] &]];
+requireTrue["duplicate settlement: a second settlement of a task that differs from the first is refused in every case",
+  AllTrue[dsDiffer, dsReplay[#[[2]], "spec"] === "refused" &]];
+(* the writer: its write landed but its own state was not updated, and it retries *)
+dsRetry[ledger_, p_, readsFirst_] := If[readsFirst && MemberQ[Take[ledger, p], ledger[[p]]], ledger,
+  Insert[ledger, ledger[[p]], p + 1]];
+requireTrue["duplicate settlement: a writer that reads the ledger before it retries a landed settlement never appends a second one",
+  AllTrue[dsLedgers, Function[l, AllTrue[Select[Range[Length[l]], l[[#, 1]] =!= "claim" &], dsRetry[l, #, True] === l &]]]];
+requireTrue["duplicate settlement, negative controls: a reader that applies both identical records double-counts in every repeated case (a slot released twice or edges discharged twice), and a writer that retries without reading appends the repeat",
+  AllTrue[dsSame, dsReplay[#[[2]], "naive"] =!= dsReplay[#[[1]], "naive"] &] &&
+  AnyTrue[dsSame, Module[{a = dsReplay[#[[1]], "naive"], b = dsReplay[#[[2]], "naive"]}, b[[1]] == a[[1]] - 1] &] &&
+  AllTrue[dsLedgers, Function[l, AllTrue[Select[Range[Length[l]], l[[#, 1]] =!= "claim" &], Length[dsRetry[l, #, False]] == Length[l] + 1 &]]]];
+$IterationLimit = dsSavedIterationLimit;
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},

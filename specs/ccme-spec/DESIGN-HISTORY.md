@@ -2785,3 +2785,31 @@ row that failed with `E335` after publication is refused before it with `E340`. 
 that published and then failed, and that a widened `E335` would name both a refusal with nothing published and a
 failure after publication. They pass in Mathics 10.0.1 run as a separate block and have not been run in Wolfram.
 Vectors 30 of §27.10 and 35 of §27.12 are new.
+
+## 2026-12-27: A ledger holds one settlement of a task, and a repeat is read as one
+
+Section 28.4 said that each node applies each event once and that a reader replaying the ledger reaches the same state
+as the events written one by one, but it did not say whether a ledger may hold two settlement records of one task, nor
+how such a ledger is read. Two records with the same content are two events with their own sequences, so "once" did
+not cover them. The dispat first node could write a second package settlement of an inert-cancelled task when the
+first write landed and applying its outcome to memory then failed, and a reader that applied both would settle the
+outcome twice, and for a repeated pickup settlement release a slot twice.
+
+The rule now says that the ledger holds at most one settlement of each kind for a task attempt (one pickup settlement
+per pickup, one package-outcome settlement per outcome to settle), that a first node must not append a second, and that
+where its write may have landed while its own state was not updated it reads the ledger before writing again. A reader
+that meets a second settlement treats one identical to the first, apart from sequence, parent and record identity, as a
+repeat already applied, and refuses one that differs under `io-integrity`, stopping its replay there; a first node that
+meets it latches the fault of an unresolved write and makes no new decision. Refusing an identical repeat instead
+would make every ledger an earlier release candidate may have written unreadable, although it says nothing new;
+accepting a differing one would let the later record silently decide the outcome. No numbered code is added: §28.9's
+categories are the required outcome classes and allocate no numbers.
+
+Unchanged: the at-most-once effect rules, the settlement transactions and their replay, and every other event kind.
+
+`verify-math.wls` replays every ledger of up to three tasks (each with a claim, a pickup settlement that releases its
+slot and a package settlement that discharges its edges) with any one settlement repeated at any later position: an
+identical repeat reaches the state of the ledger without it, a differing one is always refused, and a writer that reads
+before it retries never appends one. Its controls fail as expected: a reader that applies both records releases the slot
+or discharges the edges twice, and a writer that retries without reading appends the repeat. They pass in Mathics
+10.0.1 run as a separate block and have not been run in Wolfram. Vector 65 is new.
