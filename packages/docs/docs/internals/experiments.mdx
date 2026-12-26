@@ -352,7 +352,10 @@ EXPERIMENTS_BUILD_WORKLOAD=llvm EXPERIMENTS_BUILD_PROFILE=smoke EXPERIMENTS_BUIL
 
 `mode-experiments` runs the [mode cells](#distribution-modes) one at a time, as `mode-cells` lists them: `wide`,
 `chain`, `release`, `skew`, `long`, `ladder` and `chains` for every tool, and `narrow` for dispat alone, each with
-`EXPERIMENTS_MODES_REPETITIONS` repetitions per mode, three by default. Once its image is built, one cell runs again
+`EXPERIMENTS_MODES_REPETITIONS` repetitions per mode, three by default. `EXPERIMENTS_MODES_SCOPE=gate` runs a smaller
+campaign: every dispat cell, every cell that records `unsupported`, and Nx, Lerna and Turborepo in `wide` and `chain`
+only. The candidate lanes of the tests and release workflows run that scope, because each has 45 minutes. The
+documentation release runs the full campaign it publishes. Once its image is built, one cell runs again
 with `MODE_CELL=chain TOOL=dispat dispat exec mode-cell --for pkg:experiments --in pkg:experiments`.
 `build-experiments` runs the [LLVM cells](#llvm-distributed-build) at the `smoke` profile the release runs, once each
 or `EXPERIMENTS_BUILD_REPETITIONS` times. The records land in the folder `EXPERIMENTS_ARTIFACTS` names, mounted at

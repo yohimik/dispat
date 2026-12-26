@@ -395,7 +395,8 @@ func TestCountGitProcessesNamesSubcommands(t *testing.T) {
 
 // The campaign's enumeration is a script in the harness configuration; it
 // must name only catalogued cells and tools, and run the narrow cell, the
-// shape that used to stall, for dispat.
+// shape that used to stall, for dispat. Its gate scope, the candidate lanes',
+// keeps every dispat line and drops only comparison cells.
 func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join("..", "..", "tests", "experiments", "dispat.yaml"))
 	if err != nil {
@@ -408,20 +409,29 @@ func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := configuration.Scripts["mode-cells"]
-	output, err := exec.Command("sh", "-c", script).Output()
-	if err != nil {
-		t.Fatal(err)
+	seen := modeCampaignLines(t, script, "")
+	if full := modeCampaignLines(t, script, "full"); len(full) != len(seen) {
+		t.Fatalf("the full scope lists %d lines, the default %d", len(full), len(seen))
 	}
-	seen := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+	gate := modeCampaignLines(t, script, "gate")
+	for line := range seen {
 		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			t.Fatalf("mode campaign line %q is not `<cell> <tool>`", line)
+		isGated := fields[1] == dispatTool || fields[1] == changesetsTool || fields[0] == releaseCellName ||
+			fields[0] == wideCellName || fields[0] == chainCellName
+		if gate[line] != isGated {
+			t.Errorf("the gate scope lists %q: %v, want %v", line, gate[line], isGated)
 		}
-		if _, err := parseModesOptions([]string{"--cell", fields[0], "--tool", fields[1]}); err != nil || seen[line] {
-			t.Fatalf("mode campaign line %q is unknown or repeated: %v", line, err)
-		}
-		seen[line] = true
+	}
+	if len(gate) > len(seen) {
+		t.Errorf("the gate scope lists lines the full campaign does not")
+	}
+	if !strings.Contains(configuration.Scripts["candidate-modes"], "EXPERIMENTS_MODES_SCOPE=${EXPERIMENTS_MODES_SCOPE:-gate}") {
+		t.Error("the candidate lanes' campaign must run the gate scope by default")
+	}
+	command := exec.Command("sh", "-c", script)
+	command.Env = append(os.Environ(), "EXPERIMENTS_MODES_SCOPE=everything")
+	if err := command.Run(); err == nil {
+		t.Error("an unknown campaign scope was accepted")
 	}
 	for _, cell := range []string{wideCellName, chainCellName, releaseCellName} {
 		for _, tool := range []string{dispatTool, nxTool, lernaTool, turboTool, changesetsTool} {
@@ -437,6 +447,31 @@ func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 	if err != nil || !strings.Contains(string(image), `ENTRYPOINT ["llvmexperiment", "modes"]`) {
 		t.Fatal("the mode image must enter the harness's modes command")
 	}
+}
+
+// modeCampaignLines runs the campaign's enumeration in one scope, the default
+// where scope is empty, and answers its `<cell> <tool>` lines, each known to
+// the harness and listed once.
+func modeCampaignLines(t *testing.T, script, scope string) map[string]bool {
+	t.Helper()
+	command := exec.Command("sh", "-c", script)
+	command.Env = append(os.Environ(), "EXPERIMENTS_MODES_SCOPE="+scope)
+	output, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			t.Fatalf("mode campaign line %q is not `<cell> <tool>`", line)
+		}
+		if _, err := parseModesOptions([]string{"--cell", fields[0], "--tool", fields[1]}); err != nil || seen[line] {
+			t.Fatalf("mode campaign line %q is unknown or repeated: %v", line, err)
+		}
+		seen[line] = true
+	}
+	return seen
 }
 
 // decisionLine is one of the first node's claim decision lines.

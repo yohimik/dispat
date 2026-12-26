@@ -306,10 +306,25 @@ scripts:
   # stall. It is listed for dispat alone, because it asks a question of
   # dispat's scheduler that the other tools' fixed split never meets, and a
   # stall shows as a timed-out trial that fails the campaign.
+  #
+  # EXPERIMENTS_MODES_SCOPE chooses how much of the comparison runs. full, the
+  # default, is every line: the campaign the documentation release publishes.
+  # gate is what a candidate lane needs to block on: every dispat line, since
+  # a failed dispat cell fails the lane, every line that records unsupported,
+  # and Nx, Lerna and Turborepo in wide and chain only, which run every
+  # reading of the comparison through the harness, an independent and a
+  # dependent shape, in a few minutes.
   mode-cells: |
+    scope=${EXPERIMENTS_MODES_SCOPE:-full}
+    case $scope in
+      full|gate) ;;
+      *) echo "EXPERIMENTS_MODES_SCOPE is $scope; expected full or gate" >&2; exit 2 ;;
+    esac
     for cell in wide chain release skew long ladder chains; do
       for tool in changesets nx lerna turbo dispat; do
-        echo "$cell $tool"
+        case "$scope $cell $tool" in
+          gate\ *\ dispat|gate\ *\ changesets|gate\ release\ *|gate\ wide\ *|gate\ chain\ *|full\ *) echo "$cell $tool" ;;
+        esac
       done
     done
     echo "narrow dispat"
@@ -330,10 +345,14 @@ scripts:
   # identity record, the cell list and the image description go to
   # EXPERIMENTS_EVIDENCE before and after the campaign, whatever it ends with,
   # and the campaign's exit status is this script's, so a failed dispat mode
-  # cell fails the lane that runs it.
+  # cell fails the lane that runs it. Both lanes have 45 minutes, so it runs
+  # the gate scope of mode-cells unless EXPERIMENTS_MODES_SCOPE says
+  # otherwise; the documentation release runs the full campaign it publishes.
   candidate-modes: |
     set -eu
     : "${EXPERIMENTS_EVIDENCE:?EXPERIMENTS_EVIDENCE is required}"
+    EXPERIMENTS_MODES_SCOPE=${EXPERIMENTS_MODES_SCOPE:-gate}
+    export EXPERIMENTS_MODES_SCOPE
     mkdir -p "$EXPERIMENTS_EVIDENCE"
     dispat exec candidate-record --for pkg:experiments --in pkg:experiments > "$EXPERIMENTS_EVIDENCE/experiment-candidate.json"
     dispat exec mode-cells --for pkg:experiments --in pkg:experiments > "$EXPERIMENTS_EVIDENCE/experiment-mode-cells.txt"

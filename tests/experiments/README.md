@@ -471,6 +471,9 @@ MODE_CELL=release TOOL=dispat dispat exec mode-cell --for pkg:experiments --in p
 (`Dockerfile.modes`). `mode-experiments` ends by reading its records with that `testreport`, by the rules the
 documentation release's report applies, and fails when it refuses one, naming every refused record.
 `mode-cells` prints the campaign, `<cell> <tool>` per line, the only place the mode cells are listed.
+`EXPERIMENTS_MODES_SCOPE` chooses how much of it: `full`, the default, is every line; `gate` is every dispat line, every
+line that records `unsupported`, and Nx, Lerna and Turborepo in `wide` and `chain` only, which still run every reading of
+the comparison through the harness.
 `EXPERIMENTS_MODES_REPETITIONS` (three) and `EXPERIMENTS_MODES_CPUS` (four) set a cell's repetitions and CPU quota.
 The records land as `modes-<cell>-<tool>-<trial>/`, with the console in `modes-<cell>-<tool>.log`. A failed dispat cell
 fails the campaign after every cell is recorded; a failed Nx, Lerna or Turborepo cell is a record of that tool. The release
@@ -480,7 +483,9 @@ folder.
 
 `candidate-modes` is the campaign on an unpublished candidate, the form both workflows run. It takes the candidate
 variables below and `EXPERIMENTS_EVIDENCE`, a folder for the identity record (`candidate-record`), the cell list and
-the image description, which it writes whatever the campaign ends with, and it exits with the campaign's status. The
+the image description, which it writes whatever the campaign ends with, and it exits with the campaign's status. It
+runs the `gate` scope unless `EXPERIMENTS_MODES_SCOPE` is set, because both lanes that run it have 45 minutes; the
+documentation release runs `mode-experiments` itself, the full campaign it publishes. The
 release runs it in the `modes` lane of its test matrix, beside the release experiments' lane, and the tests workflow in
 the `mode-experiments` job; a failed dispat mode cell fails either, and in the release it blocks publication.
 
