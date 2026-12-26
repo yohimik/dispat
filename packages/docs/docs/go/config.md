@@ -11,7 +11,7 @@ programs that import it still work.
 
 Use `github.com/yohimik/kit/pkg/config` to load JSON, YAML, and TOML into your own Go structs. It continues
 `github.com/yohimik/dispat/pkg/config`, the loader dispat used before, and it works independently of dispat's
-configuration model. The examples on this page are written against kit v1.0.0-rc.0; the next section lists the old
+configuration model. The examples on this page are written against kit v1.0.0-rc.2; the next section lists the old
 module's shapes they replace.
 
 ## Moving to kit
@@ -24,7 +24,8 @@ tables and edits that follow references. Change the import paths to `github.com/
 | --- | --- |
 | `Options{RefKey, MaxRefDepth, KeyDelim, ReadFile, Formats, Logger}` | `Options{OverrideSettings: Settings{RefKey, MaxRefDepth, KeyDelim}, Dependencies: Dependencies{ReadFile, Formats, Logger}}` |
 | `EnvBinding{Prefix, Keys, Strict, KeyDelim, Bind, Environ}` | `EnvBinding{OverrideSettings: EnvBindingSettings{Prefix, Keys, IsStrict, KeyDelim}, Dependencies: EnvBindingDependencies{Bind, Environ}}` |
-| `PrepareEdits(ctx, path, edits)` | `PrepareEdits(ctx, PrepareOptions{Path: path, Edits: edits})` |
+| `PrepareEdits(ctx, path, edits)` | `PrepareEdits(ctx, PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: edits}})` |
+| `KeyError{File, Key, Err}` and the other error types' fields | `NewKeyError(KeyErrorOptions{OverrideSettings: KeyErrorSettings{File, Key}, Dependencies: KeyErrorDependencies{Cause}})`, read through `File()`, `Key()` and `Unwrap()`; `FileError`, `RefChainError`, `UnknownKeyError`, `FoldCollisionError` and `NoConfigError` follow the same pattern |
 | `watch.Options[T]{Load, Debounce, OnUpdate, OnError, Logger}` | `watch.Options[T]{OverrideSettings: watch.Settings{Debounce}, Dependencies: watch.Dependencies[T]{Load, OnUpdate, OnError, Logger}}` |
 | `Logger`, an alias of `Loggerx` | removed; use `Loggerx` |
 | `Tree.Settings(l *Loader, ov)` | `Tree.Settings(provider Optionsx, ov)`; a `*Loader` still fits |
@@ -37,7 +38,8 @@ A program moving to kit meets these behaviour changes:
 
 - An object under `$ref` is a script condition. Conditions are refused with `ErrConditionsOff` until you set
   `Dependencies.Condition`. A `$ref` that names no file reads `$ref must name another config file, a list of files or
-  a script condition`.
+  a script condition`. The refusal is a `*RefTargetError` whose `Reason()` and `Index()` say what was wrong, so a
+  program can word it itself, and a `*RefError` names a referenced file that could not be used.
 - `ResolveEdit` follows a `$ref` at the root of a document as it follows one under a key. A key the referenced file
   holds is edited there, and a key merged from a root `$ref` list is refused with `ErrMultiRefEdit`. The old module
   never followed a root `$ref` and kept every such edit in the file you named.
