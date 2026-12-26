@@ -474,12 +474,36 @@ func (r *Repo) runAtEnv(root string, env []string, stdin string, args ...string)
 	return r.runBin(r.dispatBin, root, env, stdin, args...)
 }
 
+// CommandHere runs an arbitrary dispat invocation from the repository root
+// with no --root at all, the way an operator standing there types it. Every
+// other helper names the root as an absolute path, which hides whatever the
+// binary does with its default `.`.
+func (r *Repo) CommandHere(env []string, args ...string) RunResult {
+	r.T.Helper()
+	return r.launch(launchOptions{bin: r.dispatBin, dir: r.Root, env: env, args: args})
+}
+
 // runBin is the single choke point every invocation goes through, whichever
 // binary is being driven.
 func (r *Repo) runBin(bin, root string, env []string, stdin string, args ...string) RunResult {
 	r.T.Helper()
-	cmd := runBinCommand(bin, withRoot(args, root))
-	cmd.Dir = r.workDir // empty inherits the test process's folder
+	// An empty workDir inherits the test process's folder.
+	return r.launch(launchOptions{bin: bin, dir: r.workDir, env: env, stdin: stdin, args: withRoot(args, root)})
+}
+
+// launchOptions is one process start: the binary, the folder it runs from,
+// the extra environment pairs, its stdin and its complete argv.
+type launchOptions struct {
+	bin, dir, stdin string
+	env, args       []string
+}
+
+// launch starts one dispat process and collects its outcome.
+func (r *Repo) launch(options launchOptions) RunResult {
+	r.T.Helper()
+	bin, env, stdin := options.bin, options.env, options.stdin
+	cmd := runBinCommand(bin, options.args)
+	cmd.Dir = options.dir
 	// No test may reach api.github.com, and most fixtures have no remote to
 	// take the release lock on. Both kill switches go in before the caller's
 	// own pairs, and exec keeps the last value for a repeated key, so a

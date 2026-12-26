@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
 )
 
 func spaceCommandFleet(t *testing.T, shared bool) *choreographyFleet {
@@ -143,4 +144,81 @@ func TestFleetNestedHelpersKeepTheirCurrentPackageSelection(t *testing.T) {
 	assert.Contains(t, result.Stdout, "SELECTED:sdk-pkg\n")
 	assert.NotContains(t, result.Stdout, "SELECTED:api-pkg\n")
 	assert.Contains(t, result.Stdout, "HELD\n")
+}
+
+// spaceSelectingCall is one command family, typed with --space the way an
+// operator standing at the repository root types it, and what its output
+// must then hold.
+type spaceSelectingCall struct {
+	args []string
+	want string
+}
+
+// requireSpaceSelectionFromTheRoot runs every call with no --root, so the
+// binary works from its default `.`, and requires each to select the space it
+// names.
+func requireSpaceSelectionFromTheRoot(t *testing.T, repo *harness.Repo, calls []spaceSelectingCall) {
+	t.Helper()
+	for _, call := range calls {
+		res := repo.CommandHere(nil, call.args...)
+		combined := res.Stdout + res.Stderr
+		require.Zero(t, res.Code, "%v\nstdout:\n%s\nstderr:\n%s", call.args, res.Stdout, res.Stderr)
+		assert.NotContains(t, combined, "matches no configured space", "%v", call.args)
+		assert.Contains(t, combined, call.want, "%v", call.args)
+	}
+}
+
+// TestFleetSpaceSelectionWorksFromTheEntryRootWithoutRoot: in a composed
+// fleet, --space names the entry's own space and a peer's space alike when the
+// command is typed at the entry root with no --root, for every command family
+// that selects.
+func TestFleetSpaceSelectionWorksFromTheEntryRootWithoutRoot(t *testing.T) {
+	fleet := crossRepositoryFleet(t)
+	entry := fleet.enter("api")
+	requireSpaceSelectionFromTheRoot(t, entry, []spaceSelectingCall{
+		{args: []string{"status", "-s", "sdk"}, want: "sdk-pkg"},
+		{args: []string{"status", "-s", "api"}, want: "api-pkg"},
+		{args: []string{"preview", "-s", "sdk"}, want: "sdk-pkg"},
+		{args: []string{"run", "build", "-s", "sdk", "--since", "all"}, want: "building sdk-pkg"},
+		{args: []string{"for", "-s", "sdk", "--do", "echo item $DISPAT_SPACE"}, want: "item sdk"},
+		{args: []string{"if", "--changed", "-s", "sdk", "--then", "echo SELECTION-CHANGED", "--else", "echo SELECTION-UNCHANGED"}, want: "SELECTION-CHANGED"},
+		{args: []string{"compute", "-s", "sdk", "--check"}, want: "in sync for"},
+		{args: []string{"release", "-s", "sdk"}, want: "sdk-pkg@0.1.0"},
+	})
+	assert.Contains(t, entry.Git("-C", ".links/sdk", "tag", "--list"), "sdk-pkg@0.1.0")
+	assert.NotContains(t, entry.Git("tag", "--list"), "api-pkg@", "the release stayed inside the selected space")
+}
+
+// TestSingleRepositorySpaceSelectionWorksFromTheRootWithoutRoot: the same
+// command families in one repository with no --root, which must keep
+// selecting exactly as before.
+func TestSingleRepositorySpaceSelectionWorksFromTheRootWithoutRoot(t *testing.T) {
+	repo := harness.New(t)
+	cfg := harness.BaseFile(2)
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"libs": {Path: models.PathList{"packages/libs"}},
+		"apps": {Path: models.PathList{"packages/apps"}},
+	}
+	cfg.Scripts = map[string]models.Script{
+		"build":   {"echo building $DISPAT_PACKAGE"},
+		"publish": {"echo publishing $DISPAT_PACKAGE"},
+	}
+	cfg.Flow = &models.SpaceFlowConfig{Build: []string{"build"}, Publish: []string{"publish"}}
+	repo.WriteConfigModel(cfg)
+	repo.SeedPackage("packages/libs", "core")
+	repo.Commit("feat(core): bootstrap core")
+	repo.SeedPackage("packages/apps", "web")
+	repo.Commit("feat(web): bootstrap web")
+
+	requireSpaceSelectionFromTheRoot(t, repo, []spaceSelectingCall{
+		{args: []string{"status", "-s", "libs"}, want: "core"},
+		{args: []string{"preview", "-s", "libs"}, want: "core"},
+		{args: []string{"run", "build", "-s", "libs", "--since", "all"}, want: "building core"},
+		{args: []string{"for", "-s", "libs", "--do", "echo item $DISPAT_SPACE"}, want: "item libs"},
+		{args: []string{"if", "--changed", "-s", "libs", "--then", "echo SELECTION-CHANGED", "--else", "echo SELECTION-UNCHANGED"}, want: "SELECTION-CHANGED"},
+		{args: []string{"compute", "-s", "libs", "--check"}, want: "in sync for"},
+		{args: []string{"release", "-s", "libs"}, want: "core@0.1.0"},
+	})
+	assert.True(t, repo.IsTagged("core@0.1.0"))
+	assert.Zero(t, repo.TagCount("web@"), "the release stayed inside the selected space")
 }

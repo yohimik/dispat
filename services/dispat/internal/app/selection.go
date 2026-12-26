@@ -43,6 +43,10 @@ func (a *App) discoveredWorkspace(pkgs []*model.Package) filter.Workspace {
 // is what makes --package the only way to name one.
 func (a *App) spacePaths() map[string][]string {
 	paths := make(map[string][]string, len(a.cfg.Spaces))
+	// A composed workspace roots every repository at an absolute path while
+	// --root stays as the user spelled it, `.` by default; Rel cannot relate
+	// a relative path to an absolute one, so both sides are made absolute.
+	base := absDir(a.root)
 	add := func(root, name string, configured []string) {
 		key := name
 		for existing := range paths {
@@ -52,11 +56,14 @@ func (a *App) spacePaths() map[string][]string {
 			}
 		}
 		for _, path := range configured {
-			absolute := filepath.Join(root, filepath.FromSlash(path))
-			rel, err := filepath.Rel(a.root, absolute)
-			if err == nil {
-				paths[key] = append(paths[key], filepath.ToSlash(rel))
+			absolute := absDir(filepath.Join(root, filepath.FromSlash(path)))
+			rel, err := filepath.Rel(base, absolute)
+			if err != nil {
+				a.log.Warn().Err(err).Str("space", name).Str("path", absolute).Str("root", base).
+					Msg("space folder cannot be named from the workspace root, so --space does not reach it")
+				continue
 			}
+			paths[key] = append(paths[key], filepath.ToSlash(rel))
 		}
 	}
 	if a.workspace == nil {

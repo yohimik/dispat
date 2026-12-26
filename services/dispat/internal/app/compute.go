@@ -284,9 +284,11 @@ func (a *App) scanPackages(ctx context.Context, pkgs []*model.Package) []scanned
 }
 
 // relPath is filepath.Rel with the path itself as the fallback, slashed for
-// stable output.
+// stable output. Both sides are made absolute first: in a composed workspace
+// the path is absolute while the root is --root as typed, and Rel cannot
+// relate the two. The fallback is left for paths on another volume.
 func relPath(root, path string) string {
-	if rel, err := filepath.Rel(root, path); err == nil {
+	if rel, err := filepath.Rel(absDir(root), absDir(path)); err == nil {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.ToSlash(path)
