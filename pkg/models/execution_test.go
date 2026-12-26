@@ -32,6 +32,11 @@ func TestExecutionDefaultsAnswerAnAbsentKey(t *testing.T) {
 		Admission: DefaultExecutionAdmissionTimeoutSeconds,
 		Task:      DefaultExecutionTaskTimeout,
 		Cancel:    DefaultExecutionCancelTimeout,
+		Decision:  DefaultExecutionDecisionTimeout,
+	}
+	const decisionTenMinutesSeconds = 600
+	if absent.ResolveTimeouts().Decision != decisionTenMinutesSeconds {
+		t.Errorf("the decision bound defaults to ten minutes, got %d s", absent.ResolveTimeouts().Decision)
 	}
 	if got := absent.ResolveTimeouts(); got != wantTimeouts {
 		t.Errorf("ResolveTimeouts() = %+v, want %+v", got, wantTimeouts)
@@ -66,7 +71,7 @@ func TestExecutionResolvesStatedValues(t *testing.T) {
 	c := &ExecutionConfig{
 		Concurrency: Int(0),
 		MaxAttempts: Int(2),
-		Timeouts:    &ExecutionTimeoutsConfig{Admission: 120, Task: 90},
+		Timeouts:    &ExecutionTimeoutsConfig{Admission: 120, Task: 90, Decision: 45},
 		Transfer:    &ExecutionTransferConfig{MaxBytes: 4096},
 	}
 	if got := c.ResolveConcurrency(); got != 0 {
@@ -81,6 +86,9 @@ func TestExecutionResolvesStatedValues(t *testing.T) {
 	}
 	if timeouts.Admission != 120 {
 		t.Errorf("stated admission timeout lost: %+v", timeouts)
+	}
+	if timeouts.Decision != 45 {
+		t.Errorf("stated decision timeout lost: %+v", timeouts)
 	}
 	if timeouts.Preflight != DefaultExecutionPreflightTimeout || timeouts.Cancel != DefaultExecutionCancelTimeout {
 		t.Errorf("an unstated sibling must keep its default: %+v", timeouts)

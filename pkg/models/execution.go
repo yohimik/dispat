@@ -60,6 +60,12 @@ const (
 	// acknowledge, in seconds. Capacity is held until it does, so the wait is
 	// bounded rather than optimistic.
 	DefaultExecutionCancelTimeout = 60
+	// DefaultExecutionDecisionTimeout bounds, in seconds, how long the first
+	// node may go on failing to store a decision on a task's claim or result.
+	// Ten minutes outlasts a passing outage of the store or the coordination
+	// repository, and a run that cannot decide is ended rather than kept open
+	// for ever.
+	DefaultExecutionDecisionTimeout = 600
 	// DefaultExecutionTransferTimeout bounds one output transfer, in seconds.
 	DefaultExecutionTransferTimeout = 1800
 )
@@ -189,9 +195,10 @@ type ExecutionWorkerConfig struct {
 }
 
 // ExecutionTimeoutsConfig is the `execution.timeouts` object: how long a
-// distributed run waits at each of the three points where a remote node can
-// simply stop answering. Every value is in seconds, and 0 keeps the default,
-// so a file may state one bound without restating the others.
+// distributed run waits at each of the points where a remote node can simply
+// stop answering, and how long the first node may fail to store a decision.
+// Every value is in seconds, and 0 keeps the default, so a file may state one
+// bound without restating the others.
 type ExecutionTimeoutsConfig struct {
 	// Preflight bounds the probe of one worker before dispatch. Default
 	// DefaultExecutionPreflightTimeout.
@@ -205,6 +212,11 @@ type ExecutionTimeoutsConfig struct {
 	// its capacity is reported leaked rather than quietly reused. Default
 	// DefaultExecutionCancelTimeout.
 	Cancel int `json:"cancel,omitempty"`
+	// Decision bounds how long the first node may go on failing to store a
+	// decision on a task's claim, continuation claim or result: counted from
+	// the first failure, it ends when a decision for the task is stored.
+	// Default DefaultExecutionDecisionTimeout.
+	Decision int `json:"decision,omitempty"`
 }
 
 // ExecutionTransferConfig is the `execution.transfer` object: the ceilings a
@@ -268,6 +280,7 @@ func (c *ExecutionConfig) ResolveTimeouts() ExecutionTimeoutsConfig {
 		Admission: resolveStatedLimit(stated.Admission, DefaultExecutionAdmissionTimeoutSeconds),
 		Task:      resolveStatedLimit(stated.Task, DefaultExecutionTaskTimeout),
 		Cancel:    resolveStatedLimit(stated.Cancel, DefaultExecutionCancelTimeout),
+		Decision:  resolveStatedLimit(stated.Decision, DefaultExecutionDecisionTimeout),
 	}
 }
 
