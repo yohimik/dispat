@@ -28,6 +28,11 @@ const (
 	missedAssignmentFormat              = "miner %s (key %s) sent no usable result for assignment %s of task %q: %w; %d of %d required results arrived"
 	unfilledAdmissionFormat             = "only %d of %d required miners claimed task %q before the admission deadline"
 	unreplacedMinerFormat               = "%w; no other miner claimed the task before the admission deadline"
+	reputationFloorFormat               = "miners proposed, but no proposal met the reputation floor of minReputation %d%s before the admission deadline (%d skipped)"
+	completedJobsFloorFormat            = " and minimumCompletedJobs %d"
+	belowFloorFormat                    = "%w; proposals below the reputation floor of minReputation %d%s were skipped (%d)"
+	belowFloorMessage                   = "skipped a miner proposal below the reputation floor"
+	allBelowFloorMessage                = "every miner proposal was below the reputation floor"
 	minerReplacementFormat              = "miner replacement: %w"
 	unresolvedSettlementFormat          = "unresolved financial settlement for %s: %w"
 	unresolvedBondedSettlementFormat    = "unresolved bonded settlement for %s: %w"
@@ -65,7 +70,9 @@ type round struct {
 	admitted []assignment
 	// dropped holds the keys of Git-only miners whose seat was given up: they are not admitted again.
 	dropped []string
-	seen    map[string]bool
+	// belowFloor counts the Git-only proposals skipped for the reputation floor.
+	belowFloor int
+	seen       map[string]bool
 	// delivery outlives the job deadline: a quorum paid at expiry still delivers its artifacts.
 	delivery context.Context
 	// deliveryWindow is how long paid miners have to deliver; zero means deliveryTimeout.
@@ -170,10 +177,29 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 // unfilled says how far admission got when its deadline passed. Only a task no miner was approved for is
 // unclaimed, and may fall back to local work.
 func (r *round) unfilled(needed int) error {
-	if !r.approvalStarted {
-		return errUnclaimed
+	floor, completed := r.job.Terms.MinimumReputation, ""
+	if r.job.MinimumCompletedJobs > 0 {
+		completed = fmt.Sprintf(completedJobsFloorFormat, r.job.MinimumCompletedJobs)
 	}
-	return fmt.Errorf(unfilledAdmissionFormat, len(r.admitted), needed, r.job.Task)
+	switch {
+	case !r.approvalStarted && r.belowFloor == 0:
+		return errUnclaimed
+	case !r.approvalStarted:
+		r.log.Warn().Int("proposals", r.belowFloor).Int("minReputation", floor).Int("minimumCompletedJobs", r.job.MinimumCompletedJobs).Msg(allBelowFloorMessage)
+		return unclaimedError{fmt.Errorf(reputationFloorFormat, floor, completed, r.belowFloor)}
+	}
+	err := fmt.Errorf(unfilledAdmissionFormat, len(r.admitted), needed, r.job.Task)
+	if r.belowFloor > 0 {
+		err = fmt.Errorf(belowFloorFormat, err, floor, completed, r.belowFloor)
+	}
+	return err
+}
+
+// unclaimedError is admission that approved no miner, for a reason more precise than errUnclaimed's.
+type unclaimedError struct{ error }
+
+func (e unclaimedError) Is(target error) bool {
+	return target == errUnclaimed
 }
 
 // unanswered says which miner left the task without a usable result, and how far the quorum got: results read,
@@ -391,6 +417,8 @@ func (r *round) admit(ctx context.Context, count int) error {
 					return err
 				}
 				if h.Score < r.job.Terms.MinimumReputation || h.Completed < r.job.MinimumCompletedJobs {
+					r.belowFloor++
+					r.log.Debug().Str("miner", p.Name).Int("reputation", h.Score).Int("completed", h.Completed).Int("minReputation", r.job.Terms.MinimumReputation).Int("minimumCompletedJobs", r.job.MinimumCompletedJobs).Msg(belowFloorMessage)
 					continue
 				}
 			}

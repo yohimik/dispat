@@ -326,6 +326,34 @@ func TestGitRoundFailureNamesTheMinerAndTheDeadline(t *testing.T) {
 	}
 }
 
+// TestGitAdmissionSaysThatProposalsFellBelowTheReputationFloor runs a free round whose only proposal comes from a
+// new miner while the floor stays at its default of 1: the skip is logged, and the error says that a miner
+// proposed below the floor instead of that none claimed the task. It stays unclaimed, so local fallback may run.
+func TestGitAdmissionSaysThatProposalsFellBelowTheReputationFloor(t *testing.T) {
+	project, _ := localMailbox(t)
+	miner := roundPeer(t)
+	cfg := &models.MarketplaceConfig{MinerKeys: map[string]string{"newcomer": miner.identity()}}
+	var logs bytes.Buffer
+	session := &Session{cfg: cfg, attempts: 1, key: project.private, admission: 3 * time.Second, log: zerolog.New(&logs).Level(zerolog.DebugLevel)}
+	job := Work{ID: nonce(), Project: testMailboxURL, Run: "run", Task: "build", Attempt: 1, Count: 1, Outputs: []string{"out"}, Terms: Offer{Matches: 1, MaximumMiners: 1, IsPrivate: true, TimeoutSeconds: 3, Reward: zeroReward, MinimumReputation: 1}}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	var attemptErr error
+	go func() {
+		defer close(done)
+		_, attemptErr = session.attempt(ctx, job)
+	}()
+	offer, advert := roundOffer(t, ctx, miner, project.identity(), "")
+	_, err := miner.publish(ctx, miner.artifacts, offer.ID+"/pending/"+nonce(), proposal{Name: "newcomer", Offer: advert})
+	require.NoError(t, err)
+	<-done
+	require.EqualError(t, attemptErr, "miner admission: miners proposed, but no proposal met the reputation floor of minReputation 1 before the admission deadline (1 skipped)")
+	require.ErrorIs(t, attemptErr, errUnclaimed, "no miner was approved, so the task stays unclaimed")
+	require.Contains(t, logs.String(), `"level":"debug","run":"run","task":"build","partition":0,"attempt":1,"miner":"newcomer","reputation":0,"completed":0,"minReputation":1,"minimumCompletedJobs":0,"message":"`+belowFloorMessage+`"`)
+	require.Contains(t, logs.String(), `"level":"warn","run":"run","task":"build","partition":0,"attempt":1,"proposals":1,"minReputation":1,"minimumCompletedJobs":0,"message":"`+allBelowFloorMessage+`"`)
+}
+
 func TestRoundHistoryAuthenticatesAndDeduplicates(t *testing.T) {
 	project, _ := localMailbox(t)
 	peer := roundPeer(t)

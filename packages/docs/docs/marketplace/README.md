@@ -126,7 +126,10 @@ The rest of the setup is the one in [Running tasks on miners](../configuration/m
 - `visibility: private` with the miners pinned in `minerKeys`. Work for miners nobody pinned, and any reward, needs a
   `sonic` block, and then every step of every job is a transaction.
 - `minReputation: 0` for new miners. A free task is scored in the project's own Git history, which starts at zero
-  and never transfers to Sonic.
+  and never transfers to Sonic. With the default of 1, the first node skips a new miner's proposal and logs
+  `skipped a miner proposal below the reputation floor` at debug, then `every miner proposal was below the reputation
+  floor` at warn. The run ends with `miners proposed, but no proposal met the reputation floor of minReputation 1
+  before the admission deadline`.
 
 Both sides log the task as free when it is taken: the first node's `assigned miner` line and the miner's `miner started
 task` line carry `"free":true` (`free=true` in the console format). At debug level each also says that it sends no
