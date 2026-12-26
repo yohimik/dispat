@@ -48,7 +48,7 @@ config package. An invalid model will marshal without errors, but the CLI will r
 
 ## Requirements
 
-You need Go 1.22 or later (the workspace builds with the version declared in `go.work`). The package has one
+You need Go 1.27 or later (the workspace builds with the version declared in `go.work`). The package has one
 dependency: [`pkg/ccme`](../ccme), used for resolved parser configuration types.
 
 ## Licence
