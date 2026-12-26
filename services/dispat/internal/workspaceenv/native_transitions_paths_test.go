@@ -161,3 +161,43 @@ func TestNativeRecordPublicationRefusesDirectoryTarget(t *testing.T) {
 	require.Len(t, entries, transitionTargetCount)
 	require.True(t, entries[transitionFirstIndex].IsDir())
 }
+
+func TestAbsentNativeReaderAndEmptyRevisionHaveDifferentEvidence(t *testing.T) {
+	var store *LivePinStore
+	var reader *LivePinReader
+	records, err := store.NativeTransitions(transitionForeignOwner)
+	require.NoError(t, err)
+	require.Nil(t, records)
+	records, err = reader.NativeTransitions(transitionForeignOwner)
+	require.NoError(t, err)
+	require.Nil(t, records)
+	record, found, err := store.NativeTransition(transitionForeignOwner, transitionBadValue)
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Zero(t, record)
+	revision, err := store.NativeJournalRevision(transitionForeignOwner)
+	require.NoError(t, err)
+	require.Zero(t, revision)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, nativeRevisionName(transitionForeignOwner)), nil, transitionRecordMode))
+	revision, err = readNativeRevision(dir, transitionForeignOwner)
+	require.NoError(t, err)
+	require.Equal(t, NativeJournalRevision{Exists: true}, revision)
+}
+
+func TestNativeTokenRefusalPrecedesRecordAccess(t *testing.T) {
+	const invalidToken = "Xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const validToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	dir := t.TempDir()
+	record := NativeTransitionRecord{Token: invalidToken}
+	require.ErrorContains(t, validateNativeRecord(record, nil), transitionTokenText)
+	require.ErrorContains(t, writeNativeRecord(dir, record), transitionTokenText)
+	_, err := readNativeRecord(nativeRecordLookup{dir: dir, token: invalidToken})
+	require.ErrorContains(t, err, transitionTokenText)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	missing := filepath.Join(dir, transitionBadValue)
+	_, err = readNativeRecord(nativeRecordLookup{dir: missing, token: validToken})
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
