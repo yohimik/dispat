@@ -201,3 +201,32 @@ func TestNativeTokenRefusalPrecedesRecordAccess(t *testing.T) {
 	_, err = readNativeRecord(nativeRecordLookup{dir: missing, token: validToken})
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestNativeCompletionAndFailureRequireTheOriginalWorkspace(t *testing.T) {
+	const mismatch = "does not match this workspace"
+	scope, store := nativeTransitionFixture(t)
+	intent := nativeTransitionIntent(transitionPriorID)
+	token, err := BeginNativeTransition(scope, intent)
+	require.NoError(t, err)
+	scope.Root = t.TempDir()
+	require.ErrorContains(t, CompleteNativeTransition(scope, token, completeNativeTransition(intent, transitionNextID)), mismatch)
+	require.ErrorContains(t, FailNativeTransition(scope, token, intent.Owner), mismatch)
+	record, found, err := store.NativeTransition(intent.Owner, token)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, NativeTransitionPending, record.State)
+}
+
+func TestNativeBeginSurfacesAnUnwritableRevision(t *testing.T) {
+	const malformed = "revision is malformed"
+	scope, store := nativeTransitionFixture(t)
+	intent := nativeTransitionIntent(transitionPriorID)
+	path := filepath.Join(store.dir, nativeRevisionName(intent.Owner))
+	require.NoError(t, os.WriteFile(path, []byte(transitionBadValue), transitionRecordMode))
+	token, err := BeginNativeTransition(scope, intent)
+	require.ErrorContains(t, err, malformed)
+	require.Empty(t, token)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, transitionBadValue, string(got))
+}
