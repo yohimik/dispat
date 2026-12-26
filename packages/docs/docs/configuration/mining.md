@@ -9,6 +9,8 @@ owns preparation, verification, release records, publication and tags.
 
 Start with an unpaid task in a private repository. Use a disposable checkout, a dedicated miner account and
 a restricted artifacts repository. A miner runs code from the project. Review that code before granting access.
+Unpaid work for pinned miners needs no wallet and no chain, also with a quorum of miners; see [Use it for
+free](../marketplace/README.md#use-it-for-free).
 
 ## Prepare the project
 
@@ -150,9 +152,11 @@ that write a common output directory. The task budget must divide exactly into w
 of at least 32 wei each; otherwise the run refuses the task. `1 S` divides among 2, 4, 5 or 8 partitions,
 not among 3.
 
-With `placement: preferMiner` and `scheduling.fallback: local`, a single unpaid Git task can fall
-back to the configured local runtime when nobody claims it. A confirmed task, a shard or a task with
-uncertain approval never falls back. With `placement: miner`, a missed admission deadline fails the task.
+With `placement: preferMiner` and `scheduling.fallback: local`, an unpaid Git task can fall back to
+the configured local runtime when no miner is approved for it, a quorum task too: the first node runs it
+once on its own machine, which the project trusts more than any miner. Proposals all below `minReputation`
+count as unclaimed. A confirmed task, a quorum that only part of its miners claimed, a shard or a task
+with uncertain approval never falls back. With `placement: miner`, a missed admission deadline fails the task.
 A verified command failure on unpaid Git work is retryable within `execution.maxAttempts`.
 
 ## Route linked packages

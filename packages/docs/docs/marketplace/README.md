@@ -6,7 +6,8 @@ A project can pay miners through the Sonic marketplace in two ways. In **pinned 
 it pinned. In **bonded mode** it pays miners it has never met, and money stands behind every result: miners lock
 stake, anyone can challenge a payout, and a jury of staked jurors decides.
 
-Pinned mode is the default and needs no stake. Bonded mode is opt-in with `openMarket: true`.
+Pinned mode is the default and needs no stake. Bonded mode is opt-in with `openMarket: true`. Pinned miners can also
+work for free, with no wallet and no chain: see [Use it for free](#use-it-for-free).
 
 <BondedStatus />
 
@@ -43,11 +44,11 @@ assumptions](./risks.md) states every assumption with the numbers measured for i
 | Who you trust | The pinned operators | Jurors holding more than about two thirds of the tickets that claim being honest and online, and a reproducible task |
 | Stake | None | Miners lock 3 to 19 times their share (9 by default, at least 5 with three miners); jurors bond 11 fees per seat |
 | Quorum | 1 of 1, 2 of 2, 2 of 3 or 3 of 3 matching results | 2 of 2 or 3 of 3 matching results |
-| Smallest reward | 32 wei | 2 S per job |
+| Smallest reward | 32 wei, or nothing for [free work](#use-it-for-free) | 2 S per job |
 | Payout | As soon as a quorum has disclosed | After the challenge window, 1 hour by default, or after a jury |
 | Delivery | After payment | After `finalize` or a jury's verdict pays the digest |
 | A wrong result | A dispute costs the miner two points; no money moves | A jury can slash the paid miners' locks and refund the sponsors |
-| A silent miner | Times out and loses two points | Pays one juror fee and the disclosers' shares, grossed up by the commission, from its lock |
+| A silent miner | Times out and loses two points; in [free work](#use-it-for-free) its seat goes to the next miner and it loses nothing | Pays one juror fee and the disclosers' shares, grossed up by the commission, from its lock |
 | Inputs | Private repositories allowed | Public source at an exact commit and an image pinned by digest |
 | What can go wrong | A pinned operator returns bad work and you lose the reward | A cartel holding about half of the claimed jury tickets, about one third with paid decoys and less when honest jurors stay away, can convict honest miners or protect bad work; anyone can fill the pool's capacity and keep bonded jobs refused; a task that is not reproducible convicts honest miners |
 
@@ -69,6 +70,103 @@ Read next:
 - [How a bonded job runs](./bonded-jobs.md): every step, deadline and outcome.
 - [Post bonded jobs](./clients.md), [mine bonded jobs](./miners.md) and [serve on a jury](./jurors.md).
 - [Risks and assumptions](./risks.md) and the [parameter reference](./parameters.md).
+
+## Use it for free
+
+A project can hand tasks to miners it pinned and pay nothing. Leave out the `sonic` block and every reward. The
+project and its miners then exchange signed offers and sealed results through Git alone: nobody needs a wallet, an RPC
+endpoint or a balance, and nothing is sent to the chain. Each node needs only its Ed25519 identity seed and access to
+the Git repositories.
+
+```yaml title="Project dispat.yaml"
+execution:
+  timeouts:
+    admission: 5m
+    task: 30m
+  decentralized:
+    enabled: true
+    tasks: true
+    visibility: private
+    minReputation: 0
+    identityKeyEnv: PROJECT_SEED
+    minerKeys:
+      alpha: "<miner public key>"
+      beta: "<miner public key>"
+    artifactsRepository: git@example.org:team/artifacts.git
+    artifactsVisibility: private
+    verification:
+      requiredMatches: 2
+      maximumMiners: 2
+```
+
+```yaml title="Miner dispat.yaml"
+miner:
+  name: alpha
+  identityKeyEnv: MINER_SEED
+  repositories:
+    include:
+      - url: git@example.org:team/source.git
+        projectKey: "<project public key>"
+        artifactsRepository: git@example.org:team/artifacts.git
+        allowUnpaid: true
+  isolation:
+    runtime: docker
+    network: disabled
+```
+
+The rest of the setup is the one in [Running tasks on miners](../configuration/mining.md). Free work takes these shapes:
+
+- One miner, or a quorum of 2 of 2, 2 of 3 or 3 of 3 pinned miners. The first node opens every result itself and
+  installs it only when `requiredMatches` results have the same digest. When the first two of a 2 of 3 differ, it
+  admits a third. When an admitted miner misses its assignment's deadline, reports a failure or returns a result the
+  first node cannot use, its seat goes to the next pinned miner that proposed, while the quorum has a seat left. The
+  miner that left earns nothing. A 1 of 1, 2 of 2 or 3 of 3 has no seat left, so such a miner fails the task.
+- `visibility: private` with the miners pinned in `minerKeys`. Work for miners nobody pinned, and any reward, needs a
+  `sonic` block, and then every step of every job is a transaction.
+- `minReputation: 0` for new miners. A free task is scored in the project's own Git history, which starts at zero
+  and never transfers to Sonic.
+
+Both sides log the task as free when it is taken: the first node's `assigned miner` line and the miner's `miner started
+task` line carry `"free":true` (`free=true` in the console format). At debug level each also says that it sends no
+transaction.
+
+A project with a `sonic` block opens a Sonic job for every task, free ones too. Each step is then a transaction, and
+the project and its miners pay gas for it. Run free work from a configuration without the block.
+
+A miner that also serves paid projects has its own `sonic` block and `economics`. It still reads the chain when it
+starts, and its 30 s duty cycle reads it for the paid jobs it journaled. A free task adds no request, and the miner
+sends no transaction for it.
+
+A free quorum needs dispat 1.11 or later on the first node and on every miner. A one-miner task works across
+versions. An older miner refuses a free quorum's offer with the warning `paid or public job requires Sonic` and
+proposes nothing. The run then ends with `miner admission: no miner claimed the task before the admission deadline`
+when every miner is older, or with `miner admission: context deadline exceeded` when one of two is.
+
+### Opt in or out as a miner
+
+A miner refuses free work unless the repository entry sets `allowUnpaid: true`. `economics.allowUnpaid: true` allows it
+for every repository entry that does not set its own value. The refusal is logged as `miner does not accept unpaid assignments`. `minimumReward` and
+`minimumRewardPerHour` apply to paid work only: they do not refuse a free task the miner allowed. An explicit
+`economics.minimumProjectReputation` above 0 refuses free work over Git, which has no public score.
+
+### What free work gives up
+
+Free work has no payout and no stake, so nothing that rests on money applies to it:
+
+- No miner locks stake, no payout waits for a challenge window, the first node samples nothing, and no jury
+  re-executes the task. A wrong result costs its miner nothing, neither stake nor points.
+- One miner's result is installed as it is: you trust the pinned operator, as in pinned mode. A quorum catches a
+  miner whose artifacts differ from the others', but miners that agree on a wrong result are installed. Keys do not
+  prove distinct owners: one operator holding two pinned keys fills a quorum of two.
+- A miner killed during a task keeps no journal. Its assignment passes its deadline, the first node fails the task,
+  and the next run hands it out again.
+
+Nothing limits how many free offers a project posts. A miner runs only offers that the project key it lists has
+signed, at most `concurrency` at a time and within `maxTryDuration`, in Docker with no network. No other rate limit
+or quota applies.
+
+A TinyGo build cannot serve as a miner or install a job's artifacts. As a first node it can hand out a free task that
+declares no outputs.
 
 ## Try a job on a testnet
 
