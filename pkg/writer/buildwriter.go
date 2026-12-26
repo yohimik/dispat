@@ -202,7 +202,7 @@ func setGradleBuild(path, build string) (Result, error) {
 			scope     []string
 			inComment bool
 		)
-		for _, raw := range strings.Split(string(out), "\n") {
+		for raw := range strings.SplitSeq(string(out), "\n") {
 			var masked string
 			masked, inComment = gradleMask(raw, inComment)
 			if gradleScopeHas(scope, "defaultConfig") {

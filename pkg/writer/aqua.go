@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/manifest"
@@ -191,10 +192,5 @@ func aquaYAMLHasSharedSource(n *yaml.Node) bool {
 	if n.Kind == yaml.AliasNode || n.Anchor != "" {
 		return true
 	}
-	for _, child := range n.Content {
-		if aquaYAMLHasSharedSource(child) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(n.Content, aquaYAMLHasSharedSource)
 }

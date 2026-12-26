@@ -78,7 +78,7 @@ func pbxVerify(before, after []byte, key, version string, count int) error {
 		}
 	}
 	seen := 0
-	for _, line := range strings.Split(string(after), "\n") {
+	for line := range strings.SplitSeq(string(after), "\n") {
 		k, value, _, ok := pbxSetting(line)
 		if !ok || k != key || isDeferredValue(value) {
 			continue

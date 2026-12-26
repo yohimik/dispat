@@ -130,7 +130,7 @@ func verifyRubyPods(out string, call func(string) (int, bool), applied []Edit, v
 	}
 	seen := make(map[string]bool, len(applied))
 	versionSeen := !versionWritten
-	for _, raw := range strings.Split(out, "\n") {
+	for raw := range strings.SplitSeq(out, "\n") {
 		line := rubyStripComment(raw)
 		if !versionSeen {
 			if attr, valueStart, ok := rubyAttrAssignment(line); ok && attr == "version" {

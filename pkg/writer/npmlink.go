@@ -401,7 +401,7 @@ func jsonIndentBefore(data []byte, at int64) string {
 // jsonIndentStep guesses one level of indentation from the first indented line
 // in the file, so an inserted entry matches what is already there.
 func jsonIndentStep(data []byte) string {
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
 		trimmed := bytes.TrimLeft(line, " \t")
 		if len(trimmed) == 0 || len(trimmed) == len(line) {
 			continue

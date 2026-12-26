@@ -2,6 +2,7 @@ package writer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -133,7 +134,7 @@ func gradleVerify(before, after string, applied []Edit, version string, versionW
 		inComment   bool
 		versionSeen = !versionWritten
 	)
-	for _, raw := range strings.Split(after, "\n") {
+	for raw := range strings.SplitSeq(after, "\n") {
 		var masked string
 		masked, inComment = gradleMask(raw, inComment)
 		switch {
@@ -338,12 +339,7 @@ func gradleIdentBefore(line, masked string, i int) string {
 
 // gradleScopeHas reports an enclosing block of the given name.
 func gradleScopeHas(scope []string, name string) bool {
-	for _, s := range scope {
-		if s == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(scope, name)
 }
 
 // gradleQuoted measures the string literal at or after from in a masked line.

@@ -59,11 +59,11 @@ func iniSection(line string) (string, bool) {
 
 // iniKey reports the key a line assigns, or false where it assigns nothing.
 func iniKey(line string) (string, bool) {
-	eq := strings.IndexByte(line, '=')
-	if eq < 0 {
+	before, _, ok := strings.Cut(line, "=")
+	if !ok {
 		return "", false
 	}
-	key := strings.TrimSpace(line[:eq])
+	key := strings.TrimSpace(before)
 	return key, key != ""
 }
 
@@ -212,7 +212,7 @@ func iniVerify(before, after []byte, d iniDialect, want func(string) bool,
 	}
 	seen := 0
 	section := ""
-	for _, raw := range strings.Split(string(after), "\n") {
+	for raw := range strings.SplitSeq(string(after), "\n") {
 		masked := iniStripComment(raw, d)
 		if s, ok := iniSection(masked); ok {
 			section = s

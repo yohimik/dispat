@@ -29,7 +29,7 @@ func replaceBenchFile() string {
 
 func replaceBenchList() []Replacement {
 	reps := make([]Replacement, 0, 2*replaceBenchExpansions)
-	for i := 0; i < replaceBenchExpansions; i++ {
+	for i := range replaceBenchExpansions {
 		rep := Replacement{
 			Find:  fmt.Sprintf("acme-dep%d:1.2.3", i),
 			Write: fmt.Sprintf("acme-dep%d:1.3.0", i),

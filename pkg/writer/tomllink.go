@@ -209,7 +209,7 @@ func tomlVerifyLinks(out []byte, table string, applied []Link) error {
 // tomlLookupTable walks a dotted table name through a decoded document.
 func tomlLookupTable(doc map[string]any, table string) (map[string]any, bool) {
 	cur := doc
-	for _, part := range strings.Split(table, ".") {
+	for part := range strings.SplitSeq(table, ".") {
 		next, ok := cur[part].(map[string]any)
 		if !ok {
 			return nil, false
