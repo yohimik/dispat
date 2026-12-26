@@ -79,6 +79,29 @@ func TestWorktreeAdmissionOrdersAddsAgainstFetches(t *testing.T) {
 	}
 }
 
+// TestWorktreeAdmissionOrdersGarbageCollectionsAgainstEverything: an idle
+// node's garbage collection takes the turn a worktree add takes: it waits for
+// a running removal or fetch, and a removal, an add or a fetch waits for it.
+func TestWorktreeAdmissionOrdersGarbageCollectionsAgainstEverything(t *testing.T) {
+	admission := newTestWorktreeAdmission()
+	dir := initRepoDir(t)
+	collect := []string{"gc", "--prune=now", "--quiet"}
+	for _, running := range [][]string{admissionRemove, admissionFetch} {
+		leave := requireEntered(t, enterInBackground(admission, dir, running), "%v enters", running)
+		collected := enterInBackground(admission, dir, collect)
+		assertStillWaiting(t, collected, "the garbage collection waits for the running "+running[0])
+		leave()
+		requireEntered(t, collected, "the garbage collection starts once the %v ended", running)()
+	}
+	for _, waiting := range [][]string{admissionRemove, admissionAdd, admissionFetch} {
+		leaveCollect := requireEntered(t, enterInBackground(admission, dir, collect), "a garbage collection enters")
+		waited := enterInBackground(admission, dir, waiting)
+		assertStillWaiting(t, waited, fmt.Sprintf("%v waits for the running garbage collection", waiting))
+		leaveCollect()
+		requireEntered(t, waited, "%v starts once the garbage collection ended", waiting)()
+	}
+}
+
 // TestWorktreeAdmissionOrdersPrunesAgainstAdds: a prune takes the turn a
 // worktree add takes, so it never runs beside an add whose record is still
 // being written: each waits for the other.

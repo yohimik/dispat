@@ -21,6 +21,9 @@ const (
 	worktreeAdmissionAddSubcommand    = "add"
 	worktreeAdmissionPruneSubcommand  = "prune"
 	worktreeAdmissionRemoveSubcommand = "remove"
+	// worktreeAdmissionGarbageCommand is a node's idle compaction of its
+	// cache, which lists the worktrees as a fetch does.
+	worktreeAdmissionGarbageCommand = "gc"
 	// worktreeAdmissionLockFileName is the file in a repository's common git
 	// folder whose advisory lock orders the processes that use it.
 	worktreeAdmissionLockFileName = "dispat-worktree-admission.lock"
@@ -69,7 +72,8 @@ const (
 	// worktreeAdmissionRemoval is a worktree removal's: alone, as an add's,
 	// but for a bounded time only.
 	worktreeAdmissionRemoval
-	// worktreeAdmissionExclusive is a worktree add's or prune's: alone.
+	// worktreeAdmissionExclusive is a worktree add's or prune's, or a
+	// garbage collection's: alone.
 	worktreeAdmissionExclusive
 )
 
@@ -88,7 +92,9 @@ const (
 //
 // A worktree is therefore added while no fetch runs, and fetches still run
 // beside each other. A prune takes the turn a worktree add takes, so it never
-// runs beside an add whose record is still being written.
+// runs beside an add whose record is still being written. So does a garbage
+// collection, a node's compaction of its idle cache: it walks every
+// worktree's HEAD as a fetch does, and a removal fails it the same way.
 //
 // A removal takes the turn alone as well. `git worktree remove` deletes the
 // worktree's record and then the repository's worktrees folder once it is
@@ -627,12 +633,14 @@ func isBareRepository(folder string) bool {
 }
 
 // resolveWorktreeAdmissionKind answers how an invocation takes its turn: a
-// worktree add or prune alone, a worktree removal alone for a bounded time, a
-// fetch beside other fetches, anything else not at all.
+// worktree add or prune, or a garbage collection, alone, a worktree removal
+// alone for a bounded time, a fetch beside other fetches, anything else not
+// at all.
 func resolveWorktreeAdmissionKind(args []string) worktreeAdmissionKind {
 	switch {
 	case len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand &&
-		(args[1] == worktreeAdmissionAddSubcommand || args[1] == worktreeAdmissionPruneSubcommand):
+		(args[1] == worktreeAdmissionAddSubcommand || args[1] == worktreeAdmissionPruneSubcommand),
+		len(args) > 0 && args[0] == worktreeAdmissionGarbageCommand:
 		return worktreeAdmissionExclusive
 	case len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand && args[1] == worktreeAdmissionRemoveSubcommand:
 		return worktreeAdmissionRemoval
