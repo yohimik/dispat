@@ -8,6 +8,8 @@
 package logbridge
 
 import (
+	"fmt"
+	"reflect"
 	"sync/atomic"
 	"time"
 
@@ -135,6 +137,15 @@ func appendField(event *zerolog.Event, field logger.Field) *zerolog.Event {
 		return event.Bytes(field.Key, value)
 	case logger.HexBytes:
 		return event.Hex(field.Key, value)
+	case []error:
+		return event.Errs(field.Key, value)
+	case fmt.Stringer:
+		// A nil pointer cannot call a value receiver's String method.
+		receiver := reflect.ValueOf(value)
+		if receiver.Kind() == reflect.Pointer && receiver.IsNil() {
+			return event.Interface(field.Key, nil)
+		}
+		return event.Stringer(field.Key, value)
 	}
 	return event.Interface(field.Key, field.Value)
 }
