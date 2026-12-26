@@ -1,6 +1,6 @@
 module github.com/yohimik/dispat/services/dispat
 
-go 1.26
+go 1.27
 
 require (
 	github.com/ethereum/go-ethereum v1.16.7

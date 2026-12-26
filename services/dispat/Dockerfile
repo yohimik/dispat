@@ -39,7 +39,7 @@
 # toolchain for nothing but bootstrapping dispat itself. Cross-compilation is
 # Go's own, from one native builder — there is no --platform fan-out and no
 # emulation, which is why six targets cost roughly what one does.
-ARG GO_VERSION=1.26
+ARG GO_VERSION=1.27
 FROM golang:${GO_VERSION}-alpine AS build
 
 # The version the ldflags bake in. `dev` is what an un-stamped build reports
