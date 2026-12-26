@@ -453,6 +453,11 @@ each one. `W332` and `W333` are what `dispat compute` repairs.
 - **Run-scoped settings come from the entry.** Concurrency, logging and the root-level `webhooks` list are read from
   the configuration of the repository the run started in, so a release started in a different peer can behave
   differently. Per-package settings still come from the peer that owns the package.
+- **A roster peer no link reaches is left out, with a warning.** A run composes only what the links reach from where it
+  started. Every command that composes the fleet, `status` and `release` included, warns
+  `roster peer is not part of this run` for each roster member it left out and names the repositories whose roster
+  states it. The run still goes ahead without that peer. Started on the unlinked side of a one-sided link, a release
+  never reaches its consumer. Run `dispat compute` to link the peer.
 - **A roster the fleet outgrew is a warning, not a repair.** `W333` tells you a peer cannot plan a boundary across a
   repository it has not heard of. Run `dispat compute` in that peer rather than assuming the next release will notice.
 - **A centrally configured repository does not merge as a peer.** Linked peers own their own policy and records;

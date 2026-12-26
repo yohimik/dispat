@@ -191,6 +191,48 @@ func TestChoreographyReportsAOneSidedLinkAndARosterGap(t *testing.T) {
 	requireDiagnostic(t, res, "W333")
 }
 
+// unreachedPeerWarnings are the warnings one run gave for roster peers no
+// fleet link reached, by the repository each names.
+func unreachedPeerWarnings(res harness.RunResult) []string {
+	var peers []string
+	for _, event := range res.Events {
+		if event.Str("level") == "warn" && strings.HasPrefix(event.Str("message"), "roster peer is not part of this run") {
+			peers = append(peers, event.Str("repository"))
+		}
+	}
+	return peers
+}
+
+// TestChoreographyWarnsAboutARosterPeerNoLinkReaches: started on the unlinked
+// side of a one-sided link, status and release compose that repository alone.
+// Both say which roster peer they left out and point at `dispat compute`,
+// while the release still runs; from the linking side nothing is left out.
+func TestChoreographyWarnsAboutARosterPeerNoLinkReaches(t *testing.T) {
+	fleet := newChoreographyFleet(t, "api", "sdk")
+	fleet.writeConfig("api", func(cfg *models.File) {
+		cfg.Dependencies = models.Dependencies{{Consumer: "api-pkg", Provider: "sdk-pkg"}}
+	})
+	fleet.peer("api").Commit("chore: declare the cross-repository edge")
+	fleet.push("api")
+	fleet.linkOneWay("api", "sdk")
+	sdk := fleet.peer("sdk")
+
+	status := sdk.StatusOK("--package", "*")
+	assert.Equal(t, []string{"sdk"}, composedRepositories(status))
+	assert.Equal(t, []string{"api"}, unreachedPeerWarnings(status))
+	assert.Contains(t, status.Stdout, "run dispat compute to link it")
+
+	release := sdk.ReleaseOK()
+	assert.Equal(t, []string{"api"}, unreachedPeerWarnings(release))
+	assert.True(t, sdk.IsTagged("sdk-pkg@0.1.0"))
+	assert.NotContains(t, release.Stdout, "api-pkg@", "the consumer is out of reach of this run")
+
+	linked := fleet.enter("api").StatusOK("--package", "*")
+	assert.ElementsMatch(t, []string{"api", "sdk"}, composedRepositories(linked))
+	assert.Empty(t, unreachedPeerWarnings(linked))
+	requireDiagnostic(t, linked, "W332")
+}
+
 // TestChoreographyRefusesTheKeysOnlyAControlRepositoryOwns: a fleet with no
 // control repository cannot honour policy written for one, and refuses it
 // rather than dropping it.

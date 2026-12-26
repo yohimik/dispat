@@ -57,6 +57,7 @@ func logWorkspaceComposition(log zerolog.Logger, workspace *config.Workspace) {
 			Msg("control space declarations excluded with their repository")
 	}
 	logLinkFindings(log, workspace)
+	logUnreachedRosterPeers(log, workspace)
 	for i := range workspace.Repositories {
 		repository := &workspace.Repositories[i]
 		event := log.Trace().Str("repository", repository.Name).Str("root", repository.Root).
@@ -78,6 +79,22 @@ func logLinkFindings(log zerolog.Logger, workspace *config.Workspace) {
 	for _, finding := range workspace.LinkFindings() {
 		log.Warn().Str("code", finding.Code).Str("repository", finding.Repository).
 			Str("peer", finding.Peer).Msg(finding.Message)
+	}
+}
+
+// logUnreachedRosterPeers warns about every roster member no fleet link from
+// this entry reaches. Such a peer is silently absent from the plan, the locks
+// and the release, which matters most when it consumes something this run
+// releases: a release started on the unlinked side of a one-sided link would
+// otherwise never reach its consumer and never say so.
+func logUnreachedRosterPeers(log zerolog.Logger, workspace *config.Workspace) {
+	entry := ""
+	if repository := workspace.EntryRepository(); repository != nil {
+		entry = repository.Name
+	}
+	for _, peer := range workspace.UnreachedRosterPeers() {
+		log.Warn().Str("repository", peer.Name).Strs("namedBy", peer.NamedBy).Str("entry", entry).
+			Msg("roster peer is not part of this run: no fleet link reaches it from this repository, so nothing in it is planned, locked or released; run dispat compute to link it")
 	}
 }
 
