@@ -43,6 +43,79 @@ scripts:
     if [ "$tool" = all ] || [ "$tool" = crier ]; then
       "$aqua" -c "$config" cp --tags crier -o "$destination"
     fi
+    # The fork's linux-amd64 release is a static musl binary whose ELF header
+    # asks for 1 MiB thread stacks, and musl sizes every thread from that
+    # header whatever ulimit says. Go 1.27's crypto/tls links crypto/mldsa,
+    # whose `sk.k == (mldsa.PrivateKey{})` TinyGo expands into a comparison of
+    # some 25,000 terms; LLVM's AggressiveInstCombine recurses once per term
+    # on one of those threads and overflows it (a SIGSEGV in LLVMRunPasses).
+    # 8 MiB, musl's ceiling, is what the glibc-linked arm64 release gets from
+    # the default ulimit. Only that header field changes, after aqua has
+    # verified the download, and the compiler's output stays byte-identical.
+    # Delete this once a fork release links its amd64 build with a larger
+    # stack: until then such a release is reported and left alone.
+    tinygo_thread_stack() {
+      tinygo_file=$1
+      musl_stack_bytes=1048576
+      wanted_stack_bytes=8388608
+      wanted_stack_le_octal='\000\000\200\000\000\000\000\000'
+      elf_magic_hex=7f454c46
+      elf_class_64=2
+      elf_data_little_endian=1
+      elf_machine_x86_64=62
+      pt_interp=3
+      pt_gnu_stack=1685382481
+      phdr_memsz_offset=40
+      refuse() { echo "refusing TinyGo at $tinygo_file: $1" >&2; exit 1; }
+      # le OFFSET SIZE: the little-endian unsigned integer at OFFSET, in decimal.
+      le() {
+        od -An -v -t x1 -j "$1" -N "$2" "$tinygo_file" | awk '
+          { for (i = 1; i <= NF; i++) b[n++] = $i }
+          END {
+            v = 0
+            for (i = n - 1; i >= 0; i--)
+              v = v * 256 + (index("0123456789abcdef", substr(b[i], 1, 1)) - 1) * 16 + index("0123456789abcdef", substr(b[i], 2, 1)) - 1
+            printf "%.0f\n", v
+          }'
+      }
+      if [ "$(uname -s)" != Linux ]; then
+        echo "TinyGo thread stack: not a Linux host, nothing to check"
+        return 0
+      fi
+      [ "$(od -An -t x1 -N 4 "$tinygo_file" | tr -d ' \n')" = "$elf_magic_hex" ] || refuse "not an ELF executable"
+      [ "$(le 4 1)" -eq "$elf_class_64" ] && [ "$(le 5 1)" -eq "$elf_data_little_endian" ] ||
+        refuse "not a 64-bit little-endian ELF executable"
+      machine=$(le 18 2)
+      phoff=$(le 32 8)
+      phentsize=$(le 54 2)
+      phnum=$(le 56 2)
+      stack_at=
+      i=0
+      while [ "$i" -lt "$phnum" ]; do
+        header_at=$((phoff + i * phentsize))
+        header_type=$(le "$header_at" 4)
+        if [ "$header_type" -eq "$pt_interp" ]; then
+          echo "TinyGo thread stack: $tinygo_file is dynamically linked, its threads follow the stack ulimit"
+          return 0
+        fi
+        [ "$header_type" -eq "$pt_gnu_stack" ] && stack_at=$((header_at + phdr_memsz_offset))
+        i=$((i + 1))
+      done
+      [ "$machine" -eq "$elf_machine_x86_64" ] || refuse "a static binary for ELF machine $machine, not x86-64"
+      [ -n "$stack_at" ] || refuse "a static binary without a PT_GNU_STACK header"
+      stack=$(le "$stack_at" 8)
+      if [ "$stack" -ge "$wanted_stack_bytes" ]; then
+        echo "TinyGo thread stack: $tinygo_file already asks for $stack bytes"
+        return 0
+      fi
+      [ "$stack" -eq "$musl_stack_bytes" ] ||
+        refuse "its threads ask for $stack bytes of stack, not the $musl_stack_bytes this check knows"
+      # shellcheck disable=SC2059 # the format is the eight bytes to write
+      printf "$wanted_stack_le_octal" | dd of="$tinygo_file" bs=1 seek="$stack_at" conv=notrunc 2>/dev/null ||
+        refuse "could not rewrite its PT_GNU_STACK header"
+      [ "$(le "$stack_at" 8)" -eq "$wanted_stack_bytes" ] || refuse "its PT_GNU_STACK header did not take $wanted_stack_bytes"
+      echo "TinyGo thread stack: raised $tinygo_file from $musl_stack_bytes to $wanted_stack_bytes bytes"
+    }
     if [ "$tool" = all ] || [ "$tool" = tinygo ]; then
       tinygo_executable=$("$aqua" -c "$config" which tinygo)
       tinygo_root=$(dirname "$(dirname "$tinygo_executable")")
@@ -52,5 +125,6 @@ scripts:
         echo "refusing to replace an existing TinyGo directory: $destination/tinygo" >&2
         exit 1
       fi
+      tinygo_thread_stack "$tinygo_executable"
       ln -sfn "$tinygo_root" "$destination/tinygo"
     fi

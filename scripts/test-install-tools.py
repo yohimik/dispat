@@ -3,9 +3,40 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+
+ELF_MACHINE_X86_64 = 62
+ELF_MACHINE_AARCH64 = 183
+PT_INTERP = 3
+PT_GNU_STACK = 0x6474E551
+MUSL_STACK_BYTES = 0x100000
+WANTED_STACK_BYTES = 0x800000
+ELF_HEADER_BYTES = 64
+PROGRAM_HEADER_BYTES = 56
+PROGRAM_HEADER_MEMSZ_OFFSET = 40
+ON_LINUX = sys.platform.startswith('linux')
+
+
+def elf_executable(machine, headers):
+    """A 64-bit little-endian ELF header and program headers, nothing else.
+
+    headers is a list of (type, memsz) pairs."""
+    ident = b'\x7fELF' + bytes([2, 1, 1]) + bytes(9)
+    head = ident + struct.pack('<HHIQQQIHHHHHH', 2, machine, 1, 0, ELF_HEADER_BYTES, 0, 0,
+                               ELF_HEADER_BYTES, PROGRAM_HEADER_BYTES, len(headers), 0, 0, 0)
+    return head + b''.join(struct.pack('<IIQQQQQQ', kind, 6, 0, 0, 0, 0, memsz, 16)
+                           for kind, memsz in headers)
+
+
+def stack_header_memsz(path):
+    """The memsz of the second program header, where elf_executable puts PT_GNU_STACK."""
+    data = Path(path).read_bytes()
+    at = ELF_HEADER_BYTES + PROGRAM_HEADER_BYTES + PROGRAM_HEADER_MEMSZ_OFFSET
+    return struct.unpack_from('<Q', data, at)[0]
 
 
 class ToolInstallTests(unittest.TestCase):
@@ -22,6 +53,8 @@ class ToolInstallTests(unittest.TestCase):
         toolchain = self.root / 'toolchain'
         for folder in ('bin', 'lib', 'src'):
             (toolchain / folder).mkdir(parents=True)
+        self.tinygo = toolchain / 'bin/tinygo'
+        self.tinygo.write_bytes(elf_executable(ELF_MACHINE_AARCH64, [(PT_INTERP, 0), (PT_GNU_STACK, 0)]))
         self.log = self.root / 'calls'
         self.aqua = self.root / 'aqua-mock'
         self.aqua.write_text('''#!/bin/sh
@@ -81,6 +114,44 @@ exit 32
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('refusing to replace', result.stderr)
         self.assertEqual((target / 'keep').read_text(), 'original')
+
+    @unittest.skipUnless(ON_LINUX, 'the TinyGo thread stack is checked on Linux hosts only')
+    def test_tinygo_static_amd64_release_gets_8_mib_thread_stacks(self):
+        self.tinygo.write_bytes(elf_executable(ELF_MACHINE_X86_64, [(1, 0), (PT_GNU_STACK, MUSL_STACK_BYTES)]))
+        result = self.run_install('tinygo')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('raised', result.stdout)
+        self.assertEqual(stack_header_memsz(self.tinygo), WANTED_STACK_BYTES)
+        again = self.run_install('tinygo')
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn('already asks for %d bytes' % WANTED_STACK_BYTES, again.stdout)
+
+    @unittest.skipUnless(ON_LINUX, 'the TinyGo thread stack is checked on Linux hosts only')
+    def test_tinygo_dynamic_release_is_left_alone(self):
+        before = self.tinygo.read_bytes()
+        result = self.run_install('tinygo')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('dynamically linked', result.stdout)
+        self.assertEqual(self.tinygo.read_bytes(), before)
+
+    @unittest.skipUnless(ON_LINUX, 'the TinyGo thread stack is checked on Linux hosts only')
+    def test_tinygo_unknown_binary_is_refused(self):
+        cases = {
+            'not an ELF executable': b'#!/bin/sh\n',
+            'not x86-64': elf_executable(ELF_MACHINE_AARCH64, [(1, 0), (PT_GNU_STACK, MUSL_STACK_BYTES)]),
+            'without a PT_GNU_STACK header': elf_executable(ELF_MACHINE_X86_64, [(1, 0)]),
+            'not the %d this check knows' % MUSL_STACK_BYTES:
+                elf_executable(ELF_MACHINE_X86_64, [(1, 0), (PT_GNU_STACK, 2 * MUSL_STACK_BYTES)]),
+        }
+        for reason, content in cases.items():
+            with self.subTest(reason=reason):
+                self.tinygo.write_bytes(content)
+                shutil.rmtree(self.root / 'output tools', ignore_errors=True)
+                result = self.run_install('tinygo')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(self.tinygo.read_bytes(), content)
+                self.assertFalse((self.root / 'output tools/tinygo').exists())
 
     def test_invalid_selection_has_no_side_effects(self):
         result = self.run_install('unknown')
