@@ -176,6 +176,28 @@ func TestFleetRecordPreflightRefusesDetachedPushesBeforePublishing(t *testing.T)
 	})
 }
 
+// TestFleetTagOnlySourcesPushTheirTags (F4): a source with release commits
+// off and push on records its release as a tag alone, and pushes that tag to
+// its own remote, as a single repository with the same settings does. Before,
+// the fleet left every tag local and exited 0.
+func TestFleetTagOnlySourcesPushTheirTags(t *testing.T) {
+	fleet := newDetachedFleet(t, "sdk", "api")
+	cfg := fleet.config("sdk", "api")
+	cfg.Changelog = &models.ChangelogConfig{Enabled: models.Bool(false)}
+	cfg.Commit = &models.CommitConfig{Enabled: models.Bool(false), Push: true}
+	fleet.write(cfg)
+	sdkBefore := fleet.control.Git("-C", "sources/sdk", "rev-parse", "HEAD")
+
+	res := fleet.control.Release()
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	for _, name := range []string{"sdk", "api"} {
+		assert.Contains(t, fleet.remoteTags(t, name), name+"@", "the %s tag reached its remote", name)
+	}
+	assert.Equal(t, sdkBefore, fleet.control.Git("-C", "sources/sdk", "rev-parse", "HEAD"), "no commit was written")
+	assert.Equal(t, sdkBefore, strings.TrimSpace(bareGit(t, fleet.remotes["sdk"], "rev-parse", "refs/heads/"+harness.DefaultBranch)),
+		"and no branch was pushed")
+}
+
 // TestFleetBranchGuardReadsTheBranchADetachedSourceReleasesTo (B1): every
 // source checkout of a fleet is detached, so run.allowBranch judges a
 // detached source by the commit.branch it releases to, and refuses, in the

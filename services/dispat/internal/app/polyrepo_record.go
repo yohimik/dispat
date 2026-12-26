@@ -770,8 +770,15 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 		return fmt.Errorf("repository %s tag %s: %w", r.repo.Name, rel.TagName(), errors.Join(failures...))
 	}
 	r.admitRecordedRelease(pinned)
-	if r.repo.Commit.IsPushEnabled() {
-		hooks.run(r.hooks, "beforePush", r.repo.Config.Run.BeforePush)
+	// A repository with release commits disabled and push on pushes its tags
+	// alone, as a single history does (CCME §27.7: a tag not durably pushed is
+	// E335). The push hooks bracket the push of a release commit only, as
+	// they do in a single history.
+	isBranchPush := r.repo.Commit.IsPushEnabled()
+	if isBranchPush || r.repo.Commit.IsTagPushEnabled() {
+		if isBranchPush {
+			hooks.run(r.hooks, "beforePush", r.repo.Config.Run.BeforePush)
+		}
 		tags := []string{rel.TagName()}
 		var moving []string
 		for _, alias := range rel.AliasTags() {
@@ -801,7 +808,9 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 		if err != nil {
 			return fmt.Errorf("repository %s tag %s: source push failed; repair source records before advancing the control gitlink: %w", r.repo.Name, rel.TagName(), errors.Join(append(failures, err)...))
 		}
-		hooks.run(r.hooks, "afterPush", r.repo.Config.Run.AfterPush)
+		if isBranchPush {
+			hooks.run(r.hooks, "afterPush", r.repo.Config.Run.AfterPush)
+		}
 		r.git.Log.Info().Str("tag", rel.TagName()).Msg("pushed source release records")
 	}
 	if !r.repo.Control && len(failures) == 0 {

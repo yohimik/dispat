@@ -136,10 +136,10 @@ func comparingStores(stores []releaseStore) []releaseStore {
 }
 
 // isPushing reports whether this store receives the run's release records: a
-// release commit's push, or, in a single history with no release commit, each
-// tag pushed as it is written.
+// release commit's push, or, with no release commit, each tag pushed as it is
+// written. A fleet repository pushes its tags exactly as a single history does.
 func (s releaseStore) isPushing() bool {
-	return s.commit.IsPushEnabled() || (s.repository == "" && s.commit.IsTagPushEnabled())
+	return s.commit.IsPushEnabled() || s.commit.IsTagPushEnabled()
 }
 
 // packagesByRepository groups the workspace's packages by the repository whose
