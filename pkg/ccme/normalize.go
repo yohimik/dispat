@@ -179,10 +179,7 @@ func (p *Parser) splitUnits(msg string, lines []string, sources []unitSource) ([
 			// begins one line past the end, so the report is clamped to the
 			// separator that produced it rather than to a line that does not
 			// exist. Found by FuzzParse.
-			line := start + 1
-			if line > len(lines) {
-				line = len(lines)
-			}
+			line := min(start+1, len(lines))
 			diags = append(diags, warn(CodeW001,
 				Position{Line: line, Column: 1}, "empty unit discarded"))
 			return

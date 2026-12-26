@@ -419,7 +419,7 @@ func TestParserIsReusableAndConcurrent(t *testing.T) {
 
 	const msg = "feat(core)^^minor%beta!: a\n\nbody\n\nPropagate-Channel-Depth: 2\n\n---\n\nfix(cli): b"
 	done := make(chan string, 8)
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		go func() {
 			res, err := p.Parse(msg)
 			if err != nil {
@@ -430,7 +430,7 @@ func TestParserIsReusableAndConcurrent(t *testing.T) {
 		}()
 	}
 	want := "a|major"
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		if got := <-done; got != want {
 			t.Fatalf("concurrent parse = %q, want %q", got, want)
 		}

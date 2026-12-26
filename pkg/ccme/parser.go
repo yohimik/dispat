@@ -556,7 +556,7 @@ func (u *Unit) trimmedLinesText(lines []string, a, b int) string {
 // lineOffset returns the byte offset of lines[k] relative to lines[0].
 func lineOffset(lines []string, k int) int {
 	n := 0
-	for i := 0; i < k; i++ {
+	for i := range k {
 		n += len(lines[i]) + 1
 	}
 	return n

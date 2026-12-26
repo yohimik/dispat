@@ -378,7 +378,7 @@ func TestDiagnosticsAreDeterministic(t *testing.T) {
 		t.Fatalf("fixture raises only %d diagnostics: %s", len(want), codesOf(first))
 	}
 
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		got := make([]string, 0, len(want))
 		res, _ := p.Parse(msg)
 		for _, d := range res.Diagnostics {
@@ -439,7 +439,6 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 
 	covered := make(map[string]bool, len(diagnosticCases))
 	for _, tc := range diagnosticCases {
-		tc := tc
 		t.Run(tc.code, func(t *testing.T) {
 			t.Parallel()
 			p, err := NewParser(tc.cfg)
@@ -572,7 +571,7 @@ func TestQuoteMessageMatchesFmt(t *testing.T) {
 	t.Parallel()
 
 	values := []string{"", "M", "Merge", `"`, `\`, "é", "\u2028", "\xff\xfe", "tab\there", strings.Repeat("long-value ", 20)}
-	for c := 0; c < 256; c++ {
+	for c := range 256 {
 		values = append(values, string(byte(c)), string(rune(c)))
 	}
 	affixes := [][2]string{{"", ""}, {"type must be lowercase a-z, found ", ""}, {"illegal character ", " in type"},

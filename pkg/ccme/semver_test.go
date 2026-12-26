@@ -94,8 +94,8 @@ func TestVersionCompare(t *testing.T) {
 		}
 		versions[i] = v
 	}
-	for i := 0; i < len(versions); i++ {
-		for j := 0; j < len(versions); j++ {
+	for i := range versions {
+		for j := range versions {
 			got := versions[i].Compare(versions[j])
 			want := compareInt(i, j)
 			if got != want {

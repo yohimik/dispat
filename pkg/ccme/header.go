@@ -1,6 +1,7 @@
 package ccme
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -475,23 +476,23 @@ func (p *Parser) parseChannelValue(v string, pos Position, allowWords bool) (Cha
 	if allowWords && (v == ChannelInherit || v == ChannelNone) {
 		return ChannelValue{Word: v}, nil
 	}
-	gt := strings.IndexByte(v, '>')
-	if gt < 0 {
+	before, after, ok := strings.Cut(v, ">")
+	if !ok {
 		to, err := p.parseChannelSide(v, pos, false)
 		if err != nil {
 			return ChannelValue{}, err
 		}
 		return ChannelValue{To: to}, nil
 	}
-	if strings.IndexByte(v[gt+1:], '>') >= 0 {
+	if strings.IndexByte(after, '>') >= 0 {
 		return ChannelValue{}, fail(CodeE111, pos,
 			"channel value %q has more than one '>': a transition has two sides", v)
 	}
-	from, err := p.parseChannelSide(v[:gt], pos, true)
+	from, err := p.parseChannelSide(before, pos, true)
 	if err != nil {
 		return ChannelValue{}, err
 	}
-	to, err := p.parseChannelSide(v[gt+1:], pos, false)
+	to, err := p.parseChannelSide(after, pos, false)
 	if err != nil {
 		return ChannelValue{}, err
 	}
@@ -535,13 +536,7 @@ func (p *Parser) parseChannelSide(v string, pos Position, asFrom bool) (string, 
 	}
 	if p.allowedChannels != nil {
 		// channels.allowed restricts both sides of every value (§11.2).
-		found := false
-		for _, ch := range p.allowedChannels {
-			if ch == v {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(p.allowedChannels, v)
 		if !found {
 			return "", fail(CodeE181, pos, "channel %q is not in the allowed list", v)
 		}

@@ -208,11 +208,9 @@ func TestNoDataRaceOnSharedParser(t *testing.T) {
 
 	p := DefaultParser()
 	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 200; j++ {
+	for range 16 {
+		wg.Go(func() {
+			for range 200 {
 				res, err := p.Parse(benchDirectives)
 				if err != nil {
 					t.Error(err)
@@ -223,7 +221,7 @@ func TestNoDataRaceOnSharedParser(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

@@ -1,6 +1,7 @@
 package ccme
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -218,7 +219,7 @@ func FuzzNormalize(f *testing.F) {
 		if strings.ContainsRune(once, '\r') {
 			t.Errorf("CR survived normalisation: %q", once)
 		}
-		for _, line := range strings.Split(once, "\n") {
+		for line := range strings.SplitSeq(once, "\n") {
 			if line != strings.TrimRight(line, " \t") {
 				t.Errorf("trailing whitespace survived on line %q of %q", line, once)
 			}
@@ -336,10 +337,8 @@ func checkResultInvariants(t *testing.T, res *Result, err error) {
 // hasAnyCode reports whether the result carries any of the given codes.
 func hasAnyCode(res *Result, codes ...string) bool {
 	for _, d := range res.Diagnostics {
-		for _, c := range codes {
-			if d.Code == c {
-				return true
-			}
+		if slices.Contains(codes, d.Code) {
+			return true
 		}
 	}
 	return false

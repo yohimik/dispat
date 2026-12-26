@@ -3,6 +3,7 @@ package ccme
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 )
 
@@ -223,9 +224,7 @@ func (c Config) Clone() Config {
 	out := c
 	if c.Types != nil {
 		out.Types = make(map[string]Bump, len(c.Types))
-		for name, bump := range c.Types {
-			out.Types[name] = bump
-		}
+		maps.Copy(out.Types, c.Types)
 	}
 	out.Propagation.Kinds = cloneSlice(c.Propagation.Kinds)
 	out.AllowedChannels = cloneSlice(c.AllowedChannels)

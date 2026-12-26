@@ -667,8 +667,8 @@ func parseCorrectionTarget(v string) (CorrectionTarget, error) {
 		return CorrectionTarget{All: true, Raw: v}, nil
 	}
 	sha, sel := v, ""
-	if i := strings.IndexByte(v, '#'); i >= 0 {
-		sha, sel = v[:i], v[i+1:]
+	if before, after, ok := strings.Cut(v, "#"); ok {
+		sha, sel = before, after
 	}
 	if sha == "*" {
 		return CorrectionTarget{}, errCorrectionWildcardSel

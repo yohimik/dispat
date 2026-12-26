@@ -166,7 +166,6 @@ func TestAppendixB1Parsing(t *testing.T) {
 
 	p := DefaultParser()
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			res, err := p.ParseSubject(tc.input)
@@ -633,7 +632,6 @@ func TestInertDirectiveDiagnostics(t *testing.T) {
 
 	p := DefaultParser()
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
