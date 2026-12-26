@@ -780,7 +780,15 @@ func (c *Coordinator) Close(ctx context.Context) error {
 	var retained []retainedRef
 	var failures []error
 	for _, node := range sortedNodes(owned) {
-		outcomes, err := c.mailboxes[node].Close(ctx, owned[node])
+		mailbox := c.mailboxes[node]
+		if mailbox == nil {
+			// No mailbox to close them through: report them, never drop them.
+			for _, lease := range owned[node] {
+				retained = append(retained, retainedRef{node: node, branch: lease.Branch})
+			}
+			continue
+		}
+		outcomes, err := mailbox.Close(ctx, owned[node])
 		if err != nil {
 			failures = append(failures, err)
 		}
@@ -795,6 +803,10 @@ func (c *Coordinator) Close(ctx context.Context) error {
 	// Only an absent final ref settles the alias without claiming it was ours.
 	remaining := retained[:0]
 	for _, ref := range retained {
+		if c.mailboxes[ref.node] == nil {
+			remaining = append(remaining, ref)
+			continue
+		}
 		heads, err := c.mailboxes[ref.node].remote.ListRemoteHeads(ctx,
 			c.endpointOf(ref.node), "refs/heads/"+ref.branch)
 		if err != nil {

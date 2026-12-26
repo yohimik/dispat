@@ -818,9 +818,10 @@ func (w *Worker) inspectMailbox(ctx context.Context) (bool, error) {
 			answered, err = w.handle(ctx, head)
 		}
 		isProgress = isProgress || answered
-		if err != nil && isSlot && ctx.Err() == nil {
-			// One run's notice that cannot be served must not keep this node
-			// from the notices of other runs; its error is still reported.
+		if err != nil && (isSlot || isUnansweredProbe(err)) && ctx.Err() == nil {
+			// One run's notice or probe that cannot be served must not keep
+			// this node from the notices and probes of other runs; its error
+			// is still reported.
 			slotErrs = append(slotErrs, err)
 			continue
 		}
@@ -1606,11 +1607,11 @@ func (w *Worker) answerProbeByReturn(ctx context.Context, tip ChainTip, assignme
 	if err != nil {
 		w.closeUnrememberedReturnChannel(channel)
 		w.Mailbox.Reconsider(tip.Branch)
-		return fmt.Errorf(workerRuntimeProbeReturnErrorFormat, err)
+		return &unansweredProbeError{err: fmt.Errorf(workerRuntimeProbeReturnErrorFormat, err)}
 	}
 	if !receipt.Accepted || receipt.OID == workerRuntimeNoIdentity {
 		w.closeUnrememberedReturnChannel(channel)
-		return fmt.Errorf(workerRuntimeProbeReceiptError)
+		return &unansweredProbeError{err: fmt.Errorf(workerRuntimeProbeReceiptError)}
 	}
 	// The accepted roster entry survives a later replay-record failure. Keep
 	// its authenticated channel so a repaired record can resume this run;
