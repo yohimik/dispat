@@ -8,7 +8,6 @@ package execution
 // (CCME §28.2, §28.6).
 
 import (
-	"errors"
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -23,14 +22,6 @@ const (
 	// all, so nothing is known about what the node is doing.
 	LeakTransport = "transport"
 )
-
-// errQueueExpired is the one failure of a dispatched attempt that is not a
-// failure of its task: an assignment that waited out the run's own wait
-// without anybody claiming it, and was then revoked. It is a sentinel because
-// the caller's reaction is to place the task again rather than to report
-// anything, and because that reaction must not be triggered by a failure that
-// merely reads like this one.
-var errQueueExpired = errors.New("execution: the assignment was revoked before any node claimed it")
 
 // formatOrchestratorHeader is the header of everything this party writes onto
 // an attempt's branch after the assignment itself.

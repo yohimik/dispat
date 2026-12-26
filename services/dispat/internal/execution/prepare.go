@@ -252,7 +252,8 @@ func (c *Coordinator) prepareProvider(ctx context.Context, packageName string) (
 	if prerequisiteErr != nil {
 		return preparationMissingIdentity, prerequisiteErr
 	}
-	_, runErr := c.runChoreographyPrepared(ctx, task, prepared.Request)
+	prepared.Request.TaskID = task
+	_, runErr := c.waitCompiledStage(ctx, task, prepared.Request)
 	if _, accepted := c.choreographyPending.Load(task); accepted {
 		// An unreleasing provider has task finality but no release-package
 		// outcome. Its failed terminal is a required-input blocker in the

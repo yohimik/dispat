@@ -68,7 +68,7 @@ type SweepTask struct {
 // admitted node claims it, this one included, and its result is waited for.
 func (c *Coordinator) Sweep(ctx context.Context, sweep SweepTask) (release.StageOutcome, error) {
 	task := formatSweepTaskName(sweep.Request.Release.Pkg.Name)
-	return c.runChoreographySweep(ctx, task, sweep)
+	return c.waitCompiledSweep(ctx, task, sweep)
 }
 
 // formatSweepTaskName names one package's sweep task: the package under the

@@ -282,150 +282,6 @@ func resolveStageKind(descriptor release.Stage) string {
 // run deciding that waiting is always better than saying so.
 const maxPlacementAttempts = 3
 
-// placeTask takes a node slot, runs one attempt on it and offers the task
-// again when the assignment was revoked before anybody claimed it.
-//
-// The loop is what separates queue time from run time. An assignment that sat
-// in a mailbox behind another run's work performed nothing and holds nothing,
-// so revoking it costs the run a branch and nothing else; placing the task
-// again is then an ordinary placement, on whichever compatible node is free by
-// then, including the one that was busy. A task that runs out of attempts
-// fails saying what was actually wrong, which is that the pool had no capacity
-// for it rather than that anything about the package is broken.
-func (c *Coordinator) placeTask(ctx context.Context, task string, placement Placement,
-	platforms []string, preferred string,
-	attemptOnce func(context.Context, *Lease, int) (release.StageOutcome, error)) (release.StageOutcome, error) {
-	// Every attempt of this task runs under a context a lost lock can end, so
-	// that a loss noticed by any other task of the run reaches this one too.
-	ctx, settled := c.watchOwnership(ctx)
-	defer func() {
-		if c.choreographyBroker != nil {
-			if value, ok := c.choreographyPending.Load(task); ok {
-				pending := value.(*choreographyPendingDecision)
-				pending.mu.Lock()
-				pending.watchSettled = settled
-				pending.mu.Unlock()
-				return
-			}
-		}
-		settled()
-	}()
-	for attempt := 1; ; attempt++ {
-		lease, err := c.Pool.AcquireNear(ctx, platforms, placement, preferred)
-		if err != nil {
-			return release.StageOutcome{}, c.refuseTask(task, "", attempt, err)
-		}
-		outcome, err := attemptOnce(ctx, lease, attempt)
-		if !isPlacedAgain(err) {
-			c.rememberPlacedTask(task, lease, attempt, placedOutcome{exports: len(outcome.Exports), err: err})
-			return outcome, err
-		}
-		if attempt >= maxPlacementAttempts {
-			return outcome, c.refuseTask(task, "", attempt, formatPlacementExhausted(err, c.Timeouts.Task, attempt))
-		}
-		c.Log.Warn().Str("run", c.Run).Str("task", task).Str("worker", lease.Node).
-			Int("attempt", attempt).Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
-			Msg("the queued assignment was revoked and the task is placed again")
-	}
-}
-
-// isPlacedAgain reports whether an attempt ended without placing anything, so
-// that the task is offered again: an assignment nobody claimed and that was
-// revoked, or one the mailbox never took.
-func isPlacedAgain(err error) bool {
-	return errors.Is(err, errQueueExpired) || errors.Is(err, errOfferNotLanded)
-}
-
-// formatPlacementExhausted is why a task that was offered again as often as it
-// may be is refused: a pool with no capacity for it, or a mailbox that would
-// not take its assignment, which are different things for an operator to go
-// and look at.
-func formatPlacementExhausted(last error, wait time.Duration, attempts int) error {
-	if errors.Is(last, errOfferNotLanded) {
-		return fmt.Errorf("the mailbox did not take the assignment on any of %d attempts: %w", attempts, last)
-	}
-	return fmt.Errorf("no node claimed this task within %s on any of %d attempts: the pool had no capacity for it",
-		wait, attempts)
-}
-
-// placedOutcome is what one placed attempt ended with, as the summary records
-// it: how many values its scripts exported, and the failure it reported.
-type placedOutcome struct {
-	exports int
-	err     error
-}
-
-// rememberPlacedTask records what one placed task came to, for the summary
-// §28.9 requires: the work, where it ran, and the four outcomes told apart.
-func (c *Coordinator) rememberPlacedTask(task string, lease *Lease, attempt int, placed placedOutcome) {
-	packageName, stage := splitTaskName(task)
-	if c.choreographyBroker != nil {
-		if value, ok := c.choreographySummary.Load(task); ok {
-			identity := value.(choreographyTaskSummary)
-			packageName, stage = identity.Package, identity.Stage
-		}
-	}
-	computation, publication := c.resolveTaskOutcome(task, stage, placed.err)
-	c.rememberTaskOutcome(TaskRecord{
-		Package: packageName, Stage: stage, Task: task, Node: lease.Node, Attempt: attempt,
-		Computation: computation, Outputs: OutputsNone, Publication: publication,
-		Recording: RecordingNone, Exports: placed.exports,
-	})
-}
-
-// splitTaskName is the package and the stage a task name is made of. A name
-// with no separator is its own package and no stage, which nothing this run
-// dispatches produces and which is still not worth a panic.
-func splitTaskName(task string) (packageName, stage string) {
-	for index := len(task) - 1; index >= 0; index-- {
-		if task[index] == ':' {
-			return task[:index], task[index+1:]
-		}
-	}
-	return task, ""
-}
-
-// preparedFrame is what a node needs before one frame can be offered to it:
-// the package's folder in its checkout, the prepared input state of every
-// repository it reads, and the output sets to install.
-type preparedFrame struct {
-	dir          string
-	repositories []AssignmentRepository
-	inputs       []AssignmentInput
-}
-
-// prepareFrame captures the package's input state, offers it to the node's
-// mailbox and resolves the output sets the stage reads. The input state of a
-// frame that produces outputs is remembered as the package's consumed
-// snapshot, which is what a publication is revalidated against.
-func (c *Coordinator) prepareFrame(ctx context.Context, node string,
-	request release.StageRequest) (preparedFrame, error) {
-	frame := preparedFrame{}
-	sources := c.dispatch.Sources(request.Release.Pkg.Name)
-	dir, err := resolvePackageDir(sources, request)
-	if err != nil {
-		return frame, err
-	}
-	frame.dir = dir
-	commits, err := c.captureInputs(ctx, sources)
-	if err != nil {
-		return frame, err
-	}
-	if request.Descriptor.IsProducingOutputs {
-		c.rememberConsumedSnapshot(request.Release.Pkg.Name, request.Release.Pkg.Repository, sources, commits)
-	}
-	if frame.repositories, err = c.carrySourceInputs(ctx, sources, commits); err != nil {
-		return frame, err
-	}
-	switch request.Descriptor.Inputs {
-	case release.InputsOwnOutputs:
-		frame.inputs, err = c.resolvePublishInputs(ctx, node, request, sources, dir)
-	case release.InputsProviderOutputs:
-		frame.inputs, err = c.resolveTaskInputs(ctx, node, request.Release.Pkg.Name)
-	}
-	return frame, err
-}
-
 // carrySourceInputs imports exact source snapshots into the mailbox store.
 // The Assignment commit transports them as direct secondary parents; no
 // snapshot branch is created after task initialization.
@@ -442,12 +298,6 @@ func (c *Coordinator) carrySourceInputs(ctx context.Context,
 	}
 	return repositories, nil
 }
-
-// errOfferNotLanded is an assignment the mailbox provably did not take: a
-// lease or a server rule refused the create, or it had no known outcome and
-// the revocation found no branch. Nothing was placed, so the caller offers
-// the task again under a new attempt, exactly as it does after errQueueExpired.
-var errOfferNotLanded = errors.New("execution: the assignment never reached the mailbox")
 
 // readTaskOutcome turns one accepted result into what the executor does with
 // it: the exports to merge, the stray writes to report, and the failure to
@@ -647,37 +497,6 @@ func resolvePackageDir(sources []Source, request release.StageRequest) (string, 
 	}
 	return buildNoPackageDirectory, fmt.Errorf(buildMissingPackageRepositoryError,
 		request.Release.Pkg.Repository)
-}
-
-// formatAssignment is the document one build task travels as.
-func (c *Coordinator) formatAssignment(node, kind, task string, attempt int, dir string,
-	repositories []AssignmentRepository, inputs []AssignmentInput,
-	request release.StageRequest) *Assignment {
-	branch := FormatBranch(node, kind, time.Now())
-	return &Assignment{
-		Header:       c.formatOrchestratorHeader(kind, task, attempt, node, branch),
-		Repositories: repositories,
-		Package: &AssignmentPackage{
-			Name:        request.Release.Pkg.Name,
-			Version:     request.Release.Next.String(),
-			Repository:  request.Release.Pkg.Repository,
-			Dir:         dir,
-			SourceDir:   canonicalPackageDir(request.Release.Pkg.Dir),
-			OutputRoots: request.Release.Pkg.Space.BuildOutputs,
-		},
-		Frame:           assignmentFrame(request, ""),
-		Env:             request.Env,
-		StaticEnv:       request.StaticEnv,
-		Stage:           resolveAssignmentStage(kind, request),
-		Exports:         formatExports(request.Release.Outputs),
-		Shell:           c.dispatch.Shell(request.Dir),
-		Platforms:       request.Release.Pkg.Space.BuildPlatforms,
-		Inputs:          inputs,
-		Outputs:         resolveDeclaredOutputs(request),
-		Permits:         AssignmentPermits{},
-		DeadlineSeconds: resolveTaskDeadlineSeconds(c.Timeouts.Task),
-		Limits:          c.Limits,
-	}
 }
 
 func canonicalPackageDir(dir string) string {
