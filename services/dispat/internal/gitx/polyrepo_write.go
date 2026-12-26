@@ -43,6 +43,75 @@ func (c *LocalGitx) PushRelease(ctx context.Context, remote, branch string, tags
 	return classifyPush(err)
 }
 
+// SettlingReleasePush is one repository's release record on its way to the
+// remote together with the publication receipt it settles.
+type SettlingReleasePush struct {
+	Remote string
+	// Branch is the branch Revision is pushed to; empty pushes no branch.
+	Branch   string
+	Revision string
+	Tags     []string
+	Moving   []string
+	Receipt  Receipt
+}
+
+const (
+	settlingPushHeadRevisionText       = "HEAD"
+	settlingPushNoTagErrorFormat       = "gitx: the release push that settles receipt %s carries no release tag"
+	settlingPushUnreadReceiptErrorText = "settling receipt %s"
+	// settlingPushStaleLeaseText is git's reason for a ref whose lease lost.
+	// Under --atomic every other ref reports a rejection too, with a reason
+	// of its own, so the receipt's line is read for this reason alone.
+	settlingPushStaleLeaseText = "stale info"
+)
+
+// PushReleaseSettlingReceipt writes the branch, the release tags and the
+// removal of the exact receipt object as one atomic update (CCME SPEC.md
+// §19.4): the remote holds either the receipt or the record it stands in for,
+// never neither. A remote without atomic pushes refuses, and the receipt stays.
+// A lease lost on the receipt alone answers ErrLeaseRejected, so the caller
+// can read whether the receipt is gone already.
+func (c *LocalGitx) PushReleaseSettlingReceipt(ctx context.Context, push SettlingReleasePush) error {
+	if len(push.Tags) == 0 {
+		return fmt.Errorf(settlingPushNoTagErrorFormat, push.Receipt.Tag)
+	}
+	revision := push.Revision
+	if revision == "" {
+		revision = settlingPushHeadRevisionText
+	}
+	receiptRef := push.Receipt.Ref()
+	args := []string{"push", "--atomic", "--porcelain", "--force-with-lease=" + receiptRef + ":" + push.Receipt.Object, "--", push.Remote}
+	if push.Branch != "" {
+		if err := ValidRefName("refs/heads/" + push.Branch); err != nil {
+			return fmt.Errorf("invalid release branch %q: %w", push.Branch, err)
+		}
+		args = append(args, revision+":refs/heads/"+push.Branch)
+	}
+	for _, tag := range push.Tags {
+		if err := ValidRefName("refs/tags/" + tag); err != nil {
+			return err
+		}
+		args = append(args, "refs/tags/"+tag+":refs/tags/"+tag)
+	}
+	for _, tag := range push.Moving {
+		if err := ValidRefName("refs/tags/" + tag); err != nil {
+			return err
+		}
+		args = append(args, "+refs/tags/"+tag+":refs/tags/"+tag)
+	}
+	args = append(args, ":"+receiptRef)
+	out, runErr := c.runStream(ctx, gitStream{}, args...)
+	if runErr == nil {
+		return nil
+	}
+	status, isReported := findPushStatus(out, receiptRef)
+	if isReported && status.resolve() == pushStale && strings.Contains(status.summary, settlingPushStaleLeaseText) {
+		return fmt.Errorf("gitx: %s on %s was not the receipt this checkout holds (%s): %w",
+			receiptRef, RedactURL(push.Remote), status.formatReason(), ErrLeaseRejected)
+	}
+	return classifyPush(transportError(runErr, push.Remote, settlingPushUnreadReceiptErrorText, push.Receipt.Tag))
+}
+
 // VerifyRemoteRelease proves the immutable source tag is remotely available
 // at the exact recorded revision before a control checkpoint can reference it.
 func (c *LocalGitx) VerifyRemoteRelease(ctx context.Context, remote, tag, revision string) error {

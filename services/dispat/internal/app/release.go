@@ -741,32 +741,42 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 		a.logError(err).Msg(releasePinnedPlanFailureMessage)
 		return nil, err
 	}
-	if fleet == nil {
-		beforeSettlement := pl
-		replan := func(ctx context.Context, opts ReleaseOptions) (*plan.Plan, error) {
-			if beforePlanning != nil {
-				planningRefs, err = a.capturePlanningRefs(ctx, nil)
-				if err != nil {
-					return nil, a.reportPreflightFailure(err)
-				}
+	beforeSettlement := pl
+	replan := func(ctx context.Context, opts ReleaseOptions) (*plan.Plan, error) {
+		if fleet != nil {
+			// A settled receipt wrote a release tag, which the fixed fleet
+			// snapshot has to hold before anything plans from it (§27.2).
+			if err := a.recaptureFleetSnapshot(ctx, fleet); err != nil {
+				return nil, err
 			}
-			return selected(ctx, opts)
 		}
-		if pl, err = a.settleReceipts(ctx, opts, pl, replan); err != nil {
-			a.log.Error().Err(err).Msg("publication receipts could not be settled")
-			return nil, err
-		}
-		if pl != beforeSettlement && a.cfg.Execution.IsDistributed() {
-			// Receipt recovery may publish a tag and replan. Pin the final
-			// computation, not the already superseded one.
-			planningRefs, err = a.capturePlanningRefs(ctx, nil)
+		if beforePlanning != nil {
+			planningRefs, err = a.capturePlanningRefs(ctx, fleet)
 			if err != nil {
 				return nil, a.reportPreflightFailure(err)
 			}
-			pl, err = selected(ctx, opts)
-			if err != nil {
-				return nil, err
-			}
+		}
+		return selected(ctx, opts)
+	}
+	if fleet == nil {
+		pl, err = a.settleReceipts(ctx, opts, pl, replan)
+	} else {
+		pl, err = fleet.settleReceipts(ctx, opts, pl, replan)
+	}
+	if err != nil {
+		a.logError(err).Msg("publication receipts could not be settled")
+		return nil, err
+	}
+	if pl != beforeSettlement && a.cfg.Execution.IsDistributed() {
+		// Receipt recovery may publish a tag and replan. Pin the final
+		// computation, not the already superseded one.
+		planningRefs, err = a.capturePlanningRefs(ctx, fleet)
+		if err != nil {
+			return nil, a.reportPreflightFailure(err)
+		}
+		pl, err = selected(ctx, opts)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if err := a.finishPlanningRefs(ctx, planningRefs); err != nil {
@@ -775,6 +785,9 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 	if fleet != nil {
 		fleet.setLinkPlan(pl)
 		fleet.setSnapshotPlan(pl)
+		if err := fleet.refuseRecordedVersions(pl); err != nil {
+			return nil, err
+		}
 	}
 	if blocked := a.releaseBlocked(pl); blocked != "" {
 		a.log.Error().Str("reason", blocked).Msg("refusing to release")
@@ -971,6 +984,8 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 	executor.Recorders = []release.ReleaseRecorderx{fleet}
 	executor.Reverter = fleet
 	executor.BlockOnRecordFailure = true
+	executor.Durable = fleet
+	executor.PendingRecord = fleet.pendingRecord
 	executor.AcquirePublish = fleet.acquirePublish
 	executor.PublishGroup = func(rel *plan.Release) string {
 		if rel == nil || rel.Pkg == nil {

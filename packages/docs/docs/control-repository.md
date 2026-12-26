@@ -265,12 +265,26 @@ continue. The next run reconstructs the remaining plan from the source tags reac
 source commit the control pin does not reach is not read. A recording error is reported separately and
 never turns an unrecorded publish into a success.
 
+A source whose `commit.enabled` and `commit.push` are both on gets a
+[publication receipt](./configuration/records.md#commit) on its remote as soon as each of its packages
+publishes, the same as a single repository. The source's release push then lands its branch and tags and deletes the
+receipt in one atomic update, so a refused push leaves the receipt and writes no tag. A run that finds a receipt
+publishes nothing for that version: it records the receipt's commit and logs `W246`. If the receipt itself cannot be
+written, the run reports `E335`, writes no record for that package and blocks its consumers.
+
+A run in the checkout whose source push was refused usually stops at `E330`, because its source is no longer at the
+control gitlink. Run again from a fresh clone of the control repository with every submodule at its pin, as in
+[CI checkout](#ci-checkout): it adopts the receipt and finishes the record without publishing again.
+
 After interruption, dispat still records successful publications within its recording timeout. Source and control
 commit/push hooks respect the interruption: running hooks are cancelled and later hooks are skipped while native
 commits, tags, pushes, and required checkpoints finish.
 
 If the source tag and revision were recorded but the control checkpoint commit failed, the error names the source,
-full revision and tag. A rerun in the same checkout refuses the unpinned source. To repair it:
+full revision and tag. A rerun in the same checkout refuses the unpinned source. A fresh clone with every submodule at its pin, as in
+[CI checkout](#ci-checkout), is refused too, because its gitlink still points before that revision: `E335` names the
+package, the version and the recorded commit, because the source already records the version. The same refusal covers a fleet that commits in its
+sources but not in the control repository: nothing moves the gitlink, so it has to be moved by hand. To repair it:
 
 1. Inspect the source remote and confirm the recorded revision.
 2. Commit or reconcile the control gitlink to that revision, or restore the source checkout to the intended committed

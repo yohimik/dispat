@@ -3159,7 +3159,7 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 	if tc.Durable != nil {
 		if err := tc.Durable.RecordDurably(recCtx, rel); err != nil {
 			tc.requiredRecordFailed = true
-			tc.critical(res, TagFailureCode(err), err, "recording the release on the remote failed")
+			tc.critical(res, tc.durableFailureCode(err), err, "recording the release on the remote failed")
 		}
 	}
 	// A failed required record leaves the package published but withholds
@@ -3227,6 +3227,21 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 	// runs after the status settles and only warns: failing the package now
 	// would report an unpublished release for a published one.
 	_ = tc.hook(ctx, "postPublish", space.PostPublishScript, false)
+}
+
+// fleetRecordFailureCode is the diagnostic of a composed workspace's record
+// that failed after its package published.
+const fleetRecordFailureCode = "E335"
+
+// durableFailureCode is the code a failed durable record is reported under:
+// a composed workspace reports every record failure after publication as
+// E335 (CCME SPEC.md §27.7), a single history tells a tag held elsewhere
+// apart from a push that failed.
+func (tc *taskCtx) durableFailureCode(err error) string {
+	if tc.BlockOnRecordFailure {
+		return fleetRecordFailureCode
+	}
+	return TagFailureCode(err)
 }
 
 // finishPendingRecord settles the publish task of a package an earlier run

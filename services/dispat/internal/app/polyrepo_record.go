@@ -75,6 +75,8 @@ type workspaceRecorder struct {
 	// acquisition: the object it carries is what a later ownership check and
 	// the run's ownership generation are both taken from.
 	held []heldLock
+	// receipts are the publication receipts this run holds, per repository.
+	receipts fleetReceipts
 }
 
 func (a *App) newWorkspaceRecorder() *workspaceRecorder {
@@ -754,7 +756,7 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 			if err := verifyPinnedSource(ctx, r, pinned, rel.TagName()); err != nil {
 				return err
 			}
-			return r.git.PushRelease(ctx, r.remote(), r.branch, tags, moving)
+			return w.pushRecord(ctx, r, tags, moving)
 		}()
 		if err != nil {
 			return fmt.Errorf("repository %s tag %s: source push failed; repair source records before advancing the control gitlink: %w", r.repo.Name, rel.TagName(), errors.Join(append(failures, err)...))
@@ -857,6 +859,9 @@ func (w *workspaceRecorder) tagSource(ctx context.Context, source *repositoryRec
 		return nil, err
 	}
 	source.git.Log.Trace().Str("revision", pin).Str("tag", rel.TagName()).Msg("source release revision verified")
+	if err := w.prepareHeldReceipt(ctx, source, rel.TagName(), pin); err != nil {
+		return nil, err
+	}
 	if err := release.CreateReleaseTag(ctx, source.git, pinned, false, source.git.Log); err != nil {
 		return nil, err
 	}

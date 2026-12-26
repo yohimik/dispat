@@ -721,6 +721,11 @@ finishes its record after verifying a matching artefact identity. If no identity
 receipt's original commit and replans. See [A run stopped between a publication and its record](../reference/releasing/recovery.md#a-run-stopped-between-a-publication-and-its-record).
 No tag listing reads the namespace, so a receipt is never a release record.
 
+Each repository of a [control repository](../control-repository.md#repository-commit-policy) or of
+[linked repositories](../choreographed-repositories.md#when-a-record-does-not-reach-its-remote) whose `enabled` and
+`push` are both on gets the same receipts on its own remote. Its release push lands the branch and tags and deletes
+the receipts in one atomic update, and the next run adopts a receipt it finds the same way.
+
 The commit carries changelog files, version-script manifest changes and any `include` paths that exist. Add build
 outputs to your `.gitignore` or they get committed too. If nothing changed on disk, because changelogs are disabled for
 instance, no empty commit is created but the tags are still placed.

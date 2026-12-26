@@ -448,6 +448,24 @@ Four details matter:
 Every peer is detached under this checkout, so give each one a `commit.branch` in its own configuration if it will push
 what it records.
 
+## When a record does not reach its remote
+
+A peer whose `commit.enabled` and `commit.push` are both on pushes a
+[publication receipt](./configuration/records.md#commit) to its remote as soon as each of its packages publishes, and
+before any consumer runs. Its release push then lands the release commit and tags and deletes the receipt in one
+atomic update. A refused push therefore leaves the receipt on the remote and no tag.
+
+The next run publishes nothing for a version a receipt holds:
+
+- **In the same checkout**, it pushes the release commit and tag the earlier run made, once the remote accepts them.
+  While the remote still refuses, the run fails again without publishing.
+- **In a fresh clone** composed with `dispat compute --init`, it records the version at the receipt's commit, logs
+  `W246` and replans.
+
+If the receipt itself cannot be written, the run reports `E335`, writes no record for that package and blocks its
+consumers. A checkout whose link points before a commit the peer already records, by a tag or by a receipt, is
+refused with `E335` naming the package and version. Bring the link to that commit and run again.
+
 ## Diagnostics
 
 | Code | Means |
@@ -456,6 +474,7 @@ what it records.
 | `E332` | A key only a control repository can own was used, a package name is declared twice, or participation names no roster member. |
 | `E333` | A cross-repository boundary cannot be proven from the links, or a repository on a settlement route cannot record its hop. |
 | `E334` | Two incomparable revisions need one winner and no unit of this fleet can arbitrate. |
+| `E335` | A publication receipt or a release record could not be written after a publish, or the version is already recorded at a commit this checkout's head does not reach. |
 | `E337` | A repository must push what it records and is detached without `commit.branch`. |
 | `E338` | The fleet links do not form a tree: a second route reaches a repository already entered. |
 | `E339` | An identity cannot be trusted: it is missing, reserved, malformed, repeated in a roster, self-naming, or contradicted by the link it was reached through. |
