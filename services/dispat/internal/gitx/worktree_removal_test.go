@@ -234,3 +234,32 @@ func TestEmptyingAWorktreeAnswersWhatItCouldNotDelete(t *testing.T) {
 	require.DirExists(t, output)
 	require.NoDirExists(t, filepath.Join(dir, "packages"))
 }
+
+// TestRetiredLockFilesAreRemoved: the lock file an earlier version took for a
+// worktree removal is removed from the repository's common git folder, also
+// through a linked worktree of it; a repository without one, and a folder
+// that is none, answer that nothing was removed.
+func TestRetiredLockFilesAreRemoved(t *testing.T) {
+	root, git := initRepo(t)
+	retired := filepath.Join(root, ".git", worktreeRemovalRetiredLockFileName)
+	require.NoError(t, os.WriteFile(retired, nil, 0o600))
+	isRemoved, err := git.RemoveRetiredLockFiles()
+	require.NoError(t, err)
+	require.True(t, isRemoved)
+	require.NoFileExists(t, retired)
+	isRemoved, err = git.RemoveRetiredLockFiles()
+	require.NoError(t, err)
+	require.False(t, isRemoved, "a repository without one")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGit(t, root, "worktree", "add", "-q", "--detach", linked, "HEAD")
+	require.NoError(t, os.WriteFile(retired, nil, 0o600))
+	isRemoved, err = (&LocalGitx{Dir: linked}).RemoveRetiredLockFiles()
+	require.NoError(t, err)
+	require.True(t, isRemoved, "through a linked worktree")
+	require.NoFileExists(t, retired)
+
+	isRemoved, err = (&LocalGitx{Dir: t.TempDir()}).RemoveRetiredLockFiles()
+	require.NoError(t, err)
+	require.False(t, isRemoved, "a folder that is no repository")
+}

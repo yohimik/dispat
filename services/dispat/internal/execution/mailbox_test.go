@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -745,4 +746,16 @@ func runGitIn(t *testing.T, dir string, args ...string) string {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	require.NoError(t, err, "git %v: %s", args, out)
 	return string(out)
+}
+
+// TestClaimingTheStoreRemovesRetiredLockFiles: a node that claims its cache
+// removes the lock file an earlier version took there for a worktree
+// removal, which nothing takes any more; no other process uses the cache.
+func TestClaimingTheStoreRemovesRetiredLockFiles(t *testing.T) {
+	fixture := newMailboxFixture(t)
+	retired := filepath.Join(fixture.store, "dispat-worktree-removal.lock")
+	require.NoError(t, os.WriteFile(retired, nil, 0o600))
+	_, err := fixture.mailbox.claimStore(t.Context())
+	require.NoError(t, err)
+	require.NoFileExists(t, retired)
 }

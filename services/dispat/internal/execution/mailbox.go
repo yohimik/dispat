@@ -152,7 +152,9 @@ const (
 	mailboxAbandonedRefLocksRemovedMessage = "ref locks an ended process left in this node's cache were removed"
 	mailboxAbandonedRefLocksFailedMessage  = "the ref locks an ended process left in this node's cache could " +
 		"not all be removed"
-	mailboxAbandonedRefLocksRetryMessage = "the fetch met ref locks an ended process left; it is made once more"
+	mailboxRetiredLockFilesRemovedMessage = "the worktree removal lock file an earlier version took in this node's cache was removed"
+	mailboxRetiredLockFilesFailedMessage  = "the worktree removal lock file an earlier version took in this node's cache could not be removed"
+	mailboxAbandonedRefLocksRetryMessage  = "the fetch met ref locks an ended process left; it is made once more"
 )
 
 // NewGitMailbox opens a mailbox on one endpoint, with git as both the
@@ -1223,12 +1225,30 @@ func (m *GitMailbox) removeAbandonedRefLocks(ctx context.Context, branches []str
 }
 
 // claimStore records that a serving node owns the mailbox's store, removes
-// every ref lock an ended process left in it, and answers when the youngest
-// lock it left as too young was made, zero when it left none. It is how a
-// node that took its state folder over starts.
+// every ref lock an ended process left in it and the lock files an earlier
+// version left there, and answers when the youngest ref lock it left as too
+// young was made, zero when it left none. It is how a node that took its
+// state folder over starts.
 func (m *GitMailbox) claimStore(ctx context.Context) (time.Time, error) {
 	m.store.own()
+	m.removeRetiredLockFiles()
 	return m.sweepAbandonedRefLocks(ctx)
+}
+
+// removeRetiredLockFiles removes the lock files an earlier version took in
+// the node's claimed store and this one no longer takes. No other process
+// uses the node's cache (worker.lock), so none holds a lock on them.
+func (m *GitMailbox) removeRetiredLockFiles() {
+	if m.plumbing == nil {
+		return
+	}
+	isRemoved, err := m.plumbing.RemoveRetiredLockFiles()
+	switch {
+	case err != nil:
+		m.log.Debug().Err(err).Msg(mailboxRetiredLockFilesFailedMessage)
+	case isRemoved:
+		m.log.Trace().Msg(mailboxRetiredLockFilesRemovedMessage)
+	}
 }
 
 // sweepAbandonedRefLocks removes every ref lock an ended process left in the

@@ -22,6 +22,11 @@ const (
 	// worktreeRemovalRecordsDir is the folder of the common git folder that
 	// holds the records of the worktrees the repository added.
 	worktreeRemovalRecordsDir = "worktrees"
+	// worktreeRemovalRetiredLockFileName is the lock file dispat
+	// 1.11.0-rc.16 to rc.19 took in a repository's common git folder for a
+	// worktree removal, beside the admission's. A removal takes the
+	// admission's alone now, and nothing takes this one.
+	worktreeRemovalRetiredLockFileName = "dispat-worktree-removal.lock"
 
 	worktreeRemovalEmptiedMessage = "worktree emptied before its removal waits for the turn"
 	worktreeRemovalDirField       = "dir"
@@ -142,4 +147,22 @@ func isSamePath(one, other string) bool {
 		other = resolved
 	}
 	return filepath.Clean(one) == filepath.Clean(other)
+}
+
+// RemoveRetiredLockFiles removes the lock file an earlier version took in
+// this repository for a worktree removal and this one no longer takes, and
+// answers whether there was one. Only the repository's one user may call it:
+// a process of that version may still hold a lock on the file, and removing
+// it would let the next one lock a new file beside it. A repository whose git
+// folder cannot be found holds none.
+func (c *LocalGitx) RemoveRetiredLockFiles() (bool, error) {
+	common, isResolved := worktreeAdmissions.resolveCommonDir(c.Dir)
+	if !isResolved {
+		return false, nil
+	}
+	err := os.Remove(filepath.Join(common, worktreeRemovalRetiredLockFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
