@@ -48,7 +48,7 @@ used by other packages. Review the preview before writing.
 
 ## Manifests and dependency matching
 
-The command scans every package folder for manifests. It reads the same twenty-one ecosystems
+The command scans every package folder for manifests. It reads the same twenty ecosystems
 `dispat scanner` reads: npm (`package.json`), Go (`go.mod`), Cargo (`Cargo.toml`), Python (`pyproject.toml`,
 requirements files), Composer (`composer.json`), Maven (`pom.xml`), NuGet (`*.csproj` and the flat lists), pub
 (`pubspec.yaml`), Ruby (`Gemfile`, `*.gemspec`), CocoaPods (`Podfile`, `*.podspec`), Xcode (`project.pbxproj`), Apple
@@ -193,6 +193,26 @@ checked-out peer can reveal another link that was not visible earlier; if that l
 topology, compute fails and leaves the changes it already staged for review. It does not roll them back or delete a
 link.
 
+### Initialize the fleet in a fresh clone
+
+A clone of one peer holds its links as empty folders. Run `dispat compute --init` in it, on a workstation or in CI:
+
+```console
+$ dispat compute --init
+initialized api .links/sdk
+initialized api .links/web
+fleet links at their branch tips: 2 initialized, 0 updated, 0 already current
+```
+
+It initializes every fleet link the entry reaches, nested links included, and checks each one out at the tip of its
+branch rather than at its pin. A link behind its branch tip is moved to it. Nothing else changes: no configuration is
+written and nothing is staged or committed.
+
+The command is safe to repeat. It never discards work: a link checkout with uncommitted changes, or with commits its
+remote does not have, stops it with the repository named and what to do. Offline, it stops and names the peer it could
+not fetch. Outside a linked fleet it is refused; a control repository initializes its sources with
+`git submodule update --init`.
+
 ## Flags
 
 Beside the [global flags](./README.md#global-flags):
@@ -214,6 +234,12 @@ do not belong to a space, so `-s '*'` does not include them. See
 Select every package in a named [versioning group](../reference/releasing/versioning.md), using the same lists and
 globs as `--package`. A group may be a `versionGroups` entry or a space that versions together, and may span several
 spaces. See [Choosing the packages](./run.md#choosing-the-packages).
+
+### `--init`
+
+In a linked fleet, initialize every fleet link the entry reaches and check each one out at its branch tip. See
+[Initialize the fleet in a fresh clone](#initialize-the-fleet-in-a-fresh-clone). It takes no other `compute` flag:
+combining it with `--write`, `--interactive`, `--check`, `--topology` or a package selection exits `2`.
 
 ### `--write`
 

@@ -1,7 +1,8 @@
 # Run-level hooks
 
 Use the top-level `run` object for checks and notifications that should happen once per release run. Its seven hooks
-execute in the **monorepo root**. An unconfigured hook does nothing:
+execute in the **monorepo root**. A fleet runs each repository's hooks in that repository's root, as
+[In a fleet](#in-a-fleet) describes. An unconfigured hook does nothing:
 
 ```yaml
 run:
@@ -52,6 +53,17 @@ The `run` hooks stay separate because they execute once per run. In contrast, `f
 package**, and nesting step commands there is a [recommended pattern](../reference/releasing/steps.md). Those nested
 commands do not trigger additional run hooks.
 
+## In a fleet
+
+In a [control repository](../control-repository.md) or a [linked fleet](../choreographed-repositories.md), every
+repository keeps its own `run` hooks, and each one runs in the root of the repository that declares it:
+
+- `run.beforeAll` runs first for the repository the run started in, then for every other repository with its own
+  configuration, in repository-name order. A failure in any of them stops the run before release work begins.
+- `run.postAll` runs for every other repository in repository-name order, then for the repository the run started in.
+- In a linked fleet, the commit and push hooks belong to the peer that commits or pushes. They run once for each
+  release commit or link settlement that peer makes, so one run can fire them several times in one peer.
+
 ## The branch guard
 
 Configure `run.allowBranch` to guard your releases. A release run refuses to start unless your checked-out branch
@@ -91,7 +103,8 @@ could reuse an existing version. The early check catches this before building, p
 waiting for the final push to fail.
 
 Run `git pull` and try again. dispat ignores this check for a new branch the remote does not have yet and for a
-detached source of a fleet. A single repository never reaches it from a detached HEAD: a release that pushes refuses
+detached source of a control repository. A detached peer of a linked fleet is compared with its `commit.branch`, or
+the roster's `branch`, and a stale one is refused with `dispat compute --init` as the remedy. A single repository never reaches it from a detached HEAD: a release that pushes refuses
 one with [`E337`](../reference/plan-errors.md#polyrepository-snapshot-and-recording-diagnostics) before it takes the
 lock. The check uses `ls-remote`. Set `commit.verify: false` to turn off this check if your remote rejects `ls-remote`
 but accepts pushes.

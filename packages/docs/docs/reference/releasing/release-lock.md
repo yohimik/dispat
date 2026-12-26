@@ -155,8 +155,9 @@ acquires the lock. The other stops and must be retried after the first finishes.
 stays out of every package's history even under a tag format broad enough to match the name.
 
 **A fleet is locked repository by repository.** A release run from a
-[control repository](../../control-repository.md#keeping-the-plan-fixed-during-release) takes the lock in every
-participating repository, in repository-name order, and gives them back in reverse. The lock covers the whole combined
+[control repository](../../control-repository.md#keeping-the-plan-fixed-during-release) or a
+[linked fleet](../../choreographed-repositories.md) takes the lock in every participating repository, in
+repository-name order, and gives them back in reverse. The lock covers the whole combined
 workspace, so independent per-repository locks do not make two fleet runs safe.
 
 ## Turning it off
@@ -183,7 +184,9 @@ in place, including a typo, an empty value, or an unset variable. Releasing ungu
 in by accident.
 
 A run with the lock off says so. One `W331` warning names every repository releasing without a lock and which setting
-asked for it, so a fleet that meant to bypass one repository can see that it bypassed all of them. See
+asked for it. A control repository's `unsafeDisableLock` bypasses every repository in its fleet, so a fleet that meant
+to bypass one repository can see that it bypassed all of them. In a linked fleet each peer's setting covers that peer
+alone. The environment variable covers every repository the run releases. See
 [diagnostic codes](../plan-errors.md#polyrepository-snapshot-and-recording-diagnostics).
 
 **[Distributed execution](../../distributed-execution.md) refuses both switches.** A run that configures

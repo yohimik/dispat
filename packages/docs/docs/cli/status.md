@@ -15,6 +15,14 @@ Start here when a release refuses its plan. You can inspect the planning diagnos
 make corrections. Read [Diagnostic codes](../reference/plan-errors.md) to understand what
 each error means.
 
+## In a linked fleet
+
+In a [linked fleet](../choreographed-repositories.md), `status` first checks that the checkout is current. It compares
+every peer that pushes its records with its remote branch, as a release does before planning. When a peer is behind,
+`status` prints no plan. It names the repositories that are behind and the command that brings every link to its
+branch tip, `dispat compute --init`, and exits `1`. A plan from such a checkout would list work another run already
+released. When a remote cannot be read, `status` warns that the plan may be stale and prints it.
+
 ## Checking the runtime
 
 For each package in the plan that has a [runtime](../configuration/runtime.md), `status` shows the package

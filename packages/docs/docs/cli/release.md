@@ -65,6 +65,15 @@ When both release commits and `revertOnFail` are disabled, dispat leaves writer 
 no automatic Git reset. Existing changelog or manifest edits can then be input to the release, including output kept
 from an interrupted attempt.
 
+## Releasing a fleet
+
+From a [control repository](../control-repository.md#source-history-mode) in source-history mode or any peer of a
+[linked fleet](../choreographed-repositories.md), `dispat release` plans and releases every repository the run
+composes, and takes the release lock in each of them. In a fresh clone of a linked peer, run
+[`dispat compute --init`](./compute.md#initialize-the-fleet-in-a-fresh-clone) first. A peer behind its branch stops
+the release before any plan, with that command as the remedy. `dispat --polyrepo=false release` releases the current
+repository alone.
+
 ## Flags
 
 Beside the [global flags](./README.md#global-flags):

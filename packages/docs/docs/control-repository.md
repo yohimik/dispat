@@ -221,7 +221,10 @@ ordered across the tag, its control position needs the same ordinary checkpoint 
 
 Source and control commits remain optional. dispat follows the effective `commit.enabled` value for each repository and
 never creates an empty commit just to mark the run. With commits disabled, a successful package receives its normal tag
-in the owning source repository and nothing else is required.
+in the owning source repository. That tag stays local: a repository with commits disabled pushes no tags in a control
+fleet, even with `commit.push` on, and dispat does not warn about it. Without a control checkpoint, a later plan has
+no evidence for a cross-repository boundary and reports `E333` until you add `repositoryBaselines` tuples. Enable
+commits in every source that must publish its tags.
 
 Use `repositoryOverrides` when one source needs different commit behavior. Keys are exact `.gitmodules` names:
 
@@ -258,15 +261,16 @@ cannot fetch. If control commits are disabled or no pointer changed, no checkpoi
 
 Publication across the fleet is still non-atomic. Each successful package is tagged in its owner after publishing;
 already recorded successes survive a failure, consumers of a failed provider stay blocked, and unrelated work may
-continue. The next run reconstructs the remaining plan from source tags. A recording error is reported separately and
+continue. The next run reconstructs the remaining plan from the source tags reachable from each pinned head. A tag on a
+source commit the control pin does not reach is not read. A recording error is reported separately and
 never turns an unrecorded publish into a success.
 
 After interruption, dispat still records successful publications within its recording timeout. Source and control
 commit/push hooks respect the interruption: running hooks are cancelled and later hooks are skipped while native
 commits, tags, pushes, and required checkpoints finish.
 
-If the source tag and revision were recorded but the control checkpoint failed, the error names the source, full
-revision and tag. The next run refuses the unpinned checkout. To repair it:
+If the source tag and revision were recorded but the control checkpoint commit failed, the error names the source,
+full revision and tag. A rerun in the same checkout refuses the unpinned source. To repair it:
 
 1. Inspect the source remote and confirm the recorded revision.
 2. Commit or reconcile the control gitlink to that revision, or restore the source checkout to the intended committed
@@ -275,6 +279,15 @@ revision and tag. The next run refuses the unpinned checkout. To repair it:
 
 Do not republish or force a checkpoint. dispat does not commit this repair for you, and consumers remain gated until
 the pin agrees.
+
+These steps cover a failed checkpoint commit only. Two other failures after publication need a different repair:
+
+- **The source push was refused (`E335`).** Every rerun stops with `E330`, even after the remote accepts pushes again.
+  Push the recorded source commit and its tag yourself, for example
+  `git -C <source> push origin HEAD:<branch> <tag>`, then commit the control gitlink to that revision.
+- **The control push was refused (`E335`).** The checkpoint commit exists locally and only its push is missing. Make
+  the control remote accept the push, then rerun in the same checkout: the run pushes the waiting commits. A rerun
+  while the remote still refuses publishes the next package and fails again.
 
 The release lock covers the whole combined workspace, including active sources and standalone packages. Independent
 per-repository locks do not make two fleet runs safe.
@@ -381,9 +394,10 @@ dispat run tests --since origin/main --consumers
 Each source commit is parsed once. The pointer transitions establish the source ranges and do not also count as package
 changes. `--since all` keeps its usual meaning and selects every package.
 
-Every command sees the same combined workspace. Package scripts run in their package folders, and nested hooks retain
-both the source repository context and the combined graph. Entering a source folder does not load another config or
-silently narrow the fleet.
+Every command started at the control root sees the same combined workspace. Package scripts run in their package
+folders, and nested hooks retain both the source repository context and the combined graph. A command started inside
+an imported source's folder is different: it finds that source's own configuration and runs that repository alone,
+with no fleet lock and no control checkpoint. Start every fleet command at the control root.
 Nested release steps exclude the current run's tags only from their owning repositories when reconstructing the plan.
 An identically named tag in another source remains that source's published baseline.
 

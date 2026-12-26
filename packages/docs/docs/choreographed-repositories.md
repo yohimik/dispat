@@ -164,6 +164,7 @@ linked web from api at .links/web
 09:31:08 INF declared the other half of the fleet link peer=api repository=web revision=edc0c8a0188cb2e4d033d06a4b47e6062fe6763e
 declared api inside web at .links/api
 created 2 fleet link operation(s); review and commit them in each repository
+after you push every repository, a clone of any of them composes the whole fleet once `dispat compute --init` has run in it
 ```
 
 The animation below previews a star from `api` and applies it.
@@ -191,7 +192,20 @@ What `--write` does not do:
   password, any user part of an `https` URL, or a URL dispat cannot read. A bare ssh account, `ssh://git@host/path` or
   `git@host:path`, is accepted.
 
-Commit the result in each repository and push. The fleet composes from then on.
+Commit the result in each repository and push every one of them. A fresh clone of any peer then composes the whole
+fleet after one command:
+
+```sh
+dispat compute --init
+```
+
+`--init` initializes every fleet link the entry reaches, nested links included, and checks each one out at the tip of
+its branch. It is safe to repeat: a link already at its tip is left alone. It never discards work. A link checkout with
+uncommitted changes, or with commits its remote does not have, stops the command with the repository named. Without
+network access it stops and names the peer it could not fetch.
+
+The tip matters because each back-link pins the linking repository as it was before its own link commit. Checked out
+at that pin, the linking repository has no links yet, so a run started at the other end would compose a smaller fleet.
 
 ## How a run composes the fleet
 
@@ -208,11 +222,11 @@ submodule takes no part. And the links must form a tree: reaching a repository a
 `E338`, because a second route would be a second answer to which repositories lie between two peers.
 
 A linked checkout that calls itself something other than the name it was linked as is `E339`. A link whose folder
-holds no repository is `E330`, and the message names the command
-that initialises exactly that link. That is also what you get when you start a run inside another repository's linked
-checkout: the back-link there is an empty folder by design. Two commands read no fleet and work in a plain clone
-whose links were never initialised: `dispat commit -m` authors a commit under the peer's own parser settings, and
-`dispat diagnostics` checks a message.
+holds no repository is `E330`. The message names the `git submodule update --init` command for exactly that link, and
+`dispat compute --init` for every link at once. That is also what you get when you start a run inside another
+repository's linked checkout: the back-link there is an empty folder by design. Two commands read no fleet and work in
+a plain clone whose links were never initialised: `dispat commit -m` authors a commit under the peer's own parser
+settings, and `dispat diagnostics` checks a message.
 
 Link pins are **advisory**. Two repositories cannot both record each other's current revision, so planning uses the
 revision actually checked out in each peer. A mismatch with a link pin does not fail the run.
@@ -306,8 +320,14 @@ Before recording a peer revision, a repository that pushes checks whether the pe
 the peer's `commit.branch`, falling back to the roster's `branch`. This keeps a recorded link from naming a commit
 other checkouts cannot fetch, just as a control checkpoint must.
 
-Before planning, every participating repository that pushes must have a reachable remote, and its checked-out branch
-must not be behind. A detached checkout has no branch to compare at that point.
+Before planning, every participating repository that pushes must have a reachable remote, and its checkout must not
+be behind. A peer's linked checkout is detached, so dispat compares it with the peer's `commit.branch`, falling back to
+the roster's `branch`. A checkout behind its branch stops the release before any plan, and the error says to run
+`dispat compute --init` in the entry repository.
+
+`dispat status` makes the same check in a linked fleet. On a stale checkout it prints no plan, names the repositories
+that are behind and the command that brings them to their tips, and exits nonzero, so `--require-release` fails rather
+than report work another run has already released.
 
 Once the plan identifies where links must be recorded, dispat also checks each destination branch for those commits.
 If it differs from the checked-out branch, it must not be behind either.
@@ -379,8 +399,8 @@ Check cross-repository dependencies before using this flag. Their providers are 
 discovery fails unless the edges are marked `external: true`.
 
 An external edge becomes inactive and reports `W330`. The release can then proceed, but **it records no link
-settlement**. The next fleet plan has no evidence for that tag's cross-repository boundary and reports `E333`; supply
-the `repositoryBaselines` tuple above to resolve it. Use standalone release for an independent peer, or be prepared
+settlement**. If no earlier settlement records the link either, the next fleet plan has no evidence for that tag's
+cross-repository boundary and reports `E333`; supply the `repositoryBaselines` tuple above to resolve it. Use standalone release for an independent peer, or be prepared
 to state the boundary by hand.
 
 ## Selecting work with `--since`
@@ -397,29 +417,33 @@ peer added to the fleet after the selected revision. `--since all` keeps its usu
 
 ## CI checkout
 
-A fleet job checks out one peer and materialises its links. Do **not** ask for recursive submodules:
+A fleet job checks out one peer with its full history, then initializes the links with dispat:
 
 ```yaml
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-    submodules: true
     token: ${{ secrets.FLEET_TOKEN }}
+- run: dispat compute --init
 - run: dispat status --require-release
 - run: dispat release
 ```
 
-Three details matter:
+Four details matter:
 
-- **`submodules: true`, never `submodules: recursive`.** Each peer carries a back-link to the repository linking it,
-  and recursion fills it with a second copy of that repository. dispat never walks into it and never stages it.
-- **`fetch-depth: 0` in the entry repository and complete history in every peer.** dispat counts commits since a tag,
-  and a shallow peer stops the run with `E330`.
-- **A token that can read the peers.** The automatic `GITHUB_TOKEN` is scoped to the repository running the job, so
-  private peers fail to clone with it.
-
-The checkout the action produces puts each peer at the revision its link records, and that pin is advisory. Run
-`git submodule update --init --remote -- <path>` for a link you want at its branch tip instead, one path at a time.
+- **`dispat compute --init`, not the action's `submodules` input.** `submodules: true` initializes one level of links
+  at their pins. A peer reached through another peer stays empty and stops the run with `E330`, and a pinned back-link
+  composes a smaller fleet. `--init` reaches every link and checks each one out at its branch tip. Never use
+  `submodules: recursive`: each peer carries a back-link to the repository linking it, and recursion fills it with a
+  second copy of that repository.
+- **`fetch-depth: 0`.** dispat counts commits since a tag. `--init` fetches every peer it initializes in full, but a
+  shallow entry repository stops the run with `E330`.
+- **A token that can read and push to the peers.** The automatic `GITHUB_TOKEN` is scoped to the repository running
+  the job, so private peers fail to clone with it. `actions/checkout` stores the token for later Git commands, and
+  `--init` uses it without printing it.
+- **Run `--init` again in a job that reuses a checkout.** A checkout made before another release finished is behind.
+  `dispat status` then reports the stale repositories and exits nonzero, and `dispat release` refuses to plan, both
+  naming `dispat compute --init` as the remedy.
 
 Every peer is detached under this checkout, so give each one a `commit.branch` in its own configuration if it will push
 what it records.
@@ -446,8 +470,8 @@ each one. `W332` and `W333` are what `dispat compute` repairs.
 
 - **The links are the record.** A settlement commit looks like a pointer move and is exactly that, and it is the only
   place a choreographed fleet writes what a release incorporated. Do not rewrite, squash or drop one.
-- **`git submodule update --recursive` breaks the shape.** The empty back-link folder is deliberate. Update one path
-  at a time, without recursion.
+- **`git submodule update --recursive` breaks the shape.** The empty back-link folder is deliberate. Use
+  `dispat compute --init`, or update one path at a time without recursion.
 - **A peer's lock setting is its own.** `unsafeDisableLock` in one repository releases that repository without a lock
   and no other. The environment kill switch applies to everything the invocation releases. Both warn with `W331`.
 - **The fleet lock takes every peer in repository-name order** and releases in reverse, so two runs of the same fleet
