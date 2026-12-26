@@ -8,6 +8,7 @@ package gitx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,13 +33,27 @@ kill -KILL "$PPID"
 
 // TestAnEndedFetchLeavesNoRefLockBehind: a fetch ended while it updates its
 // refs, here killed while it holds the lock of its second ref, leaves no lock
-// of its own behind, so the next fetch of the same refs succeeds. A lock that
-// was there before the fetch started is not the fetch's, and stays.
+// of its own behind, so the next fetch of the same refs succeeds, also in a
+// node's own cache. A lock that was there before the fetch started is not
+// the fetch's, and stays.
 func TestAnEndedFetchLeavesNoRefLockBehind(t *testing.T) {
+	for _, isNodeCache := range []bool{false, true} {
+		t.Run(fmt.Sprintf("node cache %v", isNodeCache), func(t *testing.T) {
+			requireEndedFetchLeavesNoRefLock(t, isNodeCache)
+		})
+	}
+}
+
+// requireEndedFetchLeavesNoRefLock is TestAnEndedFetchLeavesNoRefLockBehind
+// for a repository marked as a node's cache or not.
+func requireEndedFetchLeavesNoRefLock(t *testing.T, isNodeCache bool) {
 	f := newTransportFixture(t)
 	ctx := t.Context()
 	branches := []string{"dispat-task-run-a", "dispat-task-run-b", "dispat-task-run-c"}
 	cache := &LocalGitx{Dir: filepath.Join(t.TempDir(), "cache.git"), Log: zerolog.Nop()}
+	if isNodeCache {
+		cache.MarkDispensableCache()
+	}
 	require.NoError(t, os.MkdirAll(cache.Dir, 0o755))
 	require.NoError(t, cache.InitBareStore(ctx))
 	remote := "file://" + f.bare
@@ -245,4 +260,33 @@ func TestRefLockRemovalFollowsNoLinkOutOfTheNamespace(t *testing.T) {
 		assert.Equal(t, []string{TransportRefPrefix + "group/old"}, sweep.Removed)
 		assert.NoFileExists(t, lock)
 	})
+}
+
+// TestAnEndedCacheFetchKeepsWhatItRemoved: a node's cache fetch that
+// removed a cut file and was then ended while it ran again keeps the removed
+// object, so the next fetch refetches it and its tip is readable.
+func TestAnEndedCacheFetchKeepsWhatItRemoved(t *testing.T) {
+	f := newFetchFixture(t)
+	objects := filepath.Join(f.checkout, ".git", "objects")
+	tree := revParse(t, f.root, f.third+"^{tree}")
+	truncateLooseObject(t, f, objects, tree)
+	hook := filepath.Join(f.checkout, ".git", "hooks", "reference-transaction")
+	require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o755))
+	require.NoError(t, os.WriteFile(hook, []byte(killingRefHook), 0o755))
+	t.Setenv("DISPAT_TEST_KILLED_REF", TransportRefPrefix+"dispat-a")
+	git, log := newFetchingGitx(f.checkout)
+	git.MarkDispensableCache()
+	defer git.CloseObjectReader()
+	defer git.CloseLocalRemotes()
+	if !isRefetchVersion(git.GitVersion(t.Context())) {
+		t.Skip("a git without --refetch keeps failing over the removed tree")
+	}
+
+	require.Error(t, git.FetchRefs(t.Context(), "file://"+f.bare, []string{"dispat-a"}), log.String())
+	assert.NoFileExists(t, hook, "the run again was ended")
+	require.Len(t, git.cacheRepair.list(), 1, log.String())
+	assert.Equal(t, tree, git.cacheRepair.list()[0].oid)
+	require.NoError(t, git.FetchRefs(t.Context(), "file://"+f.bare, []string{"dispat-a"}), log.String())
+	requireReadableGraph(t, f.checkout, f.third)
+	assert.Empty(t, git.cacheRepair.list())
 }

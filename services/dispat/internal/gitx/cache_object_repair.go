@@ -14,8 +14,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -25,6 +28,10 @@ const (
 	// what it can make the node look at is bounded too. Over the bound
 	// nothing is removed, and the fetch fails as git's did.
 	cacheCorruptObjectMaximumCount = 8
+	// cacheFetchAgainMaximumCount bounds the runs of one fetch after its
+	// first: git names one damaged file per run, so a power loss that cut
+	// several recent files costs one FetchRefs, not one per file.
+	cacheFetchAgainMaximumCount = 8
 
 	// cacheDeflateMaximumRatio is the most deflate expands: a stream of n
 	// bytes inflates to no more than 1032 n. A file too small for the size
@@ -70,6 +77,19 @@ const (
 	cacheLogCountField           = "count"
 	cacheLogMaximumField         = "maximum"
 
+	cacheFetchOperationFormat = "fetching %d refs"
+	cacheObjectGivenUpText    = "an object this node's cache removed did not come back with a refetch and no ref the cache holds reaches it; " +
+		"later fetches do not refetch for it, and a fetch whose tip needs it brings it or fails"
+	cacheObjectStillNeededText = "an object this node's cache removed did not come back with a refetch and a ref the cache holds reaches it; " +
+		"later fetches refetch until it is back"
+	cacheLogRefsField = "refs"
+	// The walk of every object the cache's refs reach, which fails at the
+	// first one git cannot read.
+	cacheHeldObjectsRevisionCommand = "rev-list"
+	cacheHeldObjectsObjectsFlag     = "--objects"
+	cacheHeldObjectsAllFlag         = "--all"
+	cacheHeldObjectsQuietFlag       = "--quiet"
+
 	cacheObjectAbsentErrorFormat = "gitx: the node's cache %s lacks the object %s: its loose file %s did not hold it " +
 		"and was removed, and the fetch run again did not bring it back; remove the cache folder to rebuild it: %w"
 
@@ -93,6 +113,7 @@ var cacheCorruptObjectPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`bad (?:tree |commit )?object ([0-9a-f]{40,64})`),
 	regexp.MustCompile(`Object ([0-9a-f]{40,64}) not a (?:tree|commit|blob)`),
 	regexp.MustCompile(`COLLISION FOUND WITH ([0-9a-f]{40,64})`),
+	regexp.MustCompile(`hash mismatch ([0-9a-f]{40,64})`),
 }
 
 // cacheLooseObjectTypes are the types a loose object file can state.
@@ -120,10 +141,15 @@ func findCorruptLooseObjects(text string, idLength int) (oids []string, isOver b
 	return oids, false
 }
 
-// cacheRemovedObject is a loose file the cache removed, and its object.
+// cacheRemovedObject is a loose file the cache removed, its object, and the
+// transport refs of the fetch that removed it, which needed the object.
 type cacheRemovedObject struct {
 	oid  string
 	path string
+	refs []string
+	// isWarned is set once the object was warned about as not back after a
+	// refetch.
+	isWarned bool
 }
 
 // removeCorruptLooseObjects removes, from a node's own cache, the loose files
@@ -406,14 +432,202 @@ func (c *LocalGitx) formatCacheFetchEnvironment() []string {
 	}
 }
 
-// requireObjectsReadable answers an error naming the cache, the object and
-// the file for the first object a fetch run again did not bring back whole.
-func (c *LocalGitx) requireObjectsReadable(ctx context.Context, removed []cacheRemovedObject) error {
-	for _, object := range removed {
-		_, err := c.runStream(ctx, gitStream{stdout: io.Discard}, "cat-file", "-p", object.oid)
-		if err != nil {
-			return fmt.Errorf(cacheObjectAbsentErrorFormat, c.Dir, object.oid, object.path, err)
+// cacheFetch is one FetchRefs of a node's cache through git.
+type cacheFetch struct {
+	remote   string
+	branches []string
+	args     []string
+}
+
+// formatTransportRefs is the transport refs the fetch sets.
+func (f cacheFetch) formatTransportRefs() []string {
+	refs := make([]string, 0, len(f.branches))
+	for _, branch := range f.branches {
+		refs = append(refs, TransportRefPrefix+branch)
+	}
+	return refs
+}
+
+// cacheRepair is what one FetchRefs of a node's cache repairs: the objects
+// earlier fetches removed and did not see come back, and the ones its own
+// runs removed.
+type cacheRepair struct {
+	carried []cacheRemovedObject
+	removed []cacheRemovedObject
+}
+
+// isUnderway reports whether any loose file was removed and not yet seen
+// back, which makes the next run a refetch.
+func (r cacheRepair) isUnderway() bool { return len(r.carried) > 0 || len(r.removed) > 0 }
+
+// fetchCache runs the fetch of a node's cache through git and repairs the
+// loose files git fails over. A fetch with nothing to repair is the same git
+// fetch any repository runs.
+//
+// When git fails naming loose files of the cache's own store that do not hold
+// their objects, the files are removed and the fetch is run again, with
+// --refetch where git has it, so an object below a commit the cache already
+// holds is sent again too, and with the cache's fetch configuration, so git
+// reads every object it sends that the cache holds. git names one file per
+// run, so the fetch is run again while each run names files it removes, at
+// most cacheFetchAgainMaximumCount times. A fetch answers success only once
+// every object it removed is readable. One that fails keeps what it removed,
+// and later fetches of the handle are refetches until those objects are back
+// or no ref needs them (see settleAbsentAfterRefetch): a fetch with no
+// negotiation sends everything the fetched refs reach, so its success holds
+// them whole, while a plain fetch would leave out objects below the commits
+// the cache holds. Without --refetch, an object an earlier fetch removed
+// fails each fetch until it is back.
+func (c *LocalGitx) fetchCache(ctx context.Context, fetch cacheFetch) error {
+	repair := cacheRepair{carried: c.cacheRepair.list()}
+	var isVersionRead, isRefetchGit bool
+	for again := 0; ; again++ {
+		if repair.isUnderway() && !isVersionRead {
+			isRefetchGit, isVersionRead = isRefetchVersion(c.GitVersion(ctx)), true
 		}
+		isRefetch := repair.isUnderway() && isRefetchGit
+		// A fetch with nothing to repair runs as on any repository: git
+		// unpacks a small fetch, and reads no object the cache holds.
+		var env []string
+		if repair.isUnderway() {
+			env = c.formatCacheFetchEnvironment()
+		}
+		started := time.Now()
+		_, err := c.runEnv(ctx, env, formatCacheRefetchArgs(fetch.args, isRefetch)...)
+		if err == nil {
+			return c.finishCacheRepair(ctx, fetch, repair, isRefetch)
+		}
+		if isEndedFetch(ctx, err) {
+			c.removeEndedFetchLocks(ctx, fetch.branches, started)
+			c.cacheRepair.add(repair.removed)
+			return transportError(err, fetch.remote, cacheFetchOperationFormat, len(fetch.branches))
+		}
+		var named []cacheRemovedObject
+		if again < cacheFetchAgainMaximumCount {
+			named = c.removeCorruptLooseObjects(ctx, err)
+		}
+		if len(named) == 0 {
+			c.cacheRepair.add(repair.removed)
+			return transportError(err, fetch.remote, cacheFetchOperationFormat, len(fetch.branches))
+		}
+		for index := range named {
+			named[index].refs = fetch.formatTransportRefs()
+		}
+		repair.removed = append(repair.removed, named...)
+	}
+}
+
+// formatCacheRefetchArgs is a fetch's arguments, with --refetch for a
+// refetch.
+func formatCacheRefetchArgs(args []string, isRefetch bool) []string {
+	if !isRefetch {
+		return args
+	}
+	return append([]string{args[0], cacheRefetchFlag}, args[1:]...)
+}
+
+// finishCacheRepair settles a fetch that git completed. An object this fetch
+// removed must be readable again, or the fetch fails naming it. An object an
+// earlier fetch removed is forgotten once it is readable; one that is not
+// fails the fetch unless the fetch was a refetch, which holds whole what the
+// fetched refs reach (see settleAbsentAfterRefetch).
+func (c *LocalGitx) finishCacheRepair(ctx context.Context, fetch cacheFetch, repair cacheRepair, isRefetch bool) error {
+	absentRemoved, removedErr := c.findUnreadableObjects(ctx, repair.removed)
+	absentCarried, carriedErr := c.findUnreadableObjects(ctx, repair.carried)
+	if carriedErr != nil && isRefetch {
+		absentCarried = c.settleAbsentAfterRefetch(ctx, absentCarried)
+	}
+	c.cacheRepair.drop(repair.carried)
+	c.cacheRepair.add(append(absentRemoved, absentCarried...))
+	if removedErr != nil {
+		return transportError(removedErr, fetch.remote, cacheFetchOperationFormat, len(fetch.branches))
+	}
+	if carriedErr != nil && !isRefetch {
+		return transportError(carriedErr, fetch.remote, cacheFetchOperationFormat, len(fetch.branches))
 	}
 	return nil
+}
+
+// settleAbsentAfterRefetch answers which objects an earlier fetch removed,
+// and a refetch did not bring back, later fetches still refetch for. The
+// refetch holds whole what the fetched refs reach, so they do not need the
+// objects. When every object the cache's refs reach is readable, none of
+// them needs the objects either: a plain fetch then leaves out only what
+// its refs hold whole, and one whose tip needs an object brings it or fails.
+// So the objects are forgotten, with one warning each. While a held ref
+// still reaches one, a plain fetch could leave it out and answer success,
+// so the refetches go on, also with one warning each. The walk runs only
+// here, after a repair, never on a fetch with nothing to repair.
+func (c *LocalGitx) settleAbsentAfterRefetch(ctx context.Context, absent []cacheRemovedObject) []cacheRemovedObject {
+	_, heldErr := c.run(ctx, cacheHeldObjectsRevisionCommand, cacheHeldObjectsObjectsFlag, cacheHeldObjectsAllFlag,
+		cacheHeldObjectsQuietFlag)
+	message := cacheObjectGivenUpText
+	if heldErr != nil {
+		message = cacheObjectStillNeededText
+	}
+	kept := make([]cacheRemovedObject, 0, len(absent))
+	for _, object := range absent {
+		if heldErr == nil || !object.isWarned {
+			c.Log.Warn().Str(looseObjectLogObjectField, object.oid).Str(looseObjectLogFileField, object.path).
+				Strs(cacheLogRefsField, object.refs).Msg(message)
+		}
+		if heldErr != nil {
+			object.isWarned = true
+			kept = append(kept, object)
+		}
+	}
+	return kept
+}
+
+// findUnreadableObjects answers the removed objects git cannot read, and an
+// error naming the cache, the object and the file of the first.
+func (c *LocalGitx) findUnreadableObjects(ctx context.Context, removed []cacheRemovedObject) ([]cacheRemovedObject, error) {
+	var absent []cacheRemovedObject
+	var first error
+	for _, object := range removed {
+		_, err := c.runStream(ctx, gitStream{stdout: io.Discard}, "cat-file", "-p", object.oid)
+		if err == nil {
+			continue
+		}
+		if first == nil {
+			first = fmt.Errorf(cacheObjectAbsentErrorFormat, c.Dir, object.oid, object.path, err)
+		}
+		absent = append(absent, object)
+	}
+	return absent, first
+}
+
+// cacheRepairBacklog is the loose files of a node's cache that a fetch
+// removed and did not see come back, once each. Its owner is the handle; it
+// is safe for concurrent use.
+type cacheRepairBacklog struct {
+	mu      sync.Mutex
+	objects []cacheRemovedObject
+}
+
+// list answers a copy of the backlog.
+func (b *cacheRepairBacklog) list() []cacheRemovedObject {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.objects)
+}
+
+// add puts objects in the backlog that it does not hold yet.
+func (b *cacheRepairBacklog) add(objects []cacheRemovedObject) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, object := range objects {
+		if !slices.ContainsFunc(b.objects, func(held cacheRemovedObject) bool { return held.oid == object.oid }) {
+			b.objects = append(b.objects, object)
+		}
+	}
+}
+
+// drop takes objects out of the backlog.
+func (b *cacheRepairBacklog) drop(objects []cacheRemovedObject) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.objects = slices.DeleteFunc(b.objects, func(held cacheRemovedObject) bool {
+		return slices.ContainsFunc(objects, func(object cacheRemovedObject) bool { return object.oid == held.oid })
+	})
 }

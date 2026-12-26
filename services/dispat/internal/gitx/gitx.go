@@ -707,6 +707,9 @@ type LocalGitx struct {
 	// from: a loose file in it that does not hold its object is replaced
 	// rather than left to git (see MarkDispensableCache).
 	isDispensableCache bool
+	// cacheRepair keeps the loose files of a node's cache that a fetch
+	// removed and did not see come back (see cache_object_repair.go).
+	cacheRepair cacheRepairBacklog
 }
 
 var _ Gitx = (*LocalGitx)(nil)
