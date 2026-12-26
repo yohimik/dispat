@@ -111,6 +111,9 @@ $ dispat compute
 1 suggestion(s); apply all with --write, choose with --interactive
 ```
 
+A dependency on a package in a peer that is not linked yet stays as it is. compute cannot read that peer until the
+link exists, so it proposes the link and no removal.
+
 Alongside dependency edges and baselines, compute can propose three fleet changes:
 
 | Suggestion | What it changes |

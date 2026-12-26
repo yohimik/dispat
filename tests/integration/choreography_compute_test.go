@@ -63,6 +63,41 @@ func TestChoreographyComputeLinksAnUnlinkedFleet(t *testing.T) {
 	assert.Contains(t, settled.Stdout, "fleet links")
 }
 
+// TestChoreographyComputeKeepsADependencyOnAPeerNotLinkedYet: on a fresh
+// fleet the provider of a cross-repository dependency lives in a peer this
+// checkout cannot read yet. compute proposes the link that brings it and
+// leaves the dependency alone, in the preview, under --check and in --write.
+func TestChoreographyComputeKeepsADependencyOnAPeerNotLinkedYet(t *testing.T) {
+	fleet := unlinkedFleet(t, "api", "sdk")
+	api := fleet.peer("api")
+	fleet.writeConfig("api", func(cfg *models.File) {
+		cfg.Dependencies = models.Dependencies{{Consumer: "api-pkg", Provider: "sdk-pkg"}}
+	})
+	api.Commit("chore(api-pkg): depend on sdk-pkg")
+
+	preview := api.CommandEnv(fileProtocolEnv(), "compute")
+	require.Equal(t, 0, preview.Code, "stdout:\n%s\nstderr:\n%s", preview.Stdout, preview.Stderr)
+	assert.Contains(t, preview.Stdout, "+ link api sdk")
+	assert.NotContains(t, preview.Stdout, "- remove", "the provider is expected from the link, not gone")
+	assert.Contains(t, preview.Stdout, "1 suggestion(s)")
+
+	check := api.CommandEnv(fileProtocolEnv(), "compute", "--check")
+	assert.Equal(t, 1, check.Code, "the link is still pending work")
+	assert.NotContains(t, check.Stdout, "- remove")
+
+	res := api.CommandEnv(fileProtocolEnv(), "compute", "--write")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.Contains(t, readAbs(t, api.Path("dispat.json")), `"sdk-pkg"`, "the dependency survives the write")
+	assert.NoFileExists(t, api.Path("dispat.json.backup"), "no configuration edit was needed")
+
+	api.Commit("chore: link the fleet")
+	commitLinked(api, ".links/sdk", "chore: link back")
+	settled := api.CommandEnv(fileProtocolEnv(), "compute", "--check")
+	assert.Equal(t, 0, settled.Code, "stdout:\n%s", settled.Stdout)
+	status := api.StatusOK("--package", "*")
+	assert.ElementsMatch(t, []string{"api", "sdk"}, composedRepositories(status))
+}
+
 // TestChoreographyComputeConnectsWithoutASecondPath: three repositories need
 // two links, never three, because a third would be a second route between two
 // of them and composition refuses those.

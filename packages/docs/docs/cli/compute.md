@@ -73,7 +73,9 @@ Each suggestion includes the manifest line that explains it:
   parsed manifests, and unconditionally when an edge names a package that no longer exists on disk, which is the one
   drift every other command refuses to load. An edge marked `keep: true` is never suggested for removal. This is the
   escape hatch for deliberate relations no manifest declares, like a Docker image chain, and `keep` works wherever the
-  edge is declared, including a package's own list.
+  edge is declared, including a package's own list. In a [choreographed fleet](../choreographed-repositories.md), a
+  provider that may belong to a roster peer this checkout does not link yet is not missing, so no removal is
+  suggested for it until every roster peer is linked.
 - `+ initial` for a package whose starting version only its manifests know, described below.
 
 A suggestion against a package-declared edge names its source (`[packages/core/dispat.json: dependencies[0]]`). The

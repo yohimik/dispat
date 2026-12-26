@@ -247,6 +247,7 @@ func (a *App) diffEdges(detected []detectedEdge, hasManifest, known map[string]b
 			detail: detDetail[p][kind],
 		})
 	}
+	unlinked := a.uncomposedRosterPeers()
 	// Corrections and removals, in declaration order: the root object first,
 	// then each package's lists.
 	for _, d := range declared {
@@ -258,6 +259,14 @@ func (a *App) diffEdges(detected []detectedEdge, hasManifest, known map[string]b
 		if d.External && known[d.Consumer] && !known[d.Provider] {
 			a.log.Debug().Str("consumer", d.Consumer).Str("provider", d.Provider).
 				Msg("preserving external dependency outside the workspace")
+			continue
+		}
+		// A roster peer this checkout cannot walk into yet has packages
+		// discovery never saw, so a provider missing here is not proved
+		// gone: on a fresh fleet it is the package the proposed link brings.
+		if len(unlinked) > 0 && !d.Keep && known[d.Consumer] && !known[d.Provider] {
+			a.log.Info().Str("consumer", d.Consumer).Str("provider", d.Provider).Strs("peers", unlinked).
+				Msg("keeping a dependency whose provider may belong to a roster peer this checkout does not link yet; run dispat compute again once the fleet is linked")
 			continue
 		}
 		// An unparseable declared kind is reachable here (compute skips
@@ -304,6 +313,22 @@ func (a *App) diffEdges(detected []detectedEdge, hasManifest, known map[string]b
 		}
 	}
 	return sugs
+}
+
+// uncomposedRosterPeers names, in folded-identity order, the roster members
+// of a linked fleet that this run did not compose. Outside a linked fleet
+// every repository is composed and the answer is empty.
+func (a *App) uncomposedRosterPeers() []string {
+	if !a.workspace.IsLinked() {
+		return nil
+	}
+	var names []string
+	for _, entry := range a.fleetRoster() {
+		if !entry.composed {
+			names = append(names, entry.name)
+		}
+	}
+	return names
 }
 
 // strongestKind picks the kind an edge should carry when manifests declare

@@ -2967,6 +2967,7 @@ cannot make the rest of the goal pass.
 | `TestComputeRejectsUnknownTopologyBeforeWriting` | Unsupported topology values fail before changing configuration or creating Git links. |
 | `TestComputeRefusesRetiredMinimalTopologyWithPointerToChain` | The release-candidate spelling `--topology minimal` fails with exit 2 before writing, and its error names `--topology chain`. |
 | `TestChoreographyComputeLinksAnUnlinkedFleet` | `compute --check` reports an unlinked fleet as pending work and `--write` creates the forward checkout and the other half, without committing either. |
+| `TestChoreographyComputeKeepsADependencyOnAPeerNotLinkedYet` | On a fresh fleet a dependency on a package of a peer not linked yet is kept: the preview, `--check` and `--write` propose the link and no removal, and the dependency is still declared once the link is committed. |
 | `TestChoreographyComputeConnectsWithoutASecondPath` | Three repositories are connected by exactly two links, and the fleet composes without `E338`. |
 | `TestChoreographyComputeInitializesADeclaredLink` | A declared link whose checkout is missing is its own change, and initializing it composes the fleet. |
 | `TestChoreographyComputeWritesARosterEntryIntoItsOwnerConfig` | A roster entry lands in the configuration of the peer that has to state it, which clears `W333`. |
