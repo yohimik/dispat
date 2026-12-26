@@ -31,7 +31,11 @@ type repositoryRecord struct {
 	// detached or the remote was not verified. The branch a release commit is
 	// pushed to is compared again only when it is another one.
 	checkedBranch string
-	mu            sync.Mutex
+	// fleet is what a linked fleet adds: the branch a detached link checkout
+	// is compared against and the entry a stale one is refreshed from. Zero
+	// outside a linked fleet.
+	fleet linkCheckout
+	mu    sync.Mutex
 	// expectedHead advances only after an owned commit or an explicit nested
 	// step export. Unrelated Git mutations must not change a planned release.
 	expectedHead string
@@ -85,6 +89,7 @@ func (a *App) newWorkspaceRecorder() *workspaceRecorder {
 		r := &repositoryRecord{repo: repo, git: g, publishGate: make(chan struct{}, 1),
 			hooks: &runHooks{cfg: repo.Config, root: repo.Root, log: log,
 				runner: w.pins.runner(a.packageRunner())}}
+		r.fleet = a.linkCheckoutOf(repo)
 		w.byName[repo.Name] = r
 		w.ordered = append(w.ordered, r)
 	}
@@ -262,16 +267,15 @@ func (w *workspaceRecorder) routeRepositories(rel *plan.Release) []string {
 // that pushes with `commit.verify` on is asked. The branch a selected
 // repository's release commit is pushed to is settled after the plan, by
 // verifyPushBranches, and read from the remote only when it is another branch.
+//
+// Every stale repository is named in one error, because the remedy for a
+// linked fleet refreshes all of them at once.
 func (w *workspaceRecorder) verifyParticipants(ctx context.Context) error {
-	for _, r := range w.ordered {
-		if !r.repo.Commit.IsPushEnabled() || !r.repo.Commit.IsVerifyEnabled() {
-			continue
-		}
-		if err := verifyRemoteState(ctx, r); err != nil {
-			return err
-		}
+	stale, unverified := w.staleParticipants(ctx)
+	if len(unverified) > 0 {
+		return unverified[0]
 	}
-	return nil
+	return joinStale(stale)
 }
 
 // verifyPushBranches settles the push branch of every repository this plan
@@ -343,7 +347,9 @@ func (w *workspaceRecorder) verifySelected(ctx context.Context, selected map[str
 // A detached checkout has no branch to compare, and is not refused for it: a
 // detached repository may still push an immutable tag, and the branch check
 // becomes mandatory only if the run creates a commit, whose branch
-// verifyPushBranch settles.
+// verifyPushBranch settles. A detached link checkout of a linked fleet is the
+// exception: it is compared with the branch the fleet states for it, because
+// its pin is advisory and a stale one plans versions already published.
 func verifyRemoteState(ctx context.Context, r *repositoryRecord) error {
 	if err := r.git.VerifyRemote(ctx, r.remote()); err != nil {
 		return fmt.Errorf("repository %s: %w", r.repo.Name, err)
@@ -351,6 +357,9 @@ func verifyRemoteState(ctx context.Context, r *repositoryRecord) error {
 	branch, err := r.git.CurrentBranch(ctx)
 	if err != nil {
 		return fmt.Errorf("repository %s: %w", r.repo.Name, err)
+	}
+	if branch == "" {
+		branch = r.fleet.branch
 	}
 	r.checkedBranch = branch
 	if branch == "" {
@@ -393,7 +402,7 @@ func checkRepositoryNotBehind(ctx context.Context, r *repositoryRecord, branch s
 		return fmt.Errorf("repository %s: %w", r.repo.Name, err)
 	}
 	if behind {
-		return fmt.Errorf("repository %s is behind remote branch %s; update the checkout before releasing", r.repo.Name, branch)
+		return &behindRemoteError{repository: r.repo.Name, branch: branch, entryRoot: r.fleet.entryRoot}
 	}
 	return nil
 }

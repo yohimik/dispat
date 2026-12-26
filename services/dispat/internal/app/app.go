@@ -244,12 +244,16 @@ func New(settings Settings) *App {
 // the graph shows is what `dispat release` with those flags would do.
 //
 // It returns an error only when no correct plan exists (a repository-scoped
-// failure), when --strict refuses the selection, or when --require-release
-// finds nothing to release. A unit-scoped finding is reported and tolerated:
+// failure), when a linked fleet checkout is behind the branches release would
+// compare it with, when --strict refuses the selection, or when
+// --require-release finds nothing to release. A unit-scoped finding is reported and tolerated:
 // seeing the plan is the point of the operation, and the plan it printed is the
 // one a release would use.
 func (a *App) Status(ctx context.Context, opts ReleaseOptions) error {
 	if err := a.checkDistributionMode(opts.DistributionMode); err != nil {
+		return err
+	}
+	if err := a.refuseStaleFleet(ctx); err != nil {
 		return err
 	}
 	pl, err := a.selectedPlan(ctx, opts)
