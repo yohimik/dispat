@@ -11,6 +11,22 @@ module tests. Integration profiles come from CLI runs against disposable reposit
 combine parsing, configuration, scanning, and rewriting. The current CCME module uses its own public API driver
 because the CLI still depends on the previous major version internally.
 
+## What the figures leave out
+
+Three groups of code are read from the profiles and not counted, because none of them is hand-written logic that
+ships:
+
+- `services/dispat/internal/sonic/bindings`: the contract bindings that abigen generates. The chain stage regenerates
+  them and fails on any difference.
+- `services/dispat/internal/sonic/sonictest`, with its `fakesonic` binary: the fake chain node the tests run against.
+  The dispat binary does not link it.
+- The `tools` module: the repository's own report, lint and measurement commands. Their tests still run in CI. No
+  release ships them.
+
+Their statements count toward neither the combined nor the integration figure, and the inventory check does not
+require them. The report lists each group with its statement count. The gate also prints both figures with
+everything counted, so a figure stays comparable with the ones published before the groups were left out.
+
 ## Reading the totals
 
 Unit and integration coverage are reported separately. Combined coverage counts a statement once if either layer

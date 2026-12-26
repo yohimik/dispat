@@ -206,14 +206,28 @@ export function CoverageSummary(): React.ReactElement | null {
   if (!report) {
     return null;
   }
-  const {total, unit, integration} = report.coverage;
+  const {total, unit, integration, excluded} = report.coverage;
   return (
-    <p>
-      The whole test suite covers <strong>{pct(total.percent)}</strong> of the workspace&apos;s{' '}
-      {count(total.statements)} statements. The unit layer alone reaches {pct(unit.percent)}, and the integration
-      layer&apos;s instrumented binary {pct(integration.percent)}; the two overlap, so the total is every profile
-      merged rather than either of them added up.
-    </p>
+    <>
+      <p>
+        The whole test suite covers <strong>{pct(total.percent)}</strong> of the {count(total.statements)} statements
+        the report counts. The unit layer alone reaches {pct(unit.percent)}, and the integration layer&apos;s
+        instrumented binary {pct(integration.percent)}; the two overlap, so the total is every profile merged rather
+        than either of them added up.
+      </p>
+      {excluded.length > 0 && (
+        <p>
+          Not counted in any of these figures:{' '}
+          {excluded.map((exclusion, i) => (
+            <React.Fragment key={exclusion.prefix}>
+              {i > 0 && '; '}
+              <code>{exclusion.prefix}</code>, {exclusion.reason} ({count(exclusion.total.statements)} statements)
+            </React.Fragment>
+          ))}
+          .
+        </p>
+      )}
+    </>
   );
 }
 

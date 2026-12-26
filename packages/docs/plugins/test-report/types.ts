@@ -30,6 +30,19 @@ export interface Coverage {
   unit: Stats;
   integration: Stats;
   modules: CoverageModule[];
+  /** What none of the figures count. Empty for a report from before the list. */
+  excluded: CoverageExclusion[];
+}
+
+/**
+ * A package path prefix the coverage figures leave out: generated code, test
+ * doubles or tooling. `total` and `integration` are what it removed from each.
+ */
+export interface CoverageExclusion {
+  prefix: string;
+  reason: string;
+  total: Stats;
+  integration: Stats;
 }
 
 /**

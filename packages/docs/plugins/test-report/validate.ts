@@ -6,6 +6,7 @@ import type {
   Benchmarks,
   Counts,
   Coverage,
+  CoverageExclusion,
   CoverageModule,
   CoveragePackage,
   ExperimentCell,
@@ -125,6 +126,17 @@ function coverage(value: unknown, at: string): Coverage {
     unit: stats(o.unit, `${at}.unit`),
     integration: stats(o.integration, `${at}.integration`),
     modules: array(o.modules, `${at}.modules`).map((m, i) => coverageModule(m, `${at}.modules[${i}]`)),
+    excluded: optionalArray(o.excluded, `${at}.excluded`).map((e, i) => coverageExclusion(e, `${at}.excluded[${i}]`)),
+  };
+}
+
+function coverageExclusion(value: unknown, at: string): CoverageExclusion {
+  const o = object(value, at);
+  return {
+    prefix: string(o.prefix, `${at}.prefix`),
+    reason: string(o.reason, `${at}.reason`),
+    total: stats(o.total, `${at}.total`),
+    integration: stats(o.integration, `${at}.integration`),
   };
 }
 

@@ -64,8 +64,9 @@ entire suite and publishes live data alongside the documentation site:
 
 - **[test results](https://dispat.dev/internals/test-results/)**: counts, timings, race detector results,
   and the scope of each test file.
-- **[test coverage](https://dispat.dev/internals/coverage/)**: statement coverage across all workspace
-  packages, including this suite's instrumented binary.
+- **[test coverage](https://dispat.dev/internals/coverage/)**: statement coverage of the CLI and the public modules,
+  including this suite's instrumented binary. Generated contract bindings, the fake chain node and the repository's
+  tools are not counted.
 
 The `publicapi` package exercises supported manifest formats, configuration resolution, parser behavior, and safe
 rewrites through the public modules. Its coverage joins the instrumented CLI profile; neither uses unit-test hits.

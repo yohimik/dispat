@@ -344,6 +344,14 @@ Two gates are measured separately and neither substitutes for the other:
 - **Integration-only** statement coverage is at least 95% across the CLI and the six public Go modules: `pkg/ccme`,
   `pkg/config`, `pkg/manifest`, `pkg/models`, `pkg/scanner`, `pkg/writer` and `services/dispat`.
 
+Both figures leave out three groups that are not shipped hand-written logic: the generated contract bindings in
+`services/dispat/internal/sonic/bindings`, the fake chain node in `services/dispat/internal/sonic/sonictest`, and the
+whole `tools` module. Their profiles are still read and their tests still run. Their statements are neither counted
+nor required by the inventory. The list lives in `tools/testreport/cover_scope.go`, one prefix with one reason each,
+and a test fails on a prefix that names no package. The gate prints each group with its statement count, then both
+figures with everything counted, so a figure stays comparable with older ones. Changing the list changes what every
+figure means, so make it a change of its own.
+
 `pkg/config` is deprecated in favour of `github.com/yohimik/kit/pkg/config`, and dispat no longer imports it, so its
 integration coverage comes from the public-API tests alone.
 
