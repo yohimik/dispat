@@ -1260,10 +1260,43 @@ completed.
 An earlier dispat could seal a completed run as aborted when the orchestrator ran a first-only task of a package
 itself, such as a consumer's version step or a sign step. If that orchestrator stopped before it retired the run, the
 next release from the checkout refused with `execution: prior release has no normal signed run seal`. Run the command
-again with this release: when every task of the sealed run reached its end and none still owes its package
-settlement, it logs `prior distributed run finished every task but an earlier dispat sealed it as aborted` at info
-level, retires the run as if it were sealed normally, and then does its own work. A run that stopped before its tasks
-finished is still refused with the same message, and its journal and coordination refs stay in place.
+again with a release that can read the original graph and policy. When the sealed history satisfies normal run
+finality, dispat logs `prior distributed run's aborted seal satisfies normal run finality` at info level. It then
+verifies native effects and reconciles the run's slots and release locks before retiring the run. The subsequent
+release plans from the ordinary release records. A run with incomplete finality is refused, and its journal and
+coordination refs stay in place.
+
+### A run that stopped before its seal
+
+A release can keep its journal and release lock if the orchestrator stops before sealing. A publish command with an
+unknown destination outcome also causes `E228` and leaves the lock held. The next release from that checkout refuses
+before it starts a new run. If the signed ledger has open publication claims, the refusal lists their tasks. A claim
+can be accepted before its publish command starts, so each listed destination needs to be checked.
+
+```text
+execution: prior release has no normal signed run seal: run 9175c6eb6fd107f3eda5f4a1e935fd3d has no signed seal,
+with unknown destination outcome for publication task "beta:2:" (see E228); confirm that the run's work has stopped ...
+```
+
+A run with an aborted seal and incomplete finality is also refused. To recover:
+
+1. Confirm that the orchestrator and choreographers have stopped working on the run.
+2. Settle or fence every publication request the run may have started, then check whether its destination holds
+   the exact package, version and artifact. A stopped process or an absent destination read does not fence an
+   earlier upload.
+   Keep release exclusion in place while any request can still complete or its outcome is uncertain. Follow the
+   [publication recovery procedure](./reference/releasing/recovery.md#when-the-destination-already-holds-the-version)
+   for incomplete records and any adoption through [`publish.adoptPublished`](./configuration/spaces.md#publish).
+3. If a release lock remains, verify it still belongs to the stopped run and clear only that exact lock after
+   reconciling its effects. Leave a replacement lock in place. If the old lock is already gone while a publication
+   remains uncertain, keep other releases stopped until its outcome is settled. Preserve the journal and signed refs.
+   See [a lock a distributed run retained](./reference/releasing/release-lock.md#a-lock-a-distributed-run-retained).
+4. Once the outcome and records are reconciled, retry through the release workflow using a fresh checkout. Its plan
+   uses the release records it can read. Verify any local-only tags in the original checkout and reconcile them
+   through your release policy before retrying from a fresh checkout.
+
+The original checkout continues refusing while it holds the journal for a run without a seal that satisfies
+normal finality.
 
 ### Cleanup and leftover branches
 

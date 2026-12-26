@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -52,11 +54,19 @@ const (
 	retainedReleaseFinalityReadErrorFormat                = "execution: retained release finality cannot be read: %w"
 	retainedReleaseFinalityGapError                       = "execution: retained release finality has a gap"
 	retainedReleaseMissingNormalSealError                 = "execution: prior release has no normal signed run seal"
-	retainedReleaseCompletedAbortedSealMessage            = "prior distributed run finished every task but an earlier dispat sealed it as aborted; " +
-		"retiring it as normally sealed"
+	retainedReleaseUnsealedRunErrorFormat                 = "%s: run %s has no signed seal%s; %s"
+	retainedReleaseAbortedRunErrorFormat                  = "%s: run %s has an aborted seal with incomplete finality; %s"
+	retainedReleaseOpenClaimClauseFormat                  = ", with an unsettled claim for task %q"
+	retainedReleasePublicationClauseFormat                = ", with unknown destination outcome for publication task %q (see E228)"
+	retainedReleasePublicationsClauseFormat               = ", with unknown destination outcomes for publication tasks %s (see E228)"
+	retainedReleasePublicationTaskSeparator               = ", "
+	retainedReleaseSinglePublicationCount                 = 1
+	retainedReleaseUnsealedRunRemedy                      = "confirm that the run's work has stopped and settle every publication that may have started before returning its exact release lock; " +
+		"see \"A run that stopped before its seal\" in the distributed execution guide"
+	retainedReleaseCompletedAbortedSealMessage = "prior distributed run's aborted seal satisfies normal run finality"
 )
 
-// reconcileCompletedRelease retires only a normally sealed generation. It
+// reconcileCompletedRelease retires a sealed generation with normal finality. It
 // reconstructs the semantic plan and the effective task graph from retained
 // immutable inputs before trusting the signed terminal feed. An unfinished
 // native effect cannot be resumed by this cleanup path.
@@ -192,7 +202,7 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 	}); err != nil {
 		return fmt.Errorf(retainedReleaseBrokerReplayErrorFormat, err)
 	}
-	localEffects, err := requireNormalRetainedSeal(ctx, persist, a.log, identity.Run)
+	localEffects, err := requireNormalRetainedSeal(ctx, persist, specs, a.log, identity.Run)
 	if err != nil {
 		return err
 	}
@@ -383,16 +393,15 @@ func pinnedLiveRepositoryPath(root string, repositories []execution.AssignmentRe
 	return retainedRunAbsentValueText, fmt.Errorf(retainedReleaseMissingRepositoryErrorFormat, name)
 }
 
-// requireNormalRetainedSeal is the local terminals of a run whose ledger
-// ends with a normal signed seal. An aborted seal over a run whose every task
-// finished, as a binary before the executor-owned seal exemption wrote it,
-// counts as the normal seal the same events allow now; any other aborted
-// seal, or none, is refused.
+// requireNormalRetainedSeal returns the local terminals of a signed run
+// with normal finality, including an aborted seal over a complete history.
+// The caller still verifies native effects before retiring the run.
 func requireNormalRetainedSeal(ctx context.Context, persist *execution.GitChoreographyPersist,
-	log zerolog.Logger, run string) ([]execution.ChoreographyEvent, error) {
+	tasks []execution.ChoreographyTaskSpec, log zerolog.Logger, run string) ([]execution.ChoreographyEvent, error) {
 	var cursor execution.ChoreographyEventCursor
 	var last execution.ChoreographyEvent
 	var local []execution.ChoreographyEvent
+	openClaims := make(retainedReleaseClaims)
 	for {
 		page, err := persist.ReadEvents(ctx, cursor, retainedRunEventPageSizeCount)
 		if err != nil {
@@ -408,13 +417,17 @@ func requireNormalRetainedSeal(ctx context.Context, persist *execution.GitChoreo
 				if event.Kind == execution.ChoreographyTerminal && event.ResultReceiptOID == retainedRunAbsentValueText {
 					local = append(local, event)
 				}
+				openClaims.apply(event)
 			}
 		}
 		cursor = page.Cursor
 		if !page.More {
-			if cursor != page.Head || last.Kind != execution.ChoreographyRunSealed ||
-				last.Sequence != cursor.Sequence {
+			if cursor != page.Head || last.Sequence != cursor.Sequence {
 				return nil, fmt.Errorf(retainedReleaseMissingNormalSealError)
+			}
+			if last.Kind != execution.ChoreographyRunSealed {
+				return nil, fmt.Errorf(retainedReleaseUnsealedRunErrorFormat, retainedReleaseMissingNormalSealError,
+					run, openClaims.diagnostic(tasks), retainedReleaseUnsealedRunRemedy)
 			}
 			if last.Aborted {
 				completed, err := persist.AbortedSealOfCompletedRun(ctx)
@@ -422,11 +435,65 @@ func requireNormalRetainedSeal(ctx context.Context, persist *execution.GitChoreo
 					return nil, fmt.Errorf(retainedReleaseFinalityReadErrorFormat, err)
 				}
 				if !completed {
-					return nil, fmt.Errorf(retainedReleaseMissingNormalSealError)
+					return nil, fmt.Errorf(retainedReleaseAbortedRunErrorFormat, retainedReleaseMissingNormalSealError,
+						run, retainedReleaseUnsealedRunRemedy)
 				}
 				log.Info().Str(execution.ChoreographyRunLogField, run).Msg(retainedReleaseCompletedAbortedSealMessage)
 			}
 			return local, nil
 		}
 	}
+}
+
+type retainedReleaseClaimKey struct {
+	task     string
+	pickupID string
+}
+
+type retainedReleaseClaims map[retainedReleaseClaimKey]struct{}
+
+// apply follows the seal's claim finality rules. A contact-lost pickup can
+// remain open after a successor of the same task reaches its terminal.
+func (claims retainedReleaseClaims) apply(event execution.ChoreographyEvent) {
+	key := retainedReleaseClaimKey{task: event.Task, pickupID: event.PickupID}
+	switch event.Kind {
+	case execution.ChoreographyClaimAccepted:
+		claims[key] = struct{}{}
+	case execution.ChoreographyRetryReady, execution.ChoreographyPickupSettled,
+		execution.ChoreographyTerminal, execution.ChoreographyBlocked:
+		delete(claims, key)
+	}
+}
+
+// diagnostic names every unresolved publication so unrelated unfinished
+// work does not hide a destination the operator needs to check.
+func (claims retainedReleaseClaims) diagnostic(tasks []execution.ChoreographyTaskSpec) string {
+	openTasks := make(map[string]struct{}, len(claims))
+	lowest := retainedRunAbsentValueText
+	for claim := range claims {
+		openTasks[claim.task] = struct{}{}
+		if lowest == retainedRunAbsentValueText || claim.task < lowest {
+			lowest = claim.task
+		}
+	}
+	if lowest == retainedRunAbsentValueText {
+		return retainedRunAbsentValueText
+	}
+	var publications []string
+	for _, spec := range tasks {
+		if _, open := openTasks[spec.Task]; open && spec.Kind == execution.KindPublish {
+			publications = append(publications, spec.Task)
+		}
+	}
+	switch len(publications) {
+	case retainedRunNoEntriesCount:
+		return fmt.Sprintf(retainedReleaseOpenClaimClauseFormat, lowest)
+	case retainedReleaseSinglePublicationCount:
+		return fmt.Sprintf(retainedReleasePublicationClauseFormat, publications[0])
+	}
+	slices.Sort(publications)
+	for index := range publications {
+		publications[index] = strconv.Quote(publications[index])
+	}
+	return fmt.Sprintf(retainedReleasePublicationsClauseFormat, strings.Join(publications, retainedReleasePublicationTaskSeparator))
 }

@@ -12,9 +12,74 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/kit/pkg/clock"
 )
+
+const (
+	stoppedTaskBuild         = "beta:1:"
+	stoppedTaskPublish       = "beta:2:"
+	stoppedTaskLower         = "alpha:1:"
+	stoppedTaskOtherPublish  = "alpha:2:"
+	stoppedFirstPickupID     = "pickup-a"
+	stoppedNextPickupID      = "pickup-b"
+	stoppedBuildClause       = `, with an unsettled claim for task "beta:1:"`
+	stoppedPublicationClause = `, with unknown destination outcome for publication task "beta:2:" (see E228)`
+)
+
+func TestRetainedReleaseNamesUnsettledClaims(t *testing.T) {
+	tasks := []execution.ChoreographyTaskSpec{{Task: stoppedTaskLower, Kind: execution.KindBuild},
+		{Task: stoppedTaskBuild, Kind: execution.KindBuild}, {Task: stoppedTaskPublish, Kind: execution.KindPublish},
+		{Task: stoppedTaskOtherPublish, Kind: execution.KindPublish}}
+	lowerBuild := execution.ChoreographyEvent{Kind: execution.ChoreographyClaimAccepted, Task: stoppedTaskLower}
+	publish := execution.ChoreographyEvent{Kind: execution.ChoreographyClaimAccepted, Task: stoppedTaskPublish}
+	otherPublish := execution.ChoreographyEvent{Kind: execution.ChoreographyClaimAccepted, Task: stoppedTaskOtherPublish}
+	firstPickup := execution.ChoreographyEvent{Kind: execution.ChoreographyClaimAccepted, Task: stoppedTaskBuild, PickupID: stoppedFirstPickupID}
+	nextPickup := execution.ChoreographyEvent{Kind: execution.ChoreographyClaimAccepted, Task: stoppedTaskBuild, PickupID: stoppedNextPickupID}
+	contactLost := execution.ChoreographyEvent{Kind: execution.ChoreographyPickupContactLost, Task: stoppedTaskBuild, PickupID: stoppedFirstPickupID}
+	pickupSettled := execution.ChoreographyEvent{Kind: execution.ChoreographyPickupSettled, Task: stoppedTaskBuild, PickupID: stoppedFirstPickupID}
+	retryReady := execution.ChoreographyEvent{Kind: execution.ChoreographyRetryReady, Task: stoppedTaskBuild, PickupID: stoppedNextPickupID}
+	terminal := execution.ChoreographyEvent{Kind: execution.ChoreographyTerminal, Task: stoppedTaskBuild, PickupID: stoppedNextPickupID}
+	for _, row := range []struct {
+		name   string
+		events []execution.ChoreographyEvent
+		want   string
+	}{
+		{name: "no claim"},
+		{name: "publication claim without start evidence", events: []execution.ChoreographyEvent{publish}, want: stoppedPublicationClause},
+		{name: "publication takes precedence over a lower build", events: []execution.ChoreographyEvent{lowerBuild, publish},
+			want: stoppedPublicationClause},
+		{name: "all publications in task order", events: []execution.ChoreographyEvent{publish, lowerBuild, otherPublish},
+			want: `, with unknown destination outcomes for publication tasks "alpha:2:", "beta:2:" (see E228)`},
+		{name: "a terminal publication leaves the lowest generic claim", events: []execution.ChoreographyEvent{
+			publish, firstPickup, lowerBuild, {Kind: execution.ChoreographyTerminal, Task: stoppedTaskPublish}},
+			want: `, with an unsettled claim for task "alpha:1:"`},
+		{name: "an accepted result leaves its pickup unsettled", events: []execution.ChoreographyEvent{
+			firstPickup, {Kind: execution.ChoreographyResultAccepted, Task: stoppedTaskBuild, PickupID: stoppedFirstPickupID}},
+			want: stoppedBuildClause},
+		{name: "contact loss alone leaves the pickup unsettled", events: []execution.ChoreographyEvent{firstPickup, contactLost},
+			want: stoppedBuildClause},
+		{name: "the successor terminal cannot settle a lost pickup", events: []execution.ChoreographyEvent{
+			firstPickup, contactLost, nextPickup, terminal}, want: stoppedBuildClause},
+		{name: "late pickup settlement clears the lost pickup after the successor terminal", events: []execution.ChoreographyEvent{
+			firstPickup, contactLost, nextPickup, terminal, pickupSettled}},
+		{name: "late pickup settlement cannot settle the live successor", events: []execution.ChoreographyEvent{
+			firstPickup, contactLost, nextPickup, pickupSettled}, want: stoppedBuildClause},
+		{name: "retry ready settles only the named pickup", events: []execution.ChoreographyEvent{
+			firstPickup, contactLost, nextPickup, retryReady}, want: stoppedBuildClause},
+		{name: "retry ready settles the last pickup", events: []execution.ChoreographyEvent{
+			firstPickup, contactLost, nextPickup, pickupSettled, retryReady}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			claims := make(retainedReleaseClaims)
+			for _, event := range row.events {
+				claims.apply(event)
+			}
+			require.Equal(t, row.want, claims.diagnostic(tasks))
+		})
+	}
+}
 
 func TestInterruptedFirstRunBeforeRemoteEffectsRetiresExactLocator(t *testing.T) {
 	if runtime.GOOS == "windows" {
