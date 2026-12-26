@@ -143,7 +143,7 @@ $ dispat compute
 1 suggestion(s); apply all with --write, choose with --interactive
 ```
 
-- `+ link <repository> <peer>` creates a missing link. With `--topology minimal`, the default, dispat preserves every
+- `+ link <repository> <peer>` creates a missing link. With `--topology chain`, the default, dispat preserves every
   existing link and joins free path endpoints. It previews at most one new joining edge per repair round. With
   `--write`, dispat applies that edge, recomposes the fleet, and continues toward a single chain; with
   `--interactive`, it applies only explicitly accepted suggestions and shows newly discovered suggestions for
@@ -159,7 +159,7 @@ $ dispat compute
 Links are applied after the configuration edits, because a link is created against the roster the file now holds.
 For either topology, dispat proposes a missing entry in the link owner's own roster before trying to stage a
 new forward link; a gitlink without that declaration would be ignored during fleet composition.
-In `minimal` mode, missing checkouts are initialized before new chain joins. A `--write` repair may take
+In `chain` mode, missing checkouts are initialized before new chain joins. A `--write` repair may take
 several recomposition rounds. Afterward, dispat lists remaining fleet suggestions from the fresh checkout
 view; a newly exposed roster entry needs a safe configuration edit on another invocation. If suggestions
 remain, `--write` reports incomplete repair as an error and leaves staged edits for review. `--interactive`
@@ -176,7 +176,7 @@ is committed and pushed.
 The `--check` flag overrides both apply modes. It writes nothing and exits `1` when any suggestion exists across any
 source, fleet links included. Use this as the CI gate for a config lagging the manifests.
 
-`--topology` chooses the shape used for fleet-link suggestions. `minimal` is the default and requires a chain:
+`--topology` chooses the shape used for fleet-link suggestions. `chain` is the default and requires a chain:
 it preserves existing links and joins path endpoints. An existing branch with degree greater than two cannot
 be repaired into a chain without removing links, so compute refuses it. New links
 use the path declared by their owning repository,
@@ -227,10 +227,12 @@ lagging the manifests, and it overrides both apply modes.
 
 ### `--topology`
 
-Choose the fleet-link shape proposed by `compute`: `minimal` (the default) or `star`. Minimal preserves existing links
+Choose the fleet-link shape proposed by `compute`: `chain` (the default) or `star`. Chain preserves existing links
 and joins free endpoints until the known fleet is one chain; it rejects an existing branch or cycle. Preview proposes
 at most one new joining edge, while `--write` recomposes between joins. Star proposes a direct link from every peer
 to the entry repository and errors if the existing links are incompatible. `--interactive` applies only explicitly
 accepted suggestions; newly discovered ones wait for another invocation. No topology mode removes a link.
-`star` requires a linked fleet with a repository identity. `minimal` also works with ordinary configurations, where
+`star` requires a linked fleet with a repository identity. `chain` also works with ordinary configurations, where
 compute still derives dependencies and baselines.
+The 1.11 release candidates called `chain` `minimal`. That spelling now fails with exit `2` and an error that
+names `--topology chain`.

@@ -119,14 +119,14 @@ Alongside dependency edges and baselines, compute can propose three fleet change
 | `+ init <repository> <path>` | Creates the local checkout for a declared link. |
 | `+ repository <repository> <peer>` | Adds a missing roster entry to that peer's own configuration. |
 
-The default, `--topology minimal`, preserves existing links and adds the fewest needed to connect the roster without
+The default, `--topology chain`, preserves existing links and adds the fewest needed to connect the roster without
 creating a second route between peers. It requires a chain: every repository has at most two link neighbours,
 and new links join free path endpoints. Three repositories get two links and a longest route of two hops. A
 third link would create a second route and fail with `E338`. An existing branch with three link neighbours
-cannot become a chain without deleting a link, so minimal refuses it. A chain is a supported shape, not a
+cannot become a chain without deleting a link, so chain refuses it. A chain is a supported shape, not a
 claim of shortest hop count or physical latency; other tree shapes exist.
 
-Preview shows at most one new joining edge in a repair round. In `minimal` mode, `--write` initializes
+Preview shows at most one new joining edge in a repair round. In `chain` mode, `--write` initializes
 missing checkouts first, applies a writable endpoint link, recomposes the fleet, then continues. A peer
 reached later may reveal more identities, missing roster entries, or an incompatible link. After applying
 selected changes, dispat lists all remaining fleet suggestions. A newly discovered roster entry needs

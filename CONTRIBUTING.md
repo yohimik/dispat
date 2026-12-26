@@ -219,13 +219,13 @@ two-sided submodule links. The keys a control repository owns are refused rather
 with no such repository cannot honour a policy written for one, and a key nothing reads is how a fleet comes to believe
 it is linked. Participation is still the invocation's question and is read from the entry repository alone, while
 commit policy, lock policy and release records belong to each peer. The links must form a tree, so exactly one route
-joins any two repositories and cross-repository evidence has one reading. `dispat compute --topology minimal` preserves
-existing links and proposes the fewest additions that connect the roster. Every such proposal adds the same number of
-links, so it joins the groups the existing links leave the fleet in at their centres, which keeps the longest route
-between two repositories as short as those links allow: the work of reading link evidence and of settling a release
-across the fleet grows with that route. `--topology star` proposes a direct link from the entry repository to every
-peer and errors when existing links cannot fit that shape. Neither mode commits nor removes a link. The full contract
-is [A choreographed fleet](packages/docs/docs/choreographed-repositories.md).
+joins any two repositories and cross-repository evidence has one reading. `dispat compute --topology chain`, the
+default, preserves existing links and joins the groups they leave the fleet in at their free endpoints, one link per
+round, until the roster forms one chain with at most two link neighbours per repository; it refuses an existing branch
+or cycle, because only removing a link could repair one. A chain uses the fewest links that connect the roster, and
+the work of reading link evidence and of settling a release across the fleet grows with its longest route.
+`--topology star` proposes a direct link from the entry repository to every peer and errors when existing links cannot
+fit that shape. Neither mode commits nor removes a link. The full contract is [A choreographed fleet](packages/docs/docs/choreographed-repositories.md).
 
 ### Linked configuration
 
