@@ -124,7 +124,9 @@ then loses three fees.
 The vote is committed during the commit window, which starts when the claims end, lasts the job's timeout plus one
 hour and at most 25 hours, and revealed during the following hour. Your first commit seats the jury if nobody has. The
 duty loop journals the vote and reveals it after a restart, even when it was stopped before it saw its commit
-confirmed. A wallet with several seats votes once for all of them.
+confirmed. A wallet with several seats votes once for all of them. dispat computes the sealed vote on your machine
+from the vote and a fresh random salt, so your RPC endpoint learns neither until the reveal, and cannot make you sign
+a commitment you could not reveal.
 
 When the loop could not serve a seat, `dispat miner case claim-seat <jobId>` claims your tickets, `dispat miner case
 vote <jobId> <digest>` or `vote <jobId> no-inputs` commits a vote, and `dispat miner case vote <jobId>` reveals the

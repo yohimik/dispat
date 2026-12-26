@@ -35,6 +35,8 @@ const (
 	unknownCreationBlockMessage = "The Sonic endpoint does not serve the marketplace's code at past blocks, so its creation block is unknown: the first juror pool and turnout scans read from block 0 and resume where they stop. An endpoint that serves past state starts them at the creation block"
 	// A juror reads at most this many of its tickets per round; more bond than that buys no more seats.
 	maximumTicketScan = 4096
+	// methodSelectorBytes is the length of a call's method selector, before its ABI-encoded arguments.
+	methodSelectorBytes = 4
 )
 
 type ethereumLog = types.Log
@@ -512,11 +514,15 @@ func (c *Client) CommitVote(ctx context.Context, id [32]byte, round uint8, diges
 	if err != nil {
 		return "", err
 	}
-	commitment, err := readContract(ctx, c, c.jury, c.court.PackVoteCommitment(id, round, sender, record.Digest, record.Salt), c.court.UnpackVoteCommitment)
-	if err != nil {
-		return "", err
-	}
-	return c.juryCall(ctx, c.court.PackCommitVote(id, commitment))
+	c.cfg.Log.Trace().Str("job", common.Hash(id).Hex()).Uint8("round", round).Msg("Computing the Sonic vote commitment locally")
+	return c.juryCall(ctx, c.court.PackCommitVote(id, c.voteCommitment(id, round, sender, record.Digest, record.Salt)))
+}
+
+// voteCommitment is DispatJury.voteCommitment, keccak256(abi.encode(chainid, jury, jobId, round, juror, digest,
+// salt)), computed here: the salt stays in this process until the reveal, and no endpoint chooses what is signed.
+func (c *Client) voteCommitment(id [32]byte, round uint8, juror common.Address, digest, salt common.Hash) [32]byte {
+	arguments := c.court.PackVoteCommitment(id, round, juror, digest, salt)[methodSelectorBytes:]
+	return crypto.Keccak256Hash(common.BigToHash(c.chainID).Bytes(), common.BytesToHash(c.jury.Bytes()).Bytes(), arguments)
 }
 
 // journalVote returns the round's journaled vote, or journals a fresh salt for it.

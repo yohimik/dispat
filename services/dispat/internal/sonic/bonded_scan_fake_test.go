@@ -5,6 +5,7 @@ package sonic
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"math/big"
@@ -134,6 +135,8 @@ type providerEndpoint struct {
 	lagBlocks uint64
 	// orphan is served with the logs of its block until cleared.
 	orphan *types.Log
+	// bodies are the requests received, lower-cased.
+	bodies []string
 }
 
 type providerRequest struct {
@@ -170,6 +173,9 @@ func (p *providerEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 		return
 	}
 	request.Body = io.NopCloser(bytes.NewReader(body))
+	p.mu.Lock()
+	p.bodies = append(p.bodies, strings.ToLower(string(body)))
+	p.mu.Unlock()
 	var call providerRequest
 	if json.Unmarshal(body, &call) != nil || call.Method != ethGetLogs {
 		p.next.ServeHTTP(writer, request)
@@ -207,6 +213,18 @@ func (p *providerEndpoint) ServeHTTP(writer http.ResponseWriter, request *http.R
 	_ = json.NewEncoder(writer).Encode(answer)
 }
 
+// isSent reports whether a request carried the hexadecimal text.
+func (p *providerEndpoint) isSent(text string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, body := range p.bodies {
+		if strings.Contains(body, strings.ToLower(text)) {
+			return true
+		}
+	}
+	return false
+}
+
 // orphanBond is a JurorBonded log of a block that a reorganisation replaces.
 func orphanBond(t *testing.T, account common.Address, bond *big.Int, block uint64) *types.Log {
 	t.Helper()
@@ -239,31 +257,8 @@ func TestABondTheEndpointServedLateIsStillCounted(t *testing.T) {
 func TestASeatedJuryTheEndpointServedLateIsStillCounted(t *testing.T) {
 	node := sonictest.New()
 	provider, url := serveProvider(t, node)
-	challenger, _ := fakeWallet(t, node, url, "CHALLENGER")
-	juror, jurorAddress := fakeWallet(t, node, url, "JUROR")
-	node.Bond(jurorAddress, sonictest.Wei(6))
+	juror := seatedJuror(t, node, url, common.HexToHash("0x5ca1"))
 	ctx := t.Context()
-	miners := []common.Address{common.HexToAddress("0x01"), common.HexToAddress("0x02")}
-	node.Deposit(miners[0], sonictest.Wei(1000))
-	node.Deposit(miners[1], sonictest.Wei(1000))
-	id := common.HexToHash("0x5ca1")
-	node.AddJob(sonictest.JobOptions{ID: id, Client: common.HexToAddress("0xc1"), Miners: miners, Reward: (*hexutil.Big)(sonictest.Wei(2)), Status: sonictest.StatusChallengeable, Result: common.HexToHash("0xbad"), DisclosedAgo: 60})
-	_, err := challenger.Challenge(ctx, id)
-	require.NoError(t, err)
-	node.Mine(6)
-	_, err = juror.Draw(ctx, id)
-	require.NoError(t, err)
-	current, err := juror.Case(ctx, id)
-	require.NoError(t, err)
-	tickets, err := juror.BestTickets(ctx, id, 0, new(big.Int).Mul(current.Fee, big.NewInt(11)), 5)
-	require.NoError(t, err)
-	for _, ticket := range tickets {
-		_, err = juror.ClaimSeat(ctx, id, ticket)
-		require.NoError(t, err)
-	}
-	node.Rewind(3601)
-	_, err = juror.SeatJury(ctx, id)
-	require.NoError(t, err)
 	provider.set(1, nil)
 	turnout, err := juror.Turnout(ctx)
 	require.NoError(t, err)
@@ -292,4 +287,82 @@ func TestABondOfAReplacedBlockIsForgotten(t *testing.T) {
 	pool, err = observer.JurorPool(t.Context())
 	require.NoError(t, err)
 	require.NotContains(t, pool, orphaned.Hex(), "the replaced block's bond was never journaled")
+}
+
+// seatedJuror seats a five-seat jury of one juror on a challenged job and returns that juror's client.
+func seatedJuror(t *testing.T, node *sonictest.Node, url string, id common.Hash) *Client {
+	t.Helper()
+	challenger, _ := fakeWallet(t, node, url, "CHALLENGER")
+	juror, jurorAddress := fakeWallet(t, node, url, "JUROR")
+	node.Bond(jurorAddress, sonictest.Wei(6))
+	ctx := t.Context()
+	miners := []common.Address{common.HexToAddress("0x01"), common.HexToAddress("0x02")}
+	node.Deposit(miners[0], sonictest.Wei(1000))
+	node.Deposit(miners[1], sonictest.Wei(1000))
+	node.AddJob(sonictest.JobOptions{ID: id, Client: common.HexToAddress("0xc1"), Miners: miners, Reward: (*hexutil.Big)(sonictest.Wei(2)), Status: sonictest.StatusChallengeable, Result: common.HexToHash("0xbad"), DisclosedAgo: 60})
+	_, err := challenger.Challenge(ctx, id)
+	require.NoError(t, err)
+	node.Mine(6)
+	_, err = juror.Draw(ctx, id)
+	require.NoError(t, err)
+	current, err := juror.Case(ctx, id)
+	require.NoError(t, err)
+	tickets, err := juror.BestTickets(ctx, id, 0, new(big.Int).Mul(current.Fee, big.NewInt(11)), 5)
+	require.NoError(t, err)
+	for _, ticket := range tickets {
+		_, err = juror.ClaimSeat(ctx, id, ticket)
+		require.NoError(t, err)
+	}
+	node.Rewind(3601)
+	_, err = juror.SeatJury(ctx, id)
+	require.NoError(t, err)
+	return juror
+}
+
+// TestTheVoteCommitmentIsTheJurysOwn is review C-F3: the commitment computed in the client equals the one the
+// jury computes, for a table of rounds, jurors, digests and salts.
+func TestTheVoteCommitmentIsTheJurysOwn(t *testing.T) {
+	node, url := fakeChain(t)
+	c, _ := fakeWallet(t, node, url, "JUROR")
+	require.NoError(t, c.bonded(t.Context()))
+	ones := common.HexToHash("0x" + strings.Repeat("ff", common.HashLength))
+	for _, vote := range []struct {
+		id, digest, salt common.Hash
+		round            uint8
+		juror            common.Address
+	}{
+		{common.HexToHash("0x01"), common.HexToHash("0x900d"), common.HexToHash("0x5a17"), 0, common.HexToAddress("0x0a")},
+		{common.HexToHash("0x0b0e"), NoInputs, common.HexToHash("0x01"), 1, common.HexToAddress("0xffffffffffffffffffffffffffffffffffffffff")},
+		{ones, ones, ones, 255, common.HexToAddress("0x8000000000000000000000000000000000000001")},
+	} {
+		want, err := readContract(t.Context(), c, c.jury, c.court.PackVoteCommitment(vote.id, vote.round, vote.juror, vote.digest, vote.salt), c.court.UnpackVoteCommitment)
+		require.NoError(t, err)
+		require.Equal(t, want, c.voteCommitment(vote.id, vote.round, vote.juror, vote.digest, vote.salt), "round %d juror %s", vote.round, vote.juror)
+	}
+}
+
+// TestTheEndpointNeverSeesTheVoteSaltBeforeTheReveal is review C-F3: committing a vote sends the endpoint nothing
+// that carries the journaled salt; only the reveal does.
+func TestTheEndpointNeverSeesTheVoteSaltBeforeTheReveal(t *testing.T) {
+	node := sonictest.New()
+	provider, url := serveProvider(t, node)
+	id := common.HexToHash("0x5a17")
+	juror := seatedJuror(t, node, url, id)
+	ctx := t.Context()
+	_, err := juror.CommitVote(ctx, id, 0, common.HexToHash("0x900d"))
+	require.NoError(t, err)
+	votes, err := juror.PendingVotes(ctx)
+	require.NoError(t, err)
+	require.Len(t, votes, 1)
+	var record voteRecord
+	require.NoError(t, juror.readSignerJournal(ctx, func(journal signerJournal) error {
+		record, err = readVote(journal.recordPath(id, voteRecordSuffix))
+		return err
+	}))
+	salt := hex.EncodeToString(record.Salt[:])
+	require.False(t, provider.isSent(salt), "no request before the reveal carried the salt")
+	node.Rewind(3661)
+	_, err = juror.RevealVote(ctx, id)
+	require.NoError(t, err, "the jury accepts the reveal of the locally computed commitment")
+	require.True(t, provider.isSent(salt), "the reveal carries it")
 }
