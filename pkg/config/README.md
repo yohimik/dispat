@@ -18,7 +18,7 @@ and edits that follow references, and now uses the kit module for the same work.
 go get github.com/yohimik/dispat/pkg/config
 ```
 
-Go 1.25 or later.
+Go 1.27 or later.
 
 ## Use
 

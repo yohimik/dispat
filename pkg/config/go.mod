@@ -1,7 +1,7 @@
 // Deprecated: use github.com/yohimik/kit/pkg/config instead.
 module github.com/yohimik/dispat/pkg/config
 
-go 1.25.0
+go 1.27
 
 require (
 	github.com/fsnotify/fsnotify v1.10.1
