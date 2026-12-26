@@ -163,7 +163,7 @@ func TestPoolLeakedSlotIsNeverReturned(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "a-node", lost.Node)
 
-	lost.Leak(LeakTaskDeadline)
+	lost.Leak(LeakTransport)
 	lost.Release() // a lease settles once, whatever the caller does afterwards
 
 	next, err := pool.AcquireNear(t.Context(), nil, PlacementAnyNode, "")
@@ -183,7 +183,7 @@ func TestPoolWithoutAHealthyNodeFailsAtOnce(t *testing.T) {
 	pool := newTestPool(linuxNode(1))
 	lease, err := pool.AcquireNear(t.Context(), nil, PlacementWorker, "")
 	require.NoError(t, err)
-	lease.Leak(LeakTaskDeadline)
+	lease.Leak(LeakTransport)
 
 	_, err = pool.AcquireNear(t.Context(), []string{"linux/amd64"}, PlacementWorker, "")
 
@@ -243,7 +243,7 @@ func TestALocalFrameNeverLeaksItsSlot(t *testing.T) {
 	local, err := pool.AcquireNear(t.Context(), nil, PlacementOrchestrator, "")
 	require.NoError(t, err)
 	require.True(t, local.IsLocal)
-	local.Leak(LeakTaskDeadline)
+	local.Leak(LeakTransport)
 
 	again, err := pool.AcquireNear(t.Context(), nil, PlacementOrchestrator, "")
 	require.NoError(t, err, "the slot came back and the node is still in the pool")
@@ -253,7 +253,7 @@ func TestALocalFrameNeverLeaksItsSlot(t *testing.T) {
 	// A worker's slot is the opposite statement and stays where it is.
 	worker, err := pool.AcquireNear(t.Context(), nil, PlacementWorker, "")
 	require.NoError(t, err)
-	worker.Leak(LeakTaskDeadline)
+	worker.Leak(LeakTransport)
 	_, err = pool.AcquireNear(t.Context(), nil, PlacementWorker, "")
 	require.Error(t, err, "the node that stopped answering is out of the pool")
 }

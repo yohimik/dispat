@@ -26,18 +26,6 @@ type ReservationTask struct {
 	Placement Placement
 }
 
-type reservedAttempt struct {
-	branch string
-	oid    string
-}
-
-type reservedTask struct {
-	kind     string
-	nodes    map[string]bool
-	eligible []string
-	attempts [maxPlacementAttempts]reservedAttempt
-}
-
 type dispatchSlot struct {
 	branch   string
 	oid      string
@@ -46,10 +34,8 @@ type dispatchSlot struct {
 }
 
 type reservationState struct {
-	mu    sync.Mutex
-	tasks map[string]*reservedTask
-	free  map[string][]*dispatchSlot
-	ready bool
+	mu   sync.Mutex
+	free map[string][]*dispatchSlot
 }
 
 type endpointBatch struct {

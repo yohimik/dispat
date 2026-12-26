@@ -19,9 +19,6 @@ import (
 // for which machine to go and look at, and by a CI filter that has to tell a
 // killed worker from a run that was interrupted.
 const (
-	// LeakTaskDeadline is an attempt that did not report within the run's own
-	// wait. The work may still be running there, so the slot is not free.
-	LeakTaskDeadline = "task-deadline"
 	// LeakTransport is an attempt whose branch could not be written or read at
 	// all, so nothing is known about what the node is doing.
 	LeakTransport = "transport"

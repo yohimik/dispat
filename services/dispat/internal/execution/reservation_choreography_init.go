@@ -13,7 +13,6 @@ const (
 	choreographyInitFirstAttempt                = 1
 	choreographyInitTaskSeen                    = true
 	choreographyInitStarted                     = true
-	choreographyInitSlotsReady                  = true
 	choreographyInitPreflightRequiredError      = "execution: choreography task initialization requires preflight"
 	choreographyInitDuplicateTaskError          = "execution: duplicate or empty choreography task"
 	choreographyInitNoncommandBranchErrorFormat = "execution: noncommand task %s has a branch"
@@ -160,6 +159,5 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 	if err := c.ActivateChoreographyGraphNotices(ctx, root); err != nil {
 		return InitializedChoreography{}, err
 	}
-	slots.ready = choreographyInitSlotsReady
 	return result, nil
 }
