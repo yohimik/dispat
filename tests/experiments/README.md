@@ -345,7 +345,8 @@ steps from the executors.
 
 ```
 llvmexperiment modes --cell <wide|chain|release|narrow|skew|long|ladder|chains> \
-  --tool <dispat|nx|lerna|turbo|changesets> [--mode <dispat mode>] [--runner <direct|npm|bun|pnpm>] [--repetitions 3]
+  --tool <dispat|nx|lerna|turbo|changesets> [--mode <mode>] [--runner <direct|npm|bun|pnpm>] \
+  [--delivery <harness|remote-cache>] [--repetitions 3]
 ```
 
 | Cell      | Fixture                                                                                              | dispat                    | Nx, Lerna, Turborepo                        | Changesets    |
@@ -368,9 +369,12 @@ a user writes without one. A package that holds for its own time states it in it
 target no dependency, because the harness orders the levels and a tool told of the dependency would build the
 provider again on the executor that runs the consumer.
 
+`--mode` runs one mode the tool has in the cell: a dispat distribution mode or `local` for dispat, a split or `local`
+for the others.
+
 Nx, Lerna and Turborepo have no distributed executor of their own, so each runs the same static splits, one
 `nx run-many`, `lerna run` or `turbo run build` per executor checkout with one slot. Their build target is the same:
-uncached, and in a dependent cell waiting for its providers' builds (`dependsOn: ["^build"]`) except in `waves`.
+uncached outside reading C, and in a dependent cell waiting for its providers' builds (`dependsOn: ["^build"]`) except in `waves`.
 Turborepo's fixture is the workspace manifest with a `packageManager` field, which Turborepo refuses to run without,
 and a `turbo.json` holding that one task; it writes no `nx.json` or `lerna.json`, and the Nx and Lerna fixtures are
 unchanged. It has no lockfile, which Turborepo reports as a warning and uses only to hash dependencies for its cache.
@@ -396,7 +400,8 @@ writes the same workspace manifest as Nx's and Lerna's, gives every package the 
 command through `sh -c`, which Turborepo does not, and that shell is the one difference left in reading A. Nx's and
 Lerna's `direct` fixture keeps the `build` script, which Lerna selects packages by, and gives the package an
 `nx:run-commands` target that runs the hold in the package's folder, so neither starts npm. A row named by its mode
-and runner keeps its evidence in `runs/<mode>-<runner>-r<n>/`; a tool's default runner keeps `runs/<mode>-r<n>/`.
+and runner keeps its evidence in `runs/<mode>-<runner>-r<n>/`; a tool's default runner keeps `runs/<mode>-r<n>/`, and a
+remote-cache row adds `-remote-cache` before `-r<n>`.
 
 The campaign runs dispat's `npm` rows for compilation in every cell the tools share and for all three modes in
 `wide`, and Nx's `direct` and Turborepo's `bun` rows for the splits that were each tool's fastest and its `local` run:
@@ -404,6 +409,58 @@ The campaign runs dispat's `npm` rows for compilation in every cell the tools sh
 `ladder` and `best-split` in `chains`. The other splits lose by more than a second, more than the package manager's
 starts on their critical executor. Lerna runs its tasks through Nx, so its `direct` rows would repeat Nx's; `--runner
 direct` runs them by hand. The release and narrow cells keep each tool's default runner.
+
+Readings A and B make the command line equal, not the work: their Nx, Lerna and Turborepo executors are cloned before
+the window and the harness copies their outputs to the first checkout, while dispat's nodes receive the source and
+return every output inside it. A row also records its delivery, how the source reached the executors and the outputs
+the first checkout:
+
+| Delivery       | Source and outputs                                                                          | Rows                          | Reading |
+|----------------|---------------------------------------------------------------------------------------------|-------------------------------|---------|
+| `harness`      | executors cloned before the window; the harness copies the outputs after each wave            | Nx, Lerna and Turborepo splits | A or B, by runner |
+| `remote-cache` | each executor clones inside the window; outputs through the tool's remote cache, restored by a run on the first checkout | Turborepo `bun`, Nx `direct`, in the split that was each tool's fastest; others by hand | C |
+| `mailbox`      | dispat's mailbox and return endpoint inside the window                                      | every distributed dispat row  | C, and A or B by runner |
+| `none`         | one checkout, nothing to deliver                                                            | every `local` row             | A or B |
+
+The campaign runs reading C as `manual-split` in `wide` and `long`, `serial` in `chain`, `best-split` in `skew` and
+`chains` and `waves` in `ladder`: the fastest distributed split of reading B for both tools (in `skew` `round-robin`
+and `best-split` give each executor the same packages). `--delivery remote-cache` runs every distributed mode that way by hand, with
+`--runner` for Turborepo's `npm` row or Lerna. A remote-cache row runs, inside the window:
+
+1. on each executor, `git clone -q --single-branch --no-tags <origin> <empty folder>` from the origin dispat's nodes
+   use as their mailbox, named by its path on the same host, then a link to the image's tools, as on a machine that
+   has run its install;
+2. the executor's share as in reading B with the cache at the tool's defaults, local and remote, read and written:
+   `turbo run build` without `--cache=local:,remote:`, `nx run-many` without `--skip-nx-cache` and without
+   `NX_SKIP_NX_CACHE`; every task misses the empty cache, runs and uploads its outputs;
+3. on the first checkout, which holds the source before the window as dispat's first node does, `turbo run build`
+   at Turborepo's default concurrency, `nx run-many -t build --parallel=3` (Nx's default, in place of the fixture's
+   `parallel: 1`) or `lerna run build`, over every package: every task is a cache hit and its outputs are restored.
+
+The window closes when that run has exited and every task left one record. A task the restore run misses runs again
+and records twice, which fails the repetition. The fixture caches the build in reading C alone: each package's
+`turbo.json` entry (`p01#build`) names `$TURBO_ROOT$/artifacts/p01/**`, since the held build writes at the root and
+Turborepo caches outside the package only through `$TURBO_ROOT$`, and the Nx target sets `cache: true`. Every machine
+gets its own `HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME`, because Nx 24 keeps its local cache under the home.
+
+The remote cache is the harness's own HTTP server on `127.0.0.1`, started before the window, empty, one per
+repetition, closed after it. It stores each artifact as a file under the repetition's folder, renamed into place once
+every declared byte has arrived, and answers only what the pinned clients send: Turborepo's status, artifact `GET`,
+`HEAD` and `PUT` and usage events under `/v8/artifacts` ([Remote Cache API](https://turborepo.dev/docs/openapi)), and
+Nx's `GET` and `PUT` of `/v1/cache/{hash}`, with 409 for a stored hash ([self-hosted cache
+specification](https://nx.dev/docs/kb/self-hosted-caching)), behind a bearer token, the repetition's secret.
+Turborepo finds it through `TURBO_API`, `TURBO_TOKEN` and `TURBO_TEAM`, Nx and Lerna through
+`NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`. No hosted service, account or
+licence is used. Every cache setting stays at the tool's default: Turborepo gzips its artifacts and signs none
+(`remoteCache.signature` is off by default, so no `TURBO_REMOTE_CACHE_SIGNATURE_KEY`), with no preflight; Nx's
+self-hosted cache has no signature setting. What still differs: dispat signs its graph and ledger, checks every output
+against them and flushes the mailbox, while neither cache signs and the server flushes nothing; the cache is plain
+HTTP and dispat's return endpoint HTTPS, both on loopback; the splits are still the harness's, `best-split` with
+every duration known; and a clone by path links Git's objects as dispat reads its mailbox in place, where a network
+would cost both more.
+
+Every row of a sweep is held to one result: each package's output in the first checkout with the content its build
+wrote, whoever delivered it.
 
 `local` is the same fixture on one machine with each tool's own scheduler and the two executors' slots together:
 `dispat run build` or `dispat release` with no `execution` object, no `runOnly` placement and a root budget of 2
@@ -425,10 +482,13 @@ Each repetition keeps its evidence in `runs/<mode>-r<n>/` (or `runs/<mode>-<runn
 receive time in seconds before each line, `records.jsonl`, `window.json`, the origin's refs before and after,
 `graph-root.json` (the signed graph every executor fetches), `ledger-events.jsonl` (the kind, task and node of every
 signed ledger event) and `git-processes.json` (Git processes per role and subcommand, reduced from
-`GIT_TRACE2_EVENT`). The verdict's `modes` object holds every repetition's figures, each read back from that folder:
+`GIT_TRACE2_EVENT`). A remote-cache row keeps `cache-requests.json`, every request the cache answered with its status,
+bytes and times after the window opened, the restore run's log as `coordinator.log`, and in each executor's log the
+harness's lines where its clone started and ended. The verdict's `modes` object holds every repetition's figures, each read back from that folder:
 
 | Field                     | What it is                                                                                         |
 |---------------------------|----------------------------------------------------------------------------------------------------|
+| `runner`, `delivery`      | per mode: what started each task, and how the source and outputs were delivered; a record without them ran the tool's default runner and the delivery its tool and mode had |
 | `wallSeconds`             | the window, from before the executors start to the coordinator's exit and the check that every task left its record; executor shutdown is outside it |
 | `firstTaskStartSeconds`   | the first build's start after the window opened, per repetition                                     |
 | `executorsReadySeconds`   | the receive time of the coordinator's last `worker ready` line; dispat only                         |

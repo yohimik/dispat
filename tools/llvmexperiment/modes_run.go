@@ -58,6 +58,32 @@ const (
 	// turboTelemetryDisabledEnvironment keeps Turborepo from reporting usage
 	// while it is measured.
 	turboTelemetryDisabledEnvironment = "TURBO_TELEMETRY_DISABLED=1"
+	// nxSkipCacheEnvironment keeps Nx and Lerna from reading or writing any
+	// cache, except in a remote-cache row.
+	nxSkipCacheEnvironment = "NX_SKIP_NX_CACHE=true"
+	// nxDefaultParallelCount is Nx's documented default --parallel, which the
+	// first checkout's restore run uses: the fixture's nx.json sets 1, the
+	// executors' slot count, which a restore of cached outputs has no use for.
+	nxDefaultParallelCount = 3
+	// The variables a remote-cache row points each tool at its cache with,
+	// as each tool's documentation names them: Turborepo's TURBO_API,
+	// TURBO_TOKEN and TURBO_TEAM, Nx's NX_SELF_HOSTED_REMOTE_CACHE_SERVER
+	// and NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.
+	turboAPIEnvironment       = "TURBO_API="
+	turboTokenEnvironment     = "TURBO_TOKEN="
+	turboTeamEnvironment      = "TURBO_TEAM=" + modesFixtureName
+	nxCacheServerEnvironment  = "NX_SELF_HOSTED_REMOTE_CACHE_SERVER="
+	nxCacheTokenEnvironment   = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN="
+	homeEnvironment           = "HOME="
+	xdgConfigEnvironment      = "XDG_CONFIG_HOME="
+	xdgCacheEnvironment       = "XDG_CACHE_HOME="
+	remoteCacheDirectoryName  = "remote-cache"
+	harnessCloneStartedText   = "harness: git clone of the origin started"
+	harnessCloneEndedText     = "harness: git clone of the origin ended"
+	harnessRestoreStartedText = "harness: restore run started"
+	cloneCommitErrorFormat    = "executor %s cloned %s, not the origin's %s"
+	outputContentErrorFormat  = "the output of %s in the coordinator's checkout is %q, expected %q"
+	restoreRebuildErrorFormat = "%w; in a remote-cache row a task the first checkout's restore run misses in the cache runs again and records twice"
 )
 
 func runModesCampaign(parent context.Context, args []string) error {
@@ -103,14 +129,14 @@ func runModesCampaign(parent context.Context, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(work)
-	rows := modesRowsFor(settings.Cell, settings.Tool, modes, settings.Runner)
+	rows := modesRowsFor(modesRowsSelection{Cell: settings.Cell, Tool: settings.Tool, Modes: modes, Runner: settings.Runner, Delivery: settings.Delivery})
 	for _, row := range rows {
-		result.Modes = append(result.Modes, modeRecord{Mode: row.Mode, Runner: row.Runner, Runs: []modeRun{}})
+		result.Modes = append(result.Modes, modeRecord{Mode: row.Mode, Runner: row.Runner, Delivery: row.Delivery, Runs: []modeRun{}})
 	}
 	for repetition := 1; repetition <= settings.Repetitions; repetition++ {
 		for _, row := range rotatedModes(rows, repetition) {
 			name := rowName(settings.Tool, row)
-			run := runModesRepetition(ctx, modesRepetition{Settings: settings, Mode: row.Mode, Runner: row.Runner, Repetition: repetition, Work: work, Transcript: transcript})
+			run := runModesRepetition(ctx, modesRepetition{Settings: settings, Row: row, Repetition: repetition, Work: work, Transcript: transcript})
 			fmt.Fprintf(transcript, "%s r%d: %s %s\n", name, repetition, run.Status, run.Reason)
 			fmt.Fprintf(os.Stdout, "%s %s r%d: %s\n", cellID, name, repetition, run.Status)
 			result.addRun(row, run)
@@ -155,8 +181,7 @@ func writeModesResult(output string, record verdict) error {
 
 type modesRepetition struct {
 	Settings   modesOptions
-	Mode       string
-	Runner     string
+	Row        modesRow
 	Repetition int
 	Work       string
 	Transcript io.Writer
@@ -166,7 +191,7 @@ type modesRepetition struct {
 // failure is a record of that repetition, never an error of the campaign:
 // the remaining repetitions still run, and the cell's checks decide.
 func runModesRepetition(ctx context.Context, request modesRepetition) modeRun {
-	name := rowName(request.Settings.Tool, modesRow{Mode: request.Mode, Runner: request.Runner})
+	name := rowName(request.Settings.Tool, request.Row)
 	evidence := fmt.Sprintf(modesEvidenceDirectoryFormat, name, request.Repetition)
 	run := modeRun{Repetition: request.Repetition, Status: failedStatus, Evidence: filepath.ToSlash(filepath.Join(modesEvidenceDirectoryName, evidence)), Tasks: []modeTask{}}
 	directory := filepath.Join(request.Settings.Output, modesEvidenceDirectoryName, evidence)
@@ -195,14 +220,16 @@ type modesWindow struct {
 	Packages    []string `json:"packages"`
 	Mode        string   `json:"mode"`
 	Runner      string   `json:"runner"`
+	Delivery    string   `json:"delivery"`
 }
 
 func executeModesRepetition(ctx context.Context, request modesRepetition, evidence string) (modesWindow, error) {
 	settings := request.Settings
-	window := modesWindow{Status: failedStatus, Mode: request.Mode, Runner: request.Runner, Nodes: []string{}}
+	row := request.Row
+	window := modesWindow{Status: failedStatus, Mode: row.Mode, Runner: row.Runner, Delivery: row.Delivery, Nodes: []string{}}
 	root := filepath.Join(request.Work, modesRunDirectoryName)
 	fixture, err := prepareModesFixture(ctx, modesFixtureRequest{Root: root, Cell: settings.Cell, Tool: settings.Tool,
-		Mode: request.Mode, Runner: request.Runner, Tools: settings.Tools, Output: request.Transcript})
+		Mode: row.Mode, Runner: row.Runner, Delivery: row.Delivery, Tools: settings.Tools, Output: request.Transcript})
 	window.Packages = fixture.Packages
 	for _, node := range fixture.Nodes {
 		window.Nodes = append(window.Nodes, node.Name)
@@ -217,14 +244,24 @@ func executeModesRepetition(ctx context.Context, request modesRepetition, eviden
 	if err != nil {
 		return window, err
 	}
-	environment := modesEnvironment(fixture, settings.Cell, secret)
+	environment := modesEnvironment(fixture, settings.Cell, secret, row.Delivery)
+	cache, err := startRowCache(fixture, row, secret)
+	if err != nil {
+		return window, err
+	}
+	if cache != nil {
+		environment = append(environment, remoteCacheEnvironment(settings.Tool, cache)...)
+	}
 	runContext, cancel := context.WithTimeout(ctx, settings.RunTimeout)
 	defer cancel()
 	started := time.Now()
 	window.StartedUnix = unixSeconds(started)
 	seconds, exitCode, runErr := executeModesTool(runContext, modesExecution{Request: request, Fixture: fixture, Environment: environment, Evidence: evidence, Started: started})
 	window.Exit = exitCode
-	collected := collectModesEvidence(ctx, fixture, evidence)
+	collected := errors.Join(collectModesEvidence(ctx, fixture, evidence), closeRowCache(cache, window.StartedUnix, evidence))
+	if runErr == nil && collected == nil && row.Delivery == remoteCacheDelivery {
+		collected = verifyClonedCommits(ctx, fixture)
+	}
 	if runErr != nil {
 		if errors.Is(runContext.Err(), context.DeadlineExceeded) {
 			window.Status = modesTimeoutStatus
@@ -239,15 +276,67 @@ func executeModesRepetition(ctx context.Context, request modesRepetition, eviden
 	return window, nil
 }
 
-func modesEnvironment(fixture modesFixture, cell modesCell, secret string) []string {
-	return []string{secretEnvironmentName + "=" + secret, "DISPAT_UPDATE_CHECK=0",
+// startRowCache starts a remote-cache row's cache server before the window
+// opens, empty, its artifacts kept under the fixture; other rows have none.
+func startRowCache(fixture modesFixture, row modesRow, token string) (*remoteCacheServer, error) {
+	if row.Delivery != remoteCacheDelivery {
+		return nil, nil
+	}
+	return startRemoteCache(filepath.Join(fixture.Root, remoteCacheDirectoryName), token)
+}
+
+// closeRowCache stops the cache after the window has closed and keeps its
+// request record with the evidence.
+func closeRowCache(cache *remoteCacheServer, origin float64, evidence string) error {
+	if cache == nil {
+		return nil
+	}
+	closed := cache.close()
+	return errors.Join(closed, writeRemoteCacheEvidence(cache, origin, filepath.Join(evidence, remoteCacheRequestsFileName)))
+}
+
+// remoteCacheEnvironment points a tool at the row's cache by the variables
+// its documentation names, with the repetition's secret as the token. Lerna
+// runs its tasks and its cache through Nx.
+func remoteCacheEnvironment(tool string, cache *remoteCacheServer) []string {
+	if tool == turboTool {
+		return []string{turboAPIEnvironment + cache.URL(), turboTokenEnvironment + cache.Token, turboTeamEnvironment}
+	}
+	return []string{nxCacheServerEnvironment + cache.URL(), nxCacheTokenEnvironment + cache.Token}
+}
+
+// verifyClonedCommits checks, after the window, that every executor of a
+// remote-cache row that cloned the source built the commit the origin holds.
+func verifyClonedCommits(ctx context.Context, fixture modesFixture) error {
+	expected, err := exec.CommandContext(ctx, "git", "-C", fixture.Origin, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return fmt.Errorf("origin %s has no commit: %w", fixture.Origin, err)
+	}
+	for _, node := range fixture.Nodes {
+		if _, err := os.Stat(node.Root); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		cloned, err := exec.CommandContext(ctx, "git", "-C", node.Root, "rev-parse", "HEAD").Output()
+		if err != nil || string(cloned) != string(expected) {
+			return errors.Join(fmt.Errorf(cloneCommitErrorFormat, node.Name, strings.TrimSpace(string(cloned)), strings.TrimSpace(string(expected))), err)
+		}
+	}
+	return nil
+}
+
+func modesEnvironment(fixture modesFixture, cell modesCell, secret, delivery string) []string {
+	skipCache := []string{nxSkipCacheEnvironment}
+	if delivery == remoteCacheDelivery {
+		skipCache = nil
+	}
+	return append([]string{secretEnvironmentName + "=" + secret, "DISPAT_UPDATE_CHECK=0",
 		"XDG_CONFIG_HOME=" + filepath.Join(fixture.Root, "xdg-config"), "XDG_CACHE_HOME=" + filepath.Join(fixture.Root, "xdg-cache"),
 		holdRecordsEnvironment + "=" + fixture.Records, holdPublishedEnvironment + "=" + fixture.Published,
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdBuildKind)) + "=" + strconv.Itoa(cell.BuildHoldMilliseconds),
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdPublishKind)) + "=" + strconv.Itoa(cell.PublishHoldMilliseconds),
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdSignKind)) + "=" + strconv.Itoa(cell.SignHoldMilliseconds),
-		"NX_DAEMON=false", "NX_TUI=false", "NX_NO_CLOUD=true", "NX_SKIP_NX_CACHE=true", "NX_CLOUD_DISTRIBUTED_EXECUTION=false",
-		turboTelemetryDisabledEnvironment, "CI=true"}
+		"NX_DAEMON=false", "NX_TUI=false", "NX_NO_CLOUD=true", "NX_CLOUD_DISTRIBUTED_EXECUTION=false",
+		turboTelemetryDisabledEnvironment, "CI=true"}, skipCache...)
 }
 
 type modesExecution struct {
@@ -274,6 +363,9 @@ func executeModesTool(ctx context.Context, execution modesExecution) (float64, i
 	}
 	if err == nil {
 		err = verifyHoldRecords(execution.Fixture, execution.Request.Settings.Cell)
+		if err != nil && execution.Request.Row.Delivery == remoteCacheDelivery {
+			err = fmt.Errorf(restoreRebuildErrorFormat, err)
+		}
 	}
 	return time.Since(execution.Started).Seconds(), exitCodeOf(err), err
 }
@@ -317,8 +409,8 @@ func executeDispatRepetition(ctx context.Context, execution modesExecution, logs
 	if settings.Cell.IsRelease {
 		args = []string{"release"}
 	}
-	if execution.Request.Mode != localMode {
-		args = append(args, "--distribution-mode", execution.Request.Mode, "--return-endpoint", settings.ReturnEndpoint)
+	if execution.Request.Row.Mode != localMode {
+		args = append(args, "--distribution-mode", execution.Request.Row.Mode, "--return-endpoint", settings.ReturnEndpoint)
 	}
 	// Debug, for the first node's line per claim decision that
 	// proposals per accepted claim are counted from.
@@ -329,7 +421,7 @@ func executeDispatRepetition(ctx context.Context, execution modesExecution, logs
 
 // executorsOf is the choreographers a repetition starts: none in a local run.
 func executorsOf(execution modesExecution) []nodeFixture {
-	if execution.Request.Mode == localMode {
+	if execution.Request.Row.Mode == localMode {
 		return nil
 	}
 	return execution.Fixture.Nodes
@@ -342,7 +434,8 @@ func traceEnvironment(fixture modesFixture, role string) string {
 // executeComparisonRepetition runs Nx, Lerna or Turborepo on the executors the harness
 // assigned, wave after wave: one wave for a split of independent tasks or a
 // chain on one executor, one wave per level in waves, each starting only
-// once every executor of the one before it has exited.
+// once every executor of the one before it has exited. A remote-cache row
+// ends with the first checkout's restore run.
 func executeComparisonRepetition(ctx context.Context, execution modesExecution, logs *stampedLogs) error {
 	outputs := map[string]*stampedLog{}
 	for _, node := range execution.Fixture.Nodes {
@@ -352,27 +445,98 @@ func executeComparisonRepetition(ctx context.Context, execution modesExecution, 
 		}
 		outputs[node.Name] = output
 	}
-	for _, assignments := range comparisonWaves(execution.Fixture, execution.Request.Settings.Cell, execution.Request.Mode) {
-		if err := runComparisonWave(ctx, execution, assignments, outputs); err != nil {
+	cloned := map[string]bool{}
+	for _, assignments := range comparisonWaves(execution.Fixture, execution.Request.Settings.Cell, execution.Request.Row.Mode) {
+		if err := runComparisonWave(ctx, comparisonWave{Execution: execution, Assignments: assignments, Outputs: outputs, Cloned: cloned}); err != nil {
 			return err
 		}
 	}
-	return nil
+	if execution.Request.Row.Delivery != remoteCacheDelivery {
+		return nil
+	}
+	return restoreFromRemoteCache(ctx, execution, logs)
 }
 
-func runComparisonWave(ctx context.Context, execution modesExecution, assignments []comparisonAssignment, outputs map[string]*stampedLog) error {
-	errorsByNode := make([]error, len(assignments))
+// comparisonWave is one wave of a comparison run and what the run knows so
+// far: which executors already hold their clone of the source.
+type comparisonWave struct {
+	Execution   modesExecution
+	Assignments []comparisonAssignment
+	Outputs     map[string]*stampedLog
+	Cloned      map[string]bool
+}
+
+func runComparisonWave(ctx context.Context, wave comparisonWave) error {
+	execution := wave.Execution
+	isDelivered := execution.Request.Row.Delivery == remoteCacheDelivery
+	errorsByNode := make([]error, len(wave.Assignments))
 	var group sync.WaitGroup
-	for index, assignment := range assignments {
-		request := comparisonCommand(execution.Request.Settings.Tool, assignment)
-		request.Output, request.Env = outputs[assignment.Node.Name], append(append([]string{}, execution.Environment...), "NX_AGENT_NAME="+assignment.Node.Name)
-		group.Go(func() { errorsByNode[index] = runCommand(ctx, request) })
+	for index, assignment := range wave.Assignments {
+		request := comparisonCommand(execution.Request.Settings.Tool, assignment, execution.Request.Row.Delivery)
+		request.Output = wave.Outputs[assignment.Node.Name]
+		request.Env = append(append([]string{}, execution.Environment...), "NX_AGENT_NAME="+assignment.Node.Name)
+		if isDelivered {
+			request.Env = append(request.Env, machineEnvironment(execution.Fixture, assignment.Node.Name)...)
+		}
+		isCloning := isDelivered && !wave.Cloned[assignment.Node.Name]
+		group.Go(func() {
+			if isCloning {
+				if errorsByNode[index] = cloneSource(ctx, execution, assignment.Node, request.Output); errorsByNode[index] != nil {
+					return
+				}
+			}
+			errorsByNode[index] = runCommand(ctx, request)
+		})
 	}
 	group.Wait()
 	if err := errors.Join(errorsByNode...); err != nil {
 		return err
 	}
-	return collectComparisonOutputs(execution.Fixture, assignments)
+	if isDelivered {
+		for _, assignment := range wave.Assignments {
+			wave.Cloned[assignment.Node.Name] = true
+		}
+		return nil
+	}
+	return collectComparisonOutputs(execution.Fixture, wave.Assignments)
+}
+
+// machineEnvironment is the home of one machine of a remote-cache row, so no
+// two machines share a tool's user-level cache or configuration.
+func machineEnvironment(fixture modesFixture, machine string) []string {
+	home := machineHomes(fixture)[machine]
+	return []string{homeEnvironment + home, xdgConfigEnvironment + filepath.Join(home, ".config"), xdgCacheEnvironment + filepath.Join(home, ".cache")}
+}
+
+// cloneSource is a remote-cache executor's first step inside the window, as
+// on a fresh CI machine: a clone of the origin into its empty folder, and
+// the tools the image installed, as a machine that has run its install.
+func cloneSource(ctx context.Context, execution modesExecution, node nodeFixture, output io.Writer) error {
+	fmt.Fprintln(output, harnessCloneStartedText)
+	err := runCommand(ctx, command{Dir: execution.Fixture.Root, Name: "git", Output: output,
+		Args: []string{"clone", "-q", "--single-branch", "--no-tags", execution.Fixture.Origin, node.Root}})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(output, harnessCloneEndedText)
+	return os.Symlink(execution.Request.Settings.Tools, filepath.Join(node.Root, nodeModulesName))
+}
+
+// restoreFromRemoteCache is the first checkout's run of the tool over every
+// package with the remote cache, which finds every task there and restores
+// its outputs. A task it does not find runs again, which the record check
+// that follows refuses.
+func restoreFromRemoteCache(ctx context.Context, execution modesExecution, logs *stampedLogs) error {
+	output, err := logs.open(filepath.Join(execution.Evidence, coordinatorLogFileName))
+	if err != nil {
+		return err
+	}
+	request := restoreCommand(execution.Request.Settings.Tool, execution.Fixture.Coordinator)
+	request.Output = output
+	request.Env = append(append(append([]string{}, execution.Environment...), "NX_AGENT_NAME="+coordinatorRole),
+		machineEnvironment(execution.Fixture, coordinatorRole)...)
+	fmt.Fprintln(output, harnessRestoreStartedText)
+	return runCommand(ctx, request)
 }
 
 type comparisonAssignment struct {
@@ -496,13 +660,21 @@ func dependencyLevels(fixture modesFixture, cell modesCell) [][]string {
 	return levels
 }
 
-func comparisonCommand(tool string, assignment comparisonAssignment) command {
+// comparisonCommand is one executor's run of its assignment: uncached, or in
+// a remote-cache row with the tool's cache at its defaults, local and remote,
+// read and written, so every task's outputs are uploaded.
+func comparisonCommand(tool string, assignment comparisonAssignment, delivery string) command {
+	isCached := delivery == remoteCacheDelivery
 	switch tool {
 	case nxTool:
-		return command{Dir: assignment.Node.Root, Name: nxTool, Args: []string{"run-many", "-t", buildScriptName,
-			"--projects=" + strings.Join(assignment.Packages, ","), "--parallel=" + strconv.Itoa(assignment.Slots), nxSkipCacheFlag, "--output-style=stream"}}
+		args := []string{"run-many", "-t", buildScriptName, "--projects=" + strings.Join(assignment.Packages, ","),
+			"--parallel=" + strconv.Itoa(assignment.Slots)}
+		if !isCached {
+			args = append(args, nxSkipCacheFlag)
+		}
+		return command{Dir: assignment.Node.Root, Name: nxTool, Args: append(args, "--output-style=stream")}
 	case turboTool:
-		return turboCommand(assignment)
+		return turboCommand(assignment, isCached)
 	}
 	args := []string{"run", buildScriptName, "--concurrency=" + strconv.Itoa(assignment.Slots), "--stream"}
 	for _, name := range assignment.Packages {
@@ -512,15 +684,33 @@ func comparisonCommand(tool string, assignment comparisonAssignment) command {
 }
 
 // turboCommand runs the assignment's builds with Turborepo's own scheduler:
-// no cache, streamed logs in task order of output, and the environment
-// passed whole as Nx and Lerna pass it.
-func turboCommand(assignment comparisonAssignment) command {
-	args := []string{"run", buildScriptName, turboConcurrencyFlagPrefix + strconv.Itoa(assignment.Slots), turboCacheDisabledFlag,
-		turboLooseEnvironmentFlag, turboStreamInterfaceFlag, turboStreamLogOrderFlag, turboUpdateNotifierFlag}
+// no cache unless the row delivers through it, streamed logs in task order
+// of output, and the environment passed whole as Nx and Lerna pass it.
+func turboCommand(assignment comparisonAssignment, isCached bool) command {
+	args := []string{"run", buildScriptName, turboConcurrencyFlagPrefix + strconv.Itoa(assignment.Slots)}
+	if !isCached {
+		args = append(args, turboCacheDisabledFlag)
+	}
+	args = append(args, turboLooseEnvironmentFlag, turboStreamInterfaceFlag, turboStreamLogOrderFlag, turboUpdateNotifierFlag)
 	for _, name := range assignment.Packages {
 		args = append(args, turboFilterFlagPrefix+name)
 	}
 	return command{Dir: assignment.Node.Root, Name: turboTool, Args: args}
+}
+
+// restoreCommand is the first checkout's run over every package with the
+// cache at its defaults and each tool's default concurrency: Turborepo's and
+// Lerna's own, and Nx's documented default in place of the fixture's slot.
+func restoreCommand(tool, checkout string) command {
+	switch tool {
+	case nxTool:
+		return command{Dir: checkout, Name: nxTool, Args: []string{"run-many", "-t", buildScriptName,
+			"--parallel=" + strconv.Itoa(nxDefaultParallelCount), "--output-style=stream"}}
+	case turboTool:
+		return command{Dir: checkout, Name: turboTool, Args: []string{"run", buildScriptName, turboLooseEnvironmentFlag,
+			turboStreamInterfaceFlag, turboStreamLogOrderFlag, turboUpdateNotifierFlag}}
+	}
+	return command{Dir: checkout, Name: lernaTool, Args: []string{"run", buildScriptName, "--stream"}}
 }
 
 // collectComparisonOutputs is the comparison tools' transport: a file copy
@@ -572,9 +762,20 @@ func verifyHoldRecords(fixture modesFixture, cell modesCell) error {
 	if cell.IsRelease {
 		return nil
 	}
+	return verifyCoordinatorOutputs(fixture)
+}
+
+// verifyCoordinatorOutputs holds every row to one result: each package's
+// build output in the coordinator's checkout, with the content its build
+// wrote, whoever delivered it.
+func verifyCoordinatorOutputs(fixture modesFixture) error {
 	for _, name := range fixture.Packages {
-		if _, err := os.Stat(filepath.Join(fixture.Coordinator, artifactsDirectory, name, holdOutputFileName)); err != nil {
+		content, err := os.ReadFile(filepath.Join(fixture.Coordinator, artifactsDirectory, name, holdOutputFileName))
+		if err != nil {
 			return fmt.Errorf("the output of %s did not reach the coordinator: %w", name, err)
+		}
+		if expected := heldOutputContent(name); string(content) != expected {
+			return fmt.Errorf(outputContentErrorFormat, name, content, expected)
 		}
 	}
 	return nil

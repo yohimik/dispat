@@ -134,7 +134,7 @@ func leaveHeldOutput(kind string, manifest heldManifest) error {
 		if err := os.MkdirAll(directory, directoryMode); err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(directory, holdOutputFileName), []byte(manifest.Name+"\n"), fileMode)
+		return os.WriteFile(filepath.Join(directory, holdOutputFileName), []byte(heldOutputContent(manifest.Name)), fileMode)
 	case holdPublishKind:
 		destination := os.Getenv(holdPublishedEnvironment)
 		if destination == "" {
@@ -146,6 +146,11 @@ func leaveHeldOutput(kind string, manifest heldManifest) error {
 		return os.WriteFile(filepath.Join(destination, manifest.Name+"@"+manifest.Version), []byte(manifest.Version+"\n"), fileMode)
 	}
 	return nil
+}
+
+// heldOutputContent is what a package's build writes as its output.
+func heldOutputContent(name string) string {
+	return name + "\n"
 }
 
 func heldNode() string {

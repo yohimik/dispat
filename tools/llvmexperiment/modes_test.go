@@ -79,7 +79,10 @@ func TestRotatedModesStartEachRepetitionOneModeLater(t *testing.T) {
 func TestParseModesOptionsRefusesUnsafeSettings(t *testing.T) {
 	for _, args := range [][]string{
 		{"--repetitions", "0"}, {"--repetitions", "21"}, {"--run-timeout", "0s"}, {"--trial-id", "../escape"},
-		{"--cell", "unknown"}, {"--tool", "make"}, {"--tool", "nx", "--mode", "hybrid"}, {"--tool", "turbo", "--mode", "local"},
+		{"--cell", "unknown"}, {"--tool", "make"}, {"--tool", "nx", "--mode", "hybrid"}, {"--tool", "turbo", "--mode", "compilation"},
+		{"--cell", "ladder", "--tool", "nx", "--mode", "manual-split"}, {"--cell", "release", "--tool", "nx", "--mode", "serial"},
+		{"--delivery", "remote-cache"}, {"--tool", "turbo", "--delivery", "mailbox"}, {"--tool", "nx", "--mode", "local", "--delivery", "remote-cache"},
+		{"--cell", "release", "--tool", "turbo", "--delivery", "remote-cache"},
 		{"--mode", "manual-split"}, {"extra"}, {"--runner", "bun"}, {"--tool", "turbo", "--runner", "direct"},
 		{"--cell", "release", "--runner", "npm"}, {"--tool", "lerna", "--runner", "pnpm"},
 	} {
@@ -303,13 +306,13 @@ func TestLocalModeIsTheSameFixtureOnOneMachine(t *testing.T) {
 		if len(assignments) != 1 || len(assignments[0].Packages) != cell.TaskCount || assignments[0].Slots != executorCount*slotsPerExecutorCount {
 			t.Errorf("%s: the comparison tools' local run is %+v", name, assignments)
 		}
-		if command := comparisonCommand(nxTool, assignments[0]); !slices.Contains(command.Args, "--parallel=2") {
+		if command := comparisonCommand(nxTool, assignments[0], noDelivery); !slices.Contains(command.Args, "--parallel=2") {
 			t.Errorf("%s: nx runs locally with %v", name, command.Args)
 		}
-		if command := comparisonCommand(lernaTool, assignments[0]); !slices.Contains(command.Args, "--concurrency=2") {
+		if command := comparisonCommand(lernaTool, assignments[0], noDelivery); !slices.Contains(command.Args, "--concurrency=2") {
 			t.Errorf("%s: lerna runs locally with %v", name, command.Args)
 		}
-		if command := comparisonCommand(turboTool, assignments[0]); !slices.Contains(command.Args, "--concurrency=2") {
+		if command := comparisonCommand(turboTool, assignments[0], noDelivery); !slices.Contains(command.Args, "--concurrency=2") {
 			t.Errorf("%s: turbo runs locally with %v", name, command.Args)
 		}
 	}
@@ -666,7 +669,7 @@ func TestNewCellsGiveEachToolItsStaticSplits(t *testing.T) {
 	if providers := providersOf(ladder, 2); !slices.Equal(providers, []string{"p01", "p02"}) {
 		t.Errorf("a ladder package waits for %v, want the whole level before it", providers)
 	}
-	if modesTarget(ladder, wavesMode).DependsOn != nil || modesTarget(ladder, serialMode).DependsOn == nil {
+	if modesTarget(modesFixtureRequest{Cell: ladder, Mode: wavesMode}).DependsOn != nil || modesTarget(modesFixtureRequest{Cell: ladder, Mode: serialMode}).DependsOn == nil {
 		t.Error("only waves may leave the order to the harness")
 	}
 	early := []modeTask{{Package: "p02", Kind: holdBuildKind, StartSeconds: 0, EndSeconds: 1},
@@ -778,13 +781,13 @@ func TestTurboRunsEveryCellAsNxDoes(t *testing.T) {
 // the environment passed whole so the held task finds its record file.
 func TestTurboCommandRunsTheAssignmentUncached(t *testing.T) {
 	node := nodeFixture{Name: modesNodeNamePrefix + "1", Root: "/work/run/" + modesNodeNamePrefix + "1"}
-	command := comparisonCommand(turboTool, comparisonAssignment{Node: node, Packages: []string{"p01", "p03"}, Slots: slotsPerExecutorCount})
+	command := comparisonCommand(turboTool, comparisonAssignment{Node: node, Packages: []string{"p01", "p03"}, Slots: slotsPerExecutorCount}, harnessDelivery)
 	want := []string{"run", buildScriptName, "--concurrency=1", "--cache=local:,remote:", "--env-mode=loose", "--ui=stream",
 		"--log-order=stream", "--no-update-notifier", "--filter=p01", "--filter=p03"}
 	if command.Name != turboTool || command.Dir != node.Root || !slices.Equal(command.Args, want) {
 		t.Fatalf("turbo runs %s %v in %s, want turbo %v in %s", command.Name, command.Args, command.Dir, want, node.Root)
 	}
-	if environment := modesEnvironment(modesFixture{}, modesCell{}, "secret"); !slices.Contains(environment, "TURBO_TELEMETRY_DISABLED=1") {
+	if environment := modesEnvironment(modesFixture{}, modesCell{}, "secret", harnessDelivery); !slices.Contains(environment, "TURBO_TELEMETRY_DISABLED=1") {
 		t.Fatalf("turbo runs with telemetry: %v", environment)
 	}
 }
@@ -910,22 +913,23 @@ func TestEveryToolRunsTheSameCommandLineAndItsCheapestStart(t *testing.T) {
 		modes                 []string
 		rows                  []modesRow
 	}{
-		{wideCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner}, {compilationMode, npmRunner},
-			{interpretationMode, directRunner}, {interpretationMode, npmRunner}, {hybridMode, directRunner}, {hybridMode, npmRunner}, {localMode, directRunner}}},
-		{longCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner}, {compilationMode, npmRunner},
-			{interpretationMode, directRunner}, {hybridMode, directRunner}, {localMode, directRunner}}},
-		{releaseCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner}, {interpretationMode, directRunner},
-			{hybridMode, directRunner}, {localMode, directRunner}}},
-		{narrowCellName, dispatTool, "", []string{compilationMode}, []modesRow{{compilationMode, directRunner}}},
-		{wideCellName, turboTool, "", []string{manualSplitMode, localMode}, []modesRow{{manualSplitMode, npmRunner}, {manualSplitMode, bunRunner},
-			{localMode, npmRunner}, {localMode, bunRunner}}},
-		{chainCellName, nxTool, "", []string{serialMode, localMode}, []modesRow{{serialMode, npmRunner}, {serialMode, directRunner},
-			{localMode, npmRunner}, {localMode, directRunner}}},
-		{ladderCellName, turboTool, "", []string{wavesMode, serialMode}, []modesRow{{wavesMode, npmRunner}, {wavesMode, bunRunner}, {serialMode, npmRunner}}},
-		{ladderCellName, lernaTool, "", []string{wavesMode}, []modesRow{{wavesMode, npmRunner}}},
-		{wideCellName, turboTool, pnpmRunner, []string{manualSplitMode, localMode}, []modesRow{{manualSplitMode, pnpmRunner}, {localMode, pnpmRunner}}},
+		{wideCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner, mailboxDelivery}, {compilationMode, npmRunner, mailboxDelivery},
+			{interpretationMode, directRunner, mailboxDelivery}, {interpretationMode, npmRunner, mailboxDelivery}, {hybridMode, directRunner, mailboxDelivery}, {hybridMode, npmRunner, mailboxDelivery}, {localMode, directRunner, noDelivery}}},
+		{longCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner, mailboxDelivery}, {compilationMode, npmRunner, mailboxDelivery},
+			{interpretationMode, directRunner, mailboxDelivery}, {hybridMode, directRunner, mailboxDelivery}, {localMode, directRunner, noDelivery}}},
+		{releaseCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner, mailboxDelivery}, {interpretationMode, directRunner, mailboxDelivery},
+			{hybridMode, directRunner, mailboxDelivery}, {localMode, directRunner, noDelivery}}},
+		{narrowCellName, dispatTool, "", []string{compilationMode}, []modesRow{{compilationMode, directRunner, mailboxDelivery}}},
+		{wideCellName, turboTool, "", []string{manualSplitMode, localMode}, []modesRow{{manualSplitMode, npmRunner, harnessDelivery}, {manualSplitMode, bunRunner, harnessDelivery},
+			{localMode, npmRunner, noDelivery}, {localMode, bunRunner, noDelivery}, {manualSplitMode, bunRunner, remoteCacheDelivery}}},
+		{chainCellName, nxTool, "", []string{serialMode, localMode}, []modesRow{{serialMode, npmRunner, harnessDelivery}, {serialMode, directRunner, harnessDelivery},
+			{localMode, npmRunner, noDelivery}, {localMode, directRunner, noDelivery}, {serialMode, directRunner, remoteCacheDelivery}}},
+		{ladderCellName, turboTool, "", []string{wavesMode, serialMode}, []modesRow{{wavesMode, npmRunner, harnessDelivery}, {wavesMode, bunRunner, harnessDelivery}, {serialMode, npmRunner, harnessDelivery},
+			{wavesMode, bunRunner, remoteCacheDelivery}}},
+		{ladderCellName, lernaTool, "", []string{wavesMode}, []modesRow{{wavesMode, npmRunner, harnessDelivery}}},
+		{wideCellName, turboTool, pnpmRunner, []string{manualSplitMode, localMode}, []modesRow{{manualSplitMode, pnpmRunner, harnessDelivery}, {localMode, pnpmRunner, noDelivery}}},
 	} {
-		rows := modesRowsFor(cellOf(expected.cell), expected.tool, expected.modes, expected.requested)
+		rows := modesRowsFor(modesRowsSelection{Cell: cellOf(expected.cell), Tool: expected.tool, Modes: expected.modes, Runner: expected.requested})
 		if !slices.Equal(rows, expected.rows) {
 			t.Errorf("%s %s %q: rows %v, want %v", expected.cell, expected.tool, expected.requested, rows, expected.rows)
 		}
@@ -935,9 +939,9 @@ func TestEveryToolRunsTheSameCommandLineAndItsCheapestStart(t *testing.T) {
 			t.Errorf("%s runs no dispat compilation through npm run build", cell)
 		}
 	}
-	if rowName(dispatTool, modesRow{compilationMode, directRunner}) != compilationMode ||
-		rowName(turboTool, modesRow{manualSplitMode, npmRunner}) != manualSplitMode ||
-		rowName(dispatTool, modesRow{compilationMode, npmRunner}) != "compilation-npm" {
+	if rowName(dispatTool, modesRow{compilationMode, directRunner, mailboxDelivery}) != compilationMode ||
+		rowName(turboTool, modesRow{manualSplitMode, npmRunner, harnessDelivery}) != manualSplitMode ||
+		rowName(dispatTool, modesRow{compilationMode, npmRunner, mailboxDelivery}) != "compilation-npm" {
 		t.Error("a default runner's evidence must keep the mode's own name and another runner's must name it")
 	}
 }

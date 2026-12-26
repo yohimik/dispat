@@ -79,10 +79,11 @@ type modesResult struct {
 }
 
 type modeRecord struct {
-	Mode    string      `json:"mode"`
-	Runner  string      `json:"runner"`
-	Runs    []modeRun   `json:"runs"`
-	Summary modeSummary `json:"summary"`
+	Mode     string      `json:"mode"`
+	Runner   string      `json:"runner"`
+	Delivery string      `json:"delivery"`
+	Runs     []modeRun   `json:"runs"`
+	Summary  modeSummary `json:"summary"`
 }
 
 type modeRun struct {
@@ -216,7 +217,7 @@ func newSpread(values []float64) *spread {
 
 func (result *modesResult) addRun(row modesRow, run modeRun) {
 	for index := range result.Modes {
-		if result.Modes[index].Mode == row.Mode && result.Modes[index].Runner == row.Runner {
+		if record := result.Modes[index]; record.Mode == row.Mode && record.Runner == row.Runner && record.Delivery == row.Delivery {
 			result.Modes[index].Runs = append(result.Modes[index].Runs, run)
 			return
 		}

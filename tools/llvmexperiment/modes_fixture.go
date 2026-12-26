@@ -43,6 +43,17 @@ const (
 	modesBudgetKey                = "concurrency"
 	modesPackagesKey              = "packages"
 	turboConfigurationFileName    = "turbo.json"
+	// turboPackageTaskFormat is a root turbo.json key for one package's task,
+	// and turboRootOutputFormat its output below the repository root: the
+	// held build writes to artifacts/<package>/ at the root, outside the
+	// package, which Turborepo caches only through $TURBO_ROOT$.
+	turboPackageTaskFormat = "%s#%s"
+	turboRootOutputFormat  = "$TURBO_ROOT$/" + artifactsDirectory + "/%s/**"
+	nodeModulesName        = "node_modules"
+	// homeDirectoryFormat is each machine's own home in a remote-cache row:
+	// Nx keeps its local cache under the home, so the checkouts of one host
+	// would otherwise share one cache no two machines share.
+	homeDirectoryFormat = "%s-home"
 	// Turborepo refuses a workspace whose manifest names no package manager.
 	// It reads the name to choose how it runs scripts and does not compare the
 	// version with the npm it finds; this is the npm of the experiments image.
@@ -125,13 +136,20 @@ func newModesFixture(root string, cell modesCell) modesFixture {
 // tool and its mode, where the comparison tools are installed and where the
 // fixture's Git output goes.
 type modesFixtureRequest struct {
-	Root   string
-	Cell   modesCell
-	Tool   string
-	Mode   string
-	Runner string
-	Tools  string
-	Output io.Writer
+	Root     string
+	Cell     modesCell
+	Tool     string
+	Mode     string
+	Runner   string
+	Delivery string
+	Tools    string
+	Output   io.Writer
+}
+
+// isRemoteCacheRow reports whether a fixture's row delivers its source and
+// outputs through the tool's remote cache.
+func isRemoteCacheRow(request modesFixtureRequest) bool {
+	return request.Delivery == remoteCacheDelivery
 }
 
 // prepareModesFixture removes whatever the previous repetition left at root
@@ -157,15 +175,43 @@ func prepareModesFixture(ctx context.Context, request modesFixtureRequest) (mode
 	if tool == dispatTool {
 		return fixture, writeModesNodeConfigurations(fixture)
 	}
+	if isRemoteCacheRow(request) {
+		return fixture, prepareRemoteCacheMachines(fixture, request.Tools)
+	}
 	for _, node := range fixture.Nodes {
 		if err := runCommand(ctx, command{Dir: request.Root, Name: "git", Args: []string{"clone", "-q", fixture.OriginURL, node.Root}, Output: request.Output}); err != nil {
 			return fixture, err
 		}
-		if err := os.Symlink(request.Tools, filepath.Join(node.Root, "node_modules")); err != nil {
+		if err := os.Symlink(request.Tools, filepath.Join(node.Root, nodeModulesName)); err != nil {
 			return fixture, err
 		}
 	}
 	return fixture, nil
+}
+
+// prepareRemoteCacheMachines gives the first checkout the tools, as a
+// machine that has run its install, and every machine a home of its own. The
+// executors' folders stay absent: each clones the source inside the window.
+func prepareRemoteCacheMachines(fixture modesFixture, tools string) error {
+	if err := os.Symlink(tools, filepath.Join(fixture.Coordinator, nodeModulesName)); err != nil {
+		return err
+	}
+	for _, home := range machineHomes(fixture) {
+		if err := os.MkdirAll(home, directoryMode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// machineHomes is the home of each machine of a remote-cache row, the first
+// checkout's under its role and each executor's under its name.
+func machineHomes(fixture modesFixture) map[string]string {
+	homes := map[string]string{coordinatorRole: filepath.Join(fixture.Root, fmt.Sprintf(homeDirectoryFormat, coordinatorRole))}
+	for _, node := range fixture.Nodes {
+		homes[node.Name] = filepath.Join(fixture.Root, fmt.Sprintf(homeDirectoryFormat, node.Name))
+	}
+	return homes
 }
 
 type modesPackageManifest struct {
@@ -205,6 +251,7 @@ type turboConfiguration struct {
 type turboTaskSettings struct {
 	Cache     bool     `json:"cache"`
 	DependsOn []string `json:"dependsOn,omitempty"`
+	Outputs   []string `json:"outputs,omitempty"`
 }
 
 // buildDependencies is what a comparison tool's build target waits for: the
@@ -218,10 +265,11 @@ func buildDependencies(cell modesCell, mode string) []string {
 	return []string{"^" + buildScriptName}
 }
 
-// modesTarget is the build target Nx and Lerna read.
-func modesTarget(cell modesCell, mode string) modesTargetSettings {
+// modesTarget is the build target Nx and Lerna read: cached only in a
+// remote-cache row, whose outputs reach the first checkout through the cache.
+func modesTarget(request modesFixtureRequest) modesTargetSettings {
 	return modesTargetSettings{Outputs: []string{"{workspaceRoot}/" + artifactsDirectory + "/{projectName}"},
-		DependsOn: buildDependencies(cell, mode)}
+		DependsOn: buildDependencies(request.Cell, request.Mode), Cache: isRemoteCacheRow(request)}
 }
 
 // isNxConfigured reports whether a tool reads the Nx project settings: Nx,
@@ -249,7 +297,7 @@ func runnerOf(request modesFixtureRequest) string {
 // the hold command run in the package's folder, the folder a package script
 // runs in.
 func projectTarget(request modesFixtureRequest) modesTargetSettings {
-	target := modesTarget(request.Cell, request.Mode)
+	target := modesTarget(request)
 	if !isPackageScriptRun(request) {
 		target.Executor = nxCommandsExecutor
 		target.Options = map[string]string{"command": fmt.Sprintf(modesHoldCommandFormat, holdBuildKind), "cwd": nxProjectRootToken}
@@ -414,7 +462,6 @@ func modesReleaseConfiguration(fixture modesFixture, cell modesCell) map[string]
 }
 
 func writeComparisonConfiguration(fixture modesFixture, request modesFixtureRequest) error {
-	cell, mode := request.Cell, request.Mode
 	if request.Tool == turboTool {
 		return writeTurboConfiguration(fixture, request)
 	}
@@ -422,7 +469,7 @@ func writeComparisonConfiguration(fixture modesFixture, request modesFixtureRequ
 		return err
 	}
 	if err := writeJSON(filepath.Join(fixture.Coordinator, "nx.json"), map[string]any{"parallel": 1,
-		"targetDefaults": map[string]modesTargetSettings{buildScriptName: modesTarget(cell, mode)}}); err != nil {
+		"targetDefaults": map[string]modesTargetSettings{buildScriptName: modesTarget(request)}}); err != nil {
 		return err
 	}
 	return writeJSON(filepath.Join(fixture.Coordinator, "lerna.json"), map[string]any{"version": "independent", "useNx": true})
@@ -431,8 +478,9 @@ func writeComparisonConfiguration(fixture modesFixture, request modesFixtureRequ
 // writeTurboConfiguration writes what Turborepo needs and nothing of the
 // other tools: the workspace manifest naming the package manager of the
 // runner, pnpm's workspace file for pnpm, and a turbo.json whose build task
-// is never cached. No lockfile is written: Turborepo warns that it has none
-// and uses it only to hash dependencies, which an uncached task never needs.
+// is never cached, or in a remote-cache row is cached with each package's
+// output. No lockfile is written: Turborepo warns that it has none and uses
+// it only to hash dependencies, which no machine of a row has either.
 func writeTurboConfiguration(fixture modesFixture, request modesFixtureRequest) error {
 	runner := runnerOf(request)
 	if err := writeWorkspaceManifest(fixture, turboPackageManagers[runner]); err != nil {
@@ -443,8 +491,23 @@ func writeTurboConfiguration(fixture modesFixture, request modesFixtureRequest) 
 			return err
 		}
 	}
-	return writeJSON(filepath.Join(fixture.Coordinator, turboConfigurationFileName), turboConfiguration{
-		Tasks: map[string]turboTaskSettings{buildScriptName: {DependsOn: buildDependencies(request.Cell, request.Mode)}}})
+	return writeJSON(filepath.Join(fixture.Coordinator, turboConfigurationFileName), turboConfigurationOf(fixture, request))
+}
+
+// turboConfigurationOf is the one build task, and in a remote-cache row a
+// task per package naming the output the held build writes at the root.
+func turboConfigurationOf(fixture modesFixture, request modesFixtureRequest) turboConfiguration {
+	dependencies := buildDependencies(request.Cell, request.Mode)
+	isCached := isRemoteCacheRow(request)
+	configuration := turboConfiguration{Tasks: map[string]turboTaskSettings{buildScriptName: {DependsOn: dependencies, Cache: isCached}}}
+	if !isCached {
+		return configuration
+	}
+	for _, name := range fixture.Packages {
+		configuration.Tasks[fmt.Sprintf(turboPackageTaskFormat, name, buildScriptName)] = turboTaskSettings{Cache: true,
+			DependsOn: dependencies, Outputs: []string{fmt.Sprintf(turboRootOutputFormat, name)}}
+	}
+	return configuration
 }
 
 func writeModesNodeConfigurations(fixture modesFixture) error {

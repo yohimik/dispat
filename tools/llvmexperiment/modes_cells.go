@@ -62,11 +62,26 @@ const (
 	modesTrialIdentityPattern      = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
 	unknownModesCellErrorFormat    = "mode cell %q is unknown; expected wide, chain, release, narrow, skew, long, ladder or chains"
 	unknownModesToolErrorFormat    = "mode cell tool %q is unknown; expected dispat, nx, lerna, turbo or changesets"
-	invalidModesModeErrorFormat    = "dispat distribution mode %q is invalid for a mode cell"
+	invalidModesModeErrorFormat    = "mode %q is not one %s runs in mode cell %s"
 	invalidModesSettingsErrorText  = "mode cell arguments require no positional values, 1..20 repetitions, positive timeouts and a safe trial identity"
 	changesetsModesReason          = "Changesets has no build task executor or distributed build mode"
 	releaseComparisonModesReason   = "has no distributed release executor that gates consumer builds on a provider's publication; no local substitute was run"
 	invalidModesRunnerErrorFormat  = "task runner %q is not one %s runs a mode cell's tasks with"
+	invalidDeliveryErrorFormat     = "delivery %q is not one %s can run in mode cell %s; expected harness or remote-cache for Nx, Lerna or Turborepo, outside local and the release"
+	// A delivery is how a row's source reaches its executors and their
+	// outputs reach the first checkout. harness: the comparison executors'
+	// checkouts are cloned before the window and the harness copies their
+	// outputs back after each wave, so neither is inside the row (readings A
+	// and B). remote-cache: each executor clones the source inside the window,
+	// uploads every task's outputs to the tool's remote cache, and the first
+	// checkout restores them with a run of the tool over every package
+	// (reading C). mailbox: dispat's nodes receive the source and return every
+	// output through its mailbox and return endpoint inside the window. none:
+	// a local run, one checkout with nothing to deliver.
+	harnessDelivery     = "harness"
+	remoteCacheDelivery = "remote-cache"
+	mailboxDelivery     = "mailbox"
+	noDelivery          = "none"
 	// A runner is what starts each held task: the hold command as the task's
 	// own command line (dispat's script through `sh -c`, Nx's run-commands
 	// executor), or `npm run build`, `bun run build` or `pnpm run build` of the
@@ -119,10 +134,45 @@ var cheapestStartModes = map[string][]string{
 // its rows would repeat Nx's; it runs the direct hold by hand.
 var cheapestRunners = map[string]string{nxTool: directRunner, turboTool: bunRunner}
 
-// modesRow is one row of a cell: a mode and the runner its tasks start with.
+// deliveredModes is, per cell, the distributed split the campaign also runs
+// with the source and outputs delivered through each tool's remote cache
+// (reading C): the split that was the fastest distributed one of reading B.
+// In skew round-robin and best-split give each executor the same packages,
+// and best-split is the one a user who knows the durations writes.
+var deliveredModes = map[string]string{
+	wideCellName:   manualSplitMode,
+	chainCellName:  serialMode,
+	skewCellName:   bestSplitMode,
+	longCellName:   manualSplitMode,
+	ladderCellName: wavesMode,
+	chainsCellName: bestSplitMode,
+}
+
+// deliveryRunners is the runners the campaign runs reading C with: each
+// tool's cheapest start, as in reading B. Lerna runs its tasks and its cache
+// through Nx, so its rows would repeat Nx's; `--delivery remote-cache` runs
+// them, and Turborepo's `npm run build`, by hand.
+var deliveryRunners = map[string][]string{nxTool: {directRunner}, turboTool: {bunRunner}}
+
+// modesRow is one row of a cell: a mode, the runner its tasks start with,
+// and how its source and outputs are delivered.
 type modesRow struct {
-	Mode   string
-	Runner string
+	Mode     string
+	Runner   string
+	Delivery string
+}
+
+// deliveryOf is the delivery a row has unless it asks for the remote cache:
+// none for a local run, dispat's mailbox, and the harness's copy for a
+// comparison split.
+func deliveryOf(tool, mode string) string {
+	switch {
+	case mode == localMode:
+		return noDelivery
+	case tool == dispatTool:
+		return mailboxDelivery
+	}
+	return harnessDelivery
 }
 
 // defaultRunnerOf is the runner a tool's rows used before runners were
@@ -152,25 +202,71 @@ func runnersFor(cell modesCell, tool, mode, requested string) []string {
 	return runners
 }
 
-// modesRowsFor is every row of a cell, each mode's runners in turn.
-func modesRowsFor(cell modesCell, tool string, modes []string, requested string) []modesRow {
+// modesRowsSelection is what a cell's rows are chosen from: its modes and the
+// runner and delivery requested, each empty for the campaign's.
+type modesRowsSelection struct {
+	Cell     modesCell
+	Tool     string
+	Modes    []string
+	Runner   string
+	Delivery string
+}
+
+// modesRowsFor is every row of a cell, each mode's runners in turn, and then
+// its remote-cache rows: the campaign's where nothing is requested, every
+// distributed mode's where the remote cache is, none where only a runner or
+// the harness's delivery is.
+func modesRowsFor(selection modesRowsSelection) []modesRow {
 	rows := []modesRow{}
-	for _, mode := range modes {
-		for _, runner := range runnersFor(cell, tool, mode, requested) {
-			rows = append(rows, modesRow{Mode: mode, Runner: runner})
+	if selection.Delivery != remoteCacheDelivery {
+		for _, mode := range selection.Modes {
+			for _, runner := range runnersFor(selection.Cell, selection.Tool, mode, selection.Runner) {
+				rows = append(rows, modesRow{Mode: mode, Runner: runner, Delivery: deliveryOf(selection.Tool, mode)})
+			}
+		}
+	}
+	isCampaign := selection.Delivery == "" && selection.Runner == ""
+	if !isCampaign && selection.Delivery != remoteCacheDelivery {
+		return rows
+	}
+	for _, mode := range selection.Modes {
+		if mode == localMode || isCampaign && deliveredModes[selection.Cell.Name] != mode {
+			continue
+		}
+		for _, runner := range deliveredRunnersFor(selection) {
+			rows = append(rows, modesRow{Mode: mode, Runner: runner, Delivery: remoteCacheDelivery})
 		}
 	}
 	return rows
 }
 
-// rowName names a row's evidence: the mode alone for the tool's default
-// runner, so earlier evidence keeps its names, and the mode and runner
-// otherwise.
-func rowName(tool string, row modesRow) string {
-	if row.Runner == defaultRunnerOf(tool) {
-		return row.Mode
+// deliveredRunnersFor is the runners of the remote-cache rows: the one
+// requested, the campaign's, or the tool's default when run by hand.
+func deliveredRunnersFor(selection modesRowsSelection) []string {
+	if selection.Runner != "" {
+		return []string{selection.Runner}
 	}
-	return row.Mode + "-" + row.Runner
+	if selection.Delivery == "" {
+		return deliveryRunners[selection.Tool]
+	}
+	if runners, isListed := deliveryRunners[selection.Tool]; isListed {
+		return runners
+	}
+	return []string{defaultRunnerOf(selection.Tool)}
+}
+
+// rowName names a row's evidence: the mode alone for the tool's default
+// runner, so earlier evidence keeps its names, the mode and runner
+// otherwise, and the delivery after them for a remote-cache row.
+func rowName(tool string, row modesRow) string {
+	name := row.Mode
+	if row.Runner != defaultRunnerOf(tool) {
+		name += "-" + row.Runner
+	}
+	if row.Delivery == remoteCacheDelivery {
+		name += "-" + remoteCacheDelivery
+	}
+	return name
 }
 
 // modesCell is one fixture of the mode campaign. Every number in it is
@@ -319,17 +415,25 @@ func modesFor(cell modesCell, tool, requested string) ([]string, string) {
 	if cell.IsRelease {
 		return nil, tool + " " + releaseComparisonModesReason
 	}
+	if requested != "" {
+		return []string{requested}, ""
+	}
+	return comparisonModesOf(cell), ""
+}
+
+// comparisonModesOf is every static split of a cell and its local run.
+func comparisonModesOf(cell modesCell) []string {
 	switch {
 	case cell.Shape == chainsShape:
-		return []string{manualSplitMode, roundRobinMode, bestSplitMode, wavesMode, localMode}, ""
+		return []string{manualSplitMode, roundRobinMode, bestSplitMode, wavesMode, localMode}
 	case cell.Shape == ladderShape:
-		return []string{wavesMode, serialMode, localMode}, ""
+		return []string{wavesMode, serialMode, localMode}
 	case cell.Shape == chainShape:
-		return []string{serialMode, localMode}, ""
+		return []string{serialMode, localMode}
 	case len(cell.BuildHoldsMilliseconds) > 0:
-		return []string{manualSplitMode, roundRobinMode, bestSplitMode, localMode}, ""
+		return []string{manualSplitMode, roundRobinMode, bestSplitMode, localMode}
 	}
-	return []string{manualSplitMode, localMode}, ""
+	return []string{manualSplitMode, localMode}
 }
 
 // countLocalSlots is the task capacity of a local run: the executors' slots
@@ -343,6 +447,7 @@ type modesOptions struct {
 	Tool           string
 	Mode           string
 	Runner         string
+	Delivery       string
 	Repetitions    int
 	Artifacts      string
 	Tools          string
@@ -360,8 +465,9 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	flags := flag.NewFlagSet("llvmexperiment modes", flag.ContinueOnError)
 	flags.StringVar(&cellName, "cell", wideCellName, "wide, chain, release, narrow, skew, long, ladder or chains")
 	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna, turbo or changesets")
-	flags.StringVar(&settings.Mode, "mode", "", "one dispat distribution mode, or local; all four when omitted")
+	flags.StringVar(&settings.Mode, "mode", "", "one mode the tool runs in the cell (a dispat distribution mode, a split or local); every one when omitted")
 	flags.StringVar(&settings.Runner, "runner", "", "one task runner the tool supports (direct, npm, bun, pnpm); the campaign's when omitted")
+	flags.StringVar(&settings.Delivery, "delivery", "", "harness or remote-cache, for Nx, Lerna or Turborepo; the campaign's rows when omitted")
 	flags.IntVar(&settings.Repetitions, "repetitions", defaultModesRepetitionsCount, "timed repetitions of every mode")
 	flags.StringVar(&settings.Artifacts, "artifacts", defaultArtifactsPath, "campaign artifacts directory")
 	flags.StringVar(&settings.Tools, "tools", defaultToolsPath, "installed pinned competitor node_modules directory")
@@ -388,18 +494,47 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	default:
 		return settings, fmt.Errorf(unknownModesToolErrorFormat, settings.Tool)
 	}
-	if settings.Mode != "" && (settings.Tool != dispatTool || !isDispatMode(settings.Mode)) {
-		return settings, fmt.Errorf(invalidModesModeErrorFormat, settings.Mode)
+	if settings.Mode != "" && !isModeOf(settings.Cell, settings.Tool, settings.Mode) {
+		return settings, fmt.Errorf(invalidModesModeErrorFormat, settings.Mode, settings.Tool, settings.Cell.Name)
 	}
 	if settings.Runner != "" && (!slices.Contains(runnersByTool[settings.Tool], settings.Runner) ||
 		settings.Cell.IsRelease && settings.Runner != defaultRunnerOf(settings.Tool)) {
 		return settings, fmt.Errorf(invalidModesRunnerErrorFormat, settings.Runner, settings.Tool)
+	}
+	if !isDeliveryOf(settings) {
+		return settings, fmt.Errorf(invalidDeliveryErrorFormat, settings.Delivery, settings.Tool, settings.Cell.Name)
 	}
 	return settings, nil
 }
 
 func isDispatMode(mode string) bool {
 	return mode == compilationMode || mode == interpretationMode || mode == hybridMode || mode == localMode
+}
+
+// isModeOf reports whether a tool runs a mode in a cell: one of dispat's,
+// or one of the cell's splits or local for a comparison tool.
+func isModeOf(cell modesCell, tool, mode string) bool {
+	if tool == dispatTool {
+		return isDispatMode(mode)
+	}
+	return !cell.IsRelease && slices.Contains(comparisonModesOf(cell), mode)
+}
+
+// isDeliveryOf reports whether a requested delivery can run: the harness's
+// copy or the remote cache, for a comparison tool outside the release, and
+// the remote cache never in a local run, which has nothing to deliver.
+func isDeliveryOf(settings modesOptions) bool {
+	switch settings.Delivery {
+	case "":
+		return true
+	case harnessDelivery, remoteCacheDelivery:
+	default:
+		return false
+	}
+	if settings.Tool == dispatTool || settings.Tool == changesetsTool || settings.Cell.IsRelease {
+		return false
+	}
+	return settings.Delivery != remoteCacheDelivery || settings.Mode != localMode
 }
 
 // rotatedModes starts each repetition one row later, so no row always runs
