@@ -43,13 +43,17 @@ const (
 	modesTrialOutputErrorText    = "mode cell output must be new; earlier trials are immutable"
 	modesRunFailedErrorFormat    = "mode cell %s did not hold its expectations"
 	modesRunTimeoutErrorFormat   = "the repetition did not finish within its %s limit: %w"
-	nxSkipCacheFlag              = "--skip-nx-cache"
-	turboFilterFlagPrefix        = "--filter="
-	turboConcurrencyFlagPrefix   = "--concurrency="
-	turboCacheDisabledFlag       = "--cache=local:,remote:"
-	turboStreamInterfaceFlag     = "--ui=stream"
-	turboStreamLogOrderFlag      = "--log-order=stream"
-	turboUpdateNotifierFlag      = "--no-update-notifier"
+	// A remote-cache row that timed out once is not run again in the cell:
+	// a hung client or cache costs one run timeout per row, not one per
+	// repetition, so the four of the gate scope cost at most four.
+	modesSkippedAfterTimeoutReason = "not run: an earlier repetition of this remote-cache row timed out"
+	nxSkipCacheFlag                = "--skip-nx-cache"
+	turboFilterFlagPrefix          = "--filter="
+	turboConcurrencyFlagPrefix     = "--concurrency="
+	turboCacheDisabledFlag         = "--cache=local:,remote:"
+	turboStreamInterfaceFlag       = "--ui=stream"
+	turboStreamLogOrderFlag        = "--log-order=stream"
+	turboUpdateNotifierFlag        = "--no-update-notifier"
 	// Turborepo hands a task only the variables turbo.json names unless the
 	// environment mode is loose. The held task reads its record file, its hold
 	// and its executor's name from the environment, which Nx and Lerna pass
@@ -133,13 +137,19 @@ func runModesCampaign(parent context.Context, args []string) error {
 	for _, row := range rows {
 		result.Modes = append(result.Modes, modeRecord{Mode: row.Mode, Runner: row.Runner, Delivery: row.Delivery, Runs: []modeRun{}})
 	}
+	timedOut := map[modesRow]bool{}
 	for repetition := 1; repetition <= settings.Repetitions; repetition++ {
 		for _, row := range rotatedModes(rows, repetition) {
 			name := rowName(settings.Tool, row)
-			run := runModesRepetition(ctx, modesRepetition{Settings: settings, Row: row, Repetition: repetition, Work: work, Transcript: transcript})
+			run := skippedRun(row, repetition, timedOut)
+			if run == nil {
+				measured := runModesRepetition(ctx, modesRepetition{Settings: settings, Row: row, Repetition: repetition, Work: work, Transcript: transcript})
+				run = &measured
+			}
+			timedOut[row] = timedOut[row] || run.Status == modesTimeoutStatus
 			fmt.Fprintf(transcript, "%s r%d: %s %s\n", name, repetition, run.Status, run.Reason)
 			fmt.Fprintf(os.Stdout, "%s %s r%d: %s\n", cellID, name, repetition, run.Status)
-			result.addRun(row, run)
+			result.addRun(row, *run)
 			record.Steps = append(record.Steps, step{Name: fmt.Sprintf(modesEvidenceDirectoryFormat, name, repetition), Exit: run.Exit, Seconds: valueOrZero(run.WallSeconds)})
 		}
 	}
@@ -177,6 +187,15 @@ func writeModesResult(output string, record verdict) error {
 		Label    string         `json:"label"`
 		Packages map[string]any `json:"packages"`
 	}{Label: record.Modes.Status, Packages: map[string]any{}})
+}
+
+// skippedRun is the record of a remote-cache row's repetition that is not
+// run because an earlier one timed out, or nil when the repetition runs.
+func skippedRun(row modesRow, repetition int, timedOut map[modesRow]bool) *modeRun {
+	if row.Delivery != remoteCacheDelivery || !timedOut[row] {
+		return nil
+	}
+	return &modeRun{Repetition: repetition, Status: failedStatus, Reason: modesSkippedAfterTimeoutReason, Tasks: []modeTask{}}
 }
 
 type modesRepetition struct {
@@ -260,7 +279,7 @@ func executeModesRepetition(ctx context.Context, request modesRepetition, eviden
 	window.Exit = exitCode
 	collected := errors.Join(collectModesEvidence(ctx, fixture, evidence), closeRowCache(cache, window.StartedUnix, evidence))
 	if runErr == nil && collected == nil && row.Delivery == remoteCacheDelivery {
-		collected = verifyClonedCommits(ctx, fixture)
+		collected = errors.Join(verifyClonedCommits(ctx, fixture), verifyRemoteCacheHits(cache.recorded(), cache.isDropped(), len(fixture.Packages)))
 	}
 	if runErr != nil {
 		if errors.Is(runContext.Err(), context.DeadlineExceeded) {
@@ -324,6 +343,12 @@ func verifyClonedCommits(ctx context.Context, fixture modesFixture) error {
 	return nil
 }
 
+// modesEnvironment is every tool's environment in a repetition. NX_NO_CLOUD
+// keeps Nx off Nx Cloud. Nx's documentation says that with it "No remote
+// cache will be used", yet Nx 24.2.1 still reads and writes the self-hosted
+// cache a reading C row names; a later Nx that honours that sentence would
+// build on the first checkout, record those tasks twice and fail every Nx and
+// Lerna reading C row loudly, not pass it silently.
 func modesEnvironment(fixture modesFixture, cell modesCell, secret, delivery string) []string {
 	skipCache := []string{nxSkipCacheEnvironment}
 	if delivery == remoteCacheDelivery {

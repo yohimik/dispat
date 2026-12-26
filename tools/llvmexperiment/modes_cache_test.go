@@ -24,23 +24,29 @@ const (
 
 func cacheRequest(t *testing.T, method, url, token, body string) (int, string) {
 	t.Helper()
-	request, err := http.NewRequest(method, url, strings.NewReader(body))
+	status, content, err := sendCacheRequest(method, url, token, body)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return status, content
+}
+
+// sendCacheRequest is one request, safe to call from any goroutine.
+func sendCacheRequest(method, url, token, body string) (int, string, error) {
+	request, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		return 0, "", err
 	}
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		t.Fatal(err)
+		return 0, "", err
 	}
 	defer response.Body.Close()
 	content, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response.StatusCode, string(content)
+	return response.StatusCode, string(content), err
 }
 
 // TestRemoteCacheServesWhatTurborepoAndNxSend: the requests the pinned
@@ -352,5 +358,178 @@ func TestCoordinatorOutputsAreCheckedByContent(t *testing.T) {
 	}
 	if err := verifyCoordinatorOutputs(fixture); err == nil {
 		t.Fatal("a missing output passed")
+	}
+}
+
+// TestRemoteCacheAnswersTheEdgesOfItsLimits: a HEAD of a missing artifact is
+// 404; an upload declaring more than the artifact limit, or no length at all,
+// is refused and stores nothing; an events body over its limit is refused;
+// and many concurrent clients each read back the artifact they uploaded.
+func TestRemoteCacheAnswersTheEdgesOfItsLimits(t *testing.T) {
+	directory := t.TempDir()
+	cache, err := startRemoteCache(directory, cacheTestToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.close()
+	turbo := cache.URL() + turboArtifactsPath + "/"
+	if status, _ := cacheRequest(t, http.MethodHead, turbo+cacheTestTurboHash, cacheTestToken, ""); status != http.StatusNotFound {
+		t.Errorf("a HEAD of a missing artifact answered %d", status)
+	}
+	for name, declare := range map[string]func(*http.Request){
+		"over the limit": func(request *http.Request) { request.ContentLength = remoteCacheArtifactLimitBytes + 1 },
+		"without length": func(request *http.Request) { request.ContentLength = -1 },
+	} {
+		request, err := http.NewRequest(http.MethodPut, turbo+cacheTestTurboHash, strings.NewReader(cacheTestArtifact))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+cacheTestToken)
+		declare(request)
+		if name == "without length" {
+			request.Body = io.NopCloser(strings.NewReader(cacheTestArtifact))
+			request.TransferEncoding = []string{"chunked"}
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			if name == "over the limit" {
+				continue // the client may refuse to send a body shorter than it declared
+			}
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusBadRequest {
+			t.Errorf("an upload %s answered %d", name, response.StatusCode)
+		}
+	}
+	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+		t.Errorf("refused uploads left %v: %v", entries, err)
+	}
+	oversized := strings.Repeat("x", remoteCacheEventsLimitBytes+1)
+	if status, _ := cacheRequest(t, http.MethodPost, cache.URL()+turboEventsPath, cacheTestToken, oversized); status != http.StatusBadRequest {
+		t.Errorf("an events body over its limit answered %d", status)
+	}
+	const clients = remoteCacheConcurrentRequests * 2
+	errs := make(chan error, clients)
+	for client := range clients {
+		go func() {
+			hash, body := fmt.Sprintf("%x", 0xa000+client), fmt.Sprintf("artifact %d", client)
+			if status, _, err := sendCacheRequest(http.MethodPut, cache.URL()+nxArtifactsPath+"/"+hash, cacheTestToken, body); err != nil || status != http.StatusOK {
+				errs <- fmt.Errorf("client %d upload answered %d: %v", client, status, err)
+				return
+			}
+			if status, content, err := sendCacheRequest(http.MethodGet, cache.URL()+nxArtifactsPath+"/"+hash, cacheTestToken, ""); err != nil || status != http.StatusOK || content != body {
+				errs <- fmt.Errorf("client %d read %d %q: %v", client, status, content, err)
+				return
+			}
+			errs <- nil
+		}()
+	}
+	for range clients {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// TestNxUploadsOfOneHashKeepTheFirst: concurrent Nx uploads of one hash store
+// one of them whole and tell every other one 409, so a stored artifact is
+// never replaced, as Nx's specification requires.
+func TestNxUploadsOfOneHashKeepTheFirst(t *testing.T) {
+	directory := t.TempDir()
+	cache, err := startRemoteCache(directory, cacheTestToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.close()
+	const uploads = 16
+	statuses := make(chan int, uploads)
+	for upload := range uploads {
+		go func() {
+			status, _, _ := sendCacheRequest(http.MethodPut, cache.URL()+nxArtifactsPath+"/"+cacheTestNxHash, cacheTestToken, fmt.Sprintf("upload %02d", upload))
+			statuses <- status
+		}()
+	}
+	accepted := 0
+	for range uploads {
+		switch status := <-statuses; status {
+		case http.StatusOK:
+			accepted++
+		case http.StatusConflict:
+		default:
+			t.Errorf("a concurrent upload answered %d", status)
+		}
+	}
+	stored, err := os.ReadFile(filepath.Join(directory, cacheTestNxHash))
+	if accepted != 1 || err != nil || !strings.HasPrefix(string(stored), "upload ") || len(stored) != len("upload 00") {
+		t.Errorf("%d uploads were accepted and %q stored: %v", accepted, stored, err)
+	}
+}
+
+// TestRemoteCacheRowsMustHitEveryPackageOnce: a row passes only when its
+// record holds one accepted upload and one served download per package; a
+// miss, a second download, a download without an upload or a record cut at
+// its limit fails it.
+func TestRemoteCacheRowsMustHitEveryPackageOnce(t *testing.T) {
+	hit := func(prefix, hash string, upload int) []remoteCacheRequest {
+		return []remoteCacheRequest{{Method: http.MethodGet, Path: prefix + "/" + hash, Status: http.StatusNotFound},
+			{Method: http.MethodPut, Path: prefix + "/" + hash, Status: upload}, {Method: http.MethodGet, Path: prefix + "/" + hash, Status: http.StatusOK}}
+	}
+	turbo := append(append([]remoteCacheRequest{{Method: http.MethodGet, Path: turboStatusPath, Status: http.StatusOK}},
+		hit(turboArtifactsPath, "aa", http.StatusAccepted)...), hit(turboArtifactsPath, "bb", http.StatusAccepted)...)
+	nx := append(hit(nxArtifactsPath, "aa", http.StatusOK), hit(nxArtifactsPath, "bb", http.StatusOK)...)
+	for name, expected := range map[string]struct {
+		requests  []remoteCacheRequest
+		isDropped bool
+		isHeld    bool
+	}{
+		"Turborepo hits both":     {turbo, false, true},
+		"Nx hits both":            {nx, false, true},
+		"one package missed":      {nx[:5], false, false},
+		"served twice":            {append(slices.Clone(nx), remoteCacheRequest{Method: http.MethodGet, Path: nxArtifactsPath + "/aa", Status: http.StatusOK}), false, false},
+		"served without upload":   {append(slices.Clone(nx), remoteCacheRequest{Method: http.MethodGet, Path: nxArtifactsPath + "/cc", Status: http.StatusOK}), false, false},
+		"record cut at its limit": {nx, true, false},
+	} {
+		if err := verifyRemoteCacheHits(expected.requests, expected.isDropped, 2); (err == nil) != expected.isHeld {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestACacheIsClosedAndRecordedWhateverTheRunEndsWith: the cache closes and
+// writes its record after a run that failed, and an earlier timeout of a
+// remote-cache row skips its later repetitions, so a hung client costs one
+// run timeout per row.
+func TestACacheIsClosedAndRecordedWhateverTheRunEndsWith(t *testing.T) {
+	directory, evidence := t.TempDir(), t.TempDir()
+	cache, err := startRemoteCache(directory, cacheTestToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheRequest(t, http.MethodGet, cache.URL()+nxArtifactsPath+"/"+cacheTestNxHash, cacheTestToken, "")
+	if err := closeRowCache(cache, 0, evidence); err != nil {
+		t.Fatal(err)
+	}
+	var record remoteCacheEvidence
+	if err := readJSON(filepath.Join(evidence, remoteCacheRequestsFileName), &record); err != nil || len(record.Requests) != 1 {
+		t.Fatalf("the closed cache kept %+v: %v", record, err)
+	}
+	if _, err := http.Get(cache.URL() + turboStatusPath); err == nil {
+		t.Error("the cache still answers after close")
+	}
+	row := modesRow{Mode: manualSplitMode, Runner: bunRunner, Delivery: remoteCacheDelivery}
+	timedOut := map[modesRow]bool{}
+	if skippedRun(row, 1, timedOut) != nil {
+		t.Fatal("a row was skipped before any timeout")
+	}
+	timedOut[row] = true
+	skipped := skippedRun(row, 2, timedOut)
+	if skipped == nil || skipped.Status != failedStatus || skipped.Reason == "" || skipped.WallSeconds != nil {
+		t.Fatalf("a timed-out remote-cache row ran again or left %+v", skipped)
+	}
+	harness := modesRow{Mode: manualSplitMode, Runner: bunRunner, Delivery: harnessDelivery}
+	timedOut[harness] = true
+	if skippedRun(harness, 2, timedOut) != nil {
+		t.Error("a row of another delivery was skipped")
 	}
 }

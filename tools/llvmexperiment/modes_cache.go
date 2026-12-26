@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -50,9 +51,14 @@ const (
 	remoteCacheTruncatedFormat     = "remote cache upload of %s carried %d of its %d bytes"
 	remoteCacheUnknownRouteFormat  = "remote cache has no %s %s"
 	remoteCacheRequestsDroppedText = "remote cache stopped recording requests at its limit"
+	remoteCacheHitsErrorFormat     = "remote cache record holds %d artifacts with one accepted upload and one served download each, of %d packages: %s"
 )
 
-var remoteCacheHash = regexp.MustCompile(remoteCacheHashPattern)
+var (
+	remoteCacheHash = regexp.MustCompile(remoteCacheHashPattern)
+	// errArtifactStored is an Nx upload of a hash already stored.
+	errArtifactStored = errors.New("remote cache artifact is already stored")
+)
 
 // remoteCacheRequest is one request the server answered, its times in
 // seconds since the Unix epoch on the shared host clock.
@@ -190,12 +196,14 @@ func (cache *remoteCacheServer) artifact(writer http.ResponseWriter, request *ht
 	case http.MethodGet, http.MethodHead:
 		return cache.download(writer, request, path)
 	case http.MethodPut:
-		if accepted == http.StatusOK {
-			if _, err := os.Stat(path); err == nil {
-				return reply(writer, http.StatusConflict, "")
-			}
+		isExclusive := accepted == http.StatusOK
+		if _, err := os.Stat(path); err == nil && isExclusive {
+			return reply(writer, http.StatusConflict, "")
 		}
-		size, err := cache.upload(request, hash, path)
+		size, err := cache.upload(request, hash, path, isExclusive)
+		if errors.Is(err, errArtifactStored) {
+			return reply(writer, http.StatusConflict, "")
+		}
 		if err != nil {
 			return reply(writer, http.StatusBadRequest, err.Error())
 		}
@@ -228,10 +236,12 @@ func (cache *remoteCacheServer) download(writer http.ResponseWriter, request *ht
 	return http.StatusOK, written
 }
 
-// upload stores the body under a temporary name and renames it into place
+// upload stores the body under a temporary name and moves it into place
 // only once every declared byte has arrived, so a stopped upload never
-// leaves a readable artifact.
-func (cache *remoteCacheServer) upload(request *http.Request, hash, path string) (int64, error) {
+// leaves a readable artifact. An exclusive upload (Nx's) is linked into place,
+// which fails when the hash is stored already, so two concurrent uploads of
+// one hash keep the first; another (Turborepo's) is renamed over it.
+func (cache *remoteCacheServer) upload(request *http.Request, hash, path string, isExclusive bool) (int64, error) {
 	if request.ContentLength < 0 || request.ContentLength > remoteCacheArtifactLimitBytes {
 		return 0, fmt.Errorf(remoteCacheLengthErrorFormat, hash, request.ContentLength, remoteCacheArtifactLimitBytes)
 	}
@@ -247,7 +257,16 @@ func (cache *remoteCacheServer) upload(request *http.Request, hash, path string)
 	if written != request.ContentLength {
 		return written, fmt.Errorf(remoteCacheTruncatedFormat, hash, written, request.ContentLength)
 	}
-	return written, os.Rename(temporary.Name(), path)
+	if !isExclusive {
+		return written, os.Rename(temporary.Name(), path)
+	}
+	if err := os.Link(temporary.Name(), path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return written, errArtifactStored
+		}
+		return written, err
+	}
+	return written, nil
 }
 
 func reply(writer http.ResponseWriter, status int, text string) (int, int64) {
@@ -262,6 +281,59 @@ func replyJSON(writer http.ResponseWriter, status int, body string) (int, int64)
 	writer.WriteHeader(status)
 	io.WriteString(writer, body)
 	return status, 0
+}
+
+// verifyRemoteCacheHits holds a remote-cache row to its record: every
+// package's outputs uploaded once and accepted, and served once, so the
+// restore run's outputs came from this cache and from nowhere else. A hash
+// uploaded or served more than once, or served without an upload, is
+// refused, and so is a record that stopped at its limit.
+func verifyRemoteCacheHits(requests []remoteCacheRequest, isDropped bool, packages int) error {
+	type tally struct{ uploads, downloads int }
+	hashes := map[string]*tally{}
+	for _, request := range requests {
+		hash, isArtifact := artifactHashOf(request.Path)
+		if !isArtifact {
+			continue
+		}
+		if hashes[hash] == nil {
+			hashes[hash] = &tally{}
+		}
+		switch {
+		case request.Method == http.MethodPut && request.Status >= http.StatusOK && request.Status < http.StatusMultipleChoices:
+			hashes[hash].uploads++
+		case request.Method == http.MethodGet && request.Status == http.StatusOK:
+			hashes[hash].downloads++
+		}
+	}
+	hits, problems := 0, []string{}
+	for hash, counted := range hashes {
+		switch {
+		case counted.uploads == 1 && counted.downloads == 1:
+			hits++
+		case counted.uploads != 0 || counted.downloads != 0:
+			problems = append(problems, fmt.Sprintf("%s uploaded %d and served %d times", hash, counted.uploads, counted.downloads))
+		}
+	}
+	if isDropped {
+		problems = append(problems, remoteCacheRequestsDroppedText)
+	}
+	if hits != packages || len(problems) > 0 {
+		sort.Strings(problems)
+		return fmt.Errorf(remoteCacheHitsErrorFormat, hits, packages, strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// artifactHashOf is the hash an artifact request names, by either tool's path.
+func artifactHashOf(path string) (string, bool) {
+	for _, prefix := range []string{turboArtifactsPath + "/", nxArtifactsPath + "/"} {
+		hash, isArtifact := strings.CutPrefix(path, prefix)
+		if isArtifact && remoteCacheHash.MatchString(hash) {
+			return hash, true
+		}
+	}
+	return "", false
 }
 
 // remoteCacheEvidence is the cache's record of one repetition: every request
