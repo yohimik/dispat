@@ -625,7 +625,7 @@ func TestNewCellsGiveEachToolItsStaticSplits(t *testing.T) {
 		modes []string
 	}{
 		{skew, dispatTool, []string{compilationMode, interpretationMode, hybridMode, localMode}},
-		{skew, nxTool, []string{manualSplitMode, roundRobinMode, bestSplitMode, localMode}},
+		{skew, nxTool, []string{manualSplitMode, bestSplitMode, localMode}},
 		{long, lernaTool, []string{manualSplitMode, localMode}},
 		{ladder, nxTool, []string{wavesMode, serialMode, localMode}},
 	} {
@@ -655,6 +655,12 @@ func TestNewCellsGiveEachToolItsStaticSplits(t *testing.T) {
 	}
 	if got := loads(bestSplitMode); !slices.Equal(got, []int{4700, 4700}) {
 		t.Errorf("the split by known durations holds %v ms per executor", got)
+	}
+	turns, durations := comparisonWaves(fixture, skew, roundRobinMode)[0], comparisonWaves(fixture, skew, bestSplitMode)[0]
+	for index := range turns {
+		if !slices.Equal(turns[index].Packages, durations[index].Packages) {
+			t.Errorf("in skew round-robin gives executor %d %v and best-split %v, so the cell must run both", index+1, turns[index].Packages, durations[index].Packages)
+		}
 	}
 	ladderFixture := newModesFixture(t.TempDir(), ladder)
 	waves := comparisonWaves(ladderFixture, ladder, wavesMode)

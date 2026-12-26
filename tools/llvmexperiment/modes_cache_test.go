@@ -167,7 +167,7 @@ func TestReadingCRunsEachToolsFastestSplitThroughItsRemoteCache(t *testing.T) {
 		t.Errorf("the harness's delivery ran remote-cache rows: %v", rows)
 	}
 	byHand := modesRowsFor(modesRowsSelection{Cell: skew, Tool: lernaTool, Modes: modes, Delivery: remoteCacheDelivery})
-	want := []modesRow{{manualSplitMode, npmRunner, remoteCacheDelivery}, {roundRobinMode, npmRunner, remoteCacheDelivery}, {bestSplitMode, npmRunner, remoteCacheDelivery}}
+	want := []modesRow{{manualSplitMode, npmRunner, remoteCacheDelivery}, {bestSplitMode, npmRunner, remoteCacheDelivery}}
 	if !slices.Equal(byHand, want) {
 		t.Errorf("lerna by hand ran %v, want %v", byHand, want)
 	}

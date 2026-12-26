@@ -122,7 +122,7 @@ var dispatPackageScriptModes = map[string][]string{
 var cheapestStartModes = map[string][]string{
 	wideCellName:   {manualSplitMode, localMode},
 	chainCellName:  {serialMode, localMode},
-	skewCellName:   {roundRobinMode, bestSplitMode, localMode},
+	skewCellName:   {bestSplitMode, localMode},
 	longCellName:   {manualSplitMode, localMode},
 	ladderCellName: {wavesMode, localMode},
 	chainsCellName: {bestSplitMode, localMode},
@@ -421,7 +421,10 @@ func modesFor(cell modesCell, tool, requested string) ([]string, string) {
 	return comparisonModesOf(cell), ""
 }
 
-// comparisonModesOf is every static split of a cell and its local run.
+// comparisonModesOf is every distinct static split of a cell and its local
+// run. In skew, round-robin gives each executor exactly the packages
+// best-split gives it (the two 4 s builds first, then the short ones dealt in
+// turn), so the cell runs best-split alone rather than the same run twice.
 func comparisonModesOf(cell modesCell) []string {
 	switch {
 	case cell.Shape == chainsShape:
@@ -431,7 +434,7 @@ func comparisonModesOf(cell modesCell) []string {
 	case cell.Shape == chainShape:
 		return []string{serialMode, localMode}
 	case len(cell.BuildHoldsMilliseconds) > 0:
-		return []string{manualSplitMode, roundRobinMode, bestSplitMode, localMode}
+		return []string{manualSplitMode, bestSplitMode, localMode}
 	}
 	return []string{manualSplitMode, localMode}
 }
