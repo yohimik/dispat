@@ -66,9 +66,8 @@ func (a *App) reconcilePriorFirstRun(ctx context.Context) error {
 	}
 	defer journal.close()
 	if identity.AdmissionState == firstRunAdmissionInertState {
-		// The probes go first, while the run's release lock still keeps
-		// other releases out: a run that takes that lock next never meets
-		// them.
+		// Attempt probe retirement while the old lock still excludes other
+		// releases. Probe retirement can leave refs behind.
 		a.retireOverRunProbes(ctx, identity)
 		if err := a.reconcileUnstartedReleaseLocks(ctx, identity); err != nil {
 			return err

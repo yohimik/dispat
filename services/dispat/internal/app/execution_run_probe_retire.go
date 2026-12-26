@@ -20,13 +20,12 @@ const (
 	retainedRunProbeRetireBootstrapRunLogField = "bootstrapRun"
 )
 
-// retireOverRunProbes deletes the probe branches a run of this checkout left
-// when it stopped before any node was admitted. The run is over: its journal
-// was reopened under the checkout's gate, which its process held for its
-// whole life. Its bootstrap names the mailbox, and only probes whose signed
-// assignment names that run and bootstrap are deleted, at the tips read. A
-// probe it cannot authenticate stays, and the next preflight names it if it
-// keeps a node from answering.
+// retireOverRunProbes attempts to delete probe branches left before
+// admission. The caller holds the same checkout gate that the original
+// process held during its run. The bootstrap names the mailbox. Only a probe whose
+// signed assignment names the run and bootstrap is eligible for deletion
+// at the tip read. A failed deletion or missing authentication leaves the
+// probe for a later preflight to diagnose.
 func (a *App) retireOverRunProbes(ctx context.Context, identity firstRunIdentity) {
 	settings := a.cfg.Execution
 	if identity.BootstrapOID == retainedRunAbsentValueText || settings == nil ||

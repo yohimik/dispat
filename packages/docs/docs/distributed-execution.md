@@ -1462,10 +1462,12 @@ An orchestrator that stopped while it waited for the probe answers, or after a p
 the roster, leaves its probe branches under `refs/heads/dispat-worker-*` and the inert task refs and empty notice
 slots it had already created under `refs/heads/dispat-task-*` and `refs/heads/dispat-slot-*`, with no
 `dispat-ledger-*` or `dispat-graph-*` branch. No node claimed anything from them, since a node acts only on a notice.
-The next `dispat release` or `dispat run` in the same checkout deletes that run's probes at the tips it read, once
-each probe's signed assignment names the stopped run, and then settles its release locks, before it sends its own
-probes. It leaves the inert task refs and notice slots in place. A node answers the probes it finds in the order of
-their names, so a probe of another run can keep it from a new run's probe. Where a node misses the preflight wait
+The next `dispat release` or `dispat run` in the same checkout attempts to retire the stopped run's probes before
+settling its release locks. It tries to delete a probe at the tip it read only when the signed assignment names the
+stopped run and its bootstrap. A missing signing key or a refused deletion can leave probes behind even when the
+old lock is settled. Recovery leaves the inert task refs and notice slots in place. A node answers the probes it
+finds in name order, so an unanswered probe earlier in that order can delay a new run's reply. Where a node misses
+the preflight wait
 beside such a probe that is still unanswered and that the run cannot prove is over, the refusal adds it to the usual
 explanation: `the mailbox also holds unanswered probe branches of another run for this node (<branches>)`. Delete
 those branches once no orchestrator of that run is still running.
