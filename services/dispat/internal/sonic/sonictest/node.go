@@ -105,6 +105,8 @@ type Node struct {
 	controls settlementControls
 	// history is how state read at an earlier block is answered.
 	history pastState
+	// requests counts the HTTP requests of clients, the tests' own fake_ calls left out.
+	requests clientRequests
 }
 
 // Sent is one applied transaction.
@@ -147,7 +149,7 @@ func (n *Node) Handler() (http.Handler, error) {
 	if err := server.RegisterName("fake", &adminService{n}); err != nil {
 		return nil, err
 	}
-	return server, nil
+	return countingHandler{counter: &n.requests, next: server}, nil
 }
 
 // Serve starts an HTTP server on loopback; the caller closes it.
