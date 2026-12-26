@@ -321,8 +321,8 @@ func (w *linkWalk) enter(node *linkNode, peer, path string) (*linkNode, error) {
 			"E330: linked fleet: repository %q link path %q: %w", node.identity, path, err))
 	}
 	uninitialized := fmt.Errorf(
-		"E330: linked fleet: repository %q is not initialized at %s; run `git submodule update --init -- %s` in %s",
-		peer, root, path, node.root)
+		"E330: linked fleet: repository %q is not initialized at %s; run `git submodule update --init -- %s` in %s, or `%s` in %s to initialize every fleet link at its branch tip",
+		peer, root, path, node.root, FleetLinksInitCommand, w.order[0].root)
 	resolved, err := canonicalRepositoryRoot(root)
 	if err != nil {
 		return nil, w.refuse(DiagnosticRepositoryInvalid, node.identity, peer, uninitialized)

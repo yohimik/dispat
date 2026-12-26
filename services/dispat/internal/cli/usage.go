@@ -380,7 +380,7 @@ With no webhooks configured the command does nothing and exits 0.`,
 	},
 	{
 		name:  cmdCompute,
-		short: "derive dependencies and starting versions, or resolve Docker image digests",
+		short: "derive dependencies and starting versions, resolve Docker image digests, or initialize fleet links",
 		long: `Use dispat compute docker to resolve Docker and BuildKit image tags.
 Preview missing or outdated pins by default, use --check to detect drift,
 --write to apply all updates or --interactive to select them individually.
@@ -406,8 +406,15 @@ with at most two neighbors per repository; existing branches are refused.
 links that conflict with that shape. Neither mode removes existing links.
 Chain previews the next joining edge. --write rereads each new checkout
 before extending the chain; --interactive applies only selected suggestions.
-Links are proposed without changes unless --write or --interactive is used.`,
-		flags: append([]string{"write", "interactive", "check", "topology"}, selectionFlags...),
+Links are proposed without changes unless --write or --interactive is used.
+
+--init does only one thing in a linked fleet: it initializes every fleet link
+the entry reaches, nested links included, and checks each out at its branch
+tip. It suggests nothing and changes no configuration, and it refuses to move
+a link checkout that holds uncommitted changes or commits its remote does not
+have. Run it after a clone of any repository of the fleet, in CI too, so every
+command composes the whole fleet as it is now.`,
+		flags: append([]string{"write", "interactive", "check", "topology", computeInitFlagName}, selectionFlags...),
 	},
 	{
 		name: cmdMiner, args: "[jobs | status | reputation | earnings | withdraw | stake | juror | pool | case | verify-deployment]",

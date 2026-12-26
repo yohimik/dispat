@@ -290,6 +290,10 @@ func (r *runner) validateFlags() (int, bool) {
 		r.boot.Error().Msg("--topology cannot change Docker image pins")
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
+	if cmd == cmdCompute && *r.o.computeInit && r.isComputeInitCombined() {
+		r.boot.Error().Msg(computeInitAloneErrorText)
+		return invalidInvocationExitCode, invocationValidationCompleteState
+	}
 	if sweepCommand(cmd) && !app.IsValidOnError(*r.o.onError) {
 		r.boot.Error().Str("on-error", *r.o.onError).Msgf("unknown --on-error value (want %q or %q)",
 			app.OnErrorSkip, app.OnErrorContinue)
@@ -1360,6 +1364,12 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 			return 1
 		}
 	case cmdCompute:
+		if *o.computeInit {
+			if a.InitFleetLinks(ctx, cfgPath, r.stdout) != nil {
+				return 1
+			}
+			return 0
+		}
 		compute := a.Compute
 		if r.inv.computeDocker {
 			compute = a.ComputeDocker

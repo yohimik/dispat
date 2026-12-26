@@ -47,6 +47,7 @@ type options struct {
 	// compute
 	computeTopology                  *string
 	computeWrite, computeInteractive *bool
+	computeInit                      *bool
 
 	// self-update
 	suRelease                         *string
@@ -172,13 +173,13 @@ func (o *options) declareSemverFlags(fs *pflag.FlagSet) {
 // the configuration files, the environment files, the concurrency override and
 // the logging overrides.
 func (o *options) declareGlobalFlags(fs *pflag.FlagSet) {
-	o.root = fs.String("root", ".", "monorepo root folder")
+	o.root = fs.String("root", ".", "repository root folder: the monorepo, the control repository or the linked fleet repository the command runs in")
 	o.cfgName = fs.String("config", "dispat.json",
 		"config file, a path relative to --root or an absolute path; when not set, the first of dispat.json, dispat.yaml, dispat.yml, dispat.toml that exists")
 	o.configs = fs.StringArray("configs", nil,
 		"import a repository-local config, relative to the control repository root (repeatable; imports imply --polyrepo)")
 	o.polyrepo = fs.Bool("polyrepo", false,
-		"treat configured package paths as initialized git-submodule repositories with independent histories and release records")
+		"control repository: treat its submodules as source repositories with their own histories and release records (--polyrepo=false keeps pointer history); in a linked fleet the links are followed without it, and --polyrepo=false releases this repository alone")
 	o.envFiles = fs.StringArray("env-file", nil,
 		"read environment variables from this file instead of ./.env (repeatable, later files win); variables the environment already sets are kept")
 	fs.IntSlice("concurrency", nil, "override the configured concurrency: one value for both stages, or build,publish (e.g. 4,2); dispat run uses the build value")
@@ -206,6 +207,31 @@ func (o *options) declareSelectionFlags(fs *pflag.FlagSet) {
 		"narrow to every package of the named versioning groups (repeatable, comma-separated, '*' globs); a group is a versionGroups entry or a space that versions as one, so it may cross spaces")
 }
 
+// computeInitFlagName is compute's flag that only initializes a linked
+// fleet's links; compute's other flags are refused beside it.
+const (
+	computeInitFlagName       = "init"
+	computeInitAloneErrorText = "--init only initializes the links of a linked fleet; it takes no other compute flag, no package selection and no docker action"
+)
+
+// computeFlagsBesideInit are the compute flags that change what compute
+// suggests or writes, none of which --init does.
+var computeFlagsBesideInit = append([]string{"write", "interactive", "check", "topology"}, selectionFlags...)
+
+// isComputeInitCombined reports whether --init was given beside anything that
+// would make compute do more than initialize links.
+func (r *runner) isComputeInitCombined() bool {
+	if r.inv.computeDocker {
+		return true
+	}
+	for _, name := range computeFlagsBesideInit {
+		if r.fs.Changed(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // declareSetupFlags declares the flags of init, preview and compute, and
 // --check, which compute, self-update and install share.
 func (o *options) declareSetupFlags(fs *pflag.FlagSet) {
@@ -220,6 +246,8 @@ func (o *options) declareSetupFlags(fs *pflag.FlagSet) {
 		"apply every suggestion to the config file")
 	o.computeInteractive = fs.BoolP("interactive", "i", false,
 		"confirm each suggestion before applying it")
+	o.computeInit = fs.Bool(computeInitFlagName, false,
+		"linked fleet: initialize every fleet link the entry reaches, nested links included, and check each out at its branch tip; nothing else is changed (run it after a clone, in CI too)")
 	o.check = fs.Bool("check", false,
 		"report only, changing nothing, and exit 1 when there is something to do: for compute, config suggestions; for self-update, a release it would install; for install, a file the destination does not already hold (CI gate)")
 }
