@@ -42,18 +42,21 @@ func (j *interruptedExposure) saveExposure(_ context.Context, entries []exposure
 
 func TestJournalFailuresPreservePendingExposureUntilOneSuccessfulCommit(t *testing.T) {
 	const (
-		job         = "new"
-		previous    = "old"
-		client      = "client"
-		failure     = "journal unavailable"
-		amount      = 17
-		n           = 1
-		invalid     = "invalid"
-		badMultiple = -1
+		job              = "new"
+		previous         = "old"
+		client           = "client"
+		failure          = "journal unavailable"
+		amount           = 17
+		n                = 1
+		invalid          = "invalid"
+		badMultiple      = -1
+		clientWallet     = "0x00000000000000000000000000000000000000c1"
+		jurorBond        = "100 S"
+		rewardParseError = "expected a nonnegative amount in S with at most 18 fractional digits"
 	)
 	ctx := t.Context()
 	fail := errors.New(failure)
-	ledger := newExposureLedger(bondedCaps{}, zerolog.Nop())
+	ledger := newExposureLedger(bondedCaps{exposureMultiple: defaultClientExposureMultiple}, zerolog.Nop())
 	j := &interruptedExposure{heldErr: fail}
 	_, err := ledger.current(ctx, j)
 	require.ErrorIs(t, err, fail)
@@ -65,7 +68,10 @@ func TestJournalFailuresPreservePendingExposureUntilOneSuccessfulCommit(t *testi
 	require.Len(t, j.entries, n)
 	require.Equal(t, previous, j.entries[0].Job)
 	j.entries = nil
-	require.Error(t, ledger.admit(ctx, j, job, Offer{Reward: invalid}))
+	bond, err := models.ParseSonicAmount(jurorBond)
+	require.NoError(t, err)
+	invalidOffer := Offer{Reward: invalid, ClientWallet: clientWallet, DependableJurorBondWei: bond}
+	require.EqualError(t, ledger.admit(ctx, &interruptedExposure{}, job, invalidOffer), rewardParseError)
 	require.Empty(t, ledger.pending)
 	cfg := &models.MinerConfig{Economics: &models.MinerEconomics{ClientExposureMultiple: badMultiple}}
 	require.EqualError(t, checkBondedCaps(cfg, Offer{}, big.NewInt(amount)), clientExposureMultipleError)
