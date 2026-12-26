@@ -21,7 +21,7 @@ func TestCommitCleanupBoundsAHungGitOnItsClock(t *testing.T) {
 	t.Setenv("PATH", bin)
 	path := filepath.Join(t.TempDir(), "message")
 	require.NoError(t, os.WriteFile(path, []byte("feat(core): add\n"), 0o600))
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	hook := commitHook{scheduler: scheduler, interrupts: newTestInterrupts(t)}
 	answered := make(chan error, 1)
 	go func() {

@@ -366,7 +366,7 @@ func TestLockRefusalNamesTheHolder(t *testing.T) {
 		message: "dispat release lock\n\nhost ci-7\npid 4242\nat " +
 			now.Add(-3*time.Hour-12*time.Minute).Format(time.RFC3339Nano) + "\n",
 	}
-	clk := clock.NewMock(clock.MockOptions{Start: now})
+	clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: now}})
 	lock := NewLock(clk, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})})
 
 	err := lock.Acquire(context.Background())

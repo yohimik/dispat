@@ -211,7 +211,7 @@ func TestSlotKindNamesWhatIsInTheWay(t *testing.T) {
 // afterAbandonment is a clock that reads two abandonment periods from now, so
 // a leftover parked a moment ago is abandoned on it and on it alone.
 func afterAbandonment() *clock.Mock {
-	return clock.NewMock(clock.MockOptions{Start: time.Now().Add(2 * abandonedAfter).Truncate(time.Second)})
+	return clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Now().Add(2 * abandonedAfter).Truncate(time.Second)}})
 }
 
 // assertDatedAt checks that path's modification time is the instant want.

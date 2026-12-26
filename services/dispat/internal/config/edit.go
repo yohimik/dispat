@@ -40,7 +40,7 @@ type PreparedEdit = lib.PreparedEdit
 // PrepareKeys renders every edit against the file's current bytes without
 // writing anything. The caller owns the later atomic write and backup.
 func PrepareKeys(path string, edits []Edit) (*PreparedEdit, error) {
-	return lib.PrepareEdits(context.Background(), lib.PrepareOptions{Path: path, Edits: edits})
+	return lib.PrepareEdits(context.Background(), lib.PrepareOptions{OverrideSettings: lib.PrepareSettings{Path: path, Edits: edits}})
 }
 
 // RenderDependenciesTOML renders the dependencies as a `dependencies` table

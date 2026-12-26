@@ -124,7 +124,7 @@ func restoreRefWording(err error) error {
 	if keyErr == nil {
 		return err
 	}
-	kitText := keyErr.Err.Error()
+	kitText := keyErr.Unwrap().Error()
 	dispatText, ok := dispatRefWording(kitText)
 	if !ok {
 		return err

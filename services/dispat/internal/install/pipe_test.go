@@ -82,7 +82,7 @@ func TestPipeTimesItsRunOnItsClock(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tool.tar.gz")
 	require.NoError(t, os.WriteFile(path, []byte("the payload"), 0o644))
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	var logs bytes.Buffer
 	pipe := NewPipe(scheduler, Pipe{
 		Command: "echo unpacked", Dir: dir,

@@ -145,7 +145,7 @@ func TestNoticeWithoutAClockPanicsAtOnce(t *testing.T) {
 // own timeout, because a failed check sends nothing.
 func TestNoticeWaitsForAnAskedAnswerUpToTheCheckTimeout(t *testing.T) {
 	const pendingTimerCount = 1
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	answers := make(chan selfupdate.Result, 1)
 	var out bytes.Buffer
 	done := make(chan struct{})

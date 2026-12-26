@@ -173,7 +173,7 @@ func TestDoMeasuresTheClientTimeoutOnItsClock(t *testing.T) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.invalid/", nil)
 	require.NoError(t, err)
 	const timeout = 50 * time.Millisecond
-	mock := clock.NewMock(clock.MockOptions{Start: time.Now().Add(-time.Hour)})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Now().Add(-time.Hour)}})
 	answered := make(chan error, 1)
 	go func() {
 		resp, err := Do(mock, &http.Client{Transport: transport, Timeout: timeout}, req)

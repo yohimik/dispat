@@ -103,7 +103,7 @@ func TestComposeWorkspaceWaitsForTheLivePinOfARecordInProgress(t *testing.T) {
 	require.NoError(t, err)
 	pins := &scriptedPins{replies: [][]string{nil, nil, {fixture.advanced}}}
 	const pendingWaitCount = 1
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	type composition struct {
 		workspace *Workspace
 		err       error
@@ -234,7 +234,7 @@ func TestStableLivePinStopsWithItsContext(t *testing.T) {
 	defer cancel()
 	check := fixture.check
 	// A mock nobody advances: only the context can end the wait.
-	check.scheduler = clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	check.scheduler = clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	check.resolve = func(string) ([]string, error) {
 		cancel()
 		return nil, nil

@@ -70,7 +70,7 @@ func TestInstallAndSelfUpdateWithoutAClockRefuseToRun(t *testing.T) {
 // TestReleaseEventsAreStampedOnTheAppClock: the started and finished events
 // carry the App's time, so a run on another clock announces itself on it.
 func TestReleaseEventsAreStampedOnTheAppClock(t *testing.T) {
-	mock := clock.NewMock(clock.MockOptions{Start: clockTestStart()})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: clockTestStart()}})
 	a := New(Settings{Clock: mock, Root: t.TempDir(), Config: &config.File{}, Log: zerolog.Nop()})
 
 	assert.True(t, a.releaseStartedEvent(&plan.Plan{}).Time.Equal(clockTestStart()))
@@ -93,7 +93,7 @@ func TestTriggerStampsItsEventOnTheAppClock(t *testing.T) {
 	t.Cleanup(server.Close)
 	cfg := &config.File{}
 	cfg.Webhooks = []public.WebhookConfig{{URL: server.URL}}
-	mock := clock.NewMock(clock.MockOptions{Start: clockTestStart()})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: clockTestStart()}})
 
 	a := New(Settings{Clock: mock, Root: t.TempDir(), Config: cfg, Log: zerolog.Nop()})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -130,7 +130,7 @@ func TestInstallAgesTheKeptCopyOnItsClock(t *testing.T) {
 	installed := filepath.Join(opts.BinDir, "tool")
 	require.NoError(t, os.WriteFile(installed, []byte("current"), 0o755))
 	require.NoError(t, os.WriteFile(selfupdate.BackupPath(installed), []byte("previous"), 0o755))
-	opts.Clock = clock.NewMock(clock.MockOptions{Start: time.Now().Add(selfupdate.BackupTTL + 24*time.Hour)})
+	opts.Clock = clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Now().Add(selfupdate.BackupTTL + 24*time.Hour)}})
 
 	pending, err := Install(context.Background(), *opts)
 	require.NoError(t, err)

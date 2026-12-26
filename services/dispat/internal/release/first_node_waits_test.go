@@ -15,7 +15,7 @@ import (
 // when it first became ready to when it starts, a later readiness question
 // does not move it, and it is answered for once.
 func TestFirstNodeWaitsAreMeasuredOnce(t *testing.T) {
-	clk := clock.NewMock(clock.MockOptions{Start: time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)})
+	clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)}})
 	waits := newFirstNodeWaits(clk)
 	frame := task{pkg: "a", kind: taskVersion}
 	waits.ready(frame)
@@ -39,7 +39,7 @@ func TestFirstNodeWaitsAreMeasuredOnce(t *testing.T) {
 // that became ready before it, and not behind one that became ready after it,
 // by the instants their clock read.
 func TestFirstNodeTurnsOrderOnTheirClock(t *testing.T) {
-	clk := clock.NewMock(clock.MockOptions{Start: time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)})
+	clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)}})
 	turns := newFirstNodeTurns(clk)
 	earlyFrame, publication := task{pkg: "a", kind: taskVersion}, task{pkg: "b", kind: taskPublish}
 	turns.frameReady(earlyFrame)

@@ -41,7 +41,7 @@ type recordingScheduler struct {
 }
 
 func newRecordingScheduler(start time.Time) recordingScheduler {
-	return recordingScheduler{Mock: clock.NewMock(clock.MockOptions{Start: start}), sleeps: make(chan time.Duration, maxAttempts)}
+	return recordingScheduler{Mock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: start}}), sleeps: make(chan time.Duration, maxAttempts)}
 }
 
 func (r recordingScheduler) Sleep(ctx context.Context, interval time.Duration) error {
@@ -132,7 +132,7 @@ func TestRetryLadderRunsOnTheDispatcherClock(t *testing.T) {
 // TestFlushBoundRunsOnTheDispatcherClock: Close gives a delivery that hangs
 // exactly the flush timeout on the dispatcher's clock, and no more.
 func TestFlushBoundRunsOnTheDispatcherClock(t *testing.T) {
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	unblock := make(chan struct{})
 	entered := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

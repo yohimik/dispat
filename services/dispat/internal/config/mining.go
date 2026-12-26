@@ -277,5 +277,5 @@ func renamedMiningKey(err error) string {
 	if !errors.As(err, &unknown) {
 		return ""
 	}
-	return renamedMiningKeys[strings.ToLower(unknown.Key[strings.LastIndex(unknown.Key, keyDelim)+1:])]
+	return renamedMiningKeys[strings.ToLower(unknown.Key()[strings.LastIndex(unknown.Key(), keyDelim)+1:])]
 }

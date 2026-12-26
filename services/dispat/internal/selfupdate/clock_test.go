@@ -41,7 +41,7 @@ func TestReplaceDatesTheBackupOnItsClock(t *testing.T) {
 	fakeBinary(t, incoming, "1.1.0")
 	swapped := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
-	backup, err := Replace(clock.NewMock(clock.MockOptions{Start: swapped}), exe, incoming)
+	backup, err := Replace(clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: swapped}}), exe, incoming)
 	require.NoError(t, err)
 	info, err := os.Stat(backup)
 	require.NoError(t, err)
@@ -114,7 +114,7 @@ func TestRollbackRunsBothBinariesOnItsClockAndContext(t *testing.T) {
 				require.NoError(t, os.WriteFile(exe, hang, 0o755))
 			}
 			start := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-			scheduler := clock.NewMock(clock.MockOptions{Start: start})
+			scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: start}})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			type outcome struct {
@@ -172,7 +172,7 @@ func TestInstallDatesTheBackupOnItsClock(t *testing.T) {
 	// download this install is about to move into place.
 	installed := time.Now().Truncate(time.Second).Add(time.Minute)
 
-	i := NewInstaller(clock.NewMock(clock.MockOptions{Start: installed}), InstallerSettings{Exe: exe})
+	i := NewInstaller(clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: installed}}), InstallerSettings{Exe: exe})
 	backup, err := i.Install(context.Background(), asset)
 	require.NoError(t, err)
 	assertDatedAt(t, backup, installed)
@@ -189,7 +189,7 @@ func TestAFirstInstallDatesTheBackupItKeepsOnItsClock(t *testing.T) {
 	require.NoError(t, os.WriteFile(incoming, []byte("incoming"), 0o755))
 	installed := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 
-	backup, err := Replace(clock.NewMock(clock.MockOptions{Start: installed}), exe, incoming)
+	backup, err := Replace(clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: installed}}), exe, incoming)
 	require.NoError(t, err)
 	require.Equal(t, BackupPath(exe), backup)
 	assertDatedAt(t, backup, installed)
@@ -218,7 +218,7 @@ func TestRunningABinaryIsBoundedOnItsClock(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+			scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 			answered := make(chan error, 1)
 			go func() { answered <- run(scheduler) }()
 			awaitTimers(t, scheduler, 1)
@@ -263,7 +263,7 @@ func TestDownloadsAreBoundedOnTheirClock(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			scheduler := clock.NewMock(clock.MockOptions{Start: time.Now().Add(-time.Hour)})
+			scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Now().Add(-time.Hour)}})
 			answered := make(chan error, 1)
 			go func() { answered <- c.run(scheduler) }()
 			awaitTimers(t, scheduler, 1)

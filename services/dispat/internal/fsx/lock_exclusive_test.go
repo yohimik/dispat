@@ -52,7 +52,7 @@ func TestLockExclusiveRetriesOnTheSchedulerUntilTheHolderLetsGo(t *testing.T) {
 	defer second.Close()
 	require.NoError(t, LockExclusive(t.Context(), clock.System{}, first))
 
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	acquired := make(chan error, 1)
 	go func() { acquired <- LockExclusive(t.Context(), scheduler, second) }()
 	awaitTimers(t, scheduler, pendingSleepCount)

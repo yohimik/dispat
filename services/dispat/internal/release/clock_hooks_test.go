@@ -287,7 +287,7 @@ func TestRunBoundsItsSettlementHooksOnItsClock(t *testing.T) {
 			if bound == 0 {
 				bound = RecordTimeout
 			}
-			clk := clock.NewMock(clock.MockOptions{Start: clockHooksStart})
+			clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: clockHooksStart}})
 			gate := newClockGate(t)
 			e := NewExecutor(clk, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: &fakeRunner{},
 				Tagger: &fakeTagger{}, Log: zerolog.Nop()})
@@ -327,7 +327,7 @@ func TestFailedPackageDurationRunsOnItsClock(t *testing.T) {
 	const step = 7*time.Minute + 3*time.Second
 	for name, isPanic := range map[string]bool{"a failed stage": false, "a panicked stage": true} {
 		t.Run(name, func(t *testing.T) {
-			clk := clock.NewMock(clock.MockOptions{Start: clockHooksStart})
+			clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: clockHooksStart}})
 			runner := &clockPanickingRunner{clk: clk, step: step, on: "build a", isPanic: isPanic}
 			e := NewExecutor(clk, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: runner,
 				Tagger: &fakeTagger{}, Log: zerolog.Nop()})

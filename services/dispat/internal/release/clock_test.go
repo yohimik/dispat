@@ -76,7 +76,7 @@ func TestLockWithoutAClockRefusesToBeTaken(t *testing.T) {
 func TestLockTagIsDatedByItsClock(t *testing.T) {
 	now := time.Date(2026, time.March, 1, 12, 0, 0, 123456789, time.UTC)
 	git := &fakeLockGit{}
-	lock := NewLock(clock.NewMock(clock.MockOptions{Start: now}),
+	lock := NewLock(clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: now}}),
 		LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})})
 	require.NoError(t, lock.Acquire(t.Context()))
 	require.Len(t, git.messages, 1)
@@ -89,7 +89,7 @@ func TestLockTagIsDatedByItsClock(t *testing.T) {
 // minute per command, so both are exact.
 func TestRunStampsEventsAndDurationsOnItsClock(t *testing.T) {
 	start := time.Date(2026, time.December, 25, 12, 0, 0, 0, time.UTC)
-	clk := clock.NewMock(clock.MockOptions{Start: start})
+	clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: start}})
 	obs := &fakeObserver{}
 	runner := &fakeRunner{}
 	runner.recorded = func(dir, command string) { clk.Advance(time.Minute) }
@@ -157,7 +157,7 @@ func TestRunBoundsItsDetachedWritesOnItsClock(t *testing.T) {
 		"the task outcome":    func(e *Executor, hooks *blockingHooks) { e.TaskOutcomeSettled = hooks.taskOutcome },
 	} {
 		t.Run(name, func(t *testing.T) {
-			clk := clock.NewMock(clock.MockOptions{Start: time.Date(2026, time.December, 25, 0, 0, 0, 0, time.UTC)})
+			clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, time.December, 25, 0, 0, 0, 0, time.UTC)}})
 			hooks := newBlockingHooks()
 			settings := Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: &fakeRunner{},
 				Tagger: &fakeTagger{}, Log: zerolog.Nop()}
@@ -199,7 +199,7 @@ func TestRunBoundsItsDetachedWritesOnItsClock(t *testing.T) {
 // read on the wall clock instead would show at once.
 func TestLockBoundsItsDetachedCallsOnItsClock(t *testing.T) {
 	const maximum = time.Minute
-	clk := clock.NewMock(clock.MockOptions{Start: time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)})
+	clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)}})
 	lock := NewLock(clk, LockSettings{Git: &fakeLockGit{}, Remote: "origin", Log: zerolog.Nop()})
 
 	ctx, cancel := lock.detachedDeadline(context.Background(), maximum)
@@ -243,7 +243,7 @@ func (s *silentRemote) RemoteTagObject(ctx context.Context, _, _ string) (string
 // is bounded by the read timeout, and the next read waits out its pause, both
 // on the lock's clock.
 func TestLockVerificationPacesItsReadsOnItsClock(t *testing.T) {
-	clk := clock.NewMock(clock.MockOptions{Start: time.Date(2026, time.December, 25, 0, 0, 0, 0, time.UTC)})
+	clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, time.December, 25, 0, 0, 0, 0, time.UTC)}})
 	remote := &silentRemote{reads: make(chan struct{}, lockVerifyReads)}
 	lock := NewLock(clk, LockSettings{Git: remote, Remote: "origin", Log: zerolog.Nop()})
 	ctx, cancel := context.WithCancel(context.Background())

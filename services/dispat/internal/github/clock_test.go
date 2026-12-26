@@ -33,7 +33,7 @@ func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
 // measures the call on the releaser's clock, from before the request to the
 // answer.
 func TestReleaserLogsTheElapsedTimeOfItsClock(t *testing.T) {
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scheduler.Advance(3 * time.Second)
 		w.WriteHeader(http.StatusOK)
@@ -66,7 +66,7 @@ func TestReleaserBoundsACallOnItsClock(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-unblock }))
 			defer srv.Close()
 			defer close(unblock)
-			scheduler := clock.NewMock(clock.MockOptions{Start: time.Now().Add(-time.Hour)})
+			scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Now().Add(-time.Hour)}})
 			r := NewReleaser(scheduler, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn",
 				Client: bound.client})
 			call := bound.call

@@ -754,7 +754,7 @@ func TestVerifyHonorsRetryAfter(t *testing.T) {
 	defer srv.Close()
 
 	const pendingWaitCount = 1
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	r := NewReleaser(scheduler, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		retryDelay: time.Millisecond})
 	verified := make(chan error, 1)
@@ -803,7 +803,7 @@ func TestCancelWhileWaitingToRetryAnswersTheCancellation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	scheduler := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}})
 	r := NewReleaser(scheduler, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		retryDelay: time.Minute})
 	ctx, cancel := context.WithCancel(context.Background())
