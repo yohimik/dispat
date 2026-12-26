@@ -486,8 +486,8 @@ The task graph stays the same when work moves to other machines. Only build and 
 frames of the stages the flow defines before the records, can leave this machine: the sign, version and syncLock frames write the working tree every delegated frame is
 snapshotted from, so they run on the orchestrator under the snapshot guard, as every manifest reconciliation must
 (§28.3 of the specification). [Distributed
-execution](../distributed-execution.md) adds no barrier nodes or edges. Before running a stage frame, the executor asks
-the coordinator whether to run it locally or place it on another node.
+execution](../distributed-execution.md) adds no barrier nodes or edges. A stage frame is a task of the signed task
+graph: the executor waits for whichever admitted node claims it, this one included, to report its result.
 
 The stages are data. One ordered table describes sign, version, syncLock, build, test, publish and announce: each
 stage's name and hook spelling, the budget its tasks hold, whether its frame stays on the orchestrator or is placed by
@@ -513,8 +513,8 @@ invocation carries the setting, so every node compiles the same graph. The lock,
 stay where they were, on the machine the release was started on.
 
 `dispat run` reaches the same coordinator from the package sweep rather than from the executor. With worker links the
-task a sweep's `packageWork` hands back asks the coordinator to place it, as a frame of the kind `run` with the script's
-commands and nothing around them, so the sweep keeps its own order, budget and skip cascade and only the place a task
+task a sweep's `packageWork` hands back is a task of the signed task graph, a frame of the kind `run` with the script's
+commands and nothing around them, which whichever admitted node claims it runs, this one included, so the sweep keeps its own order, budget and skip cascade and only the place a task
 runs changes. A sweep takes no release lock: its messages are bound to a generation derived from its own run identity.
 What its tasks declare they write under `runOutputs` is admitted through the same validator as a build output set and
 merged into the orchestrator's checkout once the drain is over, because a merge that ran as each task answered would

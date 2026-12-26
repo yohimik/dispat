@@ -538,12 +538,12 @@ build and before publish. Tests check the build's output and use build placement
 
 - **It reads the build's `runOnly` value** with the build's meaning, and the same `buildPlatforms`. A space's login
   does not pin it, because a login is the publication's affair.
-- **The node that built the package is asked for first.** Its cache already holds the objects the frame reads, and a
-  busy one is passed over rather than waited for.
+- **No node is asked for it first.** Once the build's outputs are admitted, any node of the run that its `runOnly` value
+  and `buildPlatforms` allow may claim it, the node that built the package among them.
 - **The package's own admitted outputs are installed first** on a node that did not build them, together with the
-  provider outputs its build was given, under the same checked input contract. A frame placed on the orchestrator
-  installs nothing: the outputs are already in its checkout. A package that declares no `buildOutputs` hands a node
-  its sources alone, so declare what the test scripts read.
+  provider outputs its build was given, under the same checked input contract. The first node's own pickup installs
+  them the same way, into the checkout it materializes for the task. A package that declares no `buildOutputs` hands
+  a node its sources alone, so declare what the test scripts read.
 - **It produces no output set.** The admitted set stays the one the build reported. What its scripts export travels
   back in the signed result and reaches the publish, as a build's exports do.
 
@@ -551,8 +551,8 @@ The test runs as a separate `<package>:test` task and shares the build budget. I
 field supplies `DISPAT_STAGE` and the hook names. Build work keeps its existing `build` kind; publication is local
 to the orchestrator.
 
-Run the same dispat version on all nodes. An older worker that does not understand the generic `stage` kind leaves the
-task unclaimed; it is placed again and eventually fails the package if no node claims it.
+Run the same dispat version on all nodes: a node whose release reads another bootstrap protocol or compiles another
+task graph refuses the run before any task runs, as [one release per run](#one-release-per-run) describes.
 
 ### Stages of your own
 
@@ -1231,9 +1231,9 @@ Every node of a run must run the same dispat release, and the release that compi
 it. A release can compile a different task graph for the same plan, or change what its nodes exchange: speculative
 version frames change the signed graph digest of every plan in which a consumer versions over its provider's planned
 version, [`overlapPublications`](./configuration/execution.md#overlappublications) is part of the signed run inputs,
-and a new choreography bootstrap protocol changes what every node reads before it claims work. Nodes on different
-releases refuse each other before any task runs, for example with `execution: peer task graph differs from the signed
-run`.
+and a new choreography bootstrap protocol changes what every node reads before it claims work. A node whose
+release reads another bootstrap protocol or compiles another task graph refuses the run before any task runs, for
+example with `execution: peer task graph differs from the signed run`.
 
 To upgrade, let the current run end, stop every choreographer, install the same release on the orchestrator and on
 every node, and start them again. Check each node with `dispat --version`.
