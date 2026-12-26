@@ -986,12 +986,12 @@ func TestARemovalIsNotStarvedByFetchesThatPassIt(t *testing.T) {
 	})
 }
 
-// TestAFetchWaitsForARemovalAtMostItsCloseWindow: behind a fetch that never
+// TestAFetchWaitsOnlyForTheCloseWindowOfOneBlockedRemoval: behind a fetch that never
 // ends, a waiting removal lets every fetch pass until its close window, a
 // fetch that arrives in the window waits behind it for no longer than what
 // is left of the window, and the removal is refused at its bound without
 // having run.
-func TestAFetchWaitsForARemovalAtMostItsCloseWindow(t *testing.T) {
+func TestAFetchWaitsOnlyForTheCloseWindowOfOneBlockedRemoval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		admission := newTestWorktreeAdmission()
 		dir := t.TempDir()

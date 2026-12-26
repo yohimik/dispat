@@ -157,16 +157,12 @@ type worktreeAdmission struct {
 // than run beside what it must not. A variable so a test can shorten it.
 var worktreeAdmissionRemovalWaitBound = time.Minute
 
-// worktreeAdmissionRemovalCloseWindow is the last part of a removal's wait,
-// in which what arrives waits behind it. Before it the removal lets every
-// other invocation pass: it enters at a moment nothing else runs or waits,
-// and holds nothing while it waits. A removal is the one invocation with
-// nothing urgent to do, while a fetch or the next task's checkout held
-// behind it stalls the run, so a fetch waits for a removal at most this
-// long, however long the fetch the removal waits for runs; and a removal
-// still enters once what ran or waited when the window opened has ended,
-// however busy the fetches keep the repository. A variable so a test can
-// change it.
+// worktreeAdmissionRemovalCloseWindow is the final part of a background
+// removal's wait. Until then other invocations may pass it. Each closing
+// removal can delay a fetch by one window. Behind a fetch that outlasts
+// the bound, overlapping windows can keep fetches and adds waiting until
+// that fetch ends. The old order did so from the first removal.
+// Tests shorten the window together with the bound.
 var worktreeAdmissionRemovalCloseWindow = 5 * time.Second
 
 // worktreeAdmissions is the one order every LocalGitx of this process keeps.
