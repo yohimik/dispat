@@ -26,6 +26,10 @@ import (
 // show that it does.
 const worktreeAdmissionWait = 100 * time.Millisecond
 
+// worktreeAdmissionGuard bounds a wait that only a broken order makes
+// endless, so that it fails in place; no outcome is decided by it.
+const worktreeAdmissionGuard = 10 * time.Second
+
 // worktreeAdmissionFetches is how many fetches the race tests make beside the
 // worktrees being added. Without the order about one fetch in twenty-five
 // read a new worktree's HEAD while it was the null object id, so this many
@@ -173,9 +177,20 @@ func TestWorktreeAdmissionBoundsTheWaitOfARemoval(t *testing.T) {
 	admission := newTestWorktreeAdmission()
 	dir := initRepoDir(t)
 	leaveAdd := requireEntered(t, enterInBackground(admission, dir, admissionAdd), "an add enters")
-	leave, err := admission.admit(context.WithoutCancel(t.Context()), dir, admissionRemove, zerolog.Nop())
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	leave()
+	// Only the removal's own bound may end its wait; the guard keeps a lost
+	// bound from hanging the package until its timeout.
+	refused := make(chan error, 1)
+	go func() {
+		leave, err := admission.admit(context.WithoutCancel(t.Context()), dir, admissionRemove, zerolog.Nop())
+		leave()
+		refused <- err
+	}()
+	select {
+	case err := <-refused:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(worktreeAdmissionGuard):
+		require.FailNow(t, "the removal still waits for its turn after its bound")
+	}
 	leaveAdd()
 	requireEntered(t, enterInBackground(admission, dir, admissionRemove), "the removal that gave up holds nothing")()
 }
@@ -199,7 +214,19 @@ func TestARemovalThatDidNotGetItsTurnIsNotRun(t *testing.T) {
 	require.NoError(t, err)
 	invocations := GitInvocations()
 	plumbing = NewPlumbing(git)
-	plumbing.WorktreeRemove(context.WithoutCancel(t.Context()), dir)
+	// The removal's own bound is what has to end it, so its context is one
+	// nothing cancels; the test's guard only keeps a lost bound from
+	// hanging the package until its timeout.
+	refused := make(chan struct{})
+	go func() {
+		defer close(refused)
+		plumbing.WorktreeRemove(context.WithoutCancel(t.Context()), dir)
+	}()
+	select {
+	case <-refused:
+	case <-time.After(worktreeAdmissionGuard):
+		require.FailNow(t, "the removal still waits for its turn after its bound")
+	}
 	require.ErrorIs(t, plumbing.Err(), context.DeadlineExceeded)
 	require.ErrorContains(t, plumbing.Err(), "not run: the worktree removal waited")
 	require.Equal(t, invocations, GitInvocations(), "no git process was started")
