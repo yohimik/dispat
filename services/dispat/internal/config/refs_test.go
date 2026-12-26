@@ -788,19 +788,6 @@ func TestRefWordingRewritesOnlyTheRefusal(t *testing.T) {
 	})
 }
 
-// TestRefWordingLeavesAnUnknownSentence: a loader sentence that only begins
-// like a known one, as a reworded kit release might write it, is left as the
-// loader wrote it rather than cut down to dispat's sentence.
-func TestRefWordingLeavesAnUnknownSentence(t *testing.T) {
-	entry := fmt.Sprintf(fmt.Sprintf(kitRefEntryFormat, lib.ErrRefTarget, refKey), 1)
-	got, ok := dispatRefWording(entry)
-	require.True(t, ok)
-	assert.Equal(t, "$ref[1] must name another config file", got)
-
-	_, ok = dispatRefWording(entry + ": and more")
-	assert.False(t, ok, "text after the index is not the sentence dispat knows")
-}
-
 // TestRefListCycleNamesThePathThatClosedIt: every file a reference names is
 // followed on its own, so a cycle through the second of them is the cycle it
 // is, reported by the way it got there.
@@ -977,4 +964,53 @@ func TestResolveEditNestingIsCapped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(dir, "deep.json"), file)
 	assert.Equal(t, keys, inner)
+}
+
+// TestRefWordingPinsEverySentence: each of the twelve ways a `$ref` can be
+// refused or fail to load reads, in full, exactly as dispat has always
+// written it on the load a user sees, including when the refusal sits in a
+// file another one referenced.
+func TestRefWordingPinsEverySentence(t *testing.T) {
+	const condition = `{"if": "true", "then": "./env.yaml"}`
+	const invalid = "$ref must name another config file, or a list of them"
+	dir := t.TempDir()
+	writeFile(t, dir, "env.yaml", "MiXed: v\n")
+	writeFile(t, dir, "empty.yaml", "")
+	bad := writeFile(t, dir, "bad.json", `{"env": {"$ref": [{"then": 7}, "./env.yaml"]}}`)
+	nested := writeFile(t, dir, "nested.json", `{"env": {"$ref": 7}}`)
+	absent := filepath.Join(dir, "absent.json")
+	_, absentErr := os.ReadFile(absent)
+	require.Error(t, absentErr)
+	root := filepath.Join(dir, "dispat.json")
+	at := func(path string) string { return path + ": env: " }
+
+	for _, tc := range []struct {
+		name, ref, want string
+		isRefusal       bool
+	}{
+		{"no files at all", `[]`, "$ref names no files: the list must hold at least one path", true},
+		{"a file that is not named", `["./env.yaml", 7]`, "$ref[1] must name another config file", true},
+		{"a name that is blank", `["./env.yaml", "  "]`, "$ref[1] must name another config file", true},
+		{"neither a file nor a list", `7`, invalid, true},
+		{"a file that is missing", `["./env.yaml", "./absent.json"]`,
+			`$ref "./absent.json": cannot read ` + absent + ": " + absentErr.Error(), false},
+		{"a file that is empty", `["./env.yaml", "./empty.yaml"]`,
+			`$ref "./empty.yaml": the file is empty, so the key would have no value`, false},
+		{"a condition", condition, invalid, true},
+		{"a condition in the list", `["./env.yaml", ` + condition + `]`, "$ref[1] must name another config file", true},
+		{"in a referenced file", `"./bad.json"`,
+			`$ref "./bad.json": ` + at(bad) + "$ref[0] must name another config file", true},
+		{"an object that is not a condition", `{"then": 7}`, invalid, true},
+		{"an object before a bad entry", `[` + condition + `, 7]`, "$ref[0] must name another config file", true},
+		{"a plain refusal in a referenced file", `"./nested.json"`, `$ref "./nested.json": ` + at(nested) + invalid, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, dir, "dispat.json", `{"env": {"$ref": `+tc.ref+`}}`)
+
+			_, err := Load(root, nil)
+			require.Error(t, err)
+			assert.Equal(t, "config: "+at(root)+tc.want, err.Error())
+			assert.Equal(t, tc.isRefusal, errors.Is(err, lib.ErrRefTarget), "the loader's sentinel survives the rewording")
+		})
+	}
 }

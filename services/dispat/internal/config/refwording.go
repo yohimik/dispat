@@ -7,12 +7,12 @@ package config
 // configuration language has never had them, so an object there is refused as
 // a target that names no file, at the index it sits at, exactly as before.
 // The sentences are dispat's published wording; kit's own name the condition
-// syntax dispat does not offer.
+// syntax dispat does not offer. kit reports a refusal as data, a reason and an
+// index, so the sentence is built from it rather than from kit's text.
 
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	lib "github.com/yohimik/kit/pkg/config"
 )
@@ -20,45 +20,15 @@ import (
 const (
 	refKey = lib.DefaultRefKey
 
-	refTargetErrorMessage   = "$ref must name another config file, or a list of them"
-	refNoFilesErrorFormat   = "%s names no files: the list must hold at least one path"
-	refEntryErrorFormat     = "%s[%d] must name another config file"
-	kitRefNoFilesFormat     = "%s (%s list must hold at least one path)"
-	kitRefEntryFormat       = "%s (invalid entry %s[%%d])"
-	kitRefEntryMatchedCount = 1
-
-	// strings.LastIndex reports a sentence it did not find as this.
-	sentenceNotFound = -1
+	refTargetErrorMessage = "$ref must name another config file, or a list of them"
+	refNoFilesErrorFormat = "%s names no files: the list must hold at least one path"
+	refEntryErrorFormat   = "%s[%d] must name another config file"
 )
 
 // refTargetMask stands in for an object-shaped `$ref` target. Any value that
 // is neither a path nor a list makes the loader refuse the reference as one
 // naming no file, and false is the one no parser can mistake for a path.
 const refTargetMask = false
-
-// refWordedError is a load failure whose refused `$ref` reads in dispat's
-// sentence. The loader's own error stays underneath, so errors.Is and
-// errors.As still find lib.ErrRefTarget and the key that held the value.
-type refWordedError struct {
-	err        error
-	kitText    string
-	dispatText string
-}
-
-// Error replaces the last occurrence of the loader's sentence. The refusal is
-// named once, by the innermost file that holds it, and that file's message
-// ends the rendering; an earlier occurrence is text a directory, a key or a
-// referenced path happens to hold, and stays as written.
-func (e *refWordedError) Error() string {
-	text := e.err.Error()
-	at := strings.LastIndex(text, e.kitText)
-	if at == sentenceNotFound {
-		return text
-	}
-	return text[:at] + e.dispatText + text[at+len(e.kitText):]
-}
-
-func (e *refWordedError) Unwrap() error { return e.err }
 
 // maskObjectRefs wraps a parser so that every `$ref` object it reads, and
 // every object inside a `$ref` list, reaches the loader as a non-path value.
@@ -114,53 +84,54 @@ func maskRefTarget(target any) any {
 	return target
 }
 
+// refWordedTargetError is a refused `$ref` target in dispat's sentence. The
+// loader's refusal stays underneath, so errors.Is still finds lib.ErrRefTarget
+// and errors.As the refusal itself.
+type refWordedTargetError struct {
+	refusal *lib.RefTargetError
+}
+
+func (e *refWordedTargetError) Error() string {
+	switch e.refusal.Reason() {
+	case lib.RefTargetEmptyList:
+		return fmt.Sprintf(refNoFilesErrorFormat, e.refusal.RefKey())
+	case lib.RefTargetEntry:
+		return fmt.Sprintf(refEntryErrorFormat, e.refusal.RefKey(), e.refusal.Index())
+	default:
+		return refTargetErrorMessage
+	}
+}
+
+func (e *refWordedTargetError) Unwrap() error { return e.refusal }
+
 // restoreRefWording words the loader's refusal of a `$ref` target as dispat
-// always has. The refusal sits under every file that referenced the one
-// holding it, each of which already printed the loader's text into its own
-// message, so the sentence is replaced in the rendering as a whole. Any other
-// error is returned as it is.
+// always has. Any other error is returned as it is.
 func restoreRefWording(err error) error {
-	keyErr := innermostRefKeyError(err)
-	if keyErr == nil {
-		return err
-	}
-	kitText := keyErr.Unwrap().Error()
-	dispatText, ok := dispatRefWording(kitText)
-	if !ok {
-		return err
-	}
-	return &refWordedError{err: err, kitText: kitText, dispatText: dispatText}
-}
-
-// innermostRefKeyError finds the key a refused target was written under. A
-// reference read through another file carries that file's key too, and the
-// innermost one is the key that holds the bad value. The loader wraps one
-// error at a time, so the chain has no branches to search.
-func innermostRefKeyError(err error) *lib.KeyError {
 	if !errors.Is(err, lib.ErrRefTarget) {
-		return nil
+		return err
 	}
-	if inner := innermostRefKeyError(errors.Unwrap(err)); inner != nil {
-		return inner
-	}
-	keyErr, _ := err.(*lib.KeyError)
-	return keyErr
+	return rewordRefTarget(err)
 }
 
-func dispatRefWording(kitText string) (string, bool) {
-	if kitText == lib.ErrRefTarget.Error() {
-		return refTargetErrorMessage, true
+// rewordRefTarget rebuilds the loader's chain with the refusal at its end in
+// dispat's sentence. Every file that referenced the one holding the refusal
+// is a frame of that chain, and each frame renders its cause, so rebuilding
+// the frames is what carries the sentence into every message above it.
+func rewordRefTarget(err error) error {
+	switch failure := err.(type) {
+	case *lib.KeyError:
+		return lib.NewKeyError(lib.KeyErrorOptions{
+			OverrideSettings: lib.KeyErrorSettings{File: failure.File(), Key: failure.Key()},
+			Dependencies:     lib.KeyErrorDependencies{Cause: rewordRefTarget(failure.Unwrap())},
+		})
+	case *lib.RefError:
+		return lib.NewRefError(lib.RefErrorOptions{
+			OverrideSettings: lib.RefErrorSettings{Target: failure.Target()},
+			Dependencies:     lib.RefErrorDependencies{Cause: rewordRefTarget(failure.Unwrap())},
+		})
+	case *lib.RefTargetError:
+		return &refWordedTargetError{refusal: failure}
+	default:
+		return err
 	}
-	if kitText == fmt.Sprintf(kitRefNoFilesFormat, lib.ErrRefTarget, refKey) {
-		return fmt.Sprintf(refNoFilesErrorFormat, refKey), true
-	}
-	var index int
-	entryFormat := fmt.Sprintf(kitRefEntryFormat, lib.ErrRefTarget, refKey)
-	matched, err := fmt.Sscanf(kitText, entryFormat, &index)
-	// Sscanf stops at the end of its format, so the text is rendered back to
-	// confirm nothing followed the index it read.
-	if err == nil && matched == kitRefEntryMatchedCount && fmt.Sprintf(entryFormat, index) == kitText {
-		return fmt.Sprintf(refEntryErrorFormat, refKey, index), true
-	}
-	return "", false
 }
