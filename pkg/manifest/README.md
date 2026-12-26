@@ -35,7 +35,7 @@ above. Nothing here touches a filesystem.
 
 ## Requirements
 
-Go 1.25 or later.
+Go 1.27 or later.
 
 ## Licence
 
