@@ -610,6 +610,10 @@ func TestATaskCheckoutIsRemovedAfterItsResultIsSent(t *testing.T) {
 	}
 	require.Equal(t, 1, submitted, "the Result was sent")
 	require.Empty(t, worker.slots, "the slot is free while the removal waits")
+	worker.claims.Lock()
+	_, stillClaimed := worker.claimed[workerClaimIdentity{Branch: fixture.task.tip.Branch, ClaimOID: fixture.task.claimed}]
+	worker.claims.Unlock()
+	require.False(t, stillClaimed, "the picker must not see the finished claim while removal waits")
 	_, err = os.Stat(dir)
 	require.NoError(t, err, "the checkout is not removed yet")
 	select {
