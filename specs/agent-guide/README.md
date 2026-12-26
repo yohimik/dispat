@@ -40,7 +40,7 @@ Choose the command by the job it performs:
 
 | Command | Effect | Release lock | Where to use it |
 | --- | --- | --- | --- |
-| `dispat status` | Compute and display the plan; no release stages, publication, or release records. | Never acquires the lock. | Local inspection and CI/CD plan gates; add `--require-release` to distinguish an empty plan. |
+| `dispat status` | Compute and display the plan; no release stages, publication, or release records. In an identity-linked fleet it first reads the remote of every peer that pushes with `commit.verify` on, and a stale checkout prints no plan and exits `1`. | Never acquires the lock. | Local inspection and CI/CD plan gates; add `--require-release` to distinguish an empty plan. |
 | `dispat` or `dispat release` | Execute the same release lifecycle, including configured version edits, checks, builds, publication, and records. | Acquires the remote `dispat-release-lock` before planning, unless locking is explicitly disabled by the unsafe setting. | The CI/CD release job, after its required gates pass. |
 
 Bare `dispat` is an alias for `dispat release`, not a status check. Even `dispat release --require-release` takes the
@@ -206,10 +206,14 @@ from a central inventory, so record which peer a plan was composed from; the `po
 the entry and participants.
 
 Never run `git submodule update --recursive` in a linked fleet. Every peer carries a back-link to the repository that
-linked it, deliberately left as an empty folder, and recursion fills it with a second copy of the repository you are
-in. Update one declared path at a time. A link path holding no repository is `E330` and names the command that repairs
-exactly that link; a run started inside another peer's linked checkout meets the same diagnostic, which is expected
-rather than a broken fleet.
+linked it, deliberately left as an empty folder, and recursion fills it with a second copy of the repository you are in.
+Update one declared path at a time, or, after a clone, run `dispat compute --init` in it: it initializes every link the
+entry reaches, nested links included, at the branch tip a release compares it with, and never recurses into a back-link.
+It refuses a link checkout holding uncommitted changes or unpushed commits; report that rather than discarding the work.
+A link path holding no repository is `E330` and names both the command that repairs exactly that link and
+`dispat compute --init`; a run started inside another peer's linked checkout meets the same diagnostic, which is
+expected rather than a broken fleet. A link checkout behind its branch makes `status` and `release` refuse before any
+plan, naming `dispat compute --init` as the remedy.
 
 `dispat compute --write` in an identity-linked fleet touches Git and the network: it creates a checkout for one half of
 each link, declares the other half inside it, and stages `.gitmodules` and the gitlinks in both repositories. It also
