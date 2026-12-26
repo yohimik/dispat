@@ -105,7 +105,7 @@ func TestExecutionPlanDigestRefusesUnreadableHead(t *testing.T) {
 			assert.Contains(t, failed.Stdout+failed.Stderr, harness.GitFaultMarker)
 			for _, event := range failed.Events {
 				assert.NotEqual(t, "plan fixed", event.Str("message"), "unreadable source identity cannot name a plan")
-				assert.NotEqual(t, "task assigned", event.Str("message"), "no worker may act on an unnamed plan")
+				assert.NotEqual(t, "task graph initialized", event.Str("message"), "no node may act on an unnamed plan")
 			}
 			assert.Empty(t, r.TagList())
 			assert.False(t, remoteHoldsLock(t, r.Git("remote", "get-url", "origin")), "planning failure releases any acquired lock")

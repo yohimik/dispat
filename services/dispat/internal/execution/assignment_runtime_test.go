@@ -112,16 +112,3 @@ func TestRuntimeFramesNeedTheRuntimeProtocol(t *testing.T) {
 	require.False(t, IsRuntimeFrameProtocol(ChoreographyInterpretationProtocolVersion))
 	require.True(t, IsRuntimeFrameProtocol(ChoreographyBootstrapProtocol(DistributionCompilation)))
 }
-
-func TestAnAssignmentOfferRefusesARuntimeFrameUnderAnEarlierProtocol(t *testing.T) {
-	pool := newTestPool(linuxNode(1))
-	lease, err := pool.AcquireNear(t.Context(), nil, PlacementWorker, "")
-	require.NoError(t, err)
-	assignment := &Assignment{Header: Header{Protocol: ProtocolVersion, Kind: KindBuild, Task: "api:build", Attempt: 1},
-		Frame: &AssignmentFrame{Commands: []string{"true"}, Runtime: &public.Runtime{Type: public.RuntimeDocker, Image: assignmentTestImage}}}
-	_, err = (&Coordinator{}).offerAssignment(t.Context(), lease, "api:build", assignment)
-	require.ErrorContains(t, err, "task api:build names a script runtime, which protocol 2 predates")
-	again, err := pool.AcquireNear(t.Context(), nil, PlacementWorker, "")
-	require.NoError(t, err, "the refused offer returned its slot")
-	again.Release()
-}

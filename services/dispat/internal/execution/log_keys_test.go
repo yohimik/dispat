@@ -51,33 +51,6 @@ func TestMessageKindLogLinesHaveOneMessageKey(t *testing.T) {
 					mustMarshalValue(Claim{Header: replyHeader(*assignment), Assignment: offered}), nil)
 				require.NoError(t, err)
 			}},
-		{"an attempt that ended while it was withdrawn", "the attempt ended before it could be withdrawn", MessageResult,
-			func(t *testing.T, log zerolog.Logger) {
-				fixture := newCoordinatorFixture(t, TransferLimits{MaxManifestBytes: 1 << 20}, answeredPreflight)
-				fixture.coordinator.Log = log
-				fixture.coordinator.Timeouts.Cancel = 5 * time.Second
-				branch := FormatBranch("build-a", KindBuild, time.Now())
-				assignment := probeAssignment("build-a", branch)
-				assignment.Kind, assignment.Task = KindBuild, "app:build"
-				offered, err := assign(t.Context(), fixture.orchestrator.mailbox, assignment)
-				require.NoError(t, err)
-				fixture.coordinator.recordOwnedRef(t.Context(), ownedRefStep{node: "build-a", branch: branch, oid: offered})
-				_, err = fixture.node.mailbox.Reread(t.Context(), branch)
-				require.NoError(t, err)
-				claimed, err := fixture.node.mailbox.Advance(t.Context(), branch, offered, MessageClaim,
-					mustMarshalValue(Claim{Header: replyHeader(*assignment), Assignment: offered}), nil)
-				require.NoError(t, err)
-				transport := &retryRaceTransport{transportx: fixture.orchestrator.mailbox.remote}
-				transport.onRetry = func() error {
-					_, pushErr := fixture.node.mailbox.Advance(t.Context(), branch, claimed, MessageResult,
-						mustMarshalValue(Result{Header: replyHeader(*assignment), Assignment: offered,
-							Status: StatusSucceeded}), nil)
-					return pushErr
-				}
-				fixture.orchestrator.mailbox.remote = transport
-				fixture.coordinator.withdrawAttempt(t.Context(), "build-a", "app:build", 1,
-					KindBuild, taskOffer{branch: branch, kind: KindBuild, offered: offered}, offered)
-			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer

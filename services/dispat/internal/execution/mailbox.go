@@ -665,17 +665,6 @@ type messagePushError struct {
 func (e *messagePushError) Error() string { return e.cause.Error() }
 func (e *messagePushError) Unwrap() error { return e.cause }
 
-// resolvePushError is the resolution a failed advance reports: the push's own
-// for a messagePushError, and not landed for a message that never left this
-// machine.
-func resolvePushError(err error) pushResolution {
-	var pushed *messagePushError
-	if !errors.As(err, &pushed) {
-		return pushNotLanded
-	}
-	return pushed.resolution
-}
-
 // ownPushReadPauses are the waits between the reads that settle a push whose
 // outcome git could not report. A refusal gets one read; an unknown outcome
 // gets three, because a push the network delayed can land after its client

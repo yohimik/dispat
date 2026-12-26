@@ -125,12 +125,6 @@ type OutputPathMapping struct {
 	Roots      []string
 }
 
-// WithLocalStageRuntime runs a local producer in a private checkout using
-// the original package's shell and without an inherited workspace context.
-func WithLocalStageRuntime(ctx context.Context, runtime LocalStageRuntime) context.Context {
-	return context.WithValue(ctx, localStageRuntimeKey{}, runtime)
-}
-
 // ResolveLocalStageExecution applies a private checkout's directory, runner,
 // inherited environment, and declared-output path mapping to one local frame.
 func ResolveLocalStageExecution(ctx context.Context, fallbackDir string, fallbackRunner script.Runnerx,

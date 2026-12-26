@@ -459,182 +459,11 @@ func (c *Coordinator) carrySourceInputs(ctx context.Context,
 	return repositories, nil
 }
 
-// resultReader turns one accepted terminal result into what the attempt
-// comes to. It is the one step a kind of task decides for itself: a build
-// admits its outputs as a package's build outputs and a sweep task merges
-// its own, while the wait for the result, the deadline and the withdrawal
-// are one protocol whatever the kind.
-type resultReader func(ctx context.Context, outcome release.StageOutcome, reply taskReply,
-	branch string) (release.StageOutcome, error)
-
-// taskOffer is one assignment already on its node's mailbox: the branch it
-// went out on, and the channel the messages that answer it arrive through.
-//
-// It is a value rather than three results because both waits use all three and
-// neither may hold a different combination of them: a task registered for
-// replies on one branch and waiting on another would be a task that never
-// hears anything.
-type taskOffer struct {
-	observer *watcher
-	replies  <-chan taskReply
-	branch   string
-	kind     string
-	// offered is the assignment's own object id, which every message of the
-	// attempt names and which every message this party writes afterwards has
-	// to echo back.
-	offered string
-}
-
-// offerAssignment writes one assignment onto its node's mailbox, making the
-// attempt this run's own before anybody can see it: the branch is registered
-// with the poller, bound to the assignment and recorded for cleanup before the
-// push, so that a node quick enough to answer at once is still heard and a
-// push with no known outcome still leaves a ref this run closes.
-//
-// A failed offer settles the lease here. A provably refused activation frees
-// the slot; an ambiguous activation retains the node's capacity until the
-// signed attempt can be settled.
-func (c *Coordinator) offerAssignment(ctx context.Context, lease *Lease, task string,
-	assignment *Assignment) (taskOffer, error) {
-	if err := assignment.Frame.checkRuntimeProtocol(task, assignment.Protocol); err != nil {
-		lease.Release()
-		return taskOffer{}, err
-	}
-	// No new effect after lock loss (§28.6). An assignment is the first thing
-	// of an attempt that exists anywhere but in this process, so this is the
-	// moment the question has to be asked again.
-	if err := c.checkOwnership(ctx); err != nil {
-		lease.Release()
-		return taskOffer{}, err
-	}
-	attempt, kind := assignment.Attempt, assignment.Kind
-	mailbox := c.mailboxes[lease.Node]
-	claimed, err := c.claimReservedAttempt(reservationClaim{
-		lease: lease, task: task, kind: kind, attempt: attempt,
-	})
-	if err != nil {
-		lease.Release()
-		return taskOffer{}, c.refuseTask(task, lease.Node, attempt, err)
-	}
-	assignment.Branch = claimed.attempt.branch
-	offered, err := mailbox.PrepareAssignmentOnReservation(ctx, assignment, claimed.attempt.oid)
-	if err != nil {
-		lease.Release()
-		return taskOffer{}, c.refuseTask(task, lease.Node, attempt, err)
-	}
-	notice := &SlotNotice{Header: c.formatOrchestratorHeader(KindSlot, task, attempt,
-		lease.Node, claimed.slot.branch), Sequence: claimed.next,
-		TaskBranch: claimed.attempt.branch, AssignmentOID: offered}
-	slotOID, err := mailbox.PrepareSlotNotice(ctx, notice, claimed.prior)
-	if err != nil {
-		lease.Release()
-		return taskOffer{}, c.refuseTask(task, lease.Node, attempt, err)
-	}
-	observer := c.watchers[lease.Node]
-	offer := taskOffer{observer: observer, replies: observer.watch(assignment.Branch),
-		branch: assignment.Branch, kind: kind, offered: offered}
-	observer.bind(assignment.Branch, offered, assignment)
-	err = mailbox.ActivateReserved(ctx, Activation{
-		TaskBranch: assignment.Branch, ReservationOID: claimed.attempt.oid, AssignmentOID: offered,
-		SlotBranch: claimed.slot.branch, SlotOldOID: claimed.prior, SlotNewOID: slotOID,
-	})
-	if err != nil {
-		observer.forget(assignment.Branch)
-		if errors.Is(err, gitx.ErrPushUnknown) {
-			lease.Leak(LeakTransport)
-			return taskOffer{}, c.refuseTask(task, lease.Node, attempt,
-				fmt.Errorf("the atomic task activation has no known outcome: %w", err))
-		}
-		lease.Release()
-		return taskOffer{}, fmt.Errorf("%w: %w", errOfferNotLanded, err)
-	}
-	c.recordOwnedRef(ctx, ownedRefStep{node: lease.Node, branch: assignment.Branch,
-		oid: offered, parent: claimed.attempt.oid})
-	c.commitSlotNotice(ctx, lease.Node, claimed, slotOID)
-	c.Log.Info().Str("run", c.Run).Str("task", task).Str("worker", lease.Node).
-		Str("branch", assignment.Branch).Str("commit", offered).Int("attempt", assignment.Attempt).
-		Str("kind", kind).Msg("task assigned")
-	return offer, nil
-}
-
 // errOfferNotLanded is an assignment the mailbox provably did not take: a
 // lease or a server rule refused the create, or it had no known outcome and
 // the revocation found no branch. Nothing was placed, so the caller offers
 // the task again under a new attempt, exactly as it does after errQueueExpired.
 var errOfferNotLanded = errors.New("execution: the assignment never reached the mailbox")
-
-// awaitResult waits for the node to report, for the task deadline, or for the
-// run to be interrupted, and settles the slot according to which of the three
-// happened.
-func (c *Coordinator) awaitResult(ctx context.Context, lease *Lease, task string, attempt int,
-	kind string, outcome release.StageOutcome, offer taskOffer,
-	read resultReader) (release.StageOutcome, error) {
-	deadline := time.NewTimer(c.Timeouts.Task)
-	defer deadline.Stop()
-	tip := offer.offered
-	isQueueSettled := false
-	offeredAt, claimedAt := time.Now(), time.Time{}
-	for {
-		select {
-		case reply := <-offer.replies:
-			if reply.kind == MessageClaim {
-				// The work has started, so the run-time clock starts with it.
-				isQueueSettled, tip, claimedAt = true, reply.commit, time.Now()
-				deadline.Reset(c.Timeouts.Task)
-				continue
-			}
-			c.rememberTiming(task, resolveQueueTime(offeredAt, claimedAt),
-				resolveRunTime(offeredAt, claimedAt))
-			lease.Release()
-			return read(ctx, outcome, reply, offer.branch)
-		case <-deadline.C:
-			if !isQueueSettled {
-				boundary, err := c.settleQueuedAttempt(ctx, lease, task, attempt, offer)
-				if err != nil {
-					return outcome, err
-				}
-				// The branch moved while revocation was attempted. Allow
-				// one bounded wait for the watcher to authenticate its reply;
-				// an observed tip is not yet a trusted cancellation boundary.
-				isQueueSettled, tip = true, boundary
-				deadline.Reset(c.Timeouts.Task)
-				continue
-			}
-			return outcome, c.settleAbandonedAttempt(ctx, lease, task, attempt, offer, tip)
-		case <-ctx.Done():
-			return outcome, c.settleInterruptedAttempt(ctx, lease, task, attempt, kind, offer, tip)
-		}
-	}
-}
-
-// settleQueuedAttempt revokes an assignment nobody claimed. When a changed
-// tip wins the lease race, it keeps the assignment as the trusted boundary
-// until the watcher authenticates the changed tip.
-//
-// The error it answers is the sentinel that makes the caller place the task
-// again: nothing was executed anywhere, so this is not a failure of the task
-// and must not be reported as one.
-func (c *Coordinator) settleQueuedAttempt(ctx context.Context, lease *Lease, task string,
-	attempt int, offer taskOffer) (string, error) {
-	if c.revokeAttempt(ctx, lease.Node, task, attempt, offer.branch, offer.offered) {
-		// Provably nothing ran: the ref is gone at the object this run put
-		// there, so the node could not have claimed it, and the slot is free.
-		lease.Release()
-		return "", errQueueExpired
-	}
-	head, err := c.mailboxes[lease.Node].Reread(ctx, offer.branch)
-	if err != nil || head.OID == "" {
-		lease.Leak(LeakTransport)
-		return "", c.refuseTask(task, lease.Node, attempt, fmt.Errorf(
-			"no node claimed this task within %s and the assignment could not be revoked: %w",
-			c.Timeouts.Task, err))
-	}
-	// Reread fetched the moved tip and memoized it. Give it back to the
-	// watcher immediately for validation: otherwise Observe skips that
-	// unchanged tip and accepted work can time out unheard.
-	offer.observer.reconsider(head.Name)
-	return offer.offered, nil
-}
 
 // readTaskOutcome turns one accepted result into what the executor does with
 // it: the exports to merge, the stray writes to report, and the failure to
@@ -896,25 +725,6 @@ func resolveDeclaredOutputs(request release.StageRequest) []string {
 	return request.Release.Pkg.Space.BuildOutputs
 }
 
-// resolveQueueTime is how long an assignment waited for a node to claim it,
-// and zero for one whose claim this run never observed.
-func resolveQueueTime(offeredAt, claimedAt time.Time) time.Duration {
-	if claimedAt.IsZero() {
-		return 0
-	}
-	return claimedAt.Sub(offeredAt)
-}
-
-// resolveRunTime is how long the work took once a node had claimed it, and the
-// whole wait for an attempt whose claim was never observed: a duration nobody
-// measured is worse than one that is charged to the wrong half.
-func resolveRunTime(offeredAt, claimedAt time.Time) time.Duration {
-	if claimedAt.IsZero() {
-		return time.Since(offeredAt)
-	}
-	return time.Since(claimedAt)
-}
-
 // resolveTaskDeadlineSeconds is the bound every node holds one attempt to,
 // stated in the assignment so that the two parties hold the same number.
 //
@@ -978,29 +788,6 @@ type taskReply struct {
 	commit string
 }
 
-// watch registers one branch before it is created, so that a node quick
-// enough to answer between the push and the registration is still heard.
-//
-// The poller must never block on a claim or result while another task on the
-// same endpoint waits for its own reply.
-func (w *watcher) watch(branch string) <-chan taskReply {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	waiting := &attemptState{replies: make(chan taskReply, 2)}
-	w.attempts[branch] = waiting
-	return waiting.replies
-}
-
-// bind completes a registration once the assignment is on the branch: until
-// the offered object is known, no reply could be accepted anyway.
-func (w *watcher) bind(branch, offered string, assignment *Assignment) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if waiting, isWatched := w.attempts[branch]; isWatched {
-		waiting.offered, waiting.assignment = offered, assignment
-	}
-}
-
 // forget drops one branch's registration, which every waiting task does on its
 // way out however it ended.
 func (w *watcher) forget(branch string) {
@@ -1040,17 +827,6 @@ func (w *watcher) isIdle() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return len(w.attempts) == 0
-}
-
-// reconsider makes a tip read by the task's own deadline path visible to the
-// watcher again. The watcher remains the sole goroutine that validates and
-// delivers replies, while the wake avoids waiting for its idle poll backoff.
-func (w *watcher) reconsider(branch string) {
-	w.mailbox.Reconsider(branch)
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
 }
 
 // serve is the poll loop: one tick, then a wait whose length is what the tick
@@ -1298,42 +1074,6 @@ func (w *watcher) readResult(ctx context.Context, tip ChainTip, waiting *attempt
 		return Result{}, reason
 	}
 	return result, ""
-}
-
-// readReady verifies one publisher's ready message and answers it, or the
-// reason it is not this attempt's.
-//
-// It is held to the rules a result is held to plus the chain's own: a ready
-// may only follow the claim of this very attempt, so the object it names as
-// its claim has to be the object it was written on top of. That is what keeps
-// an authentic ready of one attempt from being replayed onto another.
-func (w *watcher) readReady(ctx context.Context, tip ChainTip, waiting *attemptState) (Ready, RejectReason) {
-	document, err := w.mailbox.Read(ctx, tip, w.coordinator.Limits.MaxManifestBytes)
-	if err != nil {
-		if reason := RejectionReason(err); reason != "" {
-			return Ready{}, reason
-		}
-		return Ready{}, ReasonUnreadable
-	}
-	var ready Ready
-	if err := json.Unmarshal(document, &ready); err != nil {
-		return Ready{}, ReasonUnreadable
-	}
-	if reason := CheckHeader(ready.Header, Binding{Node: w.link.Name, Branch: tip.Branch}, time.Now()); reason != "" {
-		return Ready{}, reason
-	}
-	if !IsTransitionLegal(tip.Previous, MessageReady, PartyWorker) {
-		return Ready{}, ReasonChain
-	}
-	offered := waiting.assignment.Header
-	if ready.Assignment != waiting.offered || ready.Claim != tip.PreviousOID ||
-		ready.Kind != offered.Kind ||
-		ready.Run != offered.Run || ready.Task != offered.Task ||
-		ready.Attempt != offered.Attempt || ready.Generation != offered.Generation ||
-		ready.PlanDigest != offered.PlanDigest {
-		return Ready{}, ReasonReplay
-	}
-	return ready, ""
 }
 
 // checkTaskResult holds a node's reply to the rules every message is held to,

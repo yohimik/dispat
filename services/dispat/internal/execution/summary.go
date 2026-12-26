@@ -339,37 +339,12 @@ func (s RunSummary) reportMetrics(log zerolog.Logger, lines []summaryLine) {
 	event.Msg("execution metrics")
 }
 
-// taskTiming is what one attempt spent waiting and what it spent working.
-type taskTiming struct {
-	queued time.Duration
-	ran    time.Duration
-}
-
-// rememberTiming records how long one attempt queued and how long it ran.
-//
-// The two are kept apart because the run charges them differently and because
-// the difference is the whole of what a distributed run can be tuned by: a
-// queue is a pool that is too small, and an execution is a machine that is too
-// slow, and a single duration would hide which of the two a reader is looking
-// at.
-func (c *Coordinator) rememberTiming(task string, queued, ran time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.timings == nil {
-		c.timings = map[string]taskTiming{}
-	}
-	c.timings[task] = taskTiming{queued: queued, ran: ran}
-}
-
 // rememberTaskOutcome records what one placed task came to, which is the one
 // place every kind of work passes through: a build, a preparation and a
 // publication are all placed, and all three are reported in the same columns.
 func (c *Coordinator) rememberTaskOutcome(record TaskRecord) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if timing, isTimed := c.timings[record.Task]; isTimed {
-		record.Queued, record.Ran = timing.queued, timing.ran
-	}
 	if admitted := c.outputs.find(record.Package); admitted != nil {
 		record.Outputs = OutputsAdmitted
 		record.Files, record.Bytes = admitted.manifest.files, admitted.manifest.bytes

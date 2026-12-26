@@ -3,7 +3,8 @@
 
 package execution
 
-// Preallocated task attempts and fixed-size dispatch slots for protocol v2.
+// The coordination refs a run creates on each node's mailbox before its first
+// task, and the fixed-size dispatch slots among them.
 
 import (
 	"context"
@@ -49,69 +50,6 @@ type reservationState struct {
 	tasks map[string]*reservedTask
 	free  map[string][]*dispatchSlot
 	ready bool
-}
-
-type claimedReservation struct {
-	attempt reservedAttempt
-	slot    *dispatchSlot
-	prior   string
-	next    uint64
-}
-
-type reservationClaim struct {
-	lease   *Lease
-	task    string
-	kind    string
-	attempt int
-}
-
-func (c *Coordinator) claimReservedAttempt(input reservationClaim) (claimedReservation, error) {
-	state := c.reservations
-	if state == nil {
-		return claimedReservation{}, fmt.Errorf("execution: task branches were not initialized")
-	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if !state.ready {
-		return claimedReservation{}, fmt.Errorf("execution: task branches are not ready")
-	}
-	reserved := state.tasks[input.task]
-	if reserved == nil || reserved.kind != input.kind || !reserved.nodes[input.lease.Node] ||
-		input.attempt < 1 || input.attempt > maxPlacementAttempts {
-		return claimedReservation{}, fmt.Errorf("execution: %s attempt %d has no reservation on %s",
-			input.task, input.attempt, input.lease.Node)
-	}
-	free := state.free[input.lease.Node]
-	if len(free) != 0 {
-		slot := free[len(free)-1]
-		state.free[input.lease.Node] = free[:len(free)-1]
-		slot.inUse = true
-		input.lease.onSettle = func(reason string) {
-			if reason != "" {
-				return
-			}
-			state.mu.Lock()
-			if slot.inUse {
-				slot.inUse = false
-				state.free[input.lease.Node] = append(state.free[input.lease.Node], slot)
-			}
-			state.mu.Unlock()
-		}
-		return claimedReservation{attempt: reserved.attempts[input.attempt-1], slot: slot,
-			prior: slot.oid, next: slot.sequence + 1}, nil
-	}
-	return claimedReservation{}, fmt.Errorf("execution: %s has no free dispatch slot on %s", input.task, input.lease.Node)
-}
-
-func (c *Coordinator) commitSlotNotice(ctx context.Context, node string,
-	claimed claimedReservation, oid string) {
-	state := c.reservations
-	state.mu.Lock()
-	claimed.slot.oid = oid
-	claimed.slot.sequence = claimed.next
-	state.mu.Unlock()
-	c.recordOwnedRef(ctx, ownedRefStep{
-		node: node, branch: claimed.slot.branch, oid: oid, parent: claimed.prior})
 }
 
 type endpointBatch struct {

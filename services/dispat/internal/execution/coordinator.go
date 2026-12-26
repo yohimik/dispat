@@ -150,12 +150,10 @@ type Coordinator struct {
 	// cancellations a lost lock has to reach. It is the release's own gate,
 	// borrowed through UseOwnership, and nil for a run that holds no lock.
 	ownership *OwnershipGate
-	// taskRecords and timings are what the run summary is printed from: what
-	// every placed task came to, and what each of them spent queueing and
-	// working. They are accumulated here because the coordinator is the one
-	// party that sees every task of the run.
+	// taskRecords are what the run summary is printed from: what every placed
+	// task came to. They are accumulated here because the coordinator is the
+	// one party that sees every task of the run.
 	taskRecords []TaskRecord
-	timings     map[string]taskTiming
 
 	// What Start assembles and Close takes down. They are nil on a coordinator
 	// that only ever preflighted, which is what a refused run is.

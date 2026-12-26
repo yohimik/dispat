@@ -365,6 +365,10 @@ func TestExecutionResultReturnsWithoutPeerGitPush(t *testing.T) {
 // established reports.
 const executionUnknownCode = "E228"
 
+// executionLockLossBuildTask is the compiled task of core's build in the
+// lock-loss run, the one task of it that a node may claim.
+const executionLockLossBuildTask = "core:1:"
+
 // TestExecutionLockLossStopsNewEffects (spec vector 14): the remote release
 // lock is deleted while the run's first build is executing.
 //
@@ -390,9 +394,18 @@ func TestExecutionLockLossStopsNewEffects(t *testing.T) {
 	assert.True(t, harness.IsCodePresent(executionEvents(res), executionLockCode),
 		"the run reports the lock it no longer holds\nstdout:\n%s", res.Stdout)
 	// The run revalidates ownership before placing the next task. Since the
-	// build deleted the lock, no local publish stage can start.
-	assert.Empty(t, executionPlacements(res, "core:publish"),
-		"no publish task was placed after the lock disappeared")
+	// build deleted the lock, the signed ledger names the build alone: one
+	// claim of it, by the worker, and nothing at all about the publish task.
+	claims := executionClaimsOf(t, rig.mailbox, "core")
+	require.Len(t, claims, 1, "only the build was claimed: %+v", claims)
+	assert.Equal(t, executionLockLossBuildTask, claims[0].Task)
+	assert.Equal(t, executionNode, claims[0].Node)
+	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
+		if strings.HasPrefix(event.Task, "core:") {
+			assert.Equal(t, executionLockLossBuildTask, event.Task,
+				"no publish task was placed after the lock disappeared: %+v", event)
+		}
+	}
 	assert.Empty(t, executionReleaseTags(rig), "no version was recorded")
 	assert.False(t, remoteHoldsLock(t, rig.origin),
 		"the lock this run lost is not re-created by it")

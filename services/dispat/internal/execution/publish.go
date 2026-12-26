@@ -8,8 +8,6 @@ package execution
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"path"
 
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -99,15 +97,4 @@ func resolveAnchoredPath(sources []Source, repository, dir string) string {
 		}
 	}
 	return dir
-}
-
-// advance writes one of this party's messages onto a branch, under a lease
-// over the object it answers.
-func (c *Coordinator) advance(ctx context.Context, node, branch, expectedOld string,
-	kind MessageKind, message any) (string, error) {
-	document, err := json.Marshal(message)
-	if err != nil {
-		return "", fmt.Errorf("execution: writing the %s document: %w", kind, err)
-	}
-	return c.mailboxes[node].Advance(ctx, branch, expectedOld, kind, document, nil)
 }

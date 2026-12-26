@@ -527,8 +527,6 @@ func assertExecutionRegistryRefusal(t *testing.T, rig *executionRig, mode string
 			}
 		}
 		assert.Equal(t, 1, diagnostics, "%s was reported blocked once\nstdout:\n%s", name, res.Stdout)
-		assert.Emptyf(t, executionPlacements(res, name+":build"),
-			"and its build was never placed anywhere: %v", rig.runs())
 		assert.Equalf(t, 0, executionBuildCount(rig, name),
 			"nor did it run anywhere: %v", rig.runs())
 		causalStages[name] = assertExecutionRegistryBlockedTerminals(t, rig.mailbox, name)
@@ -557,6 +555,11 @@ func assertExecutionRegistryBlockedTerminals(t *testing.T, mailbox, pkg string) 
 		if task.Package == pkg {
 			kinds[task.Task] = task.Kind
 		}
+	}
+	for _, claim := range executionClaimsOf(t, mailbox, pkg) {
+		require.Contains(t, kinds, claim.Task, "each accepted claim names an actual graph task")
+		assert.Equal(t, models.FlowStageVersion, kinds[claim.Task],
+			"%s may claim native version preparation before the provider refuses publication", pkg)
 	}
 	seen := make(map[string]bool)
 	seenKinds := make(map[string]bool)
@@ -599,20 +602,18 @@ func assertExecutionRegistryBlockedTerminals(t *testing.T, mailbox, pkg string) 
 	return causalStage
 }
 
-// executionPlacements are the lines saying one task was placed somewhere, on a
-// node or on the machine that started the run.
-func executionPlacements(res harness.RunResult, task string) []harness.Event {
-	var placed []harness.Event
-	for _, event := range executionEvents(res) {
-		if event.Str("task") != task {
-			continue
-		}
-		message := event.Str("message")
-		if message == "task assigned" || message == "task placed on the node that started the run" {
-			placed = append(placed, event)
+// executionClaimsOf are the claims the run's signed ledger accepted for the
+// tasks of one package: which node took which of its tasks, the first node's
+// own pickup included.
+func executionClaimsOf(t *testing.T, mailbox, packageName string) []executionLateJoinLedgerEvent {
+	t.Helper()
+	var claims []executionLateJoinLedgerEvent
+	for _, event := range executionLateJoinLedgerEvents(t, mailbox) {
+		if event.Kind == executionLateJoinClaimKind && strings.HasPrefix(event.Task, packageName+":") {
+			claims = append(claims, event)
 		}
 	}
-	return placed
+	return claims
 }
 
 // TestExecutionPreparationLeavesThePlanDigestUnchanged: building a provider

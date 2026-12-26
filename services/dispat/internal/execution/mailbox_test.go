@@ -759,3 +759,14 @@ func TestClaimingTheStoreRemovesRetiredLockFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.NoFileExists(t, retired)
 }
+
+// resolvePushError is the resolution a failed advance reports: the push's own
+// for a messagePushError, and not landed for a message that never left this
+// machine.
+func resolvePushError(err error) pushResolution {
+	var pushed *messagePushError
+	if !errors.As(err, &pushed) {
+		return pushNotLanded
+	}
+	return pushed.resolution
+}

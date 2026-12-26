@@ -38,11 +38,11 @@ func TestWatcherContainsAPanicToItsBranch(t *testing.T) {
 	_, err = fixture.orchestrator.mailbox.Reread(t.Context(), branch)
 	require.NoError(t, err)
 	observer := &watcher{coordinator: fixture.coordinator, link: Link{Name: "build-a"},
-		mailbox: fixture.orchestrator.mailbox, attempts: map[string]*attemptState{}}
-	observer.watch(branch)
-	// A registration with no assignment is what makes reading the claim
-	// dereference nothing, which stands in for any bug in the reading.
-	observer.bind(branch, offered, nil)
+		mailbox: fixture.orchestrator.mailbox, attempts: map[string]*attemptState{
+			// A registration with no assignment is what makes reading the claim
+			// dereference nothing, which stands in for any bug in the reading.
+			branch: {offered: offered, replies: make(chan taskReply, 2)},
+		}}
 
 	var isAnswered bool
 	require.NotPanics(t, func() {
