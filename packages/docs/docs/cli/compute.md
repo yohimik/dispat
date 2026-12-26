@@ -205,8 +205,11 @@ fleet links at their branch tips: 2 initialized, 0 updated, 0 already current
 ```
 
 It initializes every fleet link the entry reaches, nested links included, and checks each one out at the tip of its
-branch rather than at its pin. A link behind its branch tip is moved to it. Nothing else changes: no configuration is
-written and nothing is staged or committed.
+branch rather than at its pin. The branch is the peer's own `commit.branch`, else the roster's `branch` for it, else
+its remote's default branch: the same branch a release compares the checkout with. A `commit.branch` the remote does
+not have stops the command with both settings named. A link behind its branch tip is moved to it. Every link ends with
+HEAD detached at that tip, as `git submodule update` leaves it, even one that had a local branch checked out; the local
+branch itself is kept. Nothing else changes: no configuration is written and nothing is staged or committed.
 
 The command is safe to repeat. It never discards work: a link checkout with uncommitted changes, or with commits its
 remote does not have, stops it with the repository named and what to do. Offline, it stops and names the peer it could

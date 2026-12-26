@@ -172,3 +172,59 @@ func TestInitFleetLinksRefusesAWorkspaceThatIsNotLinked(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "git submodule update --init")
 }
+
+// setSDKCommitBranch gives sdk its own commit.branch, committed and pushed to
+// main, so a clone composes it with that setting.
+func (f *initFleet) setSDKCommitBranch(t *testing.T, branch string) {
+	t.Helper()
+	path := filepath.Join(f.sdk, "dispat.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var cfg config.File
+	require.NoError(t, json.Unmarshal(data, &cfg))
+	cfg.Commit = &config.CommitConfig{Branch: branch}
+	data, err = json.Marshal(&cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+	settleGit(t, f.sdk, "commit", "-qam", "chore: release from "+branch)
+	settleGit(t, f.sdk, "push", "-q", "origin", "HEAD:refs/heads/main")
+}
+
+// TestInitFleetLinksChecksOutTheBranchTheStaleCheckReads: a peer's own
+// commit.branch wins over the branch its link follows, so the link lands on
+// the tip the stale check compares it with.
+func TestInitFleetLinksChecksOutTheBranchTheStaleCheckReads(t *testing.T) {
+	f := newInitFleet(t)
+	f.setSDKCommitBranch(t, "release")
+	settleGit(t, f.sdk, "commit", "-q", "--allow-empty", "-m", "chore: release line")
+	settleGit(t, f.sdk, "push", "-q", "origin", "HEAD:refs/heads/release")
+	releaseTip := settleGit(t, f.sdk, "rev-parse", "HEAD")
+
+	_, err := f.initLinks(t)
+	require.NoError(t, err)
+	link := filepath.Join(f.clone, ".links", "sdk")
+	assert.Equal(t, releaseTip, settleGit(t, link, "rev-parse", "HEAD"))
+
+	out, err := f.initLinks(t)
+	require.NoError(t, err)
+	assert.Contains(t, out, "0 initialized, 0 updated, 1 already current")
+}
+
+// TestInitFleetLinksRefusesABranchItsRemoteLacks: a commit.branch the remote
+// does not have is refused with both settings named, not papered over.
+func TestInitFleetLinksRefusesABranchItsRemoteLacks(t *testing.T) {
+	f := newInitFleet(t)
+	f.setSDKCommitBranch(t, "release")
+
+	_, err := f.initLinks(t)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "repository sdk: its `commit.branch` names branch release, which its remote origin does not have, while the fleet link follows main")
+	assert.Contains(t, err.Error(), "the roster's `branch`")
+}
+
+// TestLinkFindingMessageFallsBackToASentence: a link composition reports
+// nothing about still gets a sentence, never an empty tail.
+func TestLinkFindingMessageFallsBackToASentence(t *testing.T) {
+	f := newInitFleet(t)
+	assert.Equal(t, fleetInitNoFindingText, f.app(t).linkFindingMessage("api", "nobody"))
+}

@@ -13,6 +13,10 @@ import (
 	"strings"
 )
 
+// porcelainStatusColumns is the width of the two status letters and the
+// space that precede a path in `git status --porcelain=v1`.
+const porcelainStatusColumns = 3
+
 // UncommittedPaths lists the tracked paths whose content differs from HEAD,
 // staged or not. Untracked files are left out because a checkout keeps them,
 // and submodules are left out because the gitlinks of a checkout's own fleet
@@ -25,7 +29,6 @@ func (c *LocalGitx) UncommittedPaths(ctx context.Context) ([]string, error) {
 	}
 	var paths []string
 	for _, line := range strings.Split(out, "\n") {
-		const porcelainStatusColumns = 3
 		if len(line) <= porcelainStatusColumns {
 			continue
 		}
@@ -53,4 +56,22 @@ func (c *LocalGitx) IsHeadPublished(ctx context.Context, remote string) (bool, e
 		return false, err
 	}
 	return strings.TrimSpace(out) != "", nil
+}
+
+// RemoteBranchCommit answers the commit a remote-tracking branch of remote
+// points at, and "" when this checkout holds no such branch.
+func (c *LocalGitx) RemoteBranchCommit(ctx context.Context, remote, branch string) (string, error) {
+	out, err := c.run(ctx, "for-each-ref", "--count=1", "--format=%(objectname)",
+		"refs/remotes/"+remote+"/"+branch)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// CheckoutDetached checks commit out with HEAD detached, as `git submodule
+// update` leaves a link checkout.
+func (c *LocalGitx) CheckoutDetached(ctx context.Context, commit string) error {
+	_, err := c.run(ctx, "checkout", "--quiet", "--detach", commit)
+	return err
 }

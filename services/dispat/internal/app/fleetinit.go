@@ -65,6 +65,17 @@ const (
 	fleetInitPersistsErrorFormat = "repository %s: the fleet link to %s at %s was initialized and still does not " +
 		"compose: %s"
 	fleetInitLimitErrorFormat = "fleet links were still changing after %d rounds; run `%s` again to continue"
+	// fleetInitBranchMissingErrorFormat names the two settings that choose a
+	// link checkout's branch when the one dispat compares it with is absent.
+	fleetInitBranchMissingErrorFormat = "repository %s: %s names branch %s, which its remote %s does not have, " +
+		"while the fleet link follows %s; make the peer's `commit.branch` and the roster's `branch` for %s name " +
+		"the same branch of its remote, then run `%s` again"
+	fleetInitCommitBranchSetting = "its `commit.branch`"
+	fleetInitRosterBranchSetting = "the roster's `branch`"
+	fleetInitRemoteDefaultBranch = "the remote's default branch"
+	// fleetInitNoFindingText stands in for composition's sentence when it
+	// reports nothing about a link that still does not compose.
+	fleetInitNoFindingText = "the fleet composed again does not reach it"
 )
 
 // fleetInitState is one invocation's progress: which repositories are at
@@ -76,7 +87,11 @@ type fleetInitState struct {
 	// created holds the links this invocation initialized, so a link that
 	// still fails to compose afterwards is reported instead of retried.
 	created map[string]bool
-	counts  fleetInitCounts
+	// unaligned holds the folded identities of the peers this invocation
+	// initialized whose checkout has not yet been put on the branch the stale
+	// check compares it with; that branch is known once the peer composes.
+	unaligned map[string]bool
+	counts    fleetInitCounts
 }
 
 // fleetInitCounts is what the closing line reports.
@@ -103,7 +118,8 @@ func (a *App) InitFleetLinks(ctx context.Context, cfgPath string, out io.Writer)
 		return err
 	}
 	entry := a.workspace.EntryRepository()
-	state := &fleetInitState{handled: map[string]int{globx.Fold(entry.Name): fleetInitEntryRound}, created: map[string]bool{}}
+	state := &fleetInitState{handled: map[string]int{globx.Fold(entry.Name): fleetInitEntryRound}, created: map[string]bool{},
+		unaligned: map[string]bool{}}
 	limit := fleetInitRoundsPerRosterEntry*len(a.fleetRoster()) + fleetInitExtraRoundCount
 	for round := 0; ; round++ {
 		if round >= limit {
@@ -149,6 +165,15 @@ func (a *App) initFleetRound(ctx context.Context, state *fleetInitState, round i
 	changed, pending := false, false
 	for i := range a.workspace.Repositories {
 		repository := &a.workspace.Repositories[i]
+		if state.unaligned[globx.Fold(repository.Name)] {
+			moved, err := a.checkoutFleetBranch(ctx, repository)
+			if err != nil {
+				return false, false, err
+			}
+			delete(state.unaligned, globx.Fold(repository.Name))
+			changed = changed || moved
+			pending = pending || moved
+		}
 		if _, done := state.handled[globx.Fold(repository.Name)]; done {
 			continue
 		}
@@ -173,6 +198,7 @@ func (a *App) initFleetRound(ctx context.Context, state *fleetInitState, round i
 			return false, false, err
 		}
 		state.handled[globx.Fold(missing.peer)] = round
+		state.unaligned[globx.Fold(missing.peer)] = true
 		changed, pending = true, true
 	}
 	return changed, pending, nil
@@ -214,6 +240,9 @@ func (a *App) bringLinkToTip(ctx context.Context, repository *config.Repository,
 	linkerGit := &gitx.LocalGitx{Dir: linker.Root, Log: a.log}
 	if err := linkerGit.InitSubmodule(ctx, path); err != nil {
 		return false, fmt.Errorf(fleetInitMoveErrorFormat, linker.Name, path, err)
+	}
+	if _, err := a.checkoutFleetBranch(ctx, repository); err != nil {
+		return false, err
 	}
 	after, err := git.HeadSHA(ctx)
 	if err != nil {
@@ -261,14 +290,57 @@ func (a *App) createFleetLink(ctx context.Context, state *fleetInitState, missin
 	return nil
 }
 
-// linkFindingMessage is composition's own sentence about one link.
+// checkoutFleetBranch puts a link checkout at the tip of the branch the stale
+// check compares it with (linkCheckoutOf), which can differ from the branch
+// `git submodule update --remote` followed: that one is the roster's branch
+// or the remote's default, and a peer's own commit.branch comes first. It
+// reports whether HEAD moved. A link with no stated branch keeps what
+// `--remote` checked out, and the stale check compares it with nothing.
+func (a *App) checkoutFleetBranch(ctx context.Context, repository *config.Repository) (bool, error) {
+	branch := a.linkCheckoutOf(repository).branch
+	if branch == "" {
+		return false, nil
+	}
+	git := &gitx.LocalGitx{Dir: repository.Root, Log: a.log}
+	tip, err := git.RemoteBranchCommit(ctx, fleetLinkRemoteName, branch)
+	if err != nil {
+		return false, fmt.Errorf(fleetInitReadErrorFormat, repository.Name, repository.Root, err)
+	}
+	if tip == "" {
+		setting, follows := fleetInitRosterBranchSetting, fleetInitRemoteDefaultBranch
+		if repository.Commit != nil && repository.Commit.Branch != "" {
+			setting = fleetInitCommitBranchSetting
+			if roster := a.rosterBranchOf(repository.Name); roster != "" {
+				follows = roster
+			}
+		}
+		return false, fmt.Errorf(fleetInitBranchMissingErrorFormat, repository.Name, setting, branch,
+			fleetLinkRemoteName, follows, repository.Name, config.FleetLinksInitCommand)
+	}
+	head, err := git.HeadSHA(ctx)
+	if err != nil {
+		return false, fmt.Errorf(fleetInitReadErrorFormat, repository.Name, repository.Root, err)
+	}
+	if head == tip {
+		return false, nil
+	}
+	if err := git.CheckoutDetached(ctx, tip); err != nil {
+		return false, fmt.Errorf(fleetInitMoveErrorFormat, repository.Linker, repository.GitlinkPath, err)
+	}
+	a.log.Debug().Str("repository", repository.Name).Str("branch", branch).Str("revision", tip).
+		Msg("checked the fleet link out at the tip of the branch the fleet states for it")
+	return true, nil
+}
+
+// linkFindingMessage is composition's own sentence about one link, or a
+// fallback when composition reports nothing about it.
 func (a *App) linkFindingMessage(repository, peer string) string {
 	for _, finding := range a.workspace.LinkFindings() {
 		if strings.EqualFold(finding.Repository, repository) && strings.EqualFold(finding.Peer, peer) {
 			return finding.Message
 		}
 	}
-	return ""
+	return fleetInitNoFindingText
 }
 
 func shortFleetRevision(revision string) string {

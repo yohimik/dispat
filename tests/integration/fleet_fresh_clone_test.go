@@ -236,3 +236,53 @@ func TestFleetFreshCloneOfAChainEndReleasesThenTheOtherEndHasNothing(t *testing.
 	require.Equal(t, 0, again.Code, "stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr)
 	assert.Len(t, freshPublications(t, published), 4, "the second release from the other end publishes nothing")
 }
+
+// TestFleetFreshCloneOfAPeerWhoseCommitBranchIsNotTheDefaultIsCurrent: sdk
+// releases from `release`, states it as its own `commit.branch`, and api's
+// roster names no branch for it, so its link follows the remote's default
+// branch, `main`, which `release` is ahead of. The stale check compares the
+// link with `release`; `dispat compute --init` must check out that same
+// branch, so the remedy it names is one that works: afterwards status plans
+// and release publishes from a checkout nobody calls stale.
+func TestFleetFreshCloneOfAPeerWhoseCommitBranchIsNotTheDefaultIsCurrent(t *testing.T) {
+	const releaseBranch = "release"
+	fleet := newChoreographyFleet(t, "api", "sdk")
+	published := filepath.Join(t.TempDir(), "published.log")
+	for _, name := range []string{"api", "sdk"} {
+		fleet.writeConfig(name, func(cfg *models.File) {
+			cfg.Commit.Push = true
+			cfg.Scripts["publish"] = models.Script{`echo "$DISPAT_PACKAGE@$DISPAT_NEW_VERSION" >> ` + shellQuote(published)}
+			if name == "api" {
+				cfg.Dependencies = models.Dependencies{{Consumer: "api-pkg", Provider: "sdk-pkg", Keep: true}}
+				for i := range cfg.Repositories {
+					cfg.Repositories[i].Branch = ""
+				}
+			} else {
+				cfg.Commit.Branch = releaseBranch
+			}
+		})
+		fleet.peer(name).Commit("chore: push releases of " + name)
+		fleet.push(name)
+	}
+	api, sdk := fleet.peer("api"), fleet.peer("sdk")
+	api.Git("-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", "sdk", "--", sdk.remote, ".links/sdk")
+	api.Commit("chore: link sdk")
+	fleet.push("api")
+	fleet.linkOneWay("sdk", "api")
+	sdk.Git("push", "-q", "origin", "HEAD:refs/heads/"+releaseBranch)
+	sdk.Git("commit", "-q", "--allow-empty", "-m", "chore: start the release line")
+	sdk.Git("push", "-q", "origin", "HEAD:refs/heads/"+releaseBranch)
+
+	clone := harness.Clone(t, api.remote)
+	freshInitLinks(t, clone)
+	assert.Equal(t, sdk.Git("rev-parse", "HEAD"), clone.Git("-C", ".links/sdk", "rev-parse", "HEAD"),
+		"the link is at the tip of the branch the stale check compares it with")
+	status := clone.CommandEnv(freshCloneEnv(), "status", "--package", "*")
+	require.Equal(t, 0, status.Code, "stdout:\n%s\nstderr:\n%s", status.Stdout, status.Stderr)
+	assert.NotContains(t, status.Stdout, "behind remote branch")
+	assert.ElementsMatch(t, []string{"api", "sdk"}, composedRepositories(status))
+
+	released := clone.CommandEnv(freshCloneEnv(), "release", "--package", "*")
+	require.Equal(t, 0, released.Code, "stdout:\n%s\nstderr:\n%s", released.Stdout, released.Stderr)
+	assert.ElementsMatch(t, []string{"sdk-pkg@0.1.0", "api-pkg@0.1.0"}, freshPublications(t, published))
+}

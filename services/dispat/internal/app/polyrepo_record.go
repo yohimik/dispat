@@ -268,14 +268,12 @@ func (w *workspaceRecorder) routeRepositories(rel *plan.Release) []string {
 // repository's release commit is pushed to is settled after the plan, by
 // verifyPushBranches, and read from the remote only when it is another branch.
 //
-// Every stale repository is named in one error, because the remedy for a
-// linked fleet refreshes all of them at once.
+// Every stale repository and every check that could not be made are named in
+// one error, because the remedy for a linked fleet refreshes all of them at
+// once and one run should name everything that stops it.
 func (w *workspaceRecorder) verifyParticipants(ctx context.Context) error {
 	stale, unverified := w.staleParticipants(ctx)
-	if len(unverified) > 0 {
-		return unverified[0]
-	}
-	return joinStale(stale)
+	return joinStale(stale, unverified...)
 }
 
 // verifyPushBranches settles the push branch of every repository this plan

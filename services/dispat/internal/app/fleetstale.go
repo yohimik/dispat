@@ -49,12 +49,20 @@ func (a *App) linkCheckoutOf(repo *config.Repository) linkCheckout {
 		checkout.branch = repo.Commit.Branch
 		return checkout
 	}
+	checkout.branch = a.rosterBranchOf(repo.Name)
+	return checkout
+}
+
+// rosterBranchOf is the branch the fleet's rosters state for one member, ""
+// when none states one.
+func (a *App) rosterBranchOf(name string) string {
+	branch := ""
 	for _, member := range a.fleetRoster() {
-		if globx.Fold(member.name) == globx.Fold(repo.Name) {
-			checkout.branch = member.branch
+		if globx.Fold(member.name) == globx.Fold(name) {
+			branch = member.branch
 		}
 	}
-	return checkout
+	return branch
 }
 
 // behindRemoteError is one checkout whose remote branch holds commits it does
@@ -96,13 +104,14 @@ func (w *workspaceRecorder) staleParticipants(ctx context.Context) ([]*behindRem
 	return stale, unverified
 }
 
-// joinStale is every stale checkout as one error, nil for none.
-func joinStale(stale []*behindRemoteError) error {
-	errs := make([]error, 0, len(stale))
+// joinStale is every stale checkout, then every check that could not be
+// made, as one error, nil for none.
+func joinStale(stale []*behindRemoteError, unverified ...error) error {
+	errs := make([]error, 0, len(stale)+len(unverified))
 	for _, behind := range stale {
 		errs = append(errs, behind)
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, unverified...)...)
 }
 
 // refuseStaleFleet is status's half of the check release makes before its
@@ -121,18 +130,11 @@ func (a *App) refuseStaleFleet(ctx context.Context) error {
 		return nil
 	}
 	names := make([]string, 0, len(stale))
-	remedy := ""
 	for _, behind := range stale {
 		names = append(names, behind.repository)
-		if behind.entryRoot != "" {
-			remedy = config.FleetLinksInitCommand + " (in " + behind.entryRoot + ")"
-		}
 	}
+	// Each stale link's own error carries the remedy sentence.
 	err := joinStale(stale)
-	event := a.log.Error().Err(err).Strs("repositories", names)
-	if remedy != "" {
-		event = event.Str("remedy", remedy)
-	}
-	event.Msg(staleFleetLogMessage)
+	a.log.Error().Err(err).Strs("repositories", names).Msg(staleFleetLogMessage)
 	return fmt.Errorf("%s: %w", staleFleetLogMessage, err)
 }

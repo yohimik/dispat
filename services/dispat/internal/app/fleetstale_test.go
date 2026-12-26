@@ -4,9 +4,11 @@
 package app
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 )
@@ -38,4 +40,20 @@ func TestLinkCheckoutOfComparesAPeerWithTheBranchTheFleetStates(t *testing.T) {
 	assert.Equal(t, linkCheckout{}, a.linkCheckoutOf(&a.workspace.Repositories[0]), "the entry is the operator's own")
 	assert.Equal(t, linkCheckout{branch: "release", entryRoot: "/w/api"}, a.linkCheckoutOf(&a.workspace.Repositories[1]))
 	assert.Equal(t, linkCheckout{branch: "trunk", entryRoot: "/w/api"}, a.linkCheckoutOf(&a.workspace.Repositories[2]))
+}
+
+// TestJoinStaleNamesEveryCheckoutThatStopsARun: stale checkouts and every
+// check that could not be made come back together, none dropped.
+func TestJoinStaleNamesEveryCheckoutThatStopsARun(t *testing.T) {
+	stale := &behindRemoteError{repository: "web", branch: "main", entryRoot: "/w/api"}
+	err := joinStale([]*behindRemoteError{stale}, errors.New("repository sdk: remote unreachable"),
+		errors.New("repository app: remote unreachable"))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "repository web is behind remote branch main")
+	assert.ErrorContains(t, err, "repository sdk: remote unreachable")
+	assert.ErrorContains(t, err, "repository app: remote unreachable")
+	var behind *behindRemoteError
+	assert.ErrorAs(t, err, &behind)
+	assert.EqualError(t, joinStale(nil, errors.New("repository sdk: remote unreachable")),
+		"repository sdk: remote unreachable")
 }

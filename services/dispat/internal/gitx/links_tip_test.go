@@ -61,3 +61,30 @@ func TestIsHeadPublishedAnswersFromTheFetchedRemote(t *testing.T) {
 	require.Error(t, git.FetchBranches(t.Context(), filepath.Join(t.TempDir(), "missing.git")),
 		"an unreachable remote fails rather than answering from stale refs")
 }
+
+// TestRemoteBranchCommitAndCheckoutDetached: a remote-tracking branch answers
+// its commit and an absent one answers nothing; checking a commit out leaves
+// HEAD detached there.
+func TestRemoteBranchCommitAndCheckoutDetached(t *testing.T) {
+	root, git := initRepo(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	polyrepoGit(t, root, "init", "-q", "--bare", remote)
+	polyrepoGit(t, root, "remote", "add", "origin", remote)
+	first := polyrepoGit(t, root, "rev-parse", "HEAD")
+	polyrepoGit(t, root, "push", "-q", "origin", "HEAD:refs/heads/release")
+	polyrepoGit(t, root, "commit", "-q", "--allow-empty", "-m", "chore: second")
+	require.NoError(t, git.FetchBranches(t.Context(), "origin"))
+
+	tip, err := git.RemoteBranchCommit(t.Context(), "origin", "release")
+	require.NoError(t, err)
+	assert.Equal(t, first, tip)
+	missing, err := git.RemoteBranchCommit(t.Context(), "origin", "absent")
+	require.NoError(t, err)
+	assert.Empty(t, missing)
+
+	require.NoError(t, git.CheckoutDetached(t.Context(), tip))
+	assert.Equal(t, first, polyrepoGit(t, root, "rev-parse", "HEAD"))
+	branch, err := git.CurrentBranch(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, branch, "HEAD is detached")
+}
