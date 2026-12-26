@@ -8,6 +8,8 @@ package graph
 import (
 	"context"
 	"fmt"
+	"math"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -331,23 +333,61 @@ func drainEmpty(b testing.TB, s *Scheduler[string]) {
 		func(int) int { return 4 }, func(string) int { return 1 }, func(string) {}))
 }
 
-// TestDrainLongestPathFirstOnAWideFrontierStaysNearFIFO: 32 000 roots ready at
-// once in ascending path length cost the order a sort, not a walk of the
-// queue for every root, which took seconds where the plain queue takes tens
-// of milliseconds.
-func TestDrainLongestPathFirstOnAWideFrontierStaysNearFIFO(t *testing.T) {
-	const roots = 32000
-	const slowdownBound = 10
-	const slack = 500 * time.Millisecond
-	plain := wideFrontier(roots)
+// TestLongestPathFirstOnAWideFrontierGrowsNearLinearly: roots ready at once in
+// ascending path length cost the order a sort, not a walk of the queue for
+// every root. A frontier eight times as wide is queued once against the narrow
+// one eight times: a queue linear in its nodes does the same work for both, a
+// walk eight times the work for the wide one, and the stable sort and the cache
+// cost the wide one less than twice the time. Only the queue is timed: the
+// goroutines that run the nodes decide how often a node that goes to the front
+// moves the queue's tail. Each side keeps its fastest of a few tries, so a try
+// the machine's load slowed down cannot fail it.
+func TestLongestPathFirstOnAWideFrontierGrowsNearLinearly(t *testing.T) {
+	const roots = 2000
+	const growthFactor = 8
+	const slowdownBound = 4
+	const attempts = 7
+	narrow := wideFrontierBatch(roots)
+	wide := wideFrontierBatch(growthFactor * roots)
+	narrowBest, wideBest := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+	for range attempts {
+		narrowBest = min(narrowBest, timeLongestPathFirstQueue(narrow, growthFactor))
+		wideBest = min(wideBest, timeLongestPathFirstQueue(wide, 1))
+	}
+	assert.Less(t, wideBest, slowdownBound*narrowBest, "%d roots %d times took %v", roots, growthFactor, narrowBest)
+}
+
+// wideFrontierBatch is the ready nodes of a wide frontier of roots with their
+// path lengths, in the order Drain hands them to their queue.
+func wideFrontierBatch(roots int) []queuedNode[string] {
+	s := wideFrontier(roots)
+	lengths := s.pathLengths()
+	var batch []queuedNode[string]
+	for _, n := range s.Ready() {
+		batch = append(batch, queuedNode[string]{node: n, length: lengths[n]})
+	}
+	return batch
+}
+
+// timeLongestPathFirstQueue queues batch longest path first and takes every
+// node from the front, repeatedly, and returns how long that took. Copies and
+// queues are allocated before the clock starts, so only the ordering is timed.
+func timeLongestPathFirstQueue(batch []queuedNode[string], repetitions int) time.Duration {
+	batches := make([][]queuedNode[string], repetitions)
+	queues := make([]readyQueue[string], repetitions)
+	for i := range repetitions {
+		batches[i] = slices.Clone(batch)
+		queues[i].nodes = make([]queuedNode[string], 0, len(batch))
+	}
+	runtime.GC()
 	started := time.Now()
-	drainEmpty(t, plain)
-	fifo := time.Since(started)
-	ordered := wideFrontier(roots)
-	ordered.StartLongestPathFirst()
-	started = time.Now()
-	drainEmpty(t, ordered)
-	assert.Less(t, time.Since(started), slowdownBound*fifo+slack, "plain queue %v", fifo)
+	for i := range repetitions {
+		queues[i].push(batches[i])
+		for len(queues[i].nodes) > 0 {
+			queues[i].pop()
+		}
+	}
+	return time.Since(started)
 }
 
 func BenchmarkDrainLongestPathFirstWideFrontier(b *testing.B) {
