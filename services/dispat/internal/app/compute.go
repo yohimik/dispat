@@ -28,7 +28,7 @@ const (
 // ComputeOptions selects what `dispat compute` does with its suggestions.
 type ComputeOptions struct {
 	// Topology selects the fleet-link shape proposed by compute. Empty and
-	// "minimal" preserve existing path links and extend them into a chain;
+	// "chain" preserve existing path links and extend them into a chain;
 	// existing branches are incompatible. "star" links every peer directly
 	// to the entry repository.
 	Topology string
@@ -114,12 +114,12 @@ func (c *changeSet) add(ch change) {
 // existing initials entry is never rewritten, and nothing is written at all
 // outside Write/Interactive.
 func (a *App) Compute(ctx context.Context, cfgPath string, opts ComputeOptions) (int, error) {
-	topology, err := normalizeComputeTopology(opts.Topology)
+	topology, err := NormalizeComputeTopology(opts.Topology)
 	if err != nil {
 		a.log.Error().Err(err).Msg("cannot compute the fleet topology")
 		return 0, err
 	}
-	if topology == "star" && !a.workspace.IsLinked() {
+	if topology == ComputeTopologyStar && !a.workspace.IsLinked() {
 		err := errors.New("star topology requires a linked fleet with a named entry repository")
 		a.log.Error().Err(err).Str("topology", topology).Msg("cannot compute the fleet topology")
 		return 0, err

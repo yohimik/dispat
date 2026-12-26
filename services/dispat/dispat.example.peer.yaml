@@ -7,7 +7,7 @@
 # links, takes every participating repository's lock, and records each package
 # in the repository that owns it.
 #
-#   dispat compute --topology minimal   # propose the submodule links that
+#   dispat compute --topology chain     # propose the submodule links that
 #                                       # connect the roster; commits nothing
 #   dispat status
 #   dispat release

@@ -13,7 +13,7 @@ package app
 // its two repositories declares, the checkouts a declared link is missing, and
 // the roster entries a peer has not heard about.
 //
-// Minimal topology joins path components only at their free endpoints. It
+// Chain topology joins path components only at their free endpoints. It
 // proposes one new edge per repair round so a checkout's newly visible links
 // are validated before the next join. Star topology explicitly uses the entry
 // as a hub. Both preserve existing links and refuse incompatible shapes.
@@ -35,6 +35,15 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+)
+
+// The fleet-link shapes compute proposes.
+const (
+	ComputeTopologyChain              = "chain"
+	ComputeTopologyStar               = "star"
+	retiredComputeTopologyMinimal     = "minimal"
+	retiredComputeTopologyErrorFormat = "the topology %s is named %s since 1.11; use --topology %s"
+	invalidComputeTopologyErrorFormat = "invalid compute topology %q: expected %s or %s"
 )
 
 // The kinds of fleet change compute proposes.
@@ -127,14 +136,20 @@ func (a *App) suggestLinks(topology string) ([]linkSuggestion, error) {
 	return out, nil
 }
 
-func normalizeComputeTopology(topology string) (string, error) {
+// NormalizeComputeTopology returns the fleet-link shape topology names, with
+// empty meaning chain. The 1.11 release candidates called chain "minimal";
+// nothing stores a topology, so that spelling is refused like any unknown
+// value, with an error that names the new one.
+func NormalizeComputeTopology(topology string) (string, error) {
 	switch topology {
-	case "", "minimal":
-		return "minimal", nil
-	case "star":
+	case "", ComputeTopologyChain:
+		return ComputeTopologyChain, nil
+	case ComputeTopologyStar:
 		return topology, nil
+	case retiredComputeTopologyMinimal:
+		return "", fmt.Errorf(retiredComputeTopologyErrorFormat, topology, ComputeTopologyChain, ComputeTopologyChain)
 	default:
-		return "", fmt.Errorf("invalid compute topology %q: expected minimal or star", topology)
+		return "", fmt.Errorf(invalidComputeTopologyErrorFormat, topology, ComputeTopologyChain, ComputeTopologyStar)
 	}
 }
 
@@ -191,7 +206,7 @@ func (a *App) fleetRoster() []rosterEntry {
 
 // missingLinks proposes the next connection without changing existing links.
 func (a *App) missingLinks(fleet []rosterEntry, topology string) ([]linkSuggestion, error) {
-	if topology == "star" {
+	if topology == ComputeTopologyStar {
 		return a.suggestStarLinks(fleet)
 	}
 	return a.suggestChainLink(fleet)

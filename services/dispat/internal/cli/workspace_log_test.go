@@ -139,7 +139,7 @@ func TestComputeTopologyIsNotAGlobalFlag(t *testing.T) {
 	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
 	options := declareFlags(fs)
 	require.NotNil(t, fs.Lookup("topology"))
-	assert.Equal(t, "minimal", *options.computeTopology)
+	assert.Equal(t, "chain", *options.computeTopology)
 	assert.False(t, globalFlagTakesValue("--topology"))
 	assert.False(t, globalFlagTakesValue("--saga"))
 }

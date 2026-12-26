@@ -518,6 +518,42 @@ func TestCommandArityIsAUsageError(t *testing.T) {
 	}
 }
 
+// The 1.11 release candidates called the chain topology "minimal". The old
+// spelling is refused before a configuration is read, and the refusal names
+// the new one.
+func TestComputeRefusesTheRetiredMinimalTopologyWithAPointerToChain(t *testing.T) {
+	root := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"compute", "--topology", "minimal", "--root", root}, &stdout, &stderr)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr.String(), "the topology minimal is named chain since 1.11; use --topology chain")
+
+	stderr.Reset()
+	code = Run([]string{"compute", "--topology", "", "--root", root}, &stdout, &stderr)
+	assert.Equal(t, 2, code, "an explicit empty topology stays a usage error")
+	assert.Contains(t, stderr.String(), "unknown --topology value (want chain or star)")
+}
+
+// Spelling the default explicitly was valid beside `compute docker` in the
+// release candidates, so the retired spelling gets its pointer there too,
+// ahead of the refusal to change Docker image pins.
+func TestComputeDockerRefusesTheRetiredMinimalTopologyWithAPointerToChain(t *testing.T) {
+	root := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"compute", "docker", "--topology", "minimal", "--root", root}, &stdout, &stderr)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr.String(), "the topology minimal is named chain since 1.11; use --topology chain")
+	assert.NotContains(t, stderr.String(), "--topology cannot change Docker image pins")
+}
+
+func TestComputeDockerStillRefusesStarAsAChangeOfImagePins(t *testing.T) {
+	root := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"compute", "docker", "--topology", "star", "--root", root}, &stdout, &stderr)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr.String(), "--topology cannot change Docker image pins")
+}
+
 // TestArgsAfterDashAreNotAnArityError: the other side of the table above.
 // Arguments following `--` belong to the script, so they must not be counted
 // as positionals by the arity check — while a bare word still is, because the

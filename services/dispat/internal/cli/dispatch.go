@@ -277,13 +277,18 @@ func (r *runner) validateFlags() (int, bool) {
 		r.boot.Error().Msg("--runtime accepts os or docker for run and exec only")
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
-	if r.inv.computeDocker && *r.o.computeTopology != "minimal" {
+	// The topology's own value is checked before what Docker pins allow, so a
+	// retired spelling is answered with its pointer on every form of compute.
+	if cmd == cmdCompute {
+		normalized, err := app.NormalizeComputeTopology(*r.o.computeTopology)
+		if err != nil || normalized != *r.o.computeTopology {
+			r.boot.Error().Err(err).Str("topology", *r.o.computeTopology).Msg("unknown --topology value (want chain or star)")
+			return invalidInvocationExitCode, invocationValidationCompleteState
+		}
+	}
+	if r.inv.computeDocker && *r.o.computeTopology != app.ComputeTopologyChain {
 		r.boot.Error().Msg("--topology cannot change Docker image pins")
 		return invalidInvocationExitCode, invocationValidationCompleteState
-	}
-	if cmd == cmdCompute && *r.o.computeTopology != "minimal" && *r.o.computeTopology != "star" {
-		r.boot.Error().Str("topology", *r.o.computeTopology).Msg("unknown --topology value (want minimal or star)")
-		return 2, true
 	}
 	if sweepCommand(cmd) && !app.IsValidOnError(*r.o.onError) {
 		r.boot.Error().Str("on-error", *r.o.onError).Msgf("unknown --on-error value (want %q or %q)",

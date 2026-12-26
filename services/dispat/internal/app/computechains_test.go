@@ -70,7 +70,7 @@ func completeMockChain(t *testing.T, a *App, names []string, existing [][2]strin
 	t.Helper()
 	all := append([][2]string(nil), existing...)
 	for round := 0; round <= len(names); round++ {
-		changes := requireLinkSuggestions(t, a, "minimal")
+		changes := requireLinkSuggestions(t, a, "chain")
 		joins := kinds(changes, linkChangeLink)
 		require.LessOrEqual(t, len(joins), 1, "one joining edge per repair round")
 		if len(joins) == 0 {
@@ -128,86 +128,86 @@ func requirePath(t *testing.T, names []string, links [][2]string) {
 	require.Len(t, visited, len(names), "the links must join every known member")
 }
 
-func TestMinimalTopologyJoinsPathComponentsOnlyAtEndpoints(t *testing.T) {
+func TestChainTopologyJoinsPathComponentsOnlyAtEndpoints(t *testing.T) {
 	names := []string{"a", "b", "c", "v", "w", "x"}
 	existing := append(chainLinks("a", "b", "c"), chainLinks("v", "w", "x")...)
 	a := linkedFleet(t, names, existing)
-	joins := proposedPairs(requireLinkSuggestions(t, a, "minimal"))
+	joins := proposedPairs(requireLinkSuggestions(t, a, "chain"))
 	require.Equal(t, [][2]string{{"a", "v"}}, joins)
 	completeMockChain(t, a, names, existing)
 }
 
-func TestMinimalTopologyGrowsUnlinkedFleetAsAChain(t *testing.T) {
+func TestChainTopologyGrowsUnlinkedFleetAsAChain(t *testing.T) {
 	names := []string{"api", "sdk", "shop", "web"}
 	a := linkedFleet(t, names, nil)
-	require.Equal(t, [][2]string{{"api", "sdk"}}, proposedPairs(requireLinkSuggestions(t, a, "minimal")))
+	require.Equal(t, [][2]string{{"api", "sdk"}}, proposedPairs(requireLinkSuggestions(t, a, "chain")))
 	completeMockChain(t, a, names, nil)
 }
 
-func TestMinimalTopologyOneAndTwoMemberBaseCases(t *testing.T) {
+func TestChainTopologyOneAndTwoMemberBaseCases(t *testing.T) {
 	t.Run("one member", func(t *testing.T) {
 		a := linkedFleet(t, []string{"solo"}, nil)
-		assert.Empty(t, proposedPairs(requireLinkSuggestions(t, a, "minimal")))
+		assert.Empty(t, proposedPairs(requireLinkSuggestions(t, a, "chain")))
 		requirePath(t, []string{"solo"}, nil)
 	})
 	t.Run("two members", func(t *testing.T) {
 		names := []string{"alpha", "beta"}
 		a := linkedFleet(t, names, nil)
-		require.Equal(t, [][2]string{{"alpha", "beta"}}, proposedPairs(requireLinkSuggestions(t, a, "minimal")))
+		require.Equal(t, [][2]string{{"alpha", "beta"}}, proposedPairs(requireLinkSuggestions(t, a, "chain")))
 		completeMockChain(t, a, names, nil)
 	})
 }
 
-func TestMinimalTopologyKeepsExistingPathAndAddsNoEdge(t *testing.T) {
+func TestChainTopologyKeepsExistingPathAndAddsNoEdge(t *testing.T) {
 	names := []string{"a", "b", "c", "d"}
 	existing := chainLinks(names...)
 	a := linkedFleet(t, names, existing)
-	assert.Empty(t, proposedPairs(requireLinkSuggestions(t, a, "minimal")))
+	assert.Empty(t, proposedPairs(requireLinkSuggestions(t, a, "chain")))
 	requirePath(t, names, existing)
 }
 
-func TestMinimalTopologyRejectsExistingBranchEvenWhenConnected(t *testing.T) {
+func TestChainTopologyRejectsExistingBranchEvenWhenConnected(t *testing.T) {
 	names := []string{"a", "b", "c", "d"}
 	a := linkedFleet(t, names, [][2]string{{"a", "b"}, {"a", "c"}, {"a", "d"}})
-	changes, err := a.suggestLinks("minimal")
+	changes, err := a.suggestLinks("chain")
 	require.Error(t, err)
 	assert.Empty(t, changes)
 	assert.Contains(t, err.Error(), "chain")
 }
 
-func TestMinimalTopologyDefersJoiningUntilMissingCheckoutIsInitialized(t *testing.T) {
+func TestChainTopologyDefersJoiningUntilMissingCheckoutIsInitialized(t *testing.T) {
 	a := computeFleet(t, fleetPeer("zed", []string{"m", "p"}, map[string]string{"m": ".links/m"}))
 	a.workspace.Findings = []config.LinkFinding{{
 		Code: config.DiagnosticRepositoryInvalid, Repository: "zed", Peer: "m",
 		Message: "the checkout for m is missing",
 	}}
-	changes := requireLinkSuggestions(t, a, "minimal")
+	changes := requireLinkSuggestions(t, a, "chain")
 	assert.Empty(t, kinds(changes, linkChangeLink))
 	require.Len(t, kinds(changes, linkChangeInit), 1)
 }
 
-func TestMinimalTopologyRefusesToAttachAtAnUnwritableInterior(t *testing.T) {
+func TestChainTopologyRefusesToAttachAtAnUnwritableInterior(t *testing.T) {
 	a := computeFleet(t, fleetPeer("mid", []string{"a", "z", "p"},
 		map[string]string{"a": ".links/a", "z": ".links/z"}))
-	changes, err := a.suggestLinks("minimal")
+	changes, err := a.suggestLinks("chain")
 	require.Error(t, err)
 	assert.Empty(t, changes)
 	assert.Contains(t, err.Error(), "endpoint")
 }
 
-func TestMinimalTopologyIsDeterministicAcrossRosterOrder(t *testing.T) {
+func TestChainTopologyIsDeterministicAcrossRosterOrder(t *testing.T) {
 	names := []string{"a", "b", "c", "d", "e", "f", "g"}
 	existing := append(chainLinks("a", "b", "c"), chainLinks("d", "e")...)
-	expected := proposedPairs(requireLinkSuggestions(t, linkedFleet(t, names, existing), "minimal"))
+	expected := proposedPairs(requireLinkSuggestions(t, linkedFleet(t, names, existing), "chain"))
 	rng := rand.New(rand.NewSource(20261028))
 	for attempt := 0; attempt < 20; attempt++ {
 		shuffled := append([]string{names[0]}, names[1:]...)
 		rng.Shuffle(len(shuffled)-1, func(i, j int) { shuffled[i+1], shuffled[j+1] = shuffled[j+1], shuffled[i+1] })
-		assert.Equal(t, expected, proposedPairs(requireLinkSuggestions(t, linkedFleet(t, shuffled, existing), "minimal")))
+		assert.Equal(t, expected, proposedPairs(requireLinkSuggestions(t, linkedFleet(t, shuffled, existing), "chain")))
 	}
 }
 
-func TestMinimalTopologyCompletesSampledPathForests(t *testing.T) {
+func TestChainTopologyCompletesSampledPathForests(t *testing.T) {
 	rng := rand.New(rand.NewSource(20261028))
 	for attempt := 0; attempt < 150; attempt++ {
 		names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}[:2+rng.Intn(7)]

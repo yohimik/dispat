@@ -194,7 +194,7 @@ func TestComputeTopologyRejectsCyclesWithoutChangingLinks(t *testing.T) {
 	fleet.follow("api", "sdk")
 	entry := fleet.peer("api")
 	before := entry.Git("status", "--porcelain")
-	for _, topology := range []string{"minimal", "star"} {
+	for _, topology := range []string{"chain", "star"} {
 		for _, mode := range []string{"--check", "--write"} {
 			result := entry.Command("compute", "--topology", topology, mode)
 			require.Equal(t, 1, result.Code, "%s\n%s", result.Stdout, result.Stderr)
@@ -576,8 +576,8 @@ func TestComputeStarRefusesRewiringBeforeWriting(t *testing.T) {
 	assert.Contains(t, strings.ToLower(result.Stdout+result.Stderr), "star")
 	assert.Equal(t, before, entry.Git("status", "--porcelain"))
 	assert.Equal(t, modules, readAbs(t, entry.Path(".gitmodules")))
-	minimal := entry.CommandEnv(fileProtocolEnv(), "compute", "--topology", "minimal", "--check")
-	assert.Equal(t, 0, minimal.Code, "%s\n%s", minimal.Stdout, minimal.Stderr)
+	chain := entry.CommandEnv(fileProtocolEnv(), "compute", "--topology", "chain", "--check")
+	assert.Equal(t, 0, chain.Code, "%s\n%s", chain.Stdout, chain.Stderr)
 }
 
 func TestComputeRejectsUnknownTopologyBeforeWriting(t *testing.T) {
@@ -591,10 +591,24 @@ func TestComputeRejectsUnknownTopologyBeforeWriting(t *testing.T) {
 	assert.NoFileExists(t, entry.Path(".gitmodules"))
 }
 
+// TestComputeRefusesRetiredMinimalTopologyWithPointerToChain: the 1.11 release
+// candidates called the chain topology "minimal". That spelling is refused
+// before anything is written, and the refusal names the new one.
+func TestComputeRefusesRetiredMinimalTopologyWithPointerToChain(t *testing.T) {
+	fleet := unlinkedFleet(t, "api", "sdk")
+	entry := fleet.peer("api")
+	before := readAbs(t, entry.Path("dispat.json"))
+	result := entry.CommandEnv(fileProtocolEnv(), "compute", "--topology", "minimal", "--write")
+	assert.Equal(t, 2, result.Code, "%s\n%s", result.Stdout, result.Stderr)
+	assert.Contains(t, result.Stdout+result.Stderr, "the topology minimal is named chain since 1.11; use --topology chain")
+	assert.Equal(t, before, readAbs(t, entry.Path("dispat.json")))
+	assert.NoFileExists(t, entry.Path(".gitmodules"))
+}
+
 // TestComputeTopologyExcludesDisabledRepositories keeps a disabled repository
 // out of link creation even when another participating peer's roster names it.
 func TestComputeTopologyExcludesDisabledRepositories(t *testing.T) {
-	for _, topology := range []string{"minimal", "star"} {
+	for _, topology := range []string{"chain", "star"} {
 		t.Run(topology, func(t *testing.T) {
 			fleet := unlinkedFleet(t, "api", "sdk", "web")
 			entry := fleet.peer("api")

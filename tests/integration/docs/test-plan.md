@@ -2925,13 +2925,13 @@ cannot make the rest of the goal pass.
 | `TestLinkedConfigRejectsTwoIdentitiesAtOneGitlinkPath` | Two roster identities cannot share one initialized Git link path. |
 | `TestLinkedConfigRejectsDuplicatePackageOwnershipAcrossPeers` | Case-insensitive duplicate package identities across peers refuse fleet composition. |
 | `TestLinkedConfigCannotDeclareAPackageInsideItsPeer` | An entry configuration cannot claim a package inside another peer checkout. |
-| `TestComputeMinimalJoinsExistingComponentsWithoutReplacingTheirLinks` | Minimal computation preserves an existing api–sdk–web path and its pins, then attaches a missing member at the free endpoint api. Attaching it at interior sdk would create a forbidden branch. |
-| `TestComputeMinimalWritesFourMemberChainByRecomposition` | Preview offers one new link; write creates three links through successive recompositions, leaves a four-member path, and is clean and idempotent afterward. |
-| `TestComputeMinimalRefusesExistingBranchWithoutEdits` | Minimal refuses a known vertex with three link neighbours before mutating the checkout. |
-| `TestComputeMinimalKeepsStagedRepairWhenNewPeerRevealsBranch` | A branch hidden in a newly linked peer stops the next path round while retaining the first staged link for review. |
-| `TestComputeMinimalInteractiveAcceptsOnlyThePresentedLink` | Interactive acceptance applies only the first presented path link and displays the newly discovered next suggestion without applying it. |
-| `TestComputeMinimalReportsNewRosterWorkAfterLinkWrite` | A newly linked peer reveals another roster identity; write reports the fresh owner-roster suggestion and exits incomplete, then a second invocation safely writes the configuration and completes the repair. |
-| `TestComputeMinimalInteractiveShowsNewRosterWithoutAcceptingIt` | Interactive acceptance of a link displays a newly discovered roster suggestion but does not silently write it. |
+| `TestComputeChainJoinsExistingComponentsWithoutReplacingTheirLinks` | Chain computation preserves an existing api–sdk–web path and its pins, then attaches a missing member at the free endpoint api. Attaching it at interior sdk would create a forbidden branch. |
+| `TestComputeChainWritesFourMemberChainByRecomposition` | Preview offers one new link; write creates three links through successive recompositions, leaves a four-member path, and is clean and idempotent afterward. |
+| `TestComputeChainRefusesExistingBranchWithoutEdits` | Chain refuses a known vertex with three link neighbours before mutating the checkout. |
+| `TestComputeChainKeepsStagedRepairWhenNewPeerRevealsBranch` | A branch hidden in a newly linked peer stops the next path round while retaining the first staged link for review. |
+| `TestComputeChainInteractiveAcceptsOnlyThePresentedLink` | Interactive acceptance applies only the first presented path link and displays the newly discovered next suggestion without applying it. |
+| `TestComputeChainReportsNewRosterWorkAfterLinkWrite` | A newly linked peer reveals another roster identity; write reports the fresh owner-roster suggestion and exits incomplete, then a second invocation safely writes the configuration and completes the repair. |
+| `TestComputeChainInteractiveShowsNewRosterWithoutAcceptingIt` | Interactive acceptance of a link displays a newly discovered roster suggestion but does not silently write it. |
 | `TestComputeStarAddsOnlyMissingHubEdges` | Star computation preserves an existing spoke and adds only the missing hub connection. |
 | `TestPlanningReleaseEdgesCrossesADependencyAndThenASharedGroup` | A provider change reaches its shared version group across repositories and then the dependent consumer without publishing during status. |
 | `TestChoreographyPlansAFirstReleaseWithoutEvidence` | A fleet that has never released has no boundary to prove and needs no tuple to say so. |
@@ -2957,8 +2957,9 @@ cannot make the rest of the goal pass.
 | `TestChoreographyPushesEveryRepositoryItRecorded` | With pushing on, each repository's branch and tags reach its own remote and a second run pushes nothing new. |
 | `TestComputeTopologyExcludesDisabledRepositories` | Both topology choices omit a disabled peer before cloning, even when its remote is absent and another peer still lists it. |
 | `TestComputeStarUsesTheEntryAndRemainsStable` | Star topology uses a nonalphabetical entry as the hub; preview writes nothing, applying creates a composable fleet, and the next check is clean. |
-| `TestComputeStarRefusesRewiringBeforeWriting` | Conflicting existing links cause a star request to fail without writes, while minimal topology retains that graph. |
+| `TestComputeStarRefusesRewiringBeforeWriting` | Conflicting existing links cause a star request to fail without writes, while chain topology retains that graph. |
 | `TestComputeRejectsUnknownTopologyBeforeWriting` | Unsupported topology values fail before changing configuration or creating Git links. |
+| `TestComputeRefusesRetiredMinimalTopologyWithPointerToChain` | The release-candidate spelling `--topology minimal` fails with exit 2 before writing, and its error names `--topology chain`. |
 | `TestChoreographyComputeLinksAnUnlinkedFleet` | `compute --check` reports an unlinked fleet as pending work and `--write` creates the forward checkout and the other half, without committing either. |
 | `TestChoreographyComputeConnectsWithoutASecondPath` | Three repositories are connected by exactly two links, and the fleet composes without `E338`. |
 | `TestChoreographyComputeInitializesADeclaredLink` | A declared link whose checkout is missing is its own change, and initializing it composes the fleet. |
@@ -3025,7 +3026,7 @@ cannot make the rest of the goal pass.
 | `TestChoreographyComputeRefusesABackLinkURLCarryingASecret` | The remote written into the peer's `.gitmodules` is held to the same rule a roster URL is, and the secret never reaches the run's output. |
 | `TestChoreographyComputeDeclaresTheHalfOfAOneSidedLink` | A link one repository declares and its peer does not declare back is `+ link <peer> <repository>`: `--check` exits 1, `--write` writes the missing declaration into the checkout that already exists without cloning or adding a route, and the repaired fleet composes with no `W332` and no `E338`. |
 | `TestChoreographyComputeWithholdsAOneSidedHalfWithoutARemote` | The missing half pins the repository that holds the link at a revision its own remote can serve, so a repository with no remote has it withheld with a warning and `W332` stands. |
-| `TestComputeMinimalWritesTheJoiningLinkWhereACheckoutExists` | A declared link whose checkout is missing is proposed for initialization before any new path join; compute does not treat an unavailable endpoint as a writable owner. |
+| `TestComputeChainWritesTheJoiningLinkWhereACheckoutExists` | A declared link whose checkout is missing is proposed for initialization before any new path join; compute does not treat an unavailable endpoint as a writable owner. |
 | `TestChoreographyRefusesAmbiguousOrEscapingRoster` | Malformed own or peer identities, duplicate peer names and absolute or escaping link paths stop composition before any plan or repository mutation. |
 | `TestComputeStarKeepsStagedRepairsWhenACloneRevealsAConflictingEdge` | A hidden peer edge stops incompatible star repair while preserving staged changes and existing links. |
 | `TestComputeStarRequiresANamedFleetEntry` | Star topology refuses an ordinary repository before writing links or configuration. |

@@ -112,7 +112,7 @@ func TestSuggestLinksRefusesAnExistingCycle(t *testing.T) {
 		Message: `E338: linked fleet: repository "sdk" is reached twice; fleet links must form one tree`,
 	}}
 
-	for _, topology := range []string{"minimal", "star"} {
+	for _, topology := range []string{"chain", "star"} {
 		t.Run(topology, func(t *testing.T) {
 			changes, err := a.suggestLinks(topology)
 			assert.Nil(t, changes)
@@ -124,6 +124,30 @@ func TestSuggestLinksRefusesAnExistingCycle(t *testing.T) {
 	}
 }
 
+func TestNormalizeComputeTopologyDefaultsToChain(t *testing.T) {
+	for _, topology := range []string{"", "chain"} {
+		normalized, err := NormalizeComputeTopology(topology)
+		require.NoError(t, err)
+		assert.Equal(t, "chain", normalized)
+	}
+	normalized, err := NormalizeComputeTopology("star")
+	require.NoError(t, err)
+	assert.Equal(t, "star", normalized)
+}
+
+// The release candidates of 1.11 called chain "minimal". Nothing stores a
+// topology, so the old spelling is refused, but the refusal names the new one.
+func TestNormalizeComputeTopologyRefusesMinimalWithThePointerToChain(t *testing.T) {
+	normalized, err := NormalizeComputeTopology("minimal")
+	require.Error(t, err)
+	assert.Empty(t, normalized)
+	assert.Equal(t, "the topology minimal is named chain since 1.11; use --topology chain", err.Error())
+
+	_, err = NormalizeComputeTopology("mesh")
+	require.Error(t, err)
+	assert.Equal(t, `invalid compute topology "mesh": expected chain or star`, err.Error())
+}
+
 func TestSuggestLinksRefusesAnInconsistentRepositoryIdentity(t *testing.T) {
 	a := computeFleet(t, fleetPeer("api", []string{"sdk"}, map[string]string{"sdk": ".links/sdk"}))
 	a.workspace.Findings = []config.LinkFinding{{
@@ -131,7 +155,7 @@ func TestSuggestLinksRefusesAnInconsistentRepositoryIdentity(t *testing.T) {
 		Message: `E339: linked fleet: repository "sdk" calls itself "SDK-old"`,
 	}}
 
-	changes, err := a.suggestLinks("minimal")
+	changes, err := a.suggestLinks("chain")
 	assert.Nil(t, changes)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "existing fleet repository identity is inconsistent")
@@ -148,10 +172,10 @@ func TestSuggestLinksStarUsesTheEntryAsHub(t *testing.T) {
 	assert.Equal(t, "zeta", links[1].repository)
 	assert.Equal(t, "middle", links[1].peer)
 
-	// The default minimal option offers one edge of its chain per round.
-	minimal := kinds(requireLinkSuggestions(t, a, ""), linkChangeLink)
-	require.Len(t, minimal, 1)
-	assert.Equal(t, "alpha", minimal[0].peer)
+	// The default chain option offers one edge of its chain per round.
+	chain := kinds(requireLinkSuggestions(t, a, ""), linkChangeLink)
+	require.Len(t, chain, 1)
+	assert.Equal(t, "alpha", chain[0].peer)
 	a.workspace.Repositories[0].Links = map[string]string{
 		"alpha": ".links/alpha", "middle": ".links/middle",
 	}
@@ -200,7 +224,7 @@ func TestSuggestLinksExcludesDisabledRosterPeers(t *testing.T) {
 	a := newTestApp(root, cfg, zerolog.Nop())
 	a.workspace = workspace
 
-	for _, topology := range []string{"minimal", "star"} {
+	for _, topology := range []string{"chain", "star"} {
 		t.Run(topology, func(t *testing.T) {
 			changes := requireLinkSuggestions(t, a, topology)
 			for _, change := range changes {
@@ -216,9 +240,9 @@ func TestSuggestLinksExcludesDisabledRosterPeers(t *testing.T) {
 
 // A roster-only member cannot own a link until a preceding repair has made
 // its checkout available. The first preview therefore offers one edge.
-func TestSuggestLinksMinimalDoesNotUnionUnavailablePeers(t *testing.T) {
+func TestSuggestLinksChainDoesNotUnionUnavailablePeers(t *testing.T) {
 	a := computeFleet(t, fleetPeer("zeta", []string{"alpha", "middle"}, nil))
-	links := kinds(requireLinkSuggestions(t, a, "minimal"), linkChangeLink)
+	links := kinds(requireLinkSuggestions(t, a, "chain"), linkChangeLink)
 	require.Len(t, links, 1)
 	assert.Equal(t, "zeta", links[0].repository)
 	assert.Equal(t, "alpha", links[0].peer)
@@ -360,7 +384,7 @@ func TestApplyLinkChangesCreatesBothHalvesOfALink(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, a.applyLinkChanges(t.Context(), applyLinkChangesOptions{configPath: filepath.Join(api, "dispat.json"), changes: []linkSuggestion{{
 		kind: linkChangeLink, repository: "api", peer: "sdk", path: ".links/sdk", url: sdk, branch: "main",
-	}}, topology: "minimal", isFollowing: true, output: &out}))
+	}}, topology: "chain", isFollowing: true, output: &out}))
 
 	assert.FileExists(t, filepath.Join(api, ".links", "sdk", "pkg", "input"), "the forward half is a checkout")
 	assert.Contains(t, settleGit(t, api, "config", "--file", ".gitmodules", "submodule.sdk.url"), "sdk")
@@ -408,7 +432,7 @@ func TestApplyLinkChangesRejectsUnverifiableRecomposition(t *testing.T) {
 	var out bytes.Buffer
 	err := a.applyLinkChanges(t.Context(), applyLinkChangesOptions{configPath: filepath.Join(api, "dispat.json"), changes: []linkSuggestion{{
 		kind: linkChangeLink, repository: "api", peer: "sdk", path: ".links/sdk", url: sdk, branch: "main",
-	}}, topology: "minimal", isFollowing: true, output: &out})
+	}}, topology: "chain", isFollowing: true, output: &out})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "repaired fleet produced no workspace")
 	assert.Contains(t, err.Error(), "completion cannot be verified")
@@ -491,13 +515,13 @@ func TestApplyLinkChangesLeavesALinkItCannotCreate(t *testing.T) {
 		}}
 	var out bytes.Buffer
 	require.Error(t, a.applyLinkChanges(t.Context(), applyLinkChangesOptions{configPath: filepath.Join(api, "dispat.json"), changes: []linkSuggestion{{
-		kind: linkChangeLink, repository: "api", peer: "sdk", path: ".links/sdk"}}, topology: "minimal", isFollowing: true, output: &out}))
+		kind: linkChangeLink, repository: "api", peer: "sdk", path: ".links/sdk"}}, topology: "chain", isFollowing: true, output: &out}))
 	assert.NoDirExists(t, filepath.Join(api, ".links", "sdk"))
 	assert.Empty(t, out.String())
 
 	// A repository this run did not compose is not one it can write into.
 	require.Error(t, a.applyLinkChanges(t.Context(), applyLinkChangesOptions{configPath: filepath.Join(api, "dispat.json"), changes: []linkSuggestion{{
-		kind: linkChangeLink, repository: "absent", peer: "sdk", path: ".links/sdk", url: "https://example.test/sdk.git"}}, topology: "minimal", isFollowing: true, output: &out}))
+		kind: linkChangeLink, repository: "absent", peer: "sdk", path: ".links/sdk", url: "https://example.test/sdk.git"}}, topology: "chain", isFollowing: true, output: &out}))
 	assert.Empty(t, out.String())
 }
 
@@ -532,21 +556,21 @@ func TestSuggestLinksKeepsRosterPathsLocalToTheirOwner(t *testing.T) {
 	assert.Equal(t, ".links/middle", byPeer["middle"].path,
 		"the entry must not borrow alpha's repository-relative path")
 
-	// With zeta and alpha already joined, minimal chooses alpha as the owner
+	// With zeta and alpha already joined, chain chooses alpha as the owner
 	// of the missing edge and therefore uses alpha's own declaration.
 	a.workspace.Repositories[0].Links = map[string]string{"alpha": "entry/alpha"}
 	a.workspace.Repositories[1].Links = map[string]string{"zeta": ".links/zeta"}
-	minimal := kinds(requireLinkSuggestions(t, a, "minimal"), linkChangeLink)
-	require.Len(t, minimal, 1)
-	assert.Equal(t, "alpha", minimal[0].repository)
-	assert.Equal(t, "middle", minimal[0].peer)
-	assert.Equal(t, "alpha-only/middle", minimal[0].path)
+	chain := kinds(requireLinkSuggestions(t, a, "chain"), linkChangeLink)
+	require.Len(t, chain, 1)
+	assert.Equal(t, "alpha", chain[0].repository)
+	assert.Equal(t, "middle", chain[0].peer)
+	assert.Equal(t, "alpha-only/middle", chain[0].path)
 
 	// A newly copied membership entry carries shared fetch metadata but no
 	// path from the peer that supplied it.
 	zeta = fleetPeer("zeta", []string{"alpha"}, nil)
 	a = computeFleet(t, zeta, alpha)
-	roster := kinds(requireLinkSuggestions(t, a, "minimal"), linkChangeRepository)
+	roster := kinds(requireLinkSuggestions(t, a, "chain"), linkChangeRepository)
 	require.Len(t, roster, 1)
 	assert.Equal(t, "zeta", roster[0].repository)
 	assert.Equal(t, "middle", roster[0].peer)

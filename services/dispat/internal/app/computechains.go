@@ -28,9 +28,9 @@ const (
 	isFleetLinkRecorded                = true
 	isOwnerPeerDeclared                = true
 	isOwnerPeerUndeclared              = false
-	chainBranchErrorFormat             = "minimal topology requires a chain: repository %s has %d neighbors; compute retains existing links and cannot remove this branch"
-	chainCycleErrorMessage             = "minimal topology requires an acyclic chain; existing fleet links contain a cycle; compute never removes links"
-	chainIncompleteErrorMessage        = "minimal chain is incomplete: no available endpoint checkout can join the remaining repositories; initialize the missing path endpoints before retrying"
+	chainBranchErrorFormat             = "chain topology allows at most two neighbors: repository %s has %d neighbors; compute retains existing links and cannot remove this branch"
+	chainCycleErrorMessage             = "chain topology requires acyclic links; existing fleet links contain a cycle; compute never removes links"
+	chainIncompleteErrorMessage        = "chain topology is incomplete: no available endpoint checkout can join the remaining repositories; initialize the missing path endpoints before retrying"
 )
 
 // chainGroup is a path component, including a singleton. A singleton has one
