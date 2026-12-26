@@ -18,8 +18,7 @@ const localTaskSettlementLeaseMissingError = "execution: local task settlement h
 
 // Outcome hooks run on the first node after a delegated frame stops. They
 // acquire a physical slot only when no first-node task in the package still
-// holds one; an accepted first-local Result can keep its Worker slot through
-// this hook until the final Terminal decision.
+// holds one.
 func (a *App) installChoreographyOutcomeHookSlots(executor *release.Executor,
 	pl *plan.Plan, c *execution.Coordinator) error {
 	if a == nil || executor == nil || pl == nil || c == nil || a.localNodeSlots == nil {
@@ -35,12 +34,6 @@ func (a *App) installChoreographyOutcomeHookSlots(executor *release.Executor,
 	}
 	slots := a.localNodeSlots
 	wait := config.ResolveExecutionDurations(a.cfg.Execution).Task
-	executor.LocalOutcomeLeaseReusable = func(ctx context.Context, pkg string) (bool, error) {
-		if weights[pkg] == choreographyNoEntriesCount {
-			return choreographyOutcomeLeaseUnavailableState, fmt.Errorf(choreographyUnknownOutcomePackageErrorFormat, pkg)
-		}
-		return c.HasStoppedFirstLocalStage(ctx, pkg, weights[pkg], slots)
-	}
 	executor.LocalOutcomeHookLifecycle = func(ctx context.Context, pkg, hook string) (
 		func(context.Context, string) error, error) {
 		weight := weights[pkg]

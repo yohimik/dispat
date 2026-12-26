@@ -1094,26 +1094,3 @@ func TestDelegatedFailureHookTakesFirstNodeCapacityOnlyForOutcome(t *testing.T) 
 	require.Zero(t, physical)
 	require.Zero(t, hookLease)
 }
-
-func TestOutcomeHookReusesProvenStoppedFirstLocalStageLease(t *testing.T) {
-	p := mkPlan(planSpec{Names: []string{"a"}})
-	p.Releases["a"].Pkg.Space.OnFailScript = []string{"on-fail"}
-	runner := &fakeRunner{}
-	e := newExecutor(execSpec{Runner: runner, Tagger: &fakeTagger{},
-		Changelog: &fakeChangelog{}, Build: 1, Publish: 1})
-	e.Remote = &fakeRemote{failBuild: "a", failPart: PartCommands}
-	queries := 0
-	e.LocalOutcomeLeaseReusable = func(_ context.Context, pkg string) (bool, error) {
-		require.Equal(t, "a", pkg)
-		queries++
-		return true, nil // a signed ResultAccepted and held local slot, verified by the adapter
-	}
-	e.LocalOutcomeHookLifecycle = func(context.Context, string, string) (func(context.Context, string) error, error) {
-		t.Error("outcome hook tried to take a second capacity-1 slot")
-		return nil, errors.New("duplicate slot")
-	}
-	results := e.Run(t.Context(), p)
-	require.Equal(t, StatusFailed, results["a"].Status)
-	require.Equal(t, 1, queries)
-	require.Equal(t, 1, runner.countPrefix("on-fail"))
-}

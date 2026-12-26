@@ -79,7 +79,6 @@ const (
 	executorTaskPersistPanicFormat       = "task outcome persistence panicked: %v"
 	executorFirstTaskPersistPanicFormat  = "first-only task persistence panicked: %v"
 	executorPackagePersistPanicFormat    = "package outcome persistence panicked: %v"
-	executorLocalOutcomeCheckFormat      = "checking package %s stopped local stage: %w"
 	executorOutcomeHookNoSettlementError = "local outcome hook returned no settlement"
 	executorOutcomeReserveErrorFormat    = "reserving package %s outcome capacity: %w"
 	executorOutcomeSettleErrorFormat     = "settling package %s outcome capacity: %w"
@@ -317,10 +316,6 @@ type Executor struct {
 	// revert/onFail/onSkip tail whose package has no first-node task lease left.
 	// A delegated frame never holds a first-node slot while its peer runs.
 	LocalOutcomeHookLifecycle func(context.Context, string, string) (func(context.Context, string) error, error)
-	// LocalOutcomeLeaseReusable proves a stopped first-local Stage still holds
-	// its physical slot after accepted Result. It is queried only at a rare
-	// package outcome tail, after all same-package commands have stopped.
-	LocalOutcomeLeaseReusable func(context.Context, string) (bool, error)
 	// BeginFirstOnlyTask claims an admitted branch-bearing native task before
 	// its first hook or source effect. Its settlement runs after sibling and
 	// package settlement while the physical LocalTaskLifecycle lease is held.
@@ -1713,15 +1708,6 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) {
 		r.mu.Lock()
 		held := r.activePhysical[owed.rel.Pkg.Name] > executorNoActiveTasks
 		r.mu.Unlock()
-		if !held && r.LocalOutcomeLeaseReusable != nil {
-			var err error
-			held, err = r.LocalOutcomeLeaseReusable(ctx, owed.rel.Pkg.Name)
-			if err != nil {
-				r.failLocalLifecycle(fmt.Errorf(executorLocalOutcomeCheckFormat,
-					owed.rel.Pkg.Name, err))
-				return
-			}
-		}
 		if !held {
 			var err error
 			finishLocal, err = beginOutcomeHook(ctx, r.LocalOutcomeHookLifecycle,

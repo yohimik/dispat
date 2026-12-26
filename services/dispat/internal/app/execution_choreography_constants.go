@@ -82,7 +82,6 @@ const (
 	choreographyNondelegatedFailureErrorFormat             = "execution: delegated failure names task %q without a delegated compiled vertex"
 	choreographyNondelegatedSettlementErrorText            = "execution: task settlement names a nondelegated vertex"
 	choreographyOutcomeHookCapacityErrorFormat             = "execution: release %s outcome hook exceeds first-node capacity"
-	choreographyOutcomeLeaseUnavailableState               = false
 	choreographyOutcomeTaskPrefixText                      = "outcome:"
 	choreographyOutputPreparedState                        = true
 	choreographyOutputSettledState                         = true
@@ -116,7 +115,6 @@ const (
 	choreographyUncoveredSweepSkipQueryErrorFormat         = "execution: sweep skip query names an uncovered package %q"
 	choreographyUncoveredSweepTaskErrorText                = "execution: sweep task is outside covered packages"
 	choreographyUnknownOutcomeHookErrorFormat              = "execution: unknown outcome hook %s for %s"
-	choreographyUnknownOutcomePackageErrorFormat           = "execution: unknown package %s in outcome hook"
 	choreographyUnknownStageBudgetErrorFormat              = "execution: unknown compiled stage budget %d"
 	choreographyUnverifiedFirstIdentityErrorFormat         = "execution: first-node run identity cannot be verified: %w"
 	choreographyVirtualTaskState                           = true
