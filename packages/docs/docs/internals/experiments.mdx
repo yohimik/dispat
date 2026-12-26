@@ -386,13 +386,14 @@ These cells show how dispat's three distribution modes differ when task time is 
 time instead of compiling, so the few hundred milliseconds of coordination in which the modes differ are not buried
 under a compiler. They record what each mode does, in counted columns and in time. They gate on no time difference.
 
-In this release, compilation does the least work. Interpretation also re-derives the plan on every node and checks
-each task frame, which costs Git processes on every executor. Hybrid runs exactly as compilation does and keeps the
-command text of first-only, publish and record steps out of the graph every executor receives: 306 bytes reached the
-executors in the release cell under compilation and interpretation, and none under hybrid. At commit 084e7d5f,
-measured on an arm64 Mac under Docker, the median of three repetitions per mode and tool in one campaign, the wide
-cell's median was 2.87 s in compilation, 2.86 s in hybrid and 3.06 s in interpretation, and every repetition of every
-cell completed.
+Compilation is the default and the supported mode in 1.11; hybrid and interpretation are
+[experimental](../distributed-execution.md#choosing-a-mode). In this release, compilation does the least work.
+Interpretation also re-derives the plan on every node and checks each task frame, which costs Git processes on every
+executor. Hybrid runs exactly as compilation does and keeps the command text of first-only, publish and record steps
+out of the graph every executor receives: 306 bytes reached the executors in the release cell under compilation and
+interpretation, and none under hybrid. At commit 084e7d5f, measured on an arm64 Mac under Docker, the median of three
+repetitions per mode and tool in one campaign, the wide cell's median was 2.87 s in compilation, 2.86 s in hybrid and
+3.06 s in interpretation, and every repetition of every cell completed.
 
 At that commit dispat finishes the short-task cells before the harness's fixed split for Nx 24.1.1 and Lerna 10.1.3, and
 after Turborepo 2.11.17's. The wide cell took 2.87 s in compilation against 3.42 s for Nx, 3.54 s for Lerna and 2.71 s

@@ -118,6 +118,7 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         With choreographers configured, <Link to="/next/distributed-execution#choosing-a-mode">choose a distribution mode</Link>{' '}
         for the release. Compilation shares a signed graph. Hybrid keeps publish and record commands on the
         orchestrator. Interpretation lets every node derive and verify the plan and graph from the same pinned inputs.
+        Compilation is the default; hybrid and interpretation are experimental in 1.11.
       </>
     ),
     scene: 'distribution',

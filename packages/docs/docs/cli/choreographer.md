@@ -6,7 +6,8 @@ graph from pinned input, verifies both digests, then discovers ready tasks; in h
 graph and picks up compiled commands, while the orchestrator decides first-only effects. It executes only after its authenticated claim is
 accepted and its pending Git branch's exact remote OID is confirmed. It writes its own output or failed branch. The orchestrator also
 executes ordinary work and alone advances canonical task, ledger and release refs, publishes artifacts and writes
-release records.
+release records. Hybrid and interpretation are experimental in 1.11 and compilation is the supported mode; see
+[choosing a mode](../distributed-execution.md#choosing-a-mode).
 
 ```
 dispat choreographer [--state-dir <dir>] [--idle-timeout <seconds>]

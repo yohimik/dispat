@@ -1,3 +1,5 @@
+import DistributionModesStatus from '../_distribution-modes-status.mdx';
+
 # The release command
 
 Run `dispat release` to publish the pending release. It prints the plan, runs each changed package's version, build,
@@ -116,6 +118,8 @@ in interpretation each admitted node independently derives and verifies the pinn
 proposes locally ready work. The first node validates exact claims and alone advances canonical task, ledger and
 release refs. Hybrid compiles nonpush commands and evaluates first-only effect policy after its exact
 prerequisites settle. Unknown modes are refused before task effects.
+
+<DistributionModesStatus />
 
 ### `--network`
 

@@ -1,3 +1,5 @@
+import DistributionModesStatus from '../_distribution-modes-status.mdx';
+
 # `execution`
 
 Use `execution` to configure a node for distributed releases: its identity, task capacity, and worker links.
@@ -52,6 +54,8 @@ cross between the segments in either direction; there is no global phase barrier
 choice; there is no static node role field.
 When remote workers participate, `release` and `run` require `--return-endpoint=https://host:port`.
 `--return-listen=host:port` can set a different local bind address. Status accepts the mode but starts no listener.
+
+<DistributionModesStatus />
 
 ## Root only, and read from the entry configuration alone
 

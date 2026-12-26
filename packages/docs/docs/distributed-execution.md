@@ -1,4 +1,5 @@
 import {DemoScene} from '@site/src/components/DemoScene';
+import DistributionModesStatus from './_distribution-modes-status.mdx';
 
 # Distributed execution
 
@@ -7,7 +8,8 @@ executes eligible tasks, and it alone advances canonical task and ledger refs, p
 release records. Other **choreographers** execute eligible work, create their own pending and outcome Git branches,
 and return claim and result requests to the orchestrator over the authenticated non-Git channel.
 
-`--distribution-mode=compilation` is the default. The orchestrator computes the plan and graph,
+`--distribution-mode=compilation` is the default and the supported mode; `hybrid` and `interpretation` are
+[experimental in 1.11](#choosing-a-mode). The orchestrator computes the plan and graph,
 creates an inert branch for every executable logical task before work starts, and publishes a signed readiness feed.
 Workers select eligible ready tasks from that graph. In `interpretation`, every admitted node independently derives
 the same semantic plan and graph from the pinned input, verifies both digests, and chooses locally ready work.
@@ -65,20 +67,22 @@ only where the builds are long enough to outweigh that coordination.
 `--distribution-mode` chooses how the nodes agree on the work. All three run the same plan, take the same locks and
 publish on the orchestrator.
 
+<DistributionModesStatus />
+
 - **`compilation`** (the default) does the least work on every node. The orchestrator plans once and signs the graph;
   the other nodes verify it and run their tasks. Choose it unless you need what one of the others adds.
-- **`hybrid`** runs as compilation does and keeps the command text of first-only, publish and record steps away from
-  the other nodes. In the release cell, 306 bytes of such command text reached the peers in compilation and in
-  interpretation, and none in hybrid. A `dispat run` sweep has no such steps, so in hybrid it runs exactly as in
-  compilation. Choose it when those commands should not be readable on build machines.
-- **`interpretation`** makes every node derive the plan and the graph from the pinned inputs itself and check every
-  task frame, so no node acts on a graph it did not derive. That costs work on every node: each executor plans too,
-  its first task starts 0.01 to 0.06 seconds later than in compilation, and the executors start 1.2 to 1.5 times as
-  many Git processes per task, while the first node starts fewer in every cell but `release`. In `wide`, for example,
-  the executors started 8.1 Git processes per task against 6.4, and the first node 5.5 against 7.8. These are the
-  [mode cells](#which-mode-for-which-workload) at commit 084e7d5f. Choose it when each node must verify the run
-  independently, not for speed. A node checks out the pinned inputs to plan them as soon as it has answered the
-  run's probe, after it verified the probe's signature and objects. Code its own Git configuration names, such as a
+- **`hybrid`** (experimental) runs as compilation does and keeps the command text of first-only, publish and record
+  steps away from the other nodes. In the release cell, 306 bytes of such command text reached the peers in
+  compilation and in interpretation, and none in hybrid. A `dispat run` sweep has no such steps, so in hybrid it runs
+  exactly as in compilation. Choose it when those commands should not be readable on build machines.
+- **`interpretation`** (experimental) makes every node derive the plan and the graph from the pinned inputs itself and
+  check every task frame, so no node acts on a graph it did not derive. That costs work on every node: each executor
+  plans too, its first task starts 0.01 to 0.06 seconds later than in compilation, and the executors start 1.2 to 1.5
+  times as many Git processes per task, while the first node starts fewer in every cell but `release`. In `wide`, for
+  example, the executors started 8.1 Git processes per task against 6.4, and the first node 5.5 against 7.8. These are
+  the [mode cells](#which-mode-for-which-workload) at commit 084e7d5f. Choose it when each node must verify the run
+  independently, not for speed. A node checks out the pinned inputs to plan them as soon as it has answered the run's
+  probe, after it verified the probe's signature and objects. Code its own Git configuration names, such as a
   `core.hooksPath` post-checkout hook or a smudge filter like git-lfs, can run in that private checkout, also for a
   run the node then never joins. No claim is made there and no task command starts.
 
@@ -102,16 +106,16 @@ The rows did not run the same command line: dispat ran each task's hold command 
 ran it as `npm run build`, which starts npm for every task. The [second table](#the-same-command-line-for-every-tool)
 compares like for like.
 
-| Workload | compilation | hybrid | interpretation | Nx, Lerna split | Turborepo | Choose |
+| Workload | compilation | hybrid (experimental) | interpretation (experimental) | Nx, Lerna split | Turborepo | Choose |
 |---|---|---|---|---|---|---|
-| 16 independent builds of 250 ms (`wide`) | 2.87 s | 2.86 s | 3.06 s | 3.42 s, 3.54 s (eight per executor) | 2.71 s (eight per executor) | compilation or hybrid |
-| 12 builds of 100 ms in a chain (`chain`) | 2.09 s | 2.10 s | 2.19 s | 2.84 s, 2.96 s (the chain on one executor) | 2.07 s on one machine; 2.07 s (the chain on one executor) | compilation or hybrid |
-| `wide` with a root budget of 3 (`narrow`) | 2.84 s | 2.87 s | 3.05 s | no cell | no cell | compilation or hybrid |
-| a 6-package chain release whose builds wait for their provider's publication (`release`) | 2.27 s | 2.24 s | 2.60 s | no cell | no cell | hybrid, which also keeps publish commands off the executors |
-| 2 builds of 4 s among 14 of 100 ms (`skew`) | 5.42 s | 5.43 s | 5.59 s | by turns 5.96 s, 6.06 s; knowing durations 5.92 s, 6.07 s; by package order 9.87 s, 9.96 s | knowing durations 5.29 s; by turns 5.29 s; by package order 9.23 s | compilation or hybrid |
-| 8 independent builds of 2 s (`long`) | 8.52 s | 8.55 s | 8.63 s | 8.90 s, 8.90 s (four per executor) | 8.35 s on one machine; 8.35 s (four per executor) | compilation or hybrid |
-| 5 levels of 2 builds of 1 s (`ladder`) | 5.62 s | 5.62 s | 5.82 s | level by level 6.73 s, 7.37 s; serial 11.80 s, 11.81 s | 5.44 s on one machine; level by level 5.53 s; serial 10.87 s | compilation or hybrid |
-| chains of 1, 2, 4 and 8 builds of 750 ms beside 4 builds of 250 ms (`chains`) | 7.31 s | 7.25 s | 7.40 s | knowing durations 7.74 s, 7.90 s; by turns 9.99 s, 10.17 s; level by level 11.27 s, 12.62 s; by package order 13.69 s, 13.89 s | knowing durations 6.94 s; by turns 9.04 s; level by level 9.20 s; by package order 12.54 s | compilation or hybrid |
+| 16 independent builds of 250 ms (`wide`) | 2.87 s | 2.86 s | 3.06 s | 3.42 s, 3.54 s (eight per executor) | 2.71 s (eight per executor) | compilation |
+| 12 builds of 100 ms in a chain (`chain`) | 2.09 s | 2.10 s | 2.19 s | 2.84 s, 2.96 s (the chain on one executor) | 2.07 s on one machine; 2.07 s (the chain on one executor) | compilation |
+| `wide` with a root budget of 3 (`narrow`) | 2.84 s | 2.87 s | 3.05 s | no cell | no cell | compilation |
+| a 6-package chain release whose builds wait for their provider's publication (`release`) | 2.27 s | 2.24 s | 2.60 s | no cell | no cell | compilation; hybrid (experimental) also keeps publish commands off the executors |
+| 2 builds of 4 s among 14 of 100 ms (`skew`) | 5.42 s | 5.43 s | 5.59 s | by turns 5.96 s, 6.06 s; knowing durations 5.92 s, 6.07 s; by package order 9.87 s, 9.96 s | knowing durations 5.29 s; by turns 5.29 s; by package order 9.23 s | compilation |
+| 8 independent builds of 2 s (`long`) | 8.52 s | 8.55 s | 8.63 s | 8.90 s, 8.90 s (four per executor) | 8.35 s on one machine; 8.35 s (four per executor) | compilation |
+| 5 levels of 2 builds of 1 s (`ladder`) | 5.62 s | 5.62 s | 5.82 s | level by level 6.73 s, 7.37 s; serial 11.80 s, 11.81 s | 5.44 s on one machine; level by level 5.53 s; serial 10.87 s | compilation |
+| chains of 1, 2, 4 and 8 builds of 750 ms beside 4 builds of 250 ms (`chains`) | 7.31 s | 7.25 s | 7.40 s | knowing durations 7.74 s, 7.90 s; by turns 9.99 s, 10.17 s; level by level 11.27 s, 12.62 s; by package order 13.69 s, 13.89 s | knowing durations 6.94 s; by turns 9.04 s; level by level 9.20 s; by package order 12.54 s | compilation |
 
 The [LLVM build](./internals/experiments.mdx#llvm-distributed-build) was not measured again at this commit. At commit
 48dea18d, `smoke` profile, one run each, with the mailbox named by its `file://` URL, it took 211.5 s in compilation,
@@ -250,7 +254,8 @@ machine lacks, and the graph is uneven or levelled rather than evenly split.
 
 Choose the mode for what it adds, not for speed: compilation is the default, hybrid runs as compilation does and keeps
 first-only, publish and record commands off the executors, and interpretation makes every node plan again, which cost
-0.09 s to 0.33 s in every cell. Hybrid was within 0.06 s of compilation in every cell.
+0.09 s to 0.33 s in every cell. Hybrid was within 0.06 s of compilation in every cell. Hybrid and interpretation are
+experimental in 1.11.
 
 The [experiments page](./internals/experiments.mdx#distribution-modes) has the full figures for each cell and
 revision.

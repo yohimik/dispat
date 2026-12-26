@@ -1,0 +1,17 @@
+{/*
+  The status of the distribution modes in the 1.11 line, shown wherever a reader chooses or configures a mode.
+  Imported by distributed-execution.md, configuration/execution.md and the release, run and status command pages;
+  the choreographer command page says it in one sentence instead. When hybrid and interpretation become stable,
+  remove this partial, its imports and that sentence together.
+*/}
+
+:::warning Experimental in 1.11
+
+`hybrid` and `interpretation` are experimental in 1.11. `compilation` is the default and the supported mode.
+
+An experimental mode's behaviour and settings can change before a later minor release makes it stable. Both modes
+still receive correctness fixes, and the test suite and the experiments still run them, but speed work in 1.11 goes to
+compilation. Use compilation unless you need what hybrid or interpretation adds, and
+[open an issue](https://github.com/yohimik/dispat/issues) for any problem you find in either of them.
+
+:::

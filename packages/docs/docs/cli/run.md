@@ -1,4 +1,5 @@
 import {DemoScene} from '@site/src/components/DemoScene';
+import DistributionModesStatus from '../_distribution-modes-status.mdx';
 
 # The run command
 
@@ -261,6 +262,8 @@ Selects `compilation` (default), `interpretation` or `hybrid`. Interpretation ma
 derive and verify the pinned plan and graph before choosing ready work. Hybrid compiles nonpush commands and
 reserves effect decisions for the first node after exact prerequisites settle. Unknown values are refused before task
 effects. See [Running on worker nodes](#running-on-worker-nodes).
+
+<DistributionModesStatus />
 
 ### `--network`
 

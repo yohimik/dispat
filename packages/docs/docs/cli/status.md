@@ -1,3 +1,5 @@
+import DistributionModesStatus from '../_distribution-modes-status.mdx';
+
 # The status command
 
 Run `dispat status` to see which packages would release and which versions they would get. It prints the dependency
@@ -68,3 +70,5 @@ exits `2`, and a link breaking a rule a configured link is held to exits `1` wit
 
 Selects `compilation` (default), `interpretation` or `hybrid`. `status` validates the chosen mode alongside the plan and
 starts no return-channel listener or task. Unknown values are refused.
+
+<DistributionModesStatus />
