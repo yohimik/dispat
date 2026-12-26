@@ -185,8 +185,13 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 		Int("files", validated.Files).Int64("bytes", validated.Bytes).Dur("took", time.Since(took))
 	admitted := c.Log.Info().Str("run", c.Run).Str("task", task).
 		Str("package", request.Release.Pkg.Name).Int("files", validated.Files).Int64("bytes", validated.Bytes)
-	verified = verified.Str("worker", produced.node)
-	admitted = admitted.Str("worker", produced.node)
+	// A set the first node's own pickup produced names no worker: the writer
+	// of the line is the node it is about, and gate 7b's rule is that
+	// `worker` names another node or nothing at all.
+	if c.isAnotherNode(produced.node) {
+		verified = verified.Str("worker", produced.node)
+		admitted = admitted.Str("worker", produced.node)
+	}
 	verified.Msg("outputs verified")
 	admitted.Msg("outputs admitted")
 	return nil
@@ -237,7 +242,7 @@ type interruptedAdmission struct {
 // never the integrity warning a refused set gets.
 func (c *Coordinator) describeInterruptedAdmission(ctx context.Context, interrupted interruptedAdmission) error {
 	event := c.Log.Debug().Str("run", c.Run).Str("task", interrupted.task)
-	if interrupted.node != "" {
+	if c.isAnotherNode(interrupted.node) {
 		event = event.Str("worker", interrupted.node)
 	}
 	event.Err(ctx.Err()).Msg(admissionInterruptedMessage)
@@ -252,7 +257,7 @@ func (c *Coordinator) describeInterruptedAdmission(ctx context.Context, interrup
 // that name in `worker` would read as a report about somebody else.
 func (c *Coordinator) refuseOutputSet(task, node string, reason OutputReason, err error) error {
 	event := c.Log.Warn().Str("run", c.Run).Str("task", task)
-	if node != "" {
+	if c.isAnotherNode(node) {
 		event = event.Str("worker", node)
 	}
 	event.Str("reason", string(reason)).Str("code", CodeIntegrity).
@@ -337,4 +342,11 @@ func (c *Coordinator) carryAdmittedOutput(ctx context.Context, admitted *admitte
 		return fmt.Errorf("execution: admitted output %s has no object store", admitted.manifest.task)
 	}
 	return c.dispatch.Store.ImportCommitFrom(ctx, admitted.store.Dir, admitted.commit)
+}
+
+// isAnotherNode reports whether a node a line is about is a machine other
+// than the one writing the line, which is when the line names it in
+// `worker`.
+func (c *Coordinator) isAnotherNode(node string) bool {
+	return node != "" && node != c.Local.Name
 }
