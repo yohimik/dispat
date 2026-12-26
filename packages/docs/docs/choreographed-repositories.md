@@ -210,7 +210,9 @@ submodule takes no part. And the links must form a tree: reaching a repository a
 A linked checkout that calls itself something other than the name it was linked as is `E339`. A link whose folder
 holds no repository is `E330`, and the message names the command
 that initialises exactly that link. That is also what you get when you start a run inside another repository's linked
-checkout: the back-link there is an empty folder by design.
+checkout: the back-link there is an empty folder by design. Two commands read no fleet and work in a plain clone
+whose links were never initialised: `dispat commit -m` authors a commit under the peer's own parser settings, and
+`dispat diagnostics` checks a message.
 
 Link pins are **advisory**. Two repositories cannot both record each other's current revision, so planning uses the
 revision actually checked out in each peer. A mismatch with a link pin does not fail the run.

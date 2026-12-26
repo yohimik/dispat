@@ -1108,8 +1108,14 @@ func (r *runner) runConfigured() int {
 		// does not compose: a missing link is the finding it acts on.
 		compose = config.ComposeWorkspaceForRepair
 	}
-	workspace, err := compose(ctx, cfg, cfgPath, resolvedRoot, *r.o.configs, pins, pinResolver)
-	if err != nil {
+	var workspace *config.Workspace
+	if r.isAuthoringCommit() {
+		// Authoring a commit checks a message against this repository's own
+		// parser settings and runs git commit here; nothing in it reads
+		// another repository, so a fresh clone whose fleet links were never
+		// initialized can still commit.
+		r.boot.Debug().Str("root", resolvedRoot).Msg("authoring a commit reads no fleet; workspace composition skipped")
+	} else if workspace, err = compose(ctx, cfg, cfgPath, resolvedRoot, *r.o.configs, pins, pinResolver); err != nil {
 		logConfigError(r.boot, err).Msg("invalid polyrepo workspace")
 		return 1
 	}
@@ -1135,7 +1141,7 @@ func (r *runner) runConfigured() int {
 	if cfg.HasLegacyLimits {
 		migrationLog.Warn().Msg("Unitless execution limits are deprecated. Add time or byte units such as 60s and 4GB.")
 	}
-	if standalone {
+	if standalone && !r.isAuthoringCommit() {
 		// The escape hatch, said out loud: the fleet this repository belongs to
 		// is not composed, so nothing outside it is planned, locked or recorded.
 		log.Info().Str("repository", cfg.Repository).
@@ -1158,6 +1164,12 @@ func (r *runner) runConfigured() int {
 	*r.update = r.startUpdateCheck(cfg.LogFormat, cfg.IsUpdateCheckEnabled())
 
 	return r.dispatch(ctx, command)
+}
+
+// isAuthoringCommit reports a `dispat commit` standing in for `git commit`,
+// as opposed to the per-package release commit step.
+func (r *runner) isAuthoringCommit() bool {
+	return r.inv.cmd == cmdCommit && r.gitAuthoring
 }
 
 // sonicNetworkRequest is this invocation's --network.
@@ -1293,7 +1305,7 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 			Network:         *o.sonicNetwork, NetworkSet: r.fs.Changed(config.NetworkFlag),
 		})
 	}
-	if r.inv.cmd == cmdCommit && r.gitAuthoring {
+	if r.isAuthoringCommit() {
 		gitDir, err := filepath.Abs(*o.root)
 		if err != nil {
 			log.Error().Err(err).Msg("cannot resolve git working directory")

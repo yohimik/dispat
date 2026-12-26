@@ -2981,6 +2981,7 @@ cannot make the rest of the goal pass.
 | `TestChoreographyPreviewReadsTheWholeFleet` | `preview` renders notes for a package in another repository, which means it composed the fleet. |
 | `TestChoreographyNestedCommandComposesTheSameFleet` | A command a package script starts inherits the entry, the saga and the repositories, and composes the fleet the release is holding. |
 | `TestChoreographyDiagnosticsReadsAConfigWithoutAFleet` | Validating a message is a parser question and needs no fleet: the peer's own parser settings are read, so a type it declares is silent where the defaults warn, while the check still answers with the linked peer's checkout gone, and a syntax error exits 1 with E101. |
+| `TestChoreographyCommitAuthoringNeedsNoFleet` | In a plain clone of a peer whose fleet links were never initialised, `dispat commit -m` commits under the peer's own parser settings and still refuses a message they reject, while `status` still refuses the fleet with `E330`. |
 | `TestChoreographyStatusFromInsideALinkedCheckout` | A run started in a peer's nested copy cannot compose the fleet and says which command repairs it. |
 | `TestChoreographyRefusesAFleetInventoryItCannotRead` | A `.gitmodules` Git cannot parse is `E330` naming the file, never a fleet read as having no links. |
 | `TestChoreographyRefusesALinkPathThatIsNotARepository` | A link path holding an ordinary folder is the same `E330` as a link nobody materialized, because Git answers from the repository around it. |

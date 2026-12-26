@@ -113,6 +113,37 @@ func TestChoreographyDiagnosticsReadsAConfigWithoutAFleet(t *testing.T) {
 	assert.True(t, harness.IsCodePresent(bad.Events, "E101"), "the refusal names the syntax error: %s", bad.Stdout)
 }
 
+// TestChoreographyCommitAuthoringNeedsNoFleet: `dispat commit -m` checks a
+// message against the peer's own parser settings and commits there, so a
+// plain clone whose fleet links were never initialized can author a commit,
+// while a command that plans still refuses the fleet it cannot compose.
+func TestChoreographyCommitAuthoringNeedsNoFleet(t *testing.T) {
+	fleet := crossRepositoryFleet(t)
+	fleet.writeConfig("api", func(cfg *models.File) {
+		cfg.Dependencies = models.Dependencies{{Consumer: "api-pkg", Provider: "sdk-pkg"}}
+		cfg.Parser = &models.ParserConfig{Types: map[string]string{"ops": "patch"}, StrictTypes: true}
+	})
+	fleet.peer("api").Commit("chore: declare a type of the peer's own")
+	fleet.push("api")
+	clone := harness.Clone(t, fleet.peer("api").remote)
+	requireDiagnostic(t, clone.Status(), "E330")
+
+	clone.WriteFile("packages/api-pkg/main.txt", "changed\n")
+	clone.Git("add", "packages/api-pkg/main.txt")
+	res := clone.Command("commit", "-m", "ops(api-pkg): from a plain clone")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.Equal(t, "ops(api-pkg): from a plain clone", clone.Git("log", "-1", "--format=%B"))
+	assert.NotContains(t, res.Stdout+res.Stderr, "E330")
+
+	before := clone.Git("rev-parse", "HEAD")
+	clone.WriteFile("packages/api-pkg/main.txt", "changed again\n")
+	clone.Git("add", "packages/api-pkg/main.txt")
+	refused := clone.Command("commit", "-m", "zap(api-pkg): a type the peer does not declare")
+	assert.NotZero(t, refused.Code, "the peer's strictTypes was read and the message is still checked")
+	assert.Contains(t, refused.Stderr, "commit message refused")
+	assert.Equal(t, before, clone.Git("rev-parse", "HEAD"))
+}
+
 // diagnosticCodes is every diagnostic code one run reported, in order.
 func diagnosticCodes(res harness.RunResult) []string {
 	var codes []string
