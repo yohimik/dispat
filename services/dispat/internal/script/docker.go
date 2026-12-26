@@ -354,7 +354,7 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 			return err
 		}
 		cause := context.Cause(ctx)
-		if errors.Is(cause, ctx.Err()) {
+		if cause == ctx.Err() {
 			cause = nil
 		}
 		return errors.Join(err, ctx.Err(), cause, cleanupErr)

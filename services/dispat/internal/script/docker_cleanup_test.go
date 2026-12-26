@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -135,7 +134,9 @@ func checkCancelledCleanup(t *testing.T, ctx context.Context) {
 	require.NoError(t, f.runner.Validate(t.Context()))
 	err := f.runner.Run(ctx, f.root, cleanupTask, nil, io.Discard, io.Discard)
 	require.ErrorIs(t, err, ctx.Err())
-	require.ErrorIs(t, err, context.Cause(ctx))
+	cause := context.Cause(ctx)
+	require.ErrorIs(t, err, cause)
+	require.ErrorContains(t, err, cause.Error())
 	require.Regexp(t, cleanupRemovePattern, f.calls())
 }
 
@@ -151,9 +152,15 @@ func TestDockerTaskPastItsDeadlineIsRemoved(t *testing.T) {
 	checkCancelledCleanup(t, ctx)
 }
 
+type cleanupSignalCause string
+
+func (cause cleanupSignalCause) Error() string { return string(cause) }
+
+func (cause cleanupSignalCause) Is(target error) bool { return target == context.Canceled }
+
 func TestDockerTaskCancelledBySignalCauseIsRemoved(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
-	cancel(errors.New(cleanupSignalText))
+	cancel(cleanupSignalCause(cleanupSignalText))
 	checkCancelledCleanup(t, ctx)
 }
 
