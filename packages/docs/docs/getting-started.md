@@ -269,7 +269,7 @@ Check `dispat --version` after an install. An older binary earlier on `PATH` is 
 answers with an older version. The install script warns about this. Run `which -a dispat` (or `Get-Command dispat` on
 Windows) to list every copy in `PATH` order, then remove the stale copy or reorder the directories in your profile.
 
-You can also install from Go source:
+You can also install from Go source, with Go 1.27 or later:
 
 ```sh
 go install github.com/yohimik/dispat/services/dispat@latest
@@ -277,7 +277,7 @@ go install github.com/yohimik/dispat/services/dispat@latest
 
 Alternatively, download one of the prebuilt binaries for Linux, macOS and Windows, on Intel and on ARM. You can find
 them attached to every [GitHub release](https://github.com/yohimik/dispat/releases). Put the binary on your `PATH`
-yourself.
+yourself. The macOS binaries need macOS 13 Ventura or later.
 
 For a repeatable CI setup, use the [GitHub Action](./reference/ci.md#the-github-action), a
 [container image](./reference/ci.md#the-container-images), or the install script with a pinned version.
