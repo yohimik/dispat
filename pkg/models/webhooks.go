@@ -1,6 +1,9 @@
 package models
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // This file is the `webhooks` key: HTTP endpoints notified of release progress
 // as it happens, so external tooling — a CI dashboard, a chat bot, a deploy
@@ -173,12 +176,7 @@ func WebhookFormatFields() []string {
 // IsKnownWebhookFormatField reports whether a {field} token names a field
 // WebhookFormatFields lists.
 func IsKnownWebhookFormatField(name string) bool {
-	for _, f := range WebhookFormatFields() {
-		if name == f {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(WebhookFormatFields(), name)
 }
 
 // ExpandWebhookFormat renders a Format template: each {field} token — an
