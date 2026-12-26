@@ -141,6 +141,7 @@ func TestAClaimThatDoesNotStartLeavesItsCheckoutsRemovalBehind(t *testing.T) {
 	case <-time.After(checkoutAheadAnswerBound):
 		require.FailNow(t, "the claim waited for its checkout's removal")
 	}
+	awaitHeldRemoval(t, marker)
 	require.DirExists(t, dir, "the removal is still held back")
 	require.NoError(t, os.WriteFile(marker, nil, 0o600))
 	require.NoError(t, fixture.worker.waitDiscarded(t.Context(), dir))
@@ -171,6 +172,7 @@ func TestALaterCheckoutOfTheFolderWaitsForItsRemovalAside(t *testing.T) {
 		Held:         []NodeSlotLease{fixture.task.slotLease},
 		VerifiedHead: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
 	require.False(t, started)
+	awaitHeldRemoval(t, marker)
 	require.DirExists(t, dir, "the removal aside is held back")
 	later := fixture.worker.materializeAhead(t.Context(), assignment, zerolog.Nop())
 	require.NotNil(t, later)
@@ -215,6 +217,7 @@ func TestACheckoutWhoseContextEndsWhileItWaitsForARemovalAsideMakesNothing(t *te
 		Held:         []NodeSlotLease{fixture.task.slotLease},
 		VerifiedHead: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
 	require.False(t, started)
+	awaitHeldRemoval(t, marker)
 	require.DirExists(t, dir, "the removal aside is held back")
 	ctx, cancel := context.WithCancel(t.Context())
 	later := fixture.worker.materializeAhead(ctx, assignment, zerolog.Nop())
@@ -277,11 +280,12 @@ func holdWorktreeRemovals(t *testing.T) string {
 	script := fmt.Sprintf(`#!/bin/sh
 case " $* " in
 *" worktree remove "*)
+	: > %q
 	tries=0
 	while [ ! -e %q ] && [ $tries -lt %d ]; do sleep 0.01; tries=$((tries+1)); done ;;
 esac
 exec %q "$@"
-`, marker, int(checkoutAheadRemovalHold/(10*time.Millisecond)), realGit)
+`, formatHeldRemoval(marker), marker, int(checkoutAheadRemovalHold/(10*time.Millisecond)), realGit)
 	require.NoError(t, os.WriteFile(filepath.Join(directory, "git"), []byte(script), 0o755))
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return marker
@@ -686,4 +690,22 @@ func TestATaskWhoseCommandEndedIsKnownStoppedBeforeItsCapture(t *testing.T) {
 	defer outcome.releaseCheckout()
 	require.Equal(t, StatusSucceeded, outcome.status, "%+v", outcome)
 	require.True(t, task.hasEndedProcessGroup(), "the runner stopped the command's process group")
+}
+
+// formatHeldRemoval is the file the git of holdWorktreeRemovals creates once
+// a `worktree remove` is waiting on marker.
+func formatHeldRemoval(marker string) string {
+	return marker + ".held"
+}
+
+// awaitHeldRemoval waits until a removal is held back on marker. A claim
+// that did not start discards its checkout on a goroutine of its own, after
+// that checkout's materialization ends, so its folder exists and its removal
+// waits only from then on.
+func awaitHeldRemoval(t *testing.T, marker string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(formatHeldRemoval(marker))
+		return err == nil
+	}, checkoutAheadAnswerBound, 10*time.Millisecond, "a worktree removal is held back")
 }
