@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/services/dispat/internal/fsx"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -217,6 +219,8 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 	common, isResolved := a.resolveCommonDir(dir)
 	request := worktreeAdmissionRequest{turn: a.repository(common), file: worktreeAdmissionFileTurn{common: common,
 		kind: kind, command: formatWorktreeAdmissionCommand(args)}, started: started}
+	var retry removalLockRetry
+	defer retry.close()
 	for isFileRetried := false; ; isFileRetried = true {
 		isWaited, err := request.turn.enter(waitCtx, kind, passUntil)
 		if err != nil {
@@ -231,6 +235,7 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 			return leaveTurn, nil
 		}
 		if !time.Now().Before(passUntil) {
+			retry.close()
 			leaveFile, err := a.lockFile(waitCtx, request.file, log)
 			if err != nil {
 				leaveTurn()
@@ -241,7 +246,7 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 		// A removal that may still be passed takes the lock file only where
 		// no other process holds it, and otherwise gives its turn back while
 		// it waits, so this process's fetches go on beside the other's.
-		if leaveFile, isTaken := a.tryLockFile(request.file, log); isTaken {
+		if leaveFile, isTaken := a.tryLockFile(&retry, request.file, log); isTaken {
 			if isFileRetried {
 				request.traceWaited(log, worktreeAdmissionTurnFile)
 			}
@@ -365,22 +370,51 @@ func releaseWorktreeAdmissionFile(file *os.File, turn worktreeAdmissionFileTurn,
 	}
 }
 
-// tryLockFile takes the lock file of a repository's common folder
-// exclusively, as lockFile takes it for a removal, without waiting: it
-// answers false where another process holds it. A file that cannot be locked
-// keeps the in-process order alone, as for lockFile, and counts as taken.
-func (a *worktreeAdmission) tryLockFile(turn worktreeAdmissionFileTurn, log zerolog.Logger) (func(), bool) {
-	asked, ask := context.WithCancel(context.Background())
-	ask()
+// A passable removal owns one open handle while it retries. It holds no
+// lock between tries. A successful try transfers the handle to the leave
+// function. Cancellation or entering the close window closes it here.
+type removalLockRetry struct {
+	file *os.File
+	once context.Context
+}
+
+func (r *removalLockRetry) close() {
+	if r.file != nil {
+		_ = r.file.Close()
+		r.file = nil
+	}
+}
+
+func (r *removalLockRetry) try(path string) error {
+	if r.file == nil {
+		file, err := fsx.OpenLockFile(path, worktreeAdmissionLockFileMode)
+		if err != nil {
+			return err
+		}
+		r.file = file
+		var cancel context.CancelFunc
+		r.once, cancel = context.WithCancel(context.Background())
+		cancel()
+	}
+	// LockExclusive tries once before waiting on its context. It takes
+	// the same flock or first byte as lockWorktreeAdmissionFile.
+	return fsx.LockExclusive(r.once, clock.System{}, r.file)
+}
+
+// tryLockFile returns false only while another holder is in the way.
+// As for lockFile, an unsupported lock leaves the process order alone.
+func (a *worktreeAdmission) tryLockFile(retry *removalLockRetry, turn worktreeAdmissionFileTurn, log zerolog.Logger) (func(), bool) {
 	path := filepath.Join(turn.common, worktreeAdmissionLockFileName)
-	file, _, err := lockWorktreeAdmissionFile(asked, path, true)
+	err := retry.try(path)
 	switch {
 	case errors.Is(err, context.Canceled):
-		return func() {}, false
+		return nil, false
 	case err != nil:
 		a.warnUnlocked(path, turn, err, log)
 		return func() {}, true
 	}
+	file := retry.file
+	retry.file = nil
 	return releaseWorktreeAdmissionFile(file, turn, log), true
 }
 
