@@ -169,6 +169,12 @@ func (c *LocalGitx) MarkDispensableCache() {
 	c.isDispensableCache = true
 }
 
+// IsDispensableCache reports whether this repository is a node's own cache
+// (see MarkDispensableCache).
+func (c *LocalGitx) IsDispensableCache() bool {
+	return c.isDispensableCache
+}
+
 // resolve describes the store when it has no description young enough. One
 // git could not give is asked for again by the next write.
 func (h *looseObjectStoreHolder) resolve(ctx context.Context, git *LocalGitx) (looseObjectStore, error) {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,4 +29,15 @@ func TestWorkerStateRootIsAbsolute(t *testing.T) {
 	root, err = resolveWorkerStateRoot(stated)
 	require.NoError(t, err)
 	assert.Equal(t, stated, root)
+}
+
+// TestNodeCacheIsMarkedDispensable: the handle a node serves its cache
+// through is marked as a node's own cache, so a damaged loose file there is
+// repaired rather than left to git.
+func TestNodeCacheIsMarkedDispensable(t *testing.T) {
+	a := &App{log: zerolog.Nop()}
+	folder := t.TempDir()
+	git := a.openNodeCache(folder)
+	assert.True(t, git.IsDispensableCache())
+	assert.Equal(t, folder, git.Dir)
 }

@@ -132,11 +132,7 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 	if err != nil {
 		return a.refuseToServe(err)
 	}
-	git := &gitx.LocalGitx{Dir: state.Cache, Log: a.log}
-	// The cache is the node's own and dispensable: a loose object in it that
-	// a power loss cut short is written again by the next fetch that brings
-	// it. The first node's repository is a user's and is not marked.
-	git.MarkDispensableCache()
+	git := a.openNodeCache(state.Cache)
 	// The node is the owner of its cache handle: the helpers it keeps on a
 	// mailbox that is a local repository end with it.
 	defer git.CloseLocalRemotes()
@@ -253,6 +249,16 @@ func (a *App) resolveWorkerEndpoint(ctx context.Context, settings *config.Execut
 func (a *App) refuseToServe(err error) error {
 	a.logError(err).Msg("cannot serve tasks")
 	return err
+}
+
+// openNodeCache is the handle of a node's own cache. The cache is
+// dispensable: a loose object in it that a power loss cut short is written
+// again by the next fetch that brings it. The first node's repository is a
+// user's and is not marked.
+func (a *App) openNodeCache(dir string) *gitx.LocalGitx {
+	git := &gitx.LocalGitx{Dir: dir, Log: a.log}
+	git.MarkDispensableCache()
+	return git
 }
 
 // resolveWorkerStateRoot is where a node keeps its own folder: the folder the
