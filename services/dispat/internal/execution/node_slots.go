@@ -387,7 +387,10 @@ func (a *NodeSlotAuthority) Held(ctx context.Context) ([]NodeSlotLease, error) {
 		}
 		return nil
 	})
-	return leases, err
+	if err != nil {
+		return nil, err
+	}
+	return leases, nil
 }
 
 func (a *NodeSlotAuthority) withLock(ctx context.Context, action func() error) error {
