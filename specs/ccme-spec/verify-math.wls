@@ -5313,6 +5313,417 @@ requireTrue["silent node: after the last applicable anchor and an unbroken windo
 Clear[snCached];
 $IterationLimit = snSavedIterationLimit;
 
+(* Run-on (§28.3). Model a chain of 2, 3 or 4 one-slot tasks on A and a
+   task on B that waits for chain task 2. Run-wide budget fits all model
+   claims. Each task has one attempt. A may crash once and the first node
+   may independently restart once with an unpersisted run-on decision.
+   Command exit, Result preparation and pending-ref confirmation are
+   represented by the ready-to-offer and start steps. Ordinary Result
+   transmission is folded into its durable decision because an ordinary
+   claim already requires predecessor acceptance. Cancellation combines
+   stop, its acknowledgement and finality. No process survives a modelled
+   crash. Claims, starts, offers, durable decisions and the two faults can
+   interleave. The timing check below separates capture and ref delays. *)
+ronSavedIterationLimit = $IterationLimit;
+$IterationLimit = 10^7;
+(* Task fields: command phase, claim kind, downstream terminal, start count.
+   "Accepted" here folds together exact acceptance and any required positive
+   output admission. "Failed" includes rejected required output admission.
+   The binding checks below exercise the intermediate disposition explicitly.
+   A state holds its chain, A's crash flag, volatile pending claim index
+   (0 means absent), and the first node's lost-decision flag. *)
+ronEmptyTask = {"new", "none", "open", 0};
+ronInitial[length_] := {ConstantArray[ronEmptyTask, length], False, 0, False};
+ronAcceptedTask = {"prepared", "ordinary", "accepted", 1};
+ronReadyToOfferQ[phase_] := MemberQ[{"prepared", "bad exit"}, phase];
+ronOfferedQ[phase_] := MemberQ[{"offered", "offered failure"}, phase];
+ronClaimedSlots[chain_] := Select[Range[Length[chain]],
+  chain[[#, 2]] =!= "none" && chain[[#, 3]] === "open" &];
+
+(* A terminal invalidates its outstanding, still volatile run-on decision. *)
+ronEmit[state_, changes_] := Module[{next = ReplacePart[state, changes], pending},
+  pending = next[[3]];
+  If[pending > 0 && next[[1, pending - 1, 3]] =!= "open", next[[3]] = 0];
+  Sow[next]];
+ronCrashChanges[chain_] := Flatten[Table[If[chain[[task, 2]] =!= "none" && chain[[task, 3]] === "open",
+  {{1, task, 1} -> If[chain[[task, 1]] === "new", "new", "stopped"],
+   {1, task, 3} -> "failed"}, {}], {task, Length[chain]}], 1];
+
+(* A settled row cannot move. An unclaimed successor of an unclaimed,
+   unsettled predecessor cannot claim, block or run on at this step. *)
+ronTaskFrontier[chain_] := Select[Range[Length[chain]], Function[i,
+  chain[[i, 3]] === "open" && (chain[[i, 2]] =!= "none" || i == 1 ||
+    chain[[i - 1, 3]] =!= "open" || chain[[i - 1, 2]] =!= "none")]];
+ronStep[state_, rule_] := With[{chain = state[[1]], crashed = state[[2]],
+    pending = state[[3]], lost = state[[4]], held = ronClaimedSlots[state[[1]]],
+    tasks = ronTaskFrontier[state[[1]]]},
+  Flatten[Reap[
+    Do[With[{task = chain[[i]], before = If[i > 1, chain[[i - 1]], ronAcceptedTask],
+        previous = If[i > 2, chain[[i - 2]], ronAcceptedTask]},
+      If[task[[2]] === "none" && task[[3]] === "open",
+        If[before[[3]] === "failed", ronEmit[state, {{1, i, 3} -> "failed"}]];
+        If[pending =!= i && (before[[3]] === "accepted" && held === {} ||
+            rule === "off early" && before[[3]] === "open" &&
+              before[[1]] === "prepared" && held === {i - 1}),
+          ronEmit[state, {{1, i, 2} -> "ordinary"}]];
+        If[!MemberQ[{"off", "off early"}, rule] && i > 1 && pending == 0 &&
+            before[[3]] === "open" && MemberQ[{"running", "prepared", "offered"}, before[[1]]] &&
+            (held === {i - 1} && (before[[2]] === "ordinary" || previous[[3]] === "accepted") ||
+             rule === "deep" && before[[2]] === "run-on"),
+          ronEmit[state, {3 -> i}]]];
+      If[task[[3]] === "open" && task[[1]] === "new" &&
+          (task[[2]] === "ordinary" || task[[2]] === "run-on" && before[[3]] =!= "failed" &&
+            (MemberQ[{"prepared", "offered"}, before[[1]]] ||
+             rule === "no wait" && before[[1]] === "running" ||
+             rule === "bad exit start" && before[[1]] === "bad exit")),
+        ronEmit[state, {{1, i, 1} -> "running", {1, i, 4} -> task[[4]] + 1}]];
+      If[task[[1]] === "running",
+        ronEmit[state, {{1, i, 1} -> "prepared"}];
+        ronEmit[state, {{1, i, 1} -> "bad exit"}]];
+      If[task[[3]] === "open" && ronReadyToOfferQ[task[[1]]] && task[[2]] === "run-on" &&
+          (before[[3]] === "accepted" || rule === "early offer"),
+        ronEmit[state, {{1, i, 1} -> If[task[[1]] === "prepared", "offered", "offered failure"]}]];
+      If[task[[3]] === "open" &&
+          (task[[2]] === "ordinary" && ronReadyToOfferQ[task[[1]]] ||
+           task[[2]] === "run-on" && ronOfferedQ[task[[1]]] && before[[3]] === "accepted"),
+        If[MemberQ[{"prepared", "offered"}, task[[1]]], ronEmit[state, {{1, i, 3} -> "accepted"}]];
+        ronEmit[state, {{1, i, 3} -> "failed"}]];
+      If[rule =!= "no void" && task[[2]] === "run-on" && task[[3]] === "open" && before[[3]] === "failed",
+        ronEmit[state, {{1, i, 1} -> If[task[[1]] === "new", "new", "stopped"], {1, i, 3} -> "failed"}]]],
+      {i, tasks}];
+    If[pending > 0,
+      ronEmit[state, {{1, pending, 2} -> "run-on", 3 -> 0}];
+      If[!lost || rule === "repeat loss", ronEmit[state, {3 -> 0, 4 -> True}]]];
+    If[!crashed, ronEmit[state, Join[{2 -> True}, ronCrashChanges[chain]]]]
+  ][[2]], 1]];
+
+(* Independent transition rule for today's claims. No clause can create a
+   volatile run-on decision or make either fault flag move on first-node
+   restart: there is no such decision to lose in this abstraction. *)
+ronTodayStep[state_] := Module[{chain = state[[1]], free, phase, ready, blocked},
+  free = !AnyTrue[chain, #[[2]] === "ordinary" && #[[3]] === "open" &];
+  Flatten[Reap[
+    Do[
+      phase = chain[[i, 1]];
+      ready = i == 1 || chain[[i - 1, 3]] === "accepted";
+      blocked = i > 1 && chain[[i - 1, 3]] === "failed";
+      If[chain[[i, 3]] === "open", Which[
+        chain[[i, 2]] === "none",
+          If[blocked, ronEmit[state, {{1, i, 3} -> "failed"}]];
+          If[ready && free, ronEmit[state, {{1, i, 2} -> "ordinary"}]],
+        phase === "new", ronEmit[state, {{1, i, 1} -> "running", {1, i, 4} -> 1}],
+        phase === "running", ronEmit[state, {{1, i, 1} -> "prepared"}]; ronEmit[state, {{1, i, 1} -> "bad exit"}],
+        phase === "prepared", ronEmit[state, {{1, i, 3} -> "accepted"}]; ronEmit[state, {{1, i, 3} -> "failed"}],
+        phase === "bad exit", ronEmit[state, {{1, i, 3} -> "failed"}]]],
+      {i, Length[chain]}];
+    If[!state[[2]], ronEmit[state, Join[{2 -> True}, ronCrashChanges[chain]]]]
+  ][[2]], 1]];
+
+(* B's only coupling to A is t2's immutable terminal. The commands have
+   independent slots and sufficient run budget, so their enabled steps
+   commute after that terminal. For any reachable state of A, schedule B's
+   steps after it to reach every compatible state of B. Projecting an
+   interleaving gives one state of A and one such state of B. The product
+   is therefore the exact reachable state set, including for four tasks.
+   Each B transition below also advances its list's phase or terminal. *)
+ronPeerStep[task_, gate_] := Switch[task,
+  {"new", "none", "open", 0}, Switch[gate, "accepted", {{"new", "ordinary", "open", 0}},
+    "failed", {{"new", "none", "failed", 0}}, _, {}],
+  {"new", "ordinary", "open", 0}, {{"running", "ordinary", "open", 1}},
+  {"running", "ordinary", "open", 1}, {{"prepared", "ordinary", "open", 1},
+    {"bad exit", "ordinary", "open", 1}},
+  {"prepared", "ordinary", "open", 1}, {{"prepared", "ordinary", "accepted", 1},
+    {"prepared", "ordinary", "failed", 1}},
+  {"bad exit", "ordinary", "open", 1}, {{"bad exit", "ordinary", "failed", 1}},
+  _, {}];
+
+ronPhaseRanks = {"new" -> 0, "running" -> 1, "prepared" -> 2, "bad exit" -> 2,
+  "offered" -> 3, "offered failure" -> 3, "stopped" -> 4};
+ronTaskRank[task_] := (task[[1]] /. ronPhaseRanks) +
+  Boole[task[[2]] =!= "none"] + Boole[task[[3]] =!= "open"];
+ronChainRank[state_] := With[{chain = state[[1]]},
+  2 (Total[chain[[All, 1]] /. ronPhaseRanks] + 2 Length[chain] -
+    Count[chain[[All, 2]], "none"] - Count[chain[[All, 3]], "open"] +
+    Boole[state[[2]]] + Boole[state[[4]]]) + Boole[state[[3]] > 0]];
+ronClosedTaskQ[task_] := task[[3]] =!= "open" && task[[1]] =!= "running";
+ronChainFinalQ[state_] := state[[3]] == 0 && AllTrue[state[[1]], ronClosedTaskQ];
+ronReachable[initial_, step_, rank_, final_] := Module[
+  {seen = {}, frontier = {initial}, successors, edgesAdvance = True, sinksFinal = True},
+  While[frontier =!= {},
+    seen = Union[seen, frontier];
+    successors = Table[step[state], {state, frontier}];
+    Do[With[{children = successors[[i]], state = frontier[[i]], height = rank[frontier[[i]]]},
+      If[children === {} && !final[state], sinksFinal = False];
+      If[children =!= {} && !AllTrue[children, rank[#] > height &], edgesAdvance = False]],
+      {i, Length[frontier]}];
+    frontier = Complement[Union @@ successors, seen]];
+  {seen, edgesAdvance, sinksFinal}];
+
+ronGates = {"open", "accepted", "failed"};
+ronPeerGraph[gate_] := ronPeerGraph[gate] =
+  ronReachable[ronEmptyTask, ronPeerStep[#, gate] &, ronTaskRank, ronClosedTaskQ];
+ronPeerGate[state_] := state[[1, 2, 3]];
+ronGraph[length_, step_] := Module[{local, peers},
+  local = ronReachable[ronInitial[length], step, ronChainRank, ronChainFinalQ];
+  peers = Table[ronPeerGraph[gate], {gate, ronGates}];
+  {local[[1]], peers[[All, 1]], local[[2]] && AllTrue[peers, #[[2]] &],
+    local[[3]] && And @@ Table[peers[[i, 3]], {i, 2, 3}]}];
+ronGraphQ[graph_, length_] := MatchQ[graph, {_List, _List, True | False, True | False}] &&
+  Length[graph[[1]]] > 1 && Length[graph[[1, 1, 1]]] == length &&
+  MemberQ[Map[ronPeerGate, graph[[1]]], "accepted"] &&
+  MemberQ[Map[ronPeerGate, graph[[1]]], "failed"] &&
+  AnyTrue[graph[[2, 2]], #[[4]] == 1 &] &&
+  AnyTrue[graph[[2, 3]], #[[2]] === "none" && #[[3]] === "failed" &];
+ronProductCount[graph_] := With[{gates = graph[[1, All, 1, 2, 3]], peerCounts = Map[Length, graph[[2]]]},
+  Total[Table[Count[gates, ronGates[[i]]] peerCounts[[i]], {i, 3}]]];
+
+(* Separate top-level calls keep each graph within requireTrue's own limit.
+   Mathics 10.0.1 reports $Failed when a previous Check prints in the same
+   top-level statement, even though the next calculation itself succeeds. *)
+requireTrue["run-on: build two tasks on A plus the dependent task on B with run-on enabled",
+  ronGraphQ[ronSpecTwo = ronGraph[2, ronStep[#, "spec"] &], 2]];
+requireTrue["run-on: build two tasks on A plus the dependent task on B with run-on disabled",
+  ronGraphQ[ronOffTwo = ronGraph[2, ronStep[#, "off"] &], 2]];
+requireTrue["run-on: build two tasks on A plus the dependent task on B under today's rules",
+  ronGraphQ[ronTodayTwo = ronGraph[2, ronTodayStep], 2]];
+requireTrue["run-on: build three tasks on A plus the dependent task on B with run-on enabled",
+  ronGraphQ[ronSpecThree = ronGraph[3, ronStep[#, "spec"] &], 3]];
+requireTrue["run-on: build three tasks on A plus the dependent task on B with run-on disabled",
+  ronGraphQ[ronOffThree = ronGraph[3, ronStep[#, "off"] &], 3]];
+requireTrue["run-on: build three tasks on A plus the dependent task on B under today's rules",
+  ronGraphQ[ronTodayThree = ronGraph[3, ronTodayStep], 3]];
+requireTrue["run-on: build four tasks on A plus the dependent task on B with run-on enabled",
+  ronGraphQ[ronSpecFour = ronGraph[4, ronStep[#, "spec"] &], 4]];
+requireTrue["run-on: build four tasks on A plus the dependent task on B with run-on disabled",
+  ronGraphQ[ronOffFour = ronGraph[4, ronStep[#, "off"] &], 4]];
+requireTrue["run-on: build four tasks on A plus the dependent task on B under today's rules",
+  ronGraphQ[ronTodayFour = ronGraph[4, ronTodayStep], 4]];
+
+ronSpec = {ronSpecTwo, ronSpecThree, ronSpecFour};
+ronOff = {ronOffTwo, ronOffThree, ronOffFour};
+ronToday = {ronTodayTwo, ronTodayThree, ronTodayFour};
+Print["run-on reachable states (enabled, disabled, today) for chain lengths 2, 3 and 4: ",
+  Table[Map[ronProductCount, mode], {mode, {ronSpec, ronOff, ronToday}}]];
+ronNoPrematureOfferQ[chain_] := AllTrue[Range[2, Length[chain]],
+  chain[[#, 2]] =!= "run-on" || !ronOfferedQ[chain[[#, 1]]] || chain[[# - 1, 3]] === "accepted" &];
+ronNoPrematureReadQ[chain_] := AllTrue[Range[3, Length[chain]],
+  chain[[#, 4]] == 0 || chain[[#, 2]] =!= "run-on" || chain[[# - 2, 3]] === "accepted" &];
+ronNoFailedPredecessorQ[chain_] := AllTrue[Range[2, Length[chain]],
+  chain[[#, 3]] =!= "accepted" || chain[[# - 1, 3]] === "accepted" &];
+ronOneOnA[chain_] := Count[chain, {"running", __}] <= 1;
+ronChainSafeQ[chain_] :=
+  ronNoPrematureOfferQ[chain] && ronNoPrematureReadQ[chain] && ronNoFailedPredecessorQ[chain] &&
+  ronOneOnA[chain] && AllTrue[chain, #[[4]] <= 1 &];
+ronSafeProductQ[graph_] :=
+  AllTrue[DeleteDuplicates[graph[[1, All, 1]]], ronChainSafeQ] &&
+  AllTrue[Join @@ graph[[2]], #[[4]] <= 1 &] &&
+  AllTrue[Join[graph[[2, 1]], graph[[2, 3]]], #[[2]] === "none" &];
+
+requireTrue["run-on: every reachable two-task chain with its dependent peer gates offers, reads and acceptance, and starts each command at most once",
+  ronSafeProductQ[ronSpecTwo]];
+requireTrue["run-on: every reachable three-task chain with its dependent peer gates offers, reads and acceptance, and starts each command at most once",
+  ronSafeProductQ[ronSpecThree]];
+requireTrue["run-on: every reachable four-task chain with its dependent peer gates offers, reads and acceptance, and starts each command at most once",
+  ronSafeProductQ[ronSpecFour]];
+requireTrue["run-on: every modelled execution terminates with at most one A crash and at most one lost decision at first-node restart",
+  AllTrue[Join[ronSpec, ronOff, ronToday], #[[3 ;; 4]] === {True, True} &]];
+requireTrue["run-on off: all three reachable state sets equal the independent ordinary model with its second node",
+  And @@ Table[ronOff[[i, 1 ;; 2]] === ronToday[[i, 1 ;; 2]] && FreeQ[ronOff[[i, 1]], "run-on"], {i, 3}]];
+requireTrue["run-on: reached an accepted successor, a stopped successor after starting, and a lost volatile decision",
+  AnyTrue[ronSpecTwo[[1]], MemberQ[#[[1]], {_, "run-on", "accepted", 1}] &] &&
+  AnyTrue[ronSpecTwo[[1]], #[[1, 1, 3]] === "failed" &&
+    MemberQ[#[[1]], {"stopped", "run-on", "failed", 1}] &] &&
+  AnyTrue[ronSpecTwo[[1]], #[[2]] && #[[4]] &]];
+requireTrue["run-on: after the preceding Result is accepted the same node can grant and settle the next run-on",
+  AnyTrue[ronSpecThree[[1]], Count[#[[1]], {_, "run-on", "accepted", 1}] == 2 &]];
+requireTrue["run-on: peer B can overlap the last command on A in the three-task and four-task chains",
+  AllTrue[{ronSpecThree, ronSpecFour}, Function[graph,
+    AnyTrue[graph[[1]], ronPeerGate[#] === "accepted" && Last[#[[1]]][[1]] === "running" &] &&
+    AnyTrue[graph[[2, 2]], #[[1]] === "running" &]]]];
+
+(* Targeted controls start at prefixes reachable under the ordinary rules.
+   They each change one proposed rule and ask for the first bad edge or
+   sink. The off-early check compares a complete two-task state set. *)
+ronBeforeProposal = {{{"running", "ordinary", "open", 1}, ronEmptyTask}, False, 0, False};
+ronUnstored = ReplacePart[ronBeforeProposal, 3 -> 2];
+ronAfterLoss = ReplacePart[ronBeforeProposal, 4 -> True];
+ronUnstoredAgain = ReplacePart[ronAfterLoss, 3 -> 2];
+requireTrue["run-on, negative control: repeated first-node losses restore an exact two-state cycle",
+  MemberQ[ronStep[ronBeforeProposal, "spec"], ronUnstored] &&
+  MemberQ[ronStep[ronUnstored, "spec"], ronAfterLoss] &&
+  MemberQ[ronStep[ronAfterLoss, "spec"], ronUnstoredAgain] &&
+  !MemberQ[ronStep[ronUnstoredAgain, "spec"], ronAfterLoss] &&
+  MemberQ[ronStep[ronUnstoredAgain, "repeat loss"], ronAfterLoss] &&
+  ronChainRank[ronAfterLoss] < ronChainRank[ronUnstoredAgain]];
+requireTrue["run-on, negative control: permitting repeat loss in the two-task graph preserves safety, but introduces a cycle",
+  Module[{graph = ronGraph[2, ronStep[#, "repeat loss"] &]},
+    ronGraphQ[graph, 2] && !graph[[3]] && ronSafeProductQ[graph]]];
+requireTrue["run-on off, negative control: an early ordinary claim reaches a state that today's rules forbid",
+  Module[{wrong = ronGraph[2, ronStep[#, "off early"] &]},
+    ronGraphQ[wrong, 2] && wrong[[1]] =!= ronTodayTwo[[1]] &&
+      AnyTrue[wrong[[1]], !ronNoFailedPredecessorQ[#[[1]]] &]]];
+ronReadyUnaccepted = {{{"prepared", "ordinary", "open", 1}, {"prepared", "run-on", "open", 1}}, False, 0, False};
+ronVoidOwed = {{{"prepared", "ordinary", "failed", 1}, {"prepared", "run-on", "open", 1}}, True, 0, True};
+ronDeepPrefix = {{{"prepared", "ordinary", "open", 1}, {"prepared", "run-on", "open", 1}, ronEmptyTask}, False, 0, False};
+ronBeforeExit = {{{"running", "ordinary", "open", 1}, {"new", "run-on", "open", 0}}, False, 0, False};
+ronAfterBadExit = ReplacePart[ronBeforeExit, {1, 1, 1} -> "bad exit"];
+requireTrue["run-on, negative control: removing the offer gate exposes a successor before predecessor acceptance",
+  MemberQ[ronSpecTwo[[1]], ronReadyUnaccepted] &&
+    AllTrue[ronStep[ronReadyUnaccepted, "spec"], ronNoPrematureOfferQ[#[[1]]] &] &&
+    AnyTrue[ronStep[ronReadyUnaccepted, "early offer"], !ronNoPrematureOfferQ[#[[1]]] &]];
+requireTrue["run-on, negative control: omitting void leaves a nonterminal sink",
+  MemberQ[ronSpecTwo[[1]], ronVoidOwed] &&
+    AnyTrue[ronStep[ronVoidOwed, "spec"], ronChainFinalQ] &&
+    ronStep[ronVoidOwed, "no void"] === {} && !ronChainFinalQ[ronVoidOwed]];
+
+(* Refine the atomic void above when the predecessor was refused. The
+   flags are signed Cancel, verified stop and fencing, exact pending ref
+   already present, cancellation-only failed ref, and acknowledgement.
+   The pending ref cannot be created here. Result and output offers are
+   the distinct transitions already checked above and remain gated. *)
+ronVoidEvidenceStep[state_, rule_] := Flatten[Reap[
+  If[!state[[1]], Sow[ReplacePart[state, 1 -> True]]];
+  If[state[[1]] && !state[[2]], Sow[ReplacePart[state, 2 -> True]]];
+  If[state[[1]] && state[[2]] && state[[3]] && !state[[4]] && rule =!= "ban failed ref",
+    Sow[ReplacePart[state, 4 -> True]]];
+  If[state[[1]] && state[[2]] && (!state[[3]] || state[[4]]) && !state[[5]],
+    Sow[ReplacePart[state, 5 -> True]]]
+][[2]], 1];
+ronVoidEvidenceGraph[pending_, rule_] := ronReachable[
+  {False, False, pending, False, False}, ronVoidEvidenceStep[#, rule] &, Count[#, True] &, Last];
+requireTrue["run-on: after predecessor refusal, a signed void settles with cancellation evidence only if a pending ref already exists",
+  Module[{started = ronVoidEvidenceGraph[True, "spec"], unstarted = ronVoidEvidenceGraph[False, "spec"]},
+    started[[2 ;; 3]] === {True, True} && unstarted[[2 ;; 3]] === {True, True} &&
+    MemberQ[started[[1]], {True, True, True, True, True}] &&
+    MemberQ[unstarted[[1]], {True, True, False, False, True}] &&
+    AllTrue[started[[1]], !#[[4]] || #[[1]] && #[[2]] && #[[3]] &] &&
+    AllTrue[unstarted[[1]], !#[[3]] && !#[[4]] &]]];
+requireTrue["run-on, negative control: banning the cancellation failed ref until acceptance strands a stopped attempt after refusal",
+  Module[{mutant = ronVoidEvidenceGraph[True, "ban failed ref"], blocked = {True, True, True, False, False}},
+    mutant[[2 ;; 3]] === {True, False} && MemberQ[mutant[[1]], blocked] &&
+    ronVoidEvidenceStep[blocked, "ban failed ref"] === {} &&
+    ronVoidEvidenceStep[blocked, "spec"] === {{True, True, True, True, False}}]];
+
+(* OIDs and the digest recomputed from signed terminals and admitted inputs
+   stand for verified identities. The pending ref records whether s consumed
+   p's output. Admission and a later package outcome are separate fields. *)
+ronOutputDisposition[pending_, admission_] := Which[
+  !pending[[6]], "admitted",
+  admission[[2 ;; 4]] === pending[[3 ;; 5]], admission[[1]],
+  True, "pending"];
+ronAcceptedBindingQ[pending_, terminal_] :=
+  terminal[[1]] === "accepted" && terminal[[2 ;; 4]] === pending[[3 ;; 5]];
+ronRunOnResultQ[claim_, pending_, terminal_, admission_, result_] :=
+  claim[[1]] === "run-on" && claim[[6]] === None &&
+  pending[[1 ;; 4]] === claim[[2 ;; 5]] &&
+  ronAcceptedBindingQ[pending, terminal] && ronOutputDisposition[pending, admission] === "admitted" &&
+  result === {claim[[3]], pending[[5]], terminal[[5]]};
+ronVoidOnAdmissionQ[pending_, terminal_, admission_] :=
+  ronAcceptedBindingQ[pending, terminal] && ronOutputDisposition[pending, admission] === "rejected";
+ronBindingClaim = {"run-on", "s claim", "s pickup", "p attempt", "p pickup", None};
+ronBindingPending = {"s claim", "s pickup", "p attempt", "p pickup", "p Result", True};
+ronBindingTerminal = {"accepted", "p attempt", "p pickup", "p Result", "derived input digest"};
+ronBindingAdmission = {"admitted", "p attempt", "p pickup", "p Result", "package still open"};
+ronBindingResult = {"s pickup", "p Result", "derived input digest"};
+ronMayReadProvisionalQ[pending_, verifiedResult_, outputsVerified_, isolated_] :=
+  pending[[6]] && pending[[5]] === verifiedResult && outputsVerified && isolated;
+requireTrue["run-on: local provisional use requires the bound Result, verified output and an isolated checkout",
+  ronMayReadProvisionalQ[ronBindingPending, "p Result", True, True] &&
+    !ronMayReadProvisionalQ[ronBindingPending, "other Result", True, True] &&
+    !ronMayReadProvisionalQ[ronBindingPending, "p Result", False, True] &&
+    !ronMayReadProvisionalQ[ronBindingPending, "p Result", True, False]];
+requireTrue["run-on: a Claim without an input digest binds through its exact pending ref, accepted predecessor Result and derived digest",
+  With[{claim = ronBindingClaim, pending = ronBindingPending, terminal = ronBindingTerminal,
+      admission = ronBindingAdmission, result = ronBindingResult},
+    ronRunOnResultQ[claim, pending, terminal, admission, result] &&
+    !ronRunOnResultQ[ReplacePart[claim, 1 -> "ordinary"], pending, terminal, admission, result] &&
+    !ronRunOnResultQ[ReplacePart[claim, 6 -> "early digest"], pending, terminal, admission, result] &&
+    !ronRunOnResultQ[claim, ReplacePart[pending, 1 -> "other claim"], terminal, admission, result] &&
+    !ronRunOnResultQ[claim, pending, ReplacePart[terminal, 1 -> "refused"], admission, result] &&
+    !ronRunOnResultQ[claim, pending, ReplacePart[terminal, 2 -> "other attempt"], admission, result] &&
+    !ronRunOnResultQ[claim, pending, ReplacePart[terminal, 3 -> "other pickup"], admission, result] &&
+    !ronRunOnResultQ[claim, pending, ReplacePart[terminal, 4 -> "other Result"], admission, result] &&
+    !ronRunOnResultQ[claim, pending, terminal, admission, ReplacePart[result, 2 -> "other Result"]] &&
+    !ronRunOnResultQ[claim, pending, terminal, admission, ReplacePart[result, 3 -> "other digest"]]]];
+requireTrue["run-on: exact terminal acceptance plus pending, foreign or rejected output admission cannot release a provisional successor",
+  With[{claim = ronBindingClaim, pending = ronBindingPending, terminal = ronBindingTerminal,
+      admission = ronBindingAdmission, result = ronBindingResult},
+    ronAcceptedBindingQ[pending, terminal] &&
+    !ronRunOnResultQ[claim, pending, terminal, ReplacePart[admission, 1 -> "pending"], result] &&
+    !ronRunOnResultQ[claim, pending, terminal, ReplacePart[admission, 3 -> "other pickup"], result] &&
+    !ronRunOnResultQ[claim, pending, terminal, ReplacePart[admission, 4 -> "other Result"], result] &&
+    !ronRunOnResultQ[claim, pending, terminal, ReplacePart[admission, 1 -> "rejected"], result] &&
+    ronVoidOnAdmissionQ[pending, terminal, ReplacePart[admission, 1 -> "rejected"]] &&
+    !ronVoidOnAdmissionQ[pending, terminal, ReplacePart[admission, 1 -> "pending"]] &&
+    ronRunOnResultQ[claim, pending, terminal, ReplacePart[admission, 5 -> "later package failed"], result] &&
+    !ronVoidOnAdmissionQ[pending, terminal, ReplacePart[admission, 5 -> "later package failed"]] &&
+    ronRunOnResultQ[claim, ReplacePart[pending, 6 -> False], terminal,
+      ReplacePart[admission, 1 -> "pending"], result]]];
+ronMayAttachContinuationQ[grantStatus_, eligible_] :=
+  MemberQ[{"no proposal", "refused"}, grantStatus] && eligible;
+requireTrue["run-on: an otherwise eligible continuation can accompany the predecessor Result only when run-on was not granted",
+  ronMayAttachContinuationQ["no proposal", True] && ronMayAttachContinuationQ["refused", True] &&
+  !ronMayAttachContinuationQ["pending", True] && !ronMayAttachContinuationQ["granted", True] &&
+  !ronMayAttachContinuationQ["no proposal", False] && !ronMayAttachContinuationQ["refused", False]];
+ronWeightsInUse[predecessor_, successor_, pOpen_, sOpen_] :=
+  Max[predecessor Boole[pOpen], successor Boole[sOpen]];
+requireTrue["run-on: an earlier predecessor finality releases its unshared surplus and preserves shared weight until both settle",
+  And @@ Flatten[Table[
+    ronWeightsInUse[p, s, True, True] == p &&
+    ronWeightsInUse[p, s, False, True] == s &&
+    ronWeightsInUse[p, s, True, False] == p && ronWeightsInUse[p, s, False, False] == 0,
+    {p, 1, 4}, {s, 1, p}]] &&
+  ronWeightsInUse[3, 1, False, True] =!= ronWeightsInUse[3, 1, True, True]];
+
+requireTrue["run-on, negative control: extending an unaccepted run-on lets a command read its output",
+  MemberQ[ronSpecThree[[1]], ronDeepPrefix] &&
+    FreeQ[ronStep[ronDeepPrefix, "spec"][[All, 3]], 3] &&
+    With[{pending = ReplacePart[ronDeepPrefix, 3 -> 3],
+          granted = ReplacePart[ronDeepPrefix, {1, 3, 2} -> "run-on"]},
+      MemberQ[ronStep[ronDeepPrefix, "deep"], pending] &&
+      MemberQ[ronStep[pending, "deep"], granted] &&
+      AnyTrue[ronStep[granted, "deep"], !ronNoPrematureReadQ[#[[1]]] &]]];
+requireTrue["run-on, negative control: starting before predecessor exit overlaps two commands on the one slot",
+  MemberQ[ronSpecTwo[[1]], ronBeforeExit] &&
+    AllTrue[ronStep[ronBeforeExit, "spec"], ronOneOnA[#[[1]]] &] &&
+    AnyTrue[ronStep[ronBeforeExit, "no wait"], !ronOneOnA[#[[1]]] &]];
+requireTrue["run-on: a nonzero predecessor exit voids the granted successor before its start",
+  Module[{failed = ReplacePart[ronAfterBadExit, {1, 1, 3} -> "failed"]},
+    MemberQ[ronSpecTwo[[1]], ronAfterBadExit] &&
+    MemberQ[ronStep[ronAfterBadExit, "spec"], failed] &&
+    AllTrue[ronStep[ronAfterBadExit, "spec"], #[[1, 2, 4]] == 0 &] &&
+    AnyTrue[ronStep[failed, "spec"], #[[1, 2]] === {"new", "run-on", "failed", 0} &] &&
+    AnyTrue[ronStep[ronAfterBadExit, "bad exit start"], #[[1, 2, 4]] == 1 &]]];
+
+(* In the ideal comparison, p submits its prepared Result at capture end
+   and the ordinary continuation becomes usable with that Result's answer.
+   The same pending-ref delay follows eligibility on both routes. If the
+   run-on claim is granted, dec is when the node has confirmed the decision.
+   Both paths' required output admission is complete by that answer.
+   Conservatively hold s's Result until the predecessor's answer, even if
+   the complete release gate can be read earlier. A separate admission
+   delay beyond that answer is outside these equations. *)
+ronTimes[{duration_, capture_, send_, wait_, decision_, pending_, successor_}] :=
+  With[{prepared = duration + capture},
+    With[{accepted = prepared + send + wait, starts = Max[prepared, decision] + pending},
+      {accepted + pending, starts, accepted + pending + successor + capture + send + wait,
+       Max[starts + successor + capture, accepted] + send + wait}]];
+ronGridAxes = {{1, 4}, {0, 1, 2}, {0, 1, 2}, {0, 2, 5}, {0, 1, 2, 3, 6, 9}, {0, 1}, {1, 3}};
+ronGrid = Tuples[ronGridAxes];
+requireTrue["run-on hand-off: retain all 864 original tuples and add two decision durations",
+  Module[{original = Tuples[ReplacePart[ronGridAxes, 5 -> {0, 1, 3, 9}]]},
+    Length[original] == 864 && Complement[original, ronGrid] === {} && Length[ronGrid] == 1296]];
+requireTrue["run-on hand-off: in 1,296 cases, full send plus acceptance saving holds exactly when the claim is confirmed by capture end",
+  Length[ronGrid] == 1296 && AllTrue[ronGrid, Function[row, With[{times = ronTimes[row]},
+    times[[1]] - times[[2]] == row[[3]] + row[[4]] - Max[0, row[[5]] - row[[1]] - row[[2]]] &&
+    ((times[[1]] - times[[2]] == row[[3]] + row[[4]]) === (row[[5]] <= row[[1]] + row[[2]])) &&
+    (row[[5]] > row[[1]] + row[[2]] || times[[4]] <= times[[3]])]]]];
+requireTrue["run-on hand-off, negative control: deferring the claim until capture ends can save less than acceptance wait",
+  AnyTrue[ronGrid, Function[row, With[{late = ReplacePart[row, 5 -> row[[1]] + row[[2]] + row[[5]]]},
+    ronTimes[late][[1]] - ronTimes[late][[2]] == row[[3]] + row[[4]] - row[[5]] &&
+    ronTimes[late][[1]] - ronTimes[late][[2]] < row[[4]]]]]];
+$IterationLimit = ronSavedIterationLimit;
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},

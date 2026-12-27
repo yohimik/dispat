@@ -2863,3 +2863,67 @@ and returning nodes, a budget release after readiness, first-node restart, exact
 refusal and a single start per task. The controls remove the bound, count from execution start or readiness alone,
 or renew on replay, refusal or signed membership revisions. The block passes in Mathics 10.0.1 and has not been
 run in Wolfram.
+
+## 2026-12-27: A run-on claim shortens a same-node dependency hand-off
+
+In compilation, a successor on the same node waits for the first node to accept its predecessor's Result and
+answer the continuation claim. A claim held ahead applies to an independent task whose input identity is
+already known. Run-on covers the plain precedence edge whose producer is still running.
+
+Section 28.3 adds `execution.runOn`, true by default. A compilation run with compatible initial nodes signs
+coordination protocol 6. The node can obtain a durable run-on claim for a successor while its predecessor runs
+its last allowed attempt. The grant binds the predecessor's pickup and omits the input digest. The
+node waits for exit status zero, verifies that the predecessor's processes have stopped, captures its output
+and prepares its exact Result. It then binds that Result in the successor's pending ref and can start the
+successor. Any consumed predecessor output is verified against the exact manifest and may be used only as a
+provisional input in the successor's isolated checkout. The first node still checks the exact predecessor Result
+and derived inputs before admitting the successor's Result. Offers, output refs and consumption by another task
+wait for the accepting terminal and positive admission of required outputs. With the key false, in interpretation
+or hybrid, or with an incompatible initial node,
+the run uses the previous claim protocol.
+
+Only a plain precedence edge can use run-on. Outcome gates need their signed package settlement. First-only
+tasks, native writers, publications and records cannot use it. A successor can share only its predecessor's
+existing lease weight, with both attempts charged to run budget. The shared portion remains charged until both
+attempts settle. A heavier predecessor releases its unshared surplus at its own finality. Another run-on along
+the same chain requires both acceptance of the first edge's exact predecessor Result and admission of the consumed
+outputs. This prevents a third command from reading the provisional output of a second command whose own input
+is still provisional.
+
+If the predecessor's Result is refused or a required output set is rejected after acceptance, the first node
+records the successor's cancellation. A later package or hook failure after positive admission follows the
+ordinary typed dependency and failure policy. The node verifies
+stop and fencing. A failed ref from an existing pending ref may record cancellation evidence without predecessor
+acceptance. A successor with no pending ref creates neither ref. The node acknowledges the Cancel without a
+Result. The operator sees the
+cancellation of the speculative attempt and the task outcome required by the ordinary graph policy, such as a
+task blocked by its predecessor's failure. Nothing produced by the void attempt is admitted or installed as the
+task's output. Cancellation cannot reverse effects outside the checkout. Operators with commands for which such
+effects are unacceptable after a refused predecessor can set `execution.runOn` to false.
+
+In the ideal hand-off comparison, let P be the end of predecessor capture and Result preparation, C the time the
+node confirms the granted run-on claim, T the predecessor's Result send plus acceptance wait, and H the same
+pending-ref delay on both paths. The ordinary start is P + T + H and the run-on start is max(P, C) + H. Their
+difference is T minus max(0, C - P). The full saving T follows exactly when the node has confirmed the run-on
+claim by P. A late confirmation consumes part or all of the saving. Within the full-saving condition, delaying
+the successor's prepared Result until its predecessor's acceptance and required output admission does not make
+the successor's Result later than in the ordinary path if the output disposition is complete by the modeled
+answer. A separate admission delay beyond that answer is outside the comparison.
+
+Vector 66 covers exact Result gating, refusal and cancellation, shared weight, restart and the disabled setting.
+It also covers an independent slot on B running a separate task gated by task 2 of A's four-task chain.
+`verify-math.wls` builds nine finite reachable state sets for chains of two through four tasks on A, all with
+the dependent task on B. The checks cover safe offers, reads, acceptance and starts, equivalence with a separate
+ordinary-rule transition relation when disabled, and finality of every modelled execution with at most one
+executing-node crash and at most one unpersisted decision lost at first-node restart. A separate control repeats
+that loss and reaches a cycle. The protocol does not cap first-node restarts.
+
+The other controls remove the offer gate, the void, the preceding acceptance required for a deeper run-on or
+the successful exit required for a start, or let the disabled path claim early. The checks reject a mismatched
+pending ref, pickup, terminal Result or derived digest. They exercise a subsequent run-on along the accepted
+chain, refusal of a start after a nonzero exit, the continuation alternative and release of unshared weight.
+The hand-off check uses 1,296
+exact duration tuples, including late decisions. A separate void check shows that withholding failed-ref
+cancellation evidence until predecessor acceptance strands an attempt whose predecessor was refused.
+These checks pass in Mathics 10.0.1 and have not been run
+in Wolfram.

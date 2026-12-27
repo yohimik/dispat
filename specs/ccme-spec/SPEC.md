@@ -10913,7 +10913,8 @@ change source ownership, repository discovery or release scope.
 The public serving command is `dispat choreographer`. `dispat worker` is removed and MUST fail with migration
 guidance before shorthand script dispatch; `dispat run worker` remains a valid ordinary script invocation.
 Configuration uses `execution.choreographers` for linked nodes, `execution.concurrency` for this node's
-positive cross-run command capacity, and `runOnly: choreographer` for a task eligible only on a non-first node.
+positive cross-run command capacity, `execution.runOn` for whether a compilation run signs run-on claims (§28.3;
+default true), and `runOnly: choreographer` for a task eligible only on a non-first node.
 `runOnly: orchestrator` selects the first node. The old `execution.role`, `execution.workers`,
 `runOnly: worker` and `--worker` spellings MUST fail explicitly. A linked repository or delegated package
 policy cannot change node capacity or the first node's authority. Node names identify execution endpoints,
@@ -10942,10 +10943,12 @@ bodies; it requires no external relay service. The same configuration schema ser
 Local node capacity bounds simultaneous command tasks across runs. A run also respects its existing build,
 publish, stage, recording and owner-lane limits; adding nodes does not multiply a run-wide budget. A delegable
 command attempt consumes its applicable weighted node and run-wide budgets from accepted claim until terminal
-completion or safely acknowledged cancellation. A claim held ahead (§28.3) is the one exception on the node: it is
-admitted beyond the node's capacity and counted apart from it until the release of another claim of that node
+completion or safely acknowledged cancellation. A claim held ahead (§28.3) is the one exception that admits a
+claim beyond the node's capacity: it is counted apart from it until the release of another claim of that node
 carries it, and its command never starts while the command whose lease weight it took over runs, so a node's commands
-never exceed its capacity. First-only publication and native recording retain their
+never exceed its capacity. A run-on claim (§28.3) shares the weight that its predecessor's
+claim holds. The shared portion is released only at the later finality of the two attempts. Any unshared weight is
+released with the attempt that holds it. First-only publication and native recording retain their
 owner-lane and run-wide budget accounting without a peer claim. An unanswered timeout alone never frees a
 possibly active attempt.
 An unclaimed reservation consumes no task capacity. Shared workspace writes serialize or use isolated task
@@ -11314,6 +11317,81 @@ Claims held ahead add no field to any proposal, decision, receipt or ledger even
 them is one earlier readers ignore: an earlier node never proposes a claim held ahead, and an earlier first node
 never signs the field, so a newer node in its run never proposes one either.
 
+**Run-on claim.** In a `compilation` run whose bootstrap signs run-on claims, a node that runs an attempt of task p
+MAY propose a run-on claim of a task s whose only predecessor without a terminal is p, so that s's command starts as
+soon as p's command has ended well on that node, before the first node has accepted p's Result. The first node's
+`execution.runOn` (§28.2) decides whether a run signs run-on claims; omitted, it is true. With it false, or in
+`interpretation` or `hybrid`, the bootstrap does not sign them, no node proposes one, the first node refuses any, and
+the run behaves exactly as without this paragraph. The first node admits a run-on proposal only where: the proposal
+names p's task, attempt and pickup; that attempt is the proposing node's accepted attempt of the run, has no terminal,
+is the last attempt p's attempt policy allows, and its lease takes part in no other hand-over; p's claim is an ordinary
+claim, a continuation, or a run-on claim whose own predecessor's terminal accepted the bound Result and whose
+required outputs reached admission as described below; every other predecessor of s has its terminal and every other
+edge into s is discharged at the tip; the edge
+from p to s is plain precedence, not a provider or same-package outcome gate; s is a command task the node may run,
+neither a first-only task nor a native-writer task, publication or record, and has no virtual predecessor; s's weight
+is at most that of p's claim; the node holds no other run-on claim whose predecessor has no terminal; the run budget
+admits s as any claim; and every other condition of the ordinary claim rule holds, readiness excepted. Otherwise the
+proposal is refused through the ledger as any proposal. The node MAY use an eligible continuation if it made no
+run-on proposal or has settled its run-on proposal without a grant.
+
+A run-on proposal and its accepted Claim carry a signed marker naming p's attempt and pickup. The input identity
+stays unbound in both documents and the durable Claim omits the input digest. The first node MUST NOT admit a
+run-on document by the ordinary claim path or as a continuation and refuses one that binds its input identity.
+A reader checks that the run's bootstrap signs run-on claims, the Claim names an attempt of p by the same node,
+the input digest is absent, and no terminal of that attempt precedes the Claim.
+Once granted, the node MAY materialize s's other inputs, but it creates s's pending ref, and so starts s's command, only
+once p's command has ended with exit status 0 and no process of it left running, p's outputs are captured and p's Result
+is prepared, so that its identity is fixed. The pending ref descends from s's exact accepted Claim and binds p's
+pickup and that prepared Result's identity. It fixes the input binding provisionally. If s reads p's captured
+outputs before admission, the node MUST first verify those outputs against the exact Result, manifest, and input
+identity under §28.5. It MAY make that verified local set available only to s in its isolated checkout, as
+provisional input. This step grants no shared installation or output admission.
+The node reads the refs of p and s again after confirming the pending ref. No command starts if p has a terminal
+or retry-ready event that does not accept the bound Result, a required output admission was rejected, or s has a
+Cancel. If p's command did not exit zero or its process group is not known stopped, s's command cannot start on
+the shared weight.
+
+The node MUST wait for the signed terminal for p's exact attempt and pickup to accept the Result s's pending ref
+binds. If s consumed p's outputs, it MUST also wait for their durable positive admission under §28.5 for that exact
+Result. Until then it MUST NOT send s's Result, create its output ref or a failed ref for its Result, propose a
+continuation or run-on claim after s, or let another task read s's outputs. The cancellation evidence required
+by the void rule below may be recorded before either condition holds. p's Result is captured, sent and settled
+beside s's command without a continuation. The first node admits s's Result only where it binds the same p Result
+as s's pending ref and both applicable release conditions hold. It derives s's exact inputs digest from the signed
+predecessor terminals and admitted inputs and verifies it against s's submitted Result. The Claim stays immutable.
+
+For the hand-off comparison, assume the ordinary continuation is usable when the first node answers p's Result
+and any required output admission is complete by that answer. Where the node confirms s's run-on claim by the
+time p's output capture and Result preparation finish, the successor can start earlier by p's Result send time
+plus its acceptance wait, with the same pending-ref delay on both paths. A later claim confirmation delays the
+run-on start beyond capture and reduces that saving. A separate output-admission delay beyond the answer is
+outside this comparison.
+
+Where p's attempt ends with any terminal or retry-ready event that does not accept that exact Result (its
+Result refused, a failure, a Cancel, contact loss), or its required output admission is rejected, s's attempt
+is void. This includes a rejected admission after acceptance of the exact signed Result. A later package or hook
+failure after positive admission follows the ordinary typed dependency and failure policy and does not undo that
+admission. The first node signs s's Cancel in the same transaction as the event that voids it or the next. The
+node verifies that s's command and every process of it have stopped and
+fences delayed starts and output transport before acknowledging the Cancel (§28.4). If s already has a pending ref,
+the node creates its failed ref from that exact pending commit as cancellation evidence only. If s has no pending
+ref, the node creates neither a pending ref nor a failed ref for the void. The acknowledgement carries no Result,
+and nothing s produced is admitted, installed or read by another task. That acknowledgement, or the post-Cancel
+reply deadline and recorded contact loss, settles s's attempt, and s then
+takes the outcome that its predecessor's outcome requires under the graph's ordinary policy; until then its charge stays held as for
+any cancelled attempt. The void stops a command but cannot undo what it did: an operator whose delegated commands make
+changes outside their node's checkout that must not follow a predecessor the run refuses sets `execution.runOn` to
+false. A node that restarts before it created s's pending ref never creates it, and the attempt settles as one whose
+command never started; after the pending ref, a restarted node never sends a successful Result of s, and the attempt
+is settled as failed once its processes are known stopped, or as an uncertain attempt (§28.4). A first node that
+restarts rebuilds run-on claims from the ledger it replays and decides as above. Run-on claims are a rule of
+coordination protocol 6, which every earlier reader refuses before any effect. The first node signs protocol 6 and
+run-on claims only where `execution.runOn` is true, the mode is `compilation` and every initially admitted node
+implements protocol 6; otherwise it signs the earlier version and the run has no run-on claim. A late joiner that does
+not implement protocol 6 refuses such a run before any effect, and a later process that does not implement it refuses
+to read or reconcile the run.
+
 An implementation that may admit a claim bound to an earlier position MUST sign that in the run's bootstrap, so that
 a node or late joiner that does not implement this rule refuses the run before any effect, under
 `execution-configuration`, and a later process that does not implement it refuses to read or reconcile the run. An
@@ -11340,7 +11418,8 @@ stage kind, allowed attempt policy, placement and budget rules, executable comma
 declared outputs, platform requirements and immutable source identities. Templates may contain typed holes for
 predecessor Result OIDs, their verified output identities and exact native prepared-input state OIDs, filled
 from signed terminal and first-node preparation events when ready. The claim and Result bind those filled
-identities. A later relevant native change cannot be silently substituted for the bound input identity;
+identities in the ordinary path. For run-on the pending ref and verified Result bind its deferred input identity as
+described above. A later relevant native change cannot be silently substituted for the bound input identity;
 the invalidation rule above governs future effects. Filling typed holes does not replan, add a task or change
 the template identity. Each choreographer
 authenticates the compiled graph and event cursor, indexes local readiness, and picks an eligible ready task
@@ -11349,15 +11428,18 @@ intent under its admitted durable capacity authority. It proposes the exact task
 input bindings,
 node, admitted membership epoch, capacity-authority ID and lease-intent ID and weight, its expected ledger epoch
 and a proposal ID it gives no other proposal of that task, to
-the first node over §28.4; proposal IDs are compared only among a task's claims and refusals. It does not recompute
-`Plan(input)` or the graph compiler. The first node validates
-current graph readiness, inputs, eligibility, weighted run budget, membership and task/ledger CAS state, then
-persists or refuses that exact proposal. It cannot substitute another task or node. An exact signed accepted
+the first node over §28.4; proposal IDs are compared only among a task's claims and refusals. For a run-on proposal,
+the signed predecessor marker takes the place of input bindings. The node does not recompute
+`Plan(input)` or the graph compiler. The first node validates eligibility, weighted run budget, membership and
+task/ledger CAS state. It checks graph readiness and inputs for ordinary proposals and applies the run-on
+predecessor and deferred binding rule above for run-on proposals. It then persists or refuses that exact proposal.
+It cannot substitute another task or node. An exact signed accepted
 claim receipt is necessary but does not alone permit the command to start. Before any command or hook, the
 worker creates and confirms the exact remote OID of a unique signed pending ref whose commit descends from
 that accepted canonical Claim. Its signed result is the next child commit on a
 separate unique output or failed ref; both refs bind the pickup ID, task, admitted authority, exact lease and
-compiled input identity. A lost push reply is reconciled against the same immutable ref and object, never by
+compiled input identity, with the pending ref's provisional binding in the run-on case as described above.
+A lost push reply is reconciled against the same immutable ref and object, never by
 minting a new pickup ID. The first node may itself pick up compatible ordinary work
 through the same claim rules. The first node alone advances canonical and native Git refs; the worker's
 create-only pickup refs are the narrow exception. An ambiguous reply leaves the
@@ -11543,7 +11625,9 @@ draining at the authoritative membership state. The proposal binds that node's c
 capacity-authority ID, membership epoch and exact durable local lease intent for the run, task, attempt and
 weight. The peer checks that the intent is still held before sending and before starting; the first node
 checks the signed ID, epoch, lease identity and weight against the admitted membership and task policy, as
-well as the task ref, the expected ledger epoch under the dependency rule above, inputs and weighted budgets. A different fresh slot root under
+well as the task ref, the expected ledger epoch under the dependency rule above, inputs and weighted budgets.
+For a run-on proposal the signed predecessor marker and deferred input binding rule replace the check of a bound
+input identity at admission. A different fresh slot root under
 the same node key is not the admitted authority and cannot claim without the guarded replacement transition.
 In a run whose bootstrap does not sign the dependency-scoped admission above, an unrelated join may stale an
 unaccepted proposal; the proposer reconciles its exact receipt before retrying against the newer signed epoch. In a
@@ -11569,6 +11653,12 @@ an attempt of the same run, takes part in no other hand-over and is of at least 
 node's used capacity does not grow. No two commands run on shared weight here either: the claimed task's command
 starts only once the predecessor's command has ended with no process of it left running and its own pending ref is
 confirmed.
+
+A run-on claim's lease intent (above) takes over the weight of its predecessor's lease in the same way, by the same
+counts and releases, while the predecessor's command may still run, where that lease is held by the same node for an
+attempt of the same run, takes part in no other hand-over and is of at least the run-on task's weight; the node's used
+capacity does not grow. No two commands run on shared weight here either: the run-on task's command starts only once
+the predecessor's command has ended with no process of it left running and its own pending ref is confirmed.
 A capacity increase counts only after a signed admission and local authority confirmation. A decrease or
 drain cannot fall below occupied weight or release a running lease. On first-node restart, the signed
 membership ledger and task refs reconstruct eligibility before any new claim, and local durable leases remain
@@ -11641,7 +11731,8 @@ ref from that exact pending commit; each ref is create-only and unique to the ru
 pickup. Every mode uses a separately generated, persisted random pickup identity; a ref name MAY also
 include its creation time, but equal timestamps MUST NOT collapse distinct pickups. A timestamp is never
 claim authority, readiness evidence, or a reason to free capacity. A success uses an output (completed)
-ref; a failure or cancellation uses a failed ref, both direct children of that pickup's pending commit. A successful task
+ref; a failure or cancellation uses a failed ref, both direct children of that pickup's pending commit. A run-on
+void with no pending ref follows the cancellation settlement in §28.3 and creates neither ref. A successful task
 with no declared output still retains the signed completed commit and canonical terminal marker. A signed Result
 or Ack may be admitted as pickup evidence on the ledger without advancing the
 canonical task tip while a successor pickup is active. The first node selects at most one verified successful
@@ -11654,8 +11745,9 @@ An uncertain contact loss may open a successor only if the same count leaves roo
 without conflicting external effects. This operator declaration defaults to false and is bound into the
 bootstrap and complete graph; it never authorizes a native first-node effect retry. Without it, uncertain
 contact loss retains its charge and exclusion without starting a successor.
-The durable Claim contains
-its proposal ID, pickup ID and exact input digest. Claim,
+The durable Claim contains its proposal ID, pickup ID and exact input digest. A run-on Claim omits the input
+digest and binds the signed predecessor marker (§28.3). The successor's pending ref and the matching signed
+predecessor terminal together establish the exact input binding for its Result. Claim,
 capacity-ledger and claim-event index refs are updated atomically in the same repository; preflight verifies
 atomic multi-ref push capability. Terminal, acknowledged cancellation and retry transitions fence capacity
 release in the same domain.
@@ -11750,7 +11842,8 @@ restart. Cleanup cannot remove an unread required event. A terminal event become
 retry/finality is decided and the Result's output is durable and verified; it MAY become visible in the same atomic
 ledger transaction as the Result's acceptance, never before it. A raw failed attempt cannot release a successor. Each
 node applies each event once. Only logical terminal or blocked finality discharges plain precedence edges; a
-signed package settlement discharges its outcome-gated edges under §19.3.
+signed package settlement discharges its outcome-gated edges under §19.3. The start of a run-on attempt (§28.3)
+before its predecessor's terminal discharges no edge.
 The feed is coordination state, not a plan file or peer
 push authority. The first node can reconstruct broker task, budget and receipt state from exact signed refs
 and events after restart; orphaned proposals never become accepted by inference. The per-run TLS key and
@@ -11799,6 +11892,9 @@ Replay retains the exact Result as evidence but MUST NOT expose rejected files o
 same-package or carried inputs. A prepared provider's dependent gates wait for this admission disposition;
 rejection blocks those prerequisites even when the worker reported success. A later package failure does not
 by itself reject an already admitted output set; its reuse still follows the typed dependency and failure policy.
+Section 28.3 allows one same-node run-on successor to read verified local outputs provisionally in isolation
+before this disposition. The first node's acceptance and admission rules still apply. The provisional successor
+is voided if the required output admission is rejected.
 
 Required output bytes MUST be available through the temporary Git transport
 branch (for example a task result tree containing explicitly added outputs),
@@ -11847,8 +11943,9 @@ An implementation that offers configured stages (§19.2a) moves output sets with
 capacity and a run-wide stage budget where one applies, as a build task does (§28.2), and the implementation MUST
 document which budget a stage that §28.2 does not name draws on. A user stage whose exports a later stage reads is a
 producer in the sense of this section: a successful one MUST emit a manifest and one admitted output set, as a build
-does, and that set MAY be empty. A stage's inputs from its own package are the admitted output sets of the stages that
-reach it in that graph, and an output set reaches no stage its producer does not reach. From another package a stage
+does, and that set MAY be empty. Except for isolated provisional use by a run-on successor under §28.3, a stage's
+inputs from its own package are the admitted output sets of the stages that reach it in that graph. An output set
+reaches no stage its producer does not reach. From another package a stage
 receives only what §19.2a admits: under `build` the provider's admitted build output, which every stage of the consumer
 other than `sign` and `version` may read; under `publish` the published artefact, whose publication no transfer of local
 bytes replaces (above); and under `none` nothing.
@@ -12524,6 +12621,34 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     twice; a pickup settlement of a claimed task repeated the same way releases its slot once. Where the second
     settlement names another outcome, the replay is refused under `io-integrity` at that record and the first node
     makes no new decision; a reader that applied both repeated pickup settlements would release the slot twice.
+66. A run-on claim (§28.3): node A of one slot in a `compilation` run whose bootstrap signs run-on claims under
+    coordination protocol 6, with `maxAttempts` 1. Task 2 waits only for task 1 over a plain precedence edge; A runs
+    task 1. While task 1's command runs, A proposes a run-on claim of task 2 naming task 1's attempt and pickup, its
+    input identity unbound and its lease intent taking over task 1's lease. The accepted Claim carries no input
+    digest and A's charged weight stays 1. Task 1 exits 0. A captures its outputs and prepares its Result, creates
+    task 2's pending ref from the exact accepted Claim binding task 1's pickup and that Result's identity, reads
+    both refs again, and starts task 2 with task 1's locally verified outputs as provisional inputs in its isolated
+    checkout. A sends task 1's Result without a continuation. Task 1's terminal accepts that Result. A holds task
+    2's Result and outputs until the first node also admits the exact set task 2 consumed. The first node can then
+    admit task 2's Result with the matching binding and derived inputs digest. If it refuses task 1's Result or
+    rejects the required output admission after accepting that Result, it signs task 2's Cancel. A stops task 2's
+    command, creates its failed ref as cancellation evidence from task 2's existing pending ref, and acknowledges
+    the Cancel without a Result. Nothing of task 2 is admitted and it is blocked by task 1's failure. The weight is
+    released at the later finality. Where task 1 exits non-zero, task 2's command never starts and A acknowledges
+    the Cancel without creating a pending ref or a failed ref. A second run-on claim of A while the predecessor of
+    its held run-on claim has no terminal, a run-on claim of a task with another predecessor without a terminal,
+    behind an outcome gate, of a first-only or native-writer task, of a heavier task, after a non-final attempt of
+    task 1, or that binds its input identity, is refused. If A made no run-on proposal or has settled it without a
+    grant, A may send an eligible
+    continuation with task 1's Result. A run-on claim of task 3 on task 2's attempt is admitted only once task 1's
+    terminal accepted the Result task 2 binds and task 1's required outputs were admitted. A later package or hook
+    failure does not revoke that admission. The graph applies its ordinary typed failure policy. Extend A's chain
+    through task 4. A separate task, which only node B may run and which waits for task 2, is claimed by B only after
+    task 2's terminal and any required output admission. It can run while a later task runs on A. Where A restarts before task 2's
+    pending ref, the attempt settles as one whose command never started; after it, A never sends a successful Result
+    of task 2. With `execution.runOn: false`, in `interpretation` and `hybrid`, or where an initially admitted node does
+    not implement protocol 6, the bootstrap signs protocol 5 without run-on claims, A proposes none and the run is the
+    one vector 61 describes.
 
 ### 28.9 Operational diagnostics
 
