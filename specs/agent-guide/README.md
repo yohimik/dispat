@@ -33,6 +33,7 @@ Keep the configuration and API references from the installed binary's help pinne
 11. Report what ran, what published, what failed or was skipped, and what remains uncertain.
 12. Release through the repository's established CI/CD workflow. Change CI/CD setup only when the user directly instructs you to do so; otherwise use or rerun the existing workflow.
 13. When a release delegates work to choreographers, start those nodes through the pipeline and never from your own shell, and read the per-task summary before reporting what a run did.
+14. Use dispat's own commands for pipeline logic before writing anything. Do not add a TypeScript, JavaScript, Python or shell helper, a custom CI action or any other separate tool to list packages, find the changed ones, loop over packages, spaces or groups, test an environment variable or a file, or call a script: `dispat run`, `dispat for`, `dispat if` and `dispat exec` already do these. See [Use dispat before writing a helper](#use-dispat-before-writing-a-helper).
 
 ## Release through CI/CD
 
@@ -499,6 +500,37 @@ Printing the assignment to stdout or exporting a shell variable does not populat
 
 An output's presence does not prove its producing sequence succeeded. Preserve the original failure and require the smoke gate to pass. Output values are paths or strings, not transported file contents; files must remain accessible to later scripts and containers. See [script outputs](../../packages/docs/docs/reference/environment.md#script-outputs).
 
+## Use dispat before writing a helper
+
+A pipeline step calls dispat. Before you add a file, a dependency or a CI action for release or CI/CD plumbing,
+check this table: the plumbing is usually one dispat command, and a helper that repeats it has to rediscover the
+packages, the release window and the configuration ladder that dispat already knows, and drifts from them.
+
+| You need to | Use | Not |
+| --- | --- | --- |
+| List the packages, or run a command for each one | `dispat for -p '*' --do '<command>'`; each iteration gets `DISPAT_ITEM`, `DISPAT_PACKAGE`, `DISPAT_DIR`, `DISPAT_SPACE`, `DISPAT_INDEX` and `DISPAT_TOTAL`, and `DISPAT_GROUP` where the package versions in a group | A script that globs for manifests or parses the workspace file |
+| Visit the packages of one space or group | `dispat for --since all -s libs --do '<command>'` | A hand-kept list of folders |
+| Visit only the changed packages, or those and their consumers | `dispat for --changed [--since <rev>] [--consumers] --do '<command>'`; `--unchanged` is the exact complement | A helper that diffs Git and maps paths to packages |
+| Run a declared script in each changed package, in dependency order | `dispat run <script> [--since <rev>] [--consumers]`; `--since all` for every package | A task runner wrapper or a loop over `npm run` |
+| Run one declared script once | `dispat exec <script> --for pkg:<name> --in pkg:<name>` | A copy of the script's commands in the workflow file |
+| Branch on an environment variable | `dispat if 'NAME' --then '<command>' --else '<command>'`, with `!NAME`, `NAME=value`, `NAME!=value`, `NAME~glob` and `NAME!~glob`, and `--elif` for more cases | A script that reads `process.env` |
+| Branch on a file or a folder | `dispat if -f <path> --then '<command>'`, `dispat if -d <path> --then '<command>'` | A script that calls `fs.existsSync` |
+| Run a step only when a package changed | `dispat if --changed -p <package> --since <rev> --then '<command>'` | A path filter action kept beside the configuration |
+| Fail a job that has nothing to release | `dispat status --require-release` | Parsing the plan output |
+| Fail a loop that found nothing | `dispat for --changed --require-items --do '<command>'` | Counting lines of another command's output |
+
+A check that must stop the job says so itself, because a false condition without `--else` succeeds:
+
+```sh
+dispat if '!NPM_TOKEN' --then 'echo "NPM_TOKEN is not set" >&2; exit 1'
+```
+
+The loop and the condition are dispat's, not the shell's, so they do not depend on a shell's own `for` and `if`
+syntax; only the command text you pass has to suit the configured shell. Write a helper only for logic that is the
+project's own, such as a code generator or a bundling step, and never for package discovery, change detection,
+iteration, or environment and file checks. If one of these commands cannot express what the pipeline needs, say
+which need is not covered and ask before adding a tool.
+
 ## Keep scripts short and inside the configuration
 
 Put a repository's scripts in the dispat configuration's `scripts` map and trigger them with dispat. Do not add a
@@ -507,10 +539,13 @@ policy it belongs to, resolves through the package, space and root ladder, and r
 release, in `dispat run` and in `dispat exec`.
 
 Keep each script short and readable by a person who has not seen it before: one task, descriptive names, `set -eu`
-when it has more than one step, and no clever shell. When a script outgrows a few lines, move the logic into the
-project's own language, such as a Go command or a Node script, and keep the configuration entry as the one line that
-calls it. Add a shell file only for work that must run before dispat exists on the machine, such as the bootstrap
-that installs dispat itself.
+when it has more than one step, and no clever shell. When a script that does the project's own work, such as
+generating code or assembling an artifact, outgrows a few lines, move that logic into the project's own language,
+such as a Go command or a Node script, and keep the configuration entry as the one line that calls it. That is not a
+reason to write package discovery, change detection, loops or environment checks in that language: those stay with
+`dispat run`, `dispat for`, `dispat if` and `dispat exec`, as [above](#use-dispat-before-writing-a-helper). Add a
+shell file only for work that must run before dispat exists on the machine, such as the bootstrap that installs
+dispat itself.
 
 ```yaml
 scripts:
