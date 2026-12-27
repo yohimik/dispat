@@ -80,19 +80,38 @@ func TestCompiledBindingsRefuseToReplaceAnUnreadablePreparedCarrier(t *testing.T
 
 func TestPreparedBindingWriteCanRetryAfterFrameSizeRefusal(t *testing.T) {
 	f := newInterpretedBindingFixture(t)
+	ctx := t.Context()
 	coordinator, _ := bindingStorageResolver(f)
 	request := choreographyPreparedBindingResolution{TaskID: f.prepared.Task, TemplateDigest: f.prepared.TemplateDigest,
 		Prepare: func() (ChoreographyTaskBindings, error) { return f.prepared.Bindings, nil }}
 	coordinator.Limits.MaxManifestBytes = bindingStorageSmallLimitBytes
 
-	rejected, err := coordinator.resolvePreparedChoreographyBindings(t.Context(), request)
+	rejected, err := coordinator.resolvePreparedChoreographyBindings(ctx, request)
 
 	require.EqualError(t, err, missingChoreographyPreparedCarrierError)
 	require.Empty(t, rejected)
 	coordinator.Limits.MaxManifestBytes = f.options.MaxBytes
-	retried, err := coordinator.resolvePreparedChoreographyBindings(t.Context(), request)
+	retried, err := coordinator.resolvePreparedChoreographyBindings(ctx, request)
 	require.NoError(t, err)
-	require.Equal(t, f.options.PreparedOID, retried.PreparedInputOID)
+	require.NotEmpty(t, retried.PreparedInputOID)
+	wantBindings := f.prepared.Bindings
+	wantBindings.PreparedInputOID = retried.PreparedInputOID
+	require.Equal(t, wantBindings, retried)
+
+	carrier, err := f.options.Mailbox.ReadChoreographyPreparedCarrier(ctx, retried.PreparedInputOID, f.options.MaxBytes)
+	require.NoError(t, err)
+	require.Equal(t, f.prepared, carrier)
+
+	// A repeated write can get a different commit timestamp. The tree and
+	// parents still identify the exact same frame and source snapshot.
+	wantTree, err := f.options.Store.CommitTreeOID(ctx, f.options.PreparedOID)
+	require.NoError(t, err)
+	retryTree, err := f.options.Store.CommitTreeOID(ctx, retried.PreparedInputOID)
+	require.NoError(t, err)
+	require.Equal(t, wantTree, retryTree)
+	parents, err := f.options.Store.CommitParents(ctx, retried.PreparedInputOID)
+	require.NoError(t, err)
+	require.Equal(t, []string{f.root, f.snapshot}, parents)
 }
 
 func TestBindingResolutionRejectsUnavailableCarriedExports(t *testing.T) {
