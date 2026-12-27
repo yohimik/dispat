@@ -15,7 +15,6 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
-	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -375,7 +374,6 @@ func releaseWorktreeAdmissionFile(file *os.File, turn worktreeAdmissionFileTurn,
 // function. Cancellation or entering the close window closes it here.
 type removalLockRetry struct {
 	file *os.File
-	once context.Context
 }
 
 func (r *removalLockRetry) close() {
@@ -385,33 +383,28 @@ func (r *removalLockRetry) close() {
 	}
 }
 
-func (r *removalLockRetry) try(path string) error {
+func (r *removalLockRetry) try(path string) (bool, error) {
 	if r.file == nil {
 		file, err := fsx.OpenLockFile(path, worktreeAdmissionLockFileMode)
 		if err != nil {
-			return err
+			return false, err
 		}
 		r.file = file
-		var cancel context.CancelFunc
-		r.once, cancel = context.WithCancel(context.Background())
-		cancel()
 	}
-	// LockExclusive tries once before waiting on its context. It takes
-	// the same flock or first byte as lockWorktreeAdmissionFile.
-	return fsx.LockExclusive(r.once, clock.System{}, r.file)
+	return tryLockWorktreeAdmissionFile(r.file, true)
 }
 
 // tryLockFile returns false only while another holder is in the way.
 // As for lockFile, an unsupported lock leaves the process order alone.
 func (a *worktreeAdmission) tryLockFile(retry *removalLockRetry, turn worktreeAdmissionFileTurn, log zerolog.Logger) (func(), bool) {
 	path := filepath.Join(turn.common, worktreeAdmissionLockFileName)
-	err := retry.try(path)
-	switch {
-	case errors.Is(err, context.Canceled):
-		return nil, false
-	case err != nil:
+	isTaken, err := retry.try(path)
+	if err != nil {
 		a.warnUnlocked(path, turn, err, log)
 		return func() {}, true
+	}
+	if !isTaken {
+		return nil, false
 	}
 	file := retry.file
 	retry.file = nil

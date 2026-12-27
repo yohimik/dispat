@@ -33,20 +33,14 @@ func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive boo
 		return nil, false, err
 	}
 	isWaited := false
-	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
-	if isExclusive {
-		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
-	}
 	for {
-		var overlapped windows.Overlapped
-		err := windows.LockFileEx(windows.Handle(file.Fd()), flags, worktreeAdmissionWindowsReserved,
-			worktreeAdmissionWindowsByteCount, worktreeAdmissionWindowsHighByteCnt, &overlapped)
-		if err == nil {
-			return file, isWaited, nil
-		}
-		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		isTaken, err := tryLockWorktreeAdmissionFile(file, isExclusive)
+		if err != nil {
 			_ = file.Close()
 			return nil, isWaited, err
+		}
+		if isTaken {
+			return file, isWaited, nil
 		}
 		isWaited = true
 		select {
@@ -56,6 +50,20 @@ func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive boo
 		case <-time.After(worktreeAdmissionLockRetryDelay):
 		}
 	}
+}
+
+func tryLockWorktreeAdmissionFile(file *os.File, isExclusive bool) (bool, error) {
+	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if isExclusive {
+		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
+	var overlapped windows.Overlapped
+	err := windows.LockFileEx(windows.Handle(file.Fd()), flags, worktreeAdmissionWindowsReserved,
+		worktreeAdmissionWindowsByteCount, worktreeAdmissionWindowsHighByteCnt, &overlapped)
+	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // unlockWorktreeAdmissionFile gives the lock file back: it unlocks the byte

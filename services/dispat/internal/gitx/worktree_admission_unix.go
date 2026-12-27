@@ -31,18 +31,14 @@ func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive boo
 		return nil, false, err
 	}
 	isWaited := false
-	how := syscall.LOCK_SH
-	if isExclusive {
-		how = syscall.LOCK_EX
-	}
 	for {
-		err := syscall.Flock(int(file.Fd()), how|syscall.LOCK_NB)
-		if err == nil {
-			return file, isWaited, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+		isTaken, err := tryLockWorktreeAdmissionFile(file, isExclusive)
+		if err != nil {
 			_ = file.Close()
 			return nil, isWaited, err
+		}
+		if isTaken {
+			return file, isWaited, nil
 		}
 		isWaited = true
 		select {
@@ -52,6 +48,20 @@ func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive boo
 		case <-time.After(worktreeAdmissionLockRetryDelay):
 		}
 	}
+}
+
+// A held lock is ordinary contention. Other errors tell the caller it
+// cannot order work against other processes through this file.
+func tryLockWorktreeAdmissionFile(file *os.File, isExclusive bool) (bool, error) {
+	how := syscall.LOCK_SH
+	if isExclusive {
+		how = syscall.LOCK_EX
+	}
+	err := syscall.Flock(int(file.Fd()), how|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // unlockWorktreeAdmissionFile gives the lock file back. Closing it is what
