@@ -440,6 +440,11 @@ that set one stops loading after the upgrade until you lower it.
 | `cancel`    | `60`    | the wait for a withdrawn task to acknowledge. Capacity is held until it does                                 |
 | `decision`  | `600`   | how long the orchestrator may go on failing to store a decision on a task's claim, continuation claim or result, counted from the first failure. When none is stored in that time, the run stops; see [a decision that stays unstored](../distributed-execution.md#a-decision-that-stays-unstored) |
 
+When eligible nodes keep a task waiting past the admission deadline, the first node warns once per task per process
+lifetime. The warning lists those nodes and the time since each one's latest accepted activity or first admission.
+After a restart, the first node can warn again for a task that is still waiting. For any node whose earlier activity
+time is unavailable, the warning gives the time since restart as a lower bound.
+
 Raise `preflight` when the nodes are started by the same pipeline as the release: it has to cover the time a machine
 takes to exist and answer.
 
