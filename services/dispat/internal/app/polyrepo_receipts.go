@@ -5,7 +5,7 @@ package app
 
 // Publication receipts in a composed workspace (CCME SPEC.md §19.4, §27.7).
 //
-// A fleet records each package with a release commit, a tag and a push in the
+// A fleet records each package with a release tag, any configured release commit, and a push in the
 // repository that owns it, and that push can be refused after the publish
 // command ran. Without a record on the remote the next checkout plans the same
 // version and publishes it again. A single history closes that window with a
@@ -64,7 +64,7 @@ type fleetReceipts struct {
 // isFleetRecordPushing reports whether a repository writes its release record
 // to its remote during the run, which is what a receipt stands in for.
 func isFleetRecordPushing(r *repositoryRecord) bool {
-	return r.repo.Commit.IsPushEnabled()
+	return r.repo.Commit.IsPushEnabled() || r.repo.Commit.IsTagPushEnabled()
 }
 
 // receiptLedger answers the ledger of one repository, created with the head
@@ -199,11 +199,15 @@ func (w *workspaceRecorder) prepareHeldReceipt(ctx context.Context, r *repositor
 // update that removes the receipt as well; a receipt the remote no longer
 // carries is left out and the record pushed alone.
 func (w *workspaceRecorder) pushRecord(ctx context.Context, r *repositoryRecord, tags, moving []string) error {
+	branch := r.branch
+	if r.repo.Commit.IsTagPushEnabled() {
+		branch = ""
+	}
 	receipt, isHeld := w.heldReceipt(r, tags[0])
 	if !isHeld {
-		return r.git.PushRelease(ctx, r.remote(), r.branch, tags, moving)
+		return r.git.PushRelease(ctx, r.remote(), branch, tags, moving)
 	}
-	push := gitx.SettlingReleasePush{Remote: r.remote(), Branch: r.branch, Tags: tags, Moving: moving, Receipt: receipt}
+	push := gitx.SettlingReleasePush{Remote: r.remote(), Branch: branch, Tags: tags, Moving: moving, Receipt: receipt}
 	err := r.git.PushReleaseSettlingReceipt(ctx, push)
 	if errors.Is(err, gitx.ErrLeaseRejected) {
 		stored, readErr := r.git.RemoteReceiptObject(ctx, r.remote(), receipt.Tag)
@@ -211,7 +215,7 @@ func (w *workspaceRecorder) pushRecord(ctx context.Context, r *repositoryRecord,
 			return errors.Join(err, readErr)
 		}
 		r.git.Log.Debug().Str("tag", receipt.Tag).Msg("the receipt is gone from the remote already; pushing the record alone")
-		err = r.git.PushRelease(ctx, r.remote(), r.branch, tags, moving)
+		err = r.git.PushRelease(ctx, r.remote(), branch, tags, moving)
 	}
 	if err != nil {
 		return err
@@ -472,9 +476,12 @@ func pendingReceiptsOf(ledger *receiptLedger) []gitx.Receipt {
 	return pending
 }
 
-// fleetPushBranch is the branch a repository's record is pushed to, decided
-// before the plan settles it: `commit.branch`, or the branch checked out.
+// fleetPushBranch is the branch a repository's prepared record is pushed to,
+// decided before the plan settles it. A tag-only record names no branch.
 func fleetPushBranch(ctx context.Context, r *repositoryRecord) (string, error) {
+	if r.repo.Commit.IsTagPushEnabled() {
+		return "", nil
+	}
 	if r.repo.Commit.Branch != "" {
 		return r.repo.Commit.Branch, nil
 	}

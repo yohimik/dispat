@@ -457,14 +457,14 @@ what it records.
 
 ## When a record does not reach its remote
 
-A peer whose `commit.enabled` and `commit.push` are both on pushes a
-[publication receipt](./configuration/records.md#commit) to its remote as soon as each of its packages publishes, and
-before any consumer runs. Its release push then lands the release commit and tags and deletes the receipt in one
-atomic update. A refused push therefore leaves the receipt on the remote and no tag.
+A peer with `commit.push` on pushes a [publication receipt](./configuration/records.md#commit) to its remote as soon
+as each of its packages publishes and before any consumer runs. Its release push atomically writes the tags and
+removes the receipt, including the branch when release commits are enabled. A refused push leaves the receipt on the
+remote. A tag-only peer keeps its branch at the same commit.
 
 The next run publishes nothing for a version a receipt holds:
 
-- **In the same checkout**, it pushes the release commit and tag the earlier run made, once the remote accepts them.
+- **In the same checkout**, it pushes the prepared tag once the remote accepts it, along with any release commit.
   While the remote still refuses, the run fails again without publishing.
 - **In a fresh clone** composed with `dispat compute --init`, it records the version at the receipt's commit, logs
   `W246` and replans.

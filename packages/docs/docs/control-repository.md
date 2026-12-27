@@ -274,16 +274,16 @@ continue. The next run reconstructs the remaining plan from the source tags reac
 source commit the control pin does not reach is not read. A recording error is reported separately and
 never turns an unrecorded publish into a success.
 
-A source whose `commit.enabled` and `commit.push` are both on gets a
-[publication receipt](./configuration/records.md#commit) on its remote as soon as each of its packages
-publishes, the same as a single repository. The source's release push then lands its branch and tags and deletes the
-receipt in one atomic update, so a refused push leaves the receipt and writes no tag. A run that finds a receipt
-publishes nothing for that version: it records the receipt's commit and logs `W246`. If the receipt itself cannot be
-written, the run reports `E335`, writes no record for that package and blocks its consumers.
+A source with `commit.push` on gets a [publication receipt](./configuration/records.md#commit) on its remote as soon
+as each of its packages publishes. Its release push atomically writes the tags and removes the receipt, including the
+branch when release commits are enabled. A refused push leaves the receipt on the remote. If the receipt itself
+cannot be written, the run reports `E335`, writes no record for that package and blocks its consumers.
 
-A run in the checkout whose source push was refused usually stops at `E330`, because its source is no longer at the
-control gitlink. Run again from a fresh clone of the control repository with every submodule at its pin, as in
-[CI checkout](#ci-checkout): it adopts the receipt and finishes the record without publishing again.
+A refused tag-only push leaves the source at the control gitlink, so the same checkout can retry its prepared tag
+without publishing the version again. If a refused branch push left the source ahead of the control gitlink, a run
+from that checkout stops with `E330`. A fresh clone of the control repository with every submodule at its pin can
+adopt either receipt and finish the record without publishing again, as in [CI checkout](#ci-checkout). It logs `W246`
+when it records the version at the receipt's commit.
 
 After interruption, dispat still records successful publications within its recording timeout. Source and control
 commit/push hooks respect the interruption: running hooks are cancelled and later hooks are skipped while native
