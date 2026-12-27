@@ -21,6 +21,19 @@ Print["Wolfram Language: ", $Version];
    raised for the whole file; Mathics refuses Infinity. *)
 $IterationLimit = 10^9;
 
+(* Bound runaway evaluation. The claim search keeps its shorter batch bound
+   when no override is set. An explicit limit applies to every guard. *)
+mathicsTimeoutSetting = Environment["DISPAT_MATHICS_TIMEOUT_SECONDS"];
+mathicsTimeoutSeconds = Which[
+  mathicsTimeoutSetting === $Failed, 180,
+  StringQ[mathicsTimeoutSetting] && StringLength[mathicsTimeoutSetting] > 0 &&
+      StringFreeQ[mathicsTimeoutSetting, RegularExpression["[^0-9]"]],
+    FromDigits[mathicsTimeoutSetting],
+  True, $Failed];
+If[!IntegerQ[mathicsTimeoutSeconds] || mathicsTimeoutSeconds < 1,
+  Print["FAIL DISPAT_MATHICS_TIMEOUT_SECONDS must be a positive decimal integer"];
+  Exit[1]];
+
 (* Every check that passes adds one to checksPassed, and the last line of
    the file compares it with checksRequired, the number of checks the file
    holds. An interpreter can abandon a whole statement without a result:
@@ -36,7 +49,7 @@ recordPass[label__] := (checksPassed++; Print["PASS ", label]);
 recordFail[label_, detail_] := (AppendTo[checksFailed, label]; Print["FAIL ", label, ": ", detail]);
 SetAttributes[requireTrue, HoldRest];
 requireTrue[label_, expression_] := Module[{answer},
-  answer = CheckAbort[Check[TimeConstrained[expression, 180, $TimedOut], $Failed], $Aborted];
+  answer = CheckAbort[Check[TimeConstrained[expression, mathicsTimeoutSeconds, $TimedOut], $Failed], $Aborted];
   If[TrueQ[answer], recordPass[label], recordFail[label, InputForm[answer]]]
 ];
 
@@ -180,7 +193,7 @@ checkFiniteParts[parts_, run_] := Module[{result, partNumber = 0}, Catch[
   If[!ListQ[parts] || parts === {}, Throw["no finite parts", finitePartFailureTag]];
   Do[
     partNumber++;
-    result = CheckAbort[Check[TimeConstrained[run[part], 180, $TimedOut], $Failed], $Aborted];
+    result = CheckAbort[Check[TimeConstrained[run[part], mathicsTimeoutSeconds, $TimedOut], $Failed], $Aborted];
     If[result =!= True, Throw[{"part", partNumber, result}, finitePartFailureTag]],
     {part, parts}];
   True, finitePartFailureTag]];
@@ -256,7 +269,6 @@ horizontalShortDuration = 1;
 horizontalLongDuration = 2;
 horizontalPackingLongestDuration = 3;
 horizontalPackingSlotCount = 3;
-horizontalFiniteLimitSeconds = 180;
 horizontalWidthCounterexampleTag = "horizontalWidthCounterexample";
 horizontalWidthLabel = "bounded width slots attain weighted DAG span";
 horizontalReverseWidthLabel = "reverse-labeled reachability preserves poset width";
@@ -325,8 +337,9 @@ horizontalWidthResult = Check[TimeConstrained[Catch[
       horizontalMaximumVertexCount}];
   True,
   horizontalWidthCounterexampleTag
-], horizontalFiniteLimitSeconds, $TimedOut], $Failed];
-requireTrue[horizontalWidthLabel, horizontalWidthResult === True];
+], mathicsTimeoutSeconds, $TimedOut], $Failed];
+requireTrue[horizontalWidthLabel,
+  If[horizontalWidthResult === $TimedOut, $TimedOut, horizontalWidthResult === True]];
 Print[horizontalWidthReportPrefix, horizontalWidthGraphCount,
   horizontalWidthReportSeparator, horizontalWidthScheduleCount,
   horizontalWidthReportSuffix];
@@ -499,7 +512,6 @@ releaseWaitingRelation = "waiting";
 releaseSpeculativeRelation = "speculative";
 releaseNoneRelation = "none";
 releaseCounterexampleTag = "releaseCounterexample";
-releaseFiniteLimitSeconds = 180;
 releaseTaskBuild[package_] := 3 package - 2;
 releaseTaskRebuild[package_] := 3 package - 1;
 releaseTaskPublish[package_] := 3 package;
@@ -608,7 +620,7 @@ releaseFailureFreeResult = Module[{builds, publications, waitingSpan, speculativ
     {packageCount, 1, releaseMaximumPackageCount}];
   True,
   releaseCounterexampleTag
- ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+ ], mathicsTimeoutSeconds, $TimedOut], $Failed]];
 requireTrue["speculative builds never lengthen the failure-free release span; star and chain forms",
   releaseFailureFreeResult];
 
@@ -948,7 +960,7 @@ releaseKindResult = Module[{plan, speculates, sound},
     {reading, {releaseRunReading, releaseKindsReading, releasePathReading}}];
   True,
   releaseCounterexampleTag
- ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+ ], mathicsTimeoutSeconds, $TimedOut], $Failed]];
 requireTrue["edge kinds: the speculation rule is sound and exact under three readings of section 19.3",
   releaseKindResult];
 (* What each reading gives on vector 70's shape, core <- ui <- theme over
@@ -1802,7 +1814,7 @@ checkFolderTimelines[enumeration_, expectedCount_] := Block[{folderCases, folder
        folderParts = finiteBatches[folderCases, folderTimelineBatchSize];
        If[ListQ[folderParts] && Flatten[folderParts, 1] === folderCases,
          True, "incomplete or out-of-order folder timeline partition"]]),
-    180, $TimedOut], $Failed], $Aborted];
+    mathicsTimeoutSeconds, $TimedOut], $Failed], $Aborted];
   If[folderBuildResult === True, checkFiniteParts[folderParts, folderTimelinePart], folderBuildResult]];
 
 folderTimelineResult = checkFolderTimelines[folderTimelinesOf[{{}, {folderCommand}, {folderFrame}, {folderRestoration},
@@ -3759,7 +3771,7 @@ claimSuccessors[config_, state_, rule_] := Module[
    barrier. Merge all successors before comparing with the visited set, so
    expansion order and the first rejection witness are unchanged. *)
 claimExpansionBatchSize = 64;
-claimExpansionLimitSeconds = 170;
+claimExpansionLimitSeconds = If[mathicsTimeoutSetting === $Failed, 170, mathicsTimeoutSeconds];
 claimExplorationTag = "claimExploration";
 claimExpandBatch[config_, rule_, states_] := CheckAbort[Check[TimeConstrained[Catch[
   {claimPassResult, Flatten[Table[claimSuccessors[config, state, rule], {state, states}], 1]},

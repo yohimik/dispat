@@ -2575,3 +2575,14 @@ The search releases each raw successor layer after its visited-set update. Focus
 matched the original ordered states, outcome counts and first rejection witnesses. Failure controls verified
 that aborts, timeouts and evaluator messages propagate. No claim changed. The focused checks passed in
 Mathics 10.0.1. Wolfram and the full-depth replay are pending.
+
+## 2026-12-27: Configurable limits for the mathematical verifier
+
+`verify-math.wls` reads `DISPAT_MATHICS_TIMEOUT_SECONDS` as a positive decimal
+integer. An explicit value governs every timed guard. The default is 180
+seconds, with the existing 170-second bounds for claim search batches and
+visited-set updates. The bounded-width assertion now reports its inner
+`$TimedOut` result directly. Focused Mathics 10.0.1 checks covered matching
+results with the variable unset, an explicit override and forced timeouts.
+The mathematical claims and enumeration are unchanged. Wolfram execution is
+pending.
