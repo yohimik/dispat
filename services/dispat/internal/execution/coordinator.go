@@ -239,13 +239,13 @@ func (c *Coordinator) SetCanonicalChoreographyMailbox(endpoint string, mailbox *
 			return fmt.Errorf(coordinatorEndpointMismatchErrorFormat, link.Name)
 		}
 	}
-	c.CanonicalEndpoint, c.canonicalMailbox = endpoint, mailbox
-	if c.mailboxes == nil {
-		c.mailboxes = make(map[string]*GitMailbox)
-	}
 	if existing := c.mailboxes[c.Local.Name]; existing != nil && existing != mailbox {
 		return fmt.Errorf(coordinatorMailboxCollisionError)
 	}
+	if c.mailboxes == nil {
+		c.mailboxes = make(map[string]*GitMailbox)
+	}
+	c.CanonicalEndpoint, c.canonicalMailbox = endpoint, mailbox
 	c.mailboxes[c.Local.Name] = mailbox
 	return nil
 }
