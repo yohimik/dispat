@@ -339,10 +339,8 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 				return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, err
 			}
 			if claimOID == compiledStageAbsentIdentity {
-				if waitingForPredecessor || c.choreographyBroker.IsEligibleNodeAdmitted(taskID) {
-					// A successor cannot expire before its predecessor has signed
-					// finality. A compatible admitted node may also claim after
-					// its occupied capacity becomes free.
+				if waitingForPredecessor {
+					// A successor cannot expire before its predecessor has signed finality.
 					deadline = time.Time{}
 					admissionClosed = compiledStageAdmissionWindowClosed
 					continue

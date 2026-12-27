@@ -328,8 +328,9 @@ type FirstNodeBrokerOptions struct {
 	// DecisionDuration bounds an unstored decision on a task. Without it
 	// or Clock there is no decision wait.
 	DecisionDuration time.Duration
-	// Clock times both decision stops. The store-refusal stop uses the
-	// system clock when this is absent.
+	// Clock times the store-refusal stop, the decision wait and the
+	// admission-bound warning. The store-refusal stop uses the system
+	// clock when this is absent.
 	Clock clock.Schedulerx
 	// Log receives the broker's decisions; the zero logger discards them.
 	Log zerolog.Logger
@@ -358,6 +359,7 @@ type indexedChoreographyTask struct {
 	pendingPackageSettlement bool
 	frameReady               bool
 	preparedInputOID         string
+	warnedWaitingForNode     bool
 	pickups                  map[string]*indexedChoreographyPickup
 	// sharePreviousClaim is the number of the claim the owner held before
 	// this task's: a continuation's share counts from it.
@@ -469,6 +471,9 @@ type FirstNodeBroker struct {
 	memberEpoch            map[string]string
 	draining               map[string]bool
 	firstNode              string
+	clock                  clock.Schedulerx
+	memberActivity         map[string]choreographyMemberActivity
+	firstNodeStartedAt     time.Time
 	tasks                  map[string]*indexedChoreographyTask
 	nodeCaps               map[string]int
 	nodeUsed               map[string]int
@@ -558,6 +563,7 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 		return nil, fmt.Errorf(choreographyBrokerIncompleteFirstNodeBrokerConfigurationError)
 	}
 	b := &FirstNodeBroker{log: opts.Log, binding: opts.Binding, graphRootOID: opts.GraphRootOID,
+		clock: opts.Clock, memberActivity: make(map[string]choreographyMemberActivity, len(opts.Members)),
 		cancelResponseDuration: opts.CancelResponseDuration,
 		joinPolicy:             opts.JoinPolicy, templates: make(map[string]ChoreographyCompiledTemplate, len(opts.Templates)),
 		members: make(map[string]ChoreographyRuntimeNode), memberEpoch: make(map[string]string),
@@ -588,12 +594,14 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 		}
 		b.nodeCaps[node] = capacity
 	}
+	b.firstNodeStartedAt = b.choreographyNow()
 	for _, member := range opts.Members {
 		if member.Name == choreographyBrokerAbsentState || member.Capacity < choreographyBrokerMinimumCapacitySlots || b.members[member.Name].Name != choreographyBrokerAbsentState ||
 			member.Capacity != b.nodeCaps[member.Name] {
 			return nil, fmt.Errorf(choreographyBrokerAdmittedNodeNamedHasInconsistentSignedCapacityErrorFormat, member.Name)
 		}
 		b.members[member.Name] = member
+		b.memberActivity[member.Name] = choreographyMemberActivity{admittedAt: b.firstNodeStartedAt}
 		b.memberEpoch[member.Name] = opts.InitialMembershipEpochOID
 	}
 	for _, template := range opts.Templates {
@@ -1081,6 +1089,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	b.used[task.spec.Budget] += task.spec.Weight
 	b.nodeUsed[p.Node] += task.spec.Weight
+	b.noteMemberActivityLocked(p.Node)
 	if judged && !verdict.IsAtHead() {
 		b.logLaterHeadAdmission(p, verdict)
 	}
@@ -1168,6 +1177,7 @@ func (b *FirstNodeBroker) AdmitNode(ctx context.Context, p ChoreographyJoinPropo
 			return ChoreographyJoinReceipt{}, fmt.Errorf(choreographyBrokerSettledJoinReceiptHasAnotherCapacityAuthorityError)
 		}
 		b.members[p.Node] = receipt.Member
+		b.memberActivity[p.Node] = choreographyMemberActivity{admittedAt: b.choreographyNow()}
 		b.memberEpoch[p.Node] = receipt.Cursor.OID
 		b.nodeCaps[p.Node] = receipt.Member.Capacity
 		b.wakeBudgetWaiters()
@@ -1438,6 +1448,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerPersistenceReturnedAMismatchedResultError)
 		}
 		pickup.resultReceiptOID, pickup.resultOutputOID = receipt.OID, p.ResultDigest
+		b.noteMemberActivityLocked(p.Node)
 		b.wakeBudgetWaiters()
 		b.settleDecisionWait(key, receipt)
 		if task.claim == p.ClaimOID {
@@ -1469,6 +1480,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	}
 	task.result = receipt.OID
 	task.resultOutputOID = p.ResultDigest
+	b.noteMemberActivityLocked(p.Node)
 	if p.PickupID == choreographyBrokerAbsentState {
 		task.tip = receipt.OID
 	}
@@ -1518,6 +1530,7 @@ func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckPropos
 				return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerPersistedAcknowledgementDiffersError)
 			}
 			pickup.resultReceiptOID = receipt.OID
+			b.noteMemberActivityLocked(p.Node)
 			b.wakeBudgetWaiters()
 			return receipt, nil
 		}
@@ -1544,6 +1557,7 @@ func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckPropos
 		pickup.resultReceiptOID = receipt.OID
 	}
 	task.result, task.tip, task.resultOutputOID = receipt.OID, receipt.OID, choreographyNoAcceptedResultOutputOID
+	b.noteMemberActivityLocked(p.Node)
 	return receipt, nil
 }
 

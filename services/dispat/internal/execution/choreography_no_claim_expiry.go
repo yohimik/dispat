@@ -197,18 +197,17 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 		return refuseChoreographyNoClaimAfterTransition(taskID, choreographyNoClaimPreparedBlockerReason,
 			choreographyNoClaimDispositionPreparedBlocked)
 	}
-	now := time.Now()
+	now := b.choreographyNow()
 	if now.Before(deadline) {
 		return refuseChoreographyNoClaimAfterTransition(taskID,
 			fmt.Sprintf(choreographyNoClaimDeadlineReasonFormat, deadline.Sub(now)),
 			choreographyNoClaimDispositionDeadlineFuture)
 	}
-	for node := range b.members {
-		if b.isNoClaimEligibleLocked(task.spec, node) {
-			return refuseChoreographyNoClaimAfterTransition(taskID,
-				fmt.Sprintf(choreographyNoClaimEligibleReasonFormat, node),
-				choreographyNoClaimDispositionEligible)
-		}
+	if nodes := b.waitingExpiryNodesLocked(task); len(nodes) > choreographyNoClaimNoRemainingEdges {
+		b.warnWaitingForNodesLocked(task, nodes, now)
+		return refuseChoreographyNoClaimAfterTransition(taskID,
+			fmt.Sprintf(choreographyNoClaimEligibleReasonFormat, nodes[choreographyWaitingFirstNodeIndex]),
+			choreographyNoClaimDispositionEligible)
 	}
 	policyDigest, err := digestChoreographyAdmissionPolicy(b.joinPolicy)
 	if err != nil {

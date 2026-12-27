@@ -198,6 +198,7 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		Tasks: specs, Templates: retained.Carrier.Templates, Members: roster.Nodes,
 		NodeCapacity: nodes, Budgets: budgets,
 		CancelResponseDuration: config.ResolveExecutionDurations(a.cfg.Execution).Cancel,
+		Clock:                  a.clk,
 		OutcomePolicy:          private.compiled.NewOutcomeEvaluator(), Persist: persist,
 	}); err != nil {
 		return fmt.Errorf(retainedReleaseBrokerReplayErrorFormat, err)

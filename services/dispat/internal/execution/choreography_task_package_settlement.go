@@ -156,6 +156,9 @@ func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement Chor
 	if err := b.completeTaskPackageSettlement(task, settlement); err != nil {
 		return err
 	}
+	if admitted != nil && receipt.Accepted {
+		b.noteMemberActivityLocked(admitted.Node)
+	}
 	b.settleContinuationLocked(ctx, entry, admitted, receipt, reason)
 	return nil
 }

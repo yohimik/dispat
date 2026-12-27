@@ -290,6 +290,7 @@ func (a *App) reconcilePriorSweep(ctx context.Context,
 		Tasks: specs, Templates: retained.Carrier.Templates, Members: roster.Nodes,
 		NodeCapacity: nodes, Budgets: capacities, OutcomePolicy: policy, Persist: persist,
 		CancelResponseDuration: config.ResolveExecutionDurations(a.cfg.Execution).Cancel,
+		Clock:                  a.clk,
 	})
 	if err != nil {
 		return fmt.Errorf(retainedSweepBrokerReplayErrorFormat, err)
