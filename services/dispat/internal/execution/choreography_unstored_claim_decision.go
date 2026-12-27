@@ -219,16 +219,15 @@ func (b *FirstNodeBroker) refuseClaimLocked(ctx context.Context, p ChoreographyC
 
 func (b *FirstNodeBroker) persistClaimRefusal(ctx context.Context, p ChoreographyClaimProposal,
 	reason string) (ChoreographyReceipt, error) {
-	storeCtx, evidence := b.watchDecisionWrite(ctx)
 	var receipt ChoreographyReceipt
 	var isStored bool
 	var err error
 	if persist, ok := b.persist.(interface {
 		persistRefusalDecision(context.Context, ChoreographyClaimProposal, string) (ChoreographyReceipt, bool, error)
 	}); ok {
-		receipt, isStored, err = persist.persistRefusalDecision(storeCtx, p, reason)
+		receipt, isStored, err = persist.persistRefusalDecision(ctx, p, reason)
 	} else {
-		receipt, err = b.persist.PersistRefusal(storeCtx, p, reason)
+		receipt, err = b.persist.PersistRefusal(ctx, p, reason)
 		isStored = err == nil && receipt.Refused
 	}
 	kind := decisionWaitKindClaim
@@ -237,9 +236,7 @@ func (b *FirstNodeBroker) persistClaimRefusal(ctx context.Context, p Choreograph
 	}
 	key := decisionWaitKey{task: p.Task, kind: kind}
 	if isStored {
-		b.settleDecisionWait(key)
-	} else if err != nil {
-		b.decisionWaits.rememberDecisionWrite(key, evidence)
+		b.settleDecisionWait(key, receipt)
 	}
 	return receipt, err
 }

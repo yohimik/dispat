@@ -410,13 +410,8 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 	if err != nil {
 		return ChoreographyReceipt{}, err
 	}
-	evidence, _ := ctx.Value(decisionWriteEvidenceKey{}).(*decisionWriteEvidence)
-	isNewWrite := evidence != nil && g.acceptedCursor(receipt.ProposalDigest).OID == choreographyGitAbsentState
 	if err := g.persistAtomic(ctx, mutation); err != nil {
 		return ChoreographyReceipt{}, err
-	}
-	if isNewWrite {
-		evidence.digest = receipt.ProposalDigest
 	}
 	receipt.Cursor = g.acceptedCursor(receipt.ProposalDigest)
 	return receipt, nil
@@ -613,7 +608,6 @@ func (g *GitChoreographyPersist) persistRefusalDecision(ctx context.Context,
 	stopped, sealed := g.stopping, g.sealed
 	_, alreadyRefused := g.refused[digest]
 	g.mu.Unlock()
-	evidence, _ := ctx.Value(decisionWriteEvidenceKey{}).(*decisionWriteEvidence)
 	// A sealed ledger takes no event: the seal is the newer epoch that
 	// fences the proposal, and the refusal below names it.
 	if reason == ChoreographyRefusalStopping && stopped && !sealed && head.OID != p.ExpectedLedgerOID {
@@ -648,9 +642,6 @@ func (g *GitChoreographyPersist) persistRefusalDecision(ctx context.Context,
 		}); err != nil {
 			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 		}
-		if evidence != nil {
-			evidence.digest = digest
-		}
 		head, err = g.LedgerHead(ctx)
 		if err != nil {
 			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
@@ -680,9 +671,6 @@ func (g *GitChoreographyPersist) persistRefusalDecision(ctx context.Context,
 		}
 		if err == nil {
 			wroteRefusal = choreographyGitRefusalWritten
-			if evidence != nil && !alreadyRefused {
-				evidence.digest = digest
-			}
 		}
 		head, err = g.LedgerHead(ctx)
 		if err != nil {
@@ -714,11 +702,23 @@ func (g *GitChoreographyPersist) persistRefusalDecision(ctx context.Context,
 		CapacityScope: scope, Budget: spec.Budget}, wroteRefusal && !alreadyRefused, nil
 }
 
-func (g *GitChoreographyPersist) isRecordedClaimRefusal(proposalDigest string) bool {
+// Keep the frontier stable while the broker records the failed store.
+func (g *GitChoreographyPersist) withDecisionLedgerSequence(record func(uint64)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	_, isRecorded := g.refused[proposalDigest]
-	return isRecorded
+	record(g.sequence)
+}
+
+func (g *GitChoreographyPersist) decisionReceiptSequence(receipt ChoreographyReceipt) uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if receipt.Accepted {
+		return g.accepted[receipt.ProposalDigest].Sequence
+	}
+	if receipt.Refused {
+		return g.refused[receipt.ProposalDigest].Sequence
+	}
+	return choreographyLedgerRootSequence
 }
 
 func (g *GitChoreographyPersist) PersistResult(ctx context.Context, p ChoreographyResultProposal,

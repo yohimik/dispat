@@ -739,7 +739,7 @@ func (b *FirstNodeBroker) settleContinuationLocked(ctx context.Context, entry *c
 		return
 	}
 	b.applyAcceptedContinuationLocked(entry, admitted, receipt)
-	b.settleDecisionWait(decisionWaitKey{task: admitted.Task, kind: decisionWaitKindContinuation})
+	b.settleDecisionWait(decisionWaitKey{task: admitted.Task, kind: decisionWaitKindContinuation}, receipt)
 }
 
 func (b *FirstNodeBroker) applyAcceptedContinuationLocked(entry *choreographyPendingContinuation,

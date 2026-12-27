@@ -26,6 +26,11 @@ const (
 	decisionReplayTwoWrites    = 2
 )
 
+func (g *GitChoreographyPersist) isRecordedClaimRefusal(proposalDigest string) bool {
+	return g.decisionReceiptSequence(ChoreographyReceipt{Refused: true, ProposalDigest: proposalDigest}) !=
+		choreographyLedgerRootSequence
+}
+
 type decisionReplayPersist struct {
 	*decisionWaitPersist
 	claimReceipt  ChoreographyReceipt

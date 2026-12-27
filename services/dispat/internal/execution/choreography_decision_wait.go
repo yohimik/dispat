@@ -102,6 +102,7 @@ type decisionFailure struct {
 	// was absent when the broker began deciding it.
 	absentProposalDigest string
 	lookupGeneration     uint64
+	ledgerSequence       uint64
 }
 
 // isDecisionStoreFailure reports whether a failure while deciding a proposal
@@ -178,12 +179,14 @@ type decisionWaitTimer interface {
 
 // decisionWait is one task's wait: its first failure and its latest.
 type decisionWait struct {
-	since             time.Time
-	generation        uint64
-	node              string
-	cause             error
-	failures          int
-	receiptCandidates map[string]struct{}
+	since          time.Time
+	generation     uint64
+	ledgerSequence uint64
+	node           string
+	cause          error
+	failures       int
+	// A candidate's miss proves freshness when it belongs to this wait.
+	receiptCandidates map[string]bool
 }
 
 // decisionWaitExpiry is the oldest wait taken by the timer that ended it.
@@ -206,19 +209,34 @@ func (w *decisionWaits) isKeptLocked() bool {
 	return !w.ended && w.clock != nil && w.bound > decisionWaitUnbounded
 }
 
-// settleOpen closes only the matching kind. A readback also needs a
-// receipt candidate validated by the request or the durable writer.
-func (w *decisionWaits) settleOpen(key decisionWaitKey, proposalDigest string) (decisionWait, bool) {
+type decisionLedgerView interface {
+	withDecisionLedgerSequence(func(uint64))
+	decisionReceiptSequence(ChoreographyReceipt) uint64
+}
+
+type decisionWaitResolution struct {
+	proposalDigest string
+	ledgerSequence uint64
+	hasLedger      bool
+}
+
+// The signed ledger orders writes independently of their response. An
+// exact receipt may also prove the write of the failed operation itself.
+func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitResolution) (decisionWait, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	wait, isOpen := w.byDecision[key]
 	if !isOpen {
 		return decisionWait{}, false
 	}
-	if proposalDigest != choreographyBrokerAbsentState {
-		if _, isCandidate := wait.receiptCandidates[proposalDigest]; !isCandidate {
+	isNewer := resolution.ledgerSequence > wait.ledgerSequence
+	if resolution.proposalDigest != choreographyBrokerAbsentState {
+		wasAbsent, isCandidate := wait.receiptCandidates[resolution.proposalDigest]
+		if !isCandidate || (!wasAbsent && !isNewer) {
 			return decisionWait{}, false
 		}
+	} else if resolution.hasLedger && !isNewer {
+		return decisionWait{}, false
 	}
 	delete(w.byDecision, key)
 	w.open.Add(-decisionWaitFirst)
@@ -234,7 +252,8 @@ func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool)
 	}
 	wait, isOpen := w.byDecision[failure.key]
 	if !isOpen {
-		wait = &decisionWait{since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst)}
+		wait = &decisionWait{since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst),
+			ledgerSequence: failure.ledgerSequence}
 		w.byDecision[failure.key] = wait
 		w.open.Add(decisionWaitFirst)
 		if w.timer == nil {
@@ -243,49 +262,14 @@ func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool)
 	}
 	wait.node, wait.cause = failure.node, failure.err
 	wait.failures++
-	// A miss that preceded another operation's wait cannot establish that
-	// a subsequently discovered receipt is newer than that wait.
-	if failure.absentProposalDigest != choreographyBrokerAbsentState && (!isOpen || failure.lookupGeneration >= wait.generation) {
-		wait.allowReceiptReadback(failure.absentProposalDigest)
+	if digest := failure.absentProposalDigest; digest != choreographyBrokerAbsentState {
+		if wait.receiptCandidates == nil {
+			wait.receiptCandidates = make(map[string]bool)
+		}
+		wait.receiptCandidates[digest] = wait.receiptCandidates[digest] ||
+			!isOpen || failure.lookupGeneration >= wait.generation
 	}
 	return *wait, !isOpen, true
-}
-
-func (w *decisionWait) allowReceiptReadback(proposalDigest string) {
-	if w.receiptCandidates == nil {
-		w.receiptCandidates = make(map[string]struct{})
-	}
-	w.receiptCandidates[proposalDigest] = struct{}{}
-}
-
-type decisionWriteEvidenceKey struct{}
-
-type decisionWriteEvidence struct {
-	generation uint64
-	digest     string
-}
-
-// Watch the durable write independently of the receipt returned by the
-// persistence call. Refusal can reuse a previous fence without writing.
-func (b *FirstNodeBroker) watchDecisionWrite(ctx context.Context) (context.Context, *decisionWriteEvidence) {
-	if b.decisionWaits.open.Load() == decisionWaitNoneOpen {
-		return ctx, nil
-	}
-	evidence := &decisionWriteEvidence{generation: b.decisionWaits.generation.Load()}
-	return context.WithValue(ctx, decisionWriteEvidenceKey{}, evidence), evidence
-}
-
-// Retain evidence if the write landed but the operation returned an error.
-// The exact receipt must still be verified before closing the wait.
-func (w *decisionWaits) rememberDecisionWrite(key decisionWaitKey, evidence *decisionWriteEvidence) {
-	if evidence == nil || evidence.digest == choreographyBrokerAbsentState {
-		return
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if wait := w.byDecision[key]; wait != nil && wait.generation <= evidence.generation {
-		wait.allowReceiptReadback(evidence.digest)
-	}
 }
 
 // armLocked arms the one timer for the oldest wait, due after remaining.
@@ -382,7 +366,16 @@ func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 	if b.tasks[failure.key.task] == nil || !isDecisionStoreFailure(failure.ctx, failure.err) {
 		return
 	}
-	wait, isOpened, isKept := b.decisionWaits.fail(failure)
+	var wait decisionWait
+	var isOpened, isKept bool
+	if ledger, ok := b.persist.(decisionLedgerView); ok {
+		ledger.withDecisionLedgerSequence(func(sequence uint64) {
+			failure.ledgerSequence = sequence
+			wait, isOpened, isKept = b.decisionWaits.fail(failure)
+		})
+	} else {
+		wait, isOpened, isKept = b.decisionWaits.fail(failure)
+	}
 	if !isKept {
 		return
 	}
@@ -400,27 +393,19 @@ func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 		Dur(decisionWaitBoundLogField, b.decisionWaits.bound).Msg(message)
 }
 
-// settleDecisionWait records a fresh successful store. A healthy broker
-// pays one atomic load.
-func (b *FirstNodeBroker) settleDecisionWait(key decisionWaitKey) {
+// A healthy broker pays just the open check. With a wait open, the
+// exact recorded cursor determines whether this write can settle it.
+func (b *FirstNodeBroker) settleDecisionWait(key decisionWaitKey, receipt ChoreographyReceipt) {
 	if b.decisionWaits.open.Load() != decisionWaitNoneOpen {
-		b.closeDecisionWait(key, choreographyBrokerAbsentState)
+		b.closeDecisionWait(key, b.decisionWaitResolution(receipt))
 	}
 }
 
-// A stale Claim answer can be fenced by an earlier ledger event without
-// a proposal-specific write. Only a recorded refusal settles a wait.
-func (b *FirstNodeBroker) isStoredDecisionReceipt(receipt ChoreographyReceipt) bool {
-	if receipt.Accepted {
-		return true
+func (b *FirstNodeBroker) decisionWaitResolution(receipt ChoreographyReceipt) decisionWaitResolution {
+	if ledger, ok := b.persist.(decisionLedgerView); ok {
+		return decisionWaitResolution{ledgerSequence: ledger.decisionReceiptSequence(receipt), hasLedger: true}
 	}
-	if !receipt.Refused {
-		return false
-	}
-	if persist, ok := b.persist.(interface{ isRecordedClaimRefusal(string) bool }); ok {
-		return persist.isRecordedClaimRefusal(receipt.ProposalDigest)
-	}
-	return true
+	return decisionWaitResolution{}
 }
 
 // recoverDecisionWait checks the exact receipt of a possible fresh store.
@@ -432,20 +417,25 @@ func (b *FirstNodeBroker) recoverDecisionWait(query ChoreographyReceiptQuery, re
 		receipt.Task != query.Task || receipt.Node != query.Node || receipt.Branch != query.Branch ||
 		receipt.Attempt != query.Attempt || receipt.ProposalID != query.ProposalID ||
 		query.ProposalDigest == choreographyBrokerAbsentState || receipt.ProposalDigest != query.ProposalDigest ||
-		!b.isStoredDecisionReceipt(receipt) {
+		(!receipt.Accepted && !receipt.Refused) {
 		return
 	}
+	resolution := b.decisionWaitResolution(receipt)
+	if resolution.hasLedger && resolution.ledgerSequence == choreographyLedgerRootSequence {
+		return
+	}
+	resolution.proposalDigest = query.ProposalDigest
 	switch query.Kind {
 	case choreographyClaimKind:
-		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindClaim}, query.ProposalDigest)
-		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindContinuation}, query.ProposalDigest)
+		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindClaim}, resolution)
+		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindContinuation}, resolution)
 	case choreographyResultKind:
-		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindResult}, query.ProposalDigest)
+		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindResult}, resolution)
 	}
 }
 
-func (b *FirstNodeBroker) closeDecisionWait(key decisionWaitKey, proposalDigest string) {
-	wait, isClosed := b.decisionWaits.settleOpen(key, proposalDigest)
+func (b *FirstNodeBroker) closeDecisionWait(key decisionWaitKey, resolution decisionWaitResolution) {
+	wait, isClosed := b.decisionWaits.settleOpen(key, resolution)
 	if !isClosed {
 		return
 	}

@@ -367,7 +367,7 @@ func TestDecisionWaitsRunOneTimerForTheOldest(t *testing.T) {
 	assert.Equal(t, decisionWaitTestStart, wait.since, "a further failure keeps the first one's time")
 	assert.Equal(t, decisionWaitTestTimer, mock.TimerCount(), "one timer for every wait")
 
-	_, isClosed := waits.settleOpen(first.key, choreographyBrokerAbsentState)
+	_, isClosed := waits.settleOpen(first.key, decisionWaitResolution{})
 	require.True(t, isClosed)
 	assert.Equal(t, decisionWaitTestTimer, mock.TimerCount(), "re-armed for the other wait")
 	mock.Advance(decisionWaitTestBound - decisionWaitTestTick)
@@ -382,7 +382,7 @@ func TestDecisionWaitsRunOneTimerForTheOldest(t *testing.T) {
 	stale.init(decisionWaitTestBound, mock, staleExpiries.expire)
 	stale.fail(first)
 	generation := stale.armed
-	stale.settleOpen(first.key, choreographyBrokerAbsentState)
+	stale.settleOpen(first.key, decisionWaitResolution{})
 	assert.Equal(t, decisionWaitTestNoTimer, mock.TimerCount(), "the last close stops the timer")
 	staleExpiries.expire(generation)
 	assert.Empty(t, staleExpiries.taken, "a timer that lost the race with a close takes nothing")
@@ -473,7 +473,7 @@ func TestAProposalAfterTheDecisionBoundIsWarnedAsRunEnded(t *testing.T) {
 func TestDecisionWaitSettleAllocatesNothing(t *testing.T) {
 	fixture := newDecisionWaitFixture(t, decisionWaitTestBound, &unstoredDecisionPersist{})
 	allocations := testing.AllocsPerRun(decisionWaitTestRuns, func() {
-		fixture.broker.settleDecisionWait(decisionWaitKey{task: unstoredDecisionPackage, kind: decisionWaitKindClaim})
+		fixture.broker.settleDecisionWait(decisionWaitKey{task: unstoredDecisionPackage, kind: decisionWaitKindClaim}, ChoreographyReceipt{})
 	})
 	assert.Equal(t, float64(decisionWaitTestNoAlloc), allocations)
 	fixture.assertOpen(t, decisionWaitNoneOpen)

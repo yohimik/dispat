@@ -739,7 +739,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			failure.ctx, failure.err = ctx, claimErr
 			b.noteDecisionFailure(failure)
 		} else if claimReceipt.Accepted && failure.absentProposalDigest != choreographyBrokerAbsentState {
-			b.settleDecisionWait(key)
+			b.settleDecisionWait(key, claimReceipt)
 		}
 	}
 	defer func() {
@@ -1031,8 +1031,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		}
 		p.resolvedBindings = &resolved
 	}
-	storeCtx, evidence := b.watchDecisionWrite(ctx)
-	receipt, err := b.persist.PersistClaim(storeCtx, p)
+	receipt, err := b.persist.PersistClaim(ctx, p)
 	if errors.Is(err, errChoreographyClaimBindingMoved) {
 		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
 			Str(ChoreographyWorkerLogField, p.Node).Msg(choreographyClaimBindingMovedMessage)
@@ -1060,7 +1059,6 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			b.fault = err
 			b.wakeBudgetWaiters()
 		}
-		b.decisionWaits.rememberDecisionWrite(key, evidence)
 		return ChoreographyReceipt{}, b.stopOnUnstoredClaimDecisionLocked(ctx, p, err)
 	}
 	if !receipt.Accepted || receipt.Kind != choreographyClaimKind || receipt.ChoreographyRunBinding != b.binding || receipt.Task != p.Task ||
@@ -1441,7 +1439,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		}
 		pickup.resultReceiptOID, pickup.resultOutputOID = receipt.OID, p.ResultDigest
 		b.wakeBudgetWaiters()
-		b.settleDecisionWait(key)
+		b.settleDecisionWait(key, receipt)
 		if task.claim == p.ClaimOID {
 			task.result, task.resultOutputOID = receipt.OID, p.ResultDigest
 		}
@@ -1474,7 +1472,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	if p.PickupID == choreographyBrokerAbsentState {
 		task.tip = receipt.OID
 	}
-	b.settleDecisionWait(key)
+	b.settleDecisionWait(key, receipt)
 	return receipt, nil
 }
 
