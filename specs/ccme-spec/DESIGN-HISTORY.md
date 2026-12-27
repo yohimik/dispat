@@ -2935,3 +2935,10 @@ and the 1,296-case timing comparison use consecutive batches of at most 64 cases
 batches reconstruct the original case list in order. The original cases, assertions and negative controls
 all pass in Mathics 10.0.1. The specification claims are unchanged. The batched checks have not been run
 in Wolfram.
+
+## 2026-12-27: Run-on termination depends on progress
+
+Section 28.3 now cites the progress conditions in §13.11 beside the run-on termination claim. The finite
+model checks termination with at most one executing-node crash and, independently, at most one unpersisted
+decision lost at a first-node restart. Its unlimited-loss cycle is a negative control. The protocol has no
+restart limit. The unchanged model passed all 35 assertions in Mathics 10.0.1.

@@ -11392,6 +11392,15 @@ implements protocol 6; otherwise it signs the earlier version and the run has no
 not implement protocol 6 refuses such a run before any effect, and a later process that does not implement it refuses
 to read or reconcile the run.
 
+Eventual termination of a run using run-on depends on the progress assumptions under “Eventual termination
+and its detection” in §13.11. Service is fair, compatible capacity is adequate, waits are deadlock-free, and
+every outstanding message and provisioning request is eventually delivered or conclusively settled. Each
+activation takes finitely many internal steps and transfers and settles once its children and outstanding
+requests settle. Retries and recovery preserve finite generation and account for unresolved external
+effects. The finite run-on model checks that every modeled execution reaches finality with at most one
+crash of execution node A and, independently, at most one unpersisted decision lost at a first-node restart.
+The cycle under unlimited losses is a negative control. The protocol places no limit on first-node restarts.
+
 An implementation that may admit a claim bound to an earlier position MUST sign that in the run's bootstrap, so that
 a node or late joiner that does not implement this rule refuses the run before any effect, under
 `execution-configuration`, and a later process that does not implement it refuses to read or reconcile the run. An
