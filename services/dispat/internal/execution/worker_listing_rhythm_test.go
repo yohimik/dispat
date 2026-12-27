@@ -127,6 +127,7 @@ func TestHeldEventWakesReadTheFeedWithoutListingTheMailbox(t *testing.T) {
 // waits again.
 func TestAnAssignmentOfferedToThisNodeIsListedAtOnce(t *testing.T) {
 	r := newListingRhythmRig(t)
+	r.run.frontier.tasks["peer-1"].spec.EligibleNodes = []string{heldEventTestNode}
 	other := ChoreographyEventPage{Cursor: ChoreographyEventCursor{OID: "ledger-1", Sequence: 1},
 		Head: ChoreographyEventCursor{OID: "ledger-1", Sequence: 1},
 		Events: []ChoreographyEvent{{Sequence: 1, Kind: ChoreographyClaimAccepted, Task: "peer-0",
@@ -139,7 +140,8 @@ func TestAnAssignmentOfferedToThisNodeIsListedAtOnce(t *testing.T) {
 		Head: ChoreographyEventCursor{OID: "ledger-2", Sequence: 2},
 		Events: []ChoreographyEvent{{Sequence: 2, Kind: ChoreographyAssignmentOffered, Task: "peer-1",
 			Attempt: 1, Node: heldEventTestNode, TaskOID: "offer-2", LedgerOID: "ledger-2"}}}
-	_, _ = r.worker.applyCompiledEventPage(r.run, offered)
+	_, err = r.worker.applyCompiledEventPage(r.run, offered)
+	require.NoError(t, err)
 	assert.True(t, r.worker.isListingDue.Load(), "an assignment offered to this node is listed")
 }
 
