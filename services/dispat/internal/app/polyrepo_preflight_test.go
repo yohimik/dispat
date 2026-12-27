@@ -101,7 +101,7 @@ func TestRecordProblemsTableOfPolicies(t *testing.T) {
 				control:      "control",
 				releases:     []releaseRecordNeed{{pkg: "sdk", owner: "sdk", isSourceCommit: true, isCheckpoint: true}},
 			},
-			want: []problemSummary{{"", "sdk", "repositoryOverrides.sdk.commit.push"}},
+			want: []problemSummary{{"E340", "sdk", "repositoryOverrides.sdk.commit.push"}},
 		},
 		{
 			name: "a source that pushes its tags alone gives the checkpoint a fetchable tag",
@@ -166,8 +166,8 @@ func TestRecordProblemsTableOfPolicies(t *testing.T) {
 				},
 			},
 			want: []problemSummary{
-				{"", "api", "repositoryOverrides.api.commit.branch, or a branch in the fleet roster"},
 				{"E337", "api", "repositoryOverrides.api.commit.branch"},
+				{"E340", "api", "repositoryOverrides.api.commit.branch, or a branch in the fleet roster"},
 			},
 		},
 		{
@@ -180,7 +180,7 @@ func TestRecordProblemsTableOfPolicies(t *testing.T) {
 						route: &recordRoute{repositories: []string{"api", "sdk"}, hops: []recordHop{{parent: "api", child: "sdk", isRecorded: true}}}},
 				},
 			},
-			want: []problemSummary{{"", "sdk", "repositoryOverrides.sdk.commit.push"}},
+			want: []problemSummary{{"E340", "sdk", "repositoryOverrides.sdk.commit.push"}},
 		},
 		{
 			name: "a link kept local may pin a provider commit that stays local",
@@ -200,7 +200,7 @@ func TestRecordProblemsTableOfPolicies(t *testing.T) {
 				releases: []releaseRecordNeed{{pkg: "api-pkg", owner: "api", isSourceCommit: true,
 					route: &recordRoute{repositories: []string{"api", "sdk"}, hops: []recordHop{{parent: "api", child: "sdk"}}}}},
 			},
-			want: []problemSummary{{"", "sdk", "commit.branch in sdk's own configuration, or a branch in the fleet roster"}},
+			want: []problemSummary{{"E340", "sdk", "commit.branch in sdk's own configuration, or a branch in the fleet roster"}},
 		},
 		{
 			name: "a route that cannot be planned",
