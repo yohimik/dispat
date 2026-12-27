@@ -1198,10 +1198,19 @@ requireTrue["devDependencies cycles: #99e gives up the first dependent's version
       {True, True, True}, {True, True, True}, devSpec] === {{1, 2}, {1, 3}} &&
     devPickupsGivenUp[3, {{1, 2}, {1, 3}, {2, 1}, {2, 3}, {3, 1}}, {devNoneRelation, devNoneRelation, devBuildRelation},
       {True, True, True}, {False, True, False}, devSpec] === {{2, 1}, {3, 1}}];
+(* Mathics can crash when AllTrue calls devHolds, which evaluates nested
+   local functions. Evaluate each case explicitly and keep the first witness. *)
+devCounterexampleTag = "devCounterexample";
+devCasesPart[cases_] := Catch[
+  Do[If[!TrueQ[devHolds[testCase, devSpec]], Throw[testCase, devCounterexampleTag]],
+    {testCase, cases}];
+  True, devCounterexampleTag];
+devTwoResult = checkFiniteParts[finiteBatches[devTwoCases, 128], devCasesPart];
+devThreeResult = checkFiniteParts[finiteBatches[devThreeCases, 128], devCasesPart];
 requireTrue["devDependencies cycles, two packages: the waits kept close no cycle of their own and no version given up can be taken back alone",
-  Length[devTwoCases] == 576 && AllTrue[devTwoCases, devHolds[#, devSpec] &]];
+  If[devTwoResult === True, Length[devTwoCases] == 576, devTwoResult]];
 requireTrue["devDependencies cycles, three packages: the waits kept close no cycle of their own and no version given up can be taken back alone",
-  Length[devThreeCases] == 512 && AllTrue[devThreeCases, devHolds[#, devSpec] &]];
+  If[devThreeResult === True, Length[devThreeCases] == 512, devThreeResult]];
 requireTrue["devDependencies cycles: ordering by provider, one pass for every dependent, no take-back pass or a take-back in the order of the passes misplans",
   devPickupsGivenUp[2, devPair, {devNoneRelation, devNoneRelation}, {True, True}, {True, True}, devByProvider] =!=
       {{1, 2}} &&

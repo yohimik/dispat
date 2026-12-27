@@ -2541,3 +2541,11 @@ placing records. If the earliest possible record ends already exceed recording c
 that placement feasible. The actual record choices still face exclusivity and capacity, with capacity checked where
 occupancy can increase. No claim changed. Focused cases passed in Mathics 10.0.1. Wolfram was outside the verification
 scope.
+
+## 2026-12-27: Explicit devDependencies cycle checks in Mathics
+
+The two devDependencies enumerations in `verify-math.wls` (blocks 39 and 40) now evaluate each case explicitly,
+in bounded batches, because Mathics can crash when `AllTrue` calls the nested local cycle evaluator. The same 576
+two-package and 512 three-package cases passed in Mathics 10.0.1. The no-take-back variant failed both enumerations
+and the controls for ordering and take-back still passed. No claim changed. Wolfram was outside the verification
+scope.
