@@ -1221,21 +1221,23 @@ way: the result stays unsettled and the worker submits it again. None of these f
 ### A decision that stays unstored
 
 A failure of the orchestrator's store or of the coordination repository in any read or write that is part of deciding
-a node's claim, continuation claim or result opens a wait for that task. An answer the protocol defines never does,
-for example a refusal or a stale claim. When a wait opens, the orchestrator warns
-`a decision on a task could not be stored; the run stops if none is stored within execution.timeouts.decision`, with
-the `task`, the `worker`, the `store` and the cause in `error`. Further failures for the task are logged at debug.
+a node's claim, continuation claim or result opens a wait for that task and kind of decision. A protocol answer
+such as a refusal or a stale claim opens no wait. When a wait opens, the orchestrator warns
+`a decision on a task could not be stored; the run stops if none is stored within execution.timeouts.decision`,
+with the `task`, the `decisionKind`, the `worker`, the `store` and the cause in `error`. Further failures for that task
+and kind are logged at debug and leave the original deadline in place.
 
-Any decision for the task that the orchestrator stores ends the wait: the worker's next attempt, another node's claim,
-a written refusal, a withdrawal or the task's end. A short outage therefore costs a few polls, and the run goes on.
+A newly durable decision of the same kind for the same task ends the wait. A retry or another node can produce that
+decision, including a recorded refusal. Looking up the exact receipt can confirm a new store that returned an error.
+A reply based on an earlier decision leaves the wait in place.
 
-When no decision for the task is stored within
+When no matching decision is stored within
 [`execution.timeouts.decision`](./configuration/execution.md#timeouts) of the first failure, ten minutes by default,
 the run stops at that moment. It does not wait for another attempt, so it also stops when the worker gave up, as a
 worker does once its report window has passed. The orchestrator logs
 `no decision on a task could be stored within execution.timeouts.decision; the run stops` once at error, with the
-`task`, the `worker`, the `store`, the time `waited` and the last cause in `error`. The run's error starts with
-`execution: no decision on task`. The release exits `1` and starts no new task, as after a refused write, and only one
+`task`, the `decisionKind`, the `worker`, the `store`, the time `waited` and the last cause in `error`. The run's error
+starts with `execution: no decision on task`. The release exits `1` and starts no new task, as after a refused write, and only one
 of the two stops ends a run. A worker's request answered after the stop is logged as the warning
 `a proposal was not decided because the run has ended`.
 

@@ -564,22 +564,30 @@ func (g *GitChoreographyPersist) prepareClaimMutation(ctx context.Context,
 // already changed, that immutable newer head itself is the fence.
 func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 	p ChoreographyClaimProposal, reason string) (ChoreographyReceipt, error) {
+	receipt, _, err := g.persistRefusalDecision(ctx, p, reason)
+	return receipt, err
+}
+
+// The signed receipt can reuse an existing ledger fence. Report a newly
+// recorded refusal independently of the receipt sent to its requester.
+func (g *GitChoreographyPersist) persistRefusalDecision(ctx context.Context,
+	p ChoreographyClaimProposal, reason string) (ChoreographyReceipt, bool, error) {
 	if err := g.opts.VerifyFirst(ctx); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 	}
 	if err := p.validate(); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 	}
 	if reason != ChoreographyRefusalCapacity && reason != ChoreographyRefusalNodeCapacity &&
 		reason != ChoreographyRefusalBudgetCapacity && reason != ChoreographyRefusalBusy &&
 		reason != ChoreographyRefusalNotReady && reason != ChoreographyRefusalStale &&
 		reason != ChoreographyRefusalTerminal && reason != ChoreographyRefusalSealed &&
 		reason != ChoreographyRefusalStopping && reason != ChoreographyRefusalBindingsMismatch {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitInvalidRefusalReasonError)
+		return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitInvalidRefusalReasonError)
 	}
 	spec := g.tasks[p.Task]
 	if spec.Task == choreographyGitAbsentState || spec.Branch != p.Branch {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalNamesNoCanonicalTaskRefError)
+		return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitRefusalNamesNoCanonicalTaskRefError)
 	}
 	scope := choreographyGitAbsentState
 	if reason == ChoreographyRefusalCapacity || reason == ChoreographyRefusalBudgetCapacity {
@@ -589,11 +597,11 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 	}
 	digest, err := ChoreographyProposalDigest(p)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 	}
 	head, err := g.LedgerHead(ctx)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 	}
 	wroteRefusal := choreographyGitRefusalNotWritten
 	g.mu.Lock()
@@ -606,23 +614,23 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 		if alreadyRefused {
 			query, queryErr := FormatClaimReceiptQuery(p)
 			if queryErr != nil {
-				return ChoreographyReceipt{}, queryErr
+				return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, queryErr
 			}
 			receipt, found, lookupErr := g.LookupReceipt(ctx, query)
 			if lookupErr != nil {
-				return ChoreographyReceipt{}, fmt.Errorf(choreographyGitStoppedClaimReceiptLookupFailedCauseErrorFormat, lookupErr)
+				return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitStoppedClaimReceiptLookupFailedCauseErrorFormat, lookupErr)
 			}
 			if !found {
-				return ChoreographyReceipt{}, fmt.Errorf(choreographyGitStoppedClaimHasNoExactDurableRefusalError)
+				return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitStoppedClaimHasNoExactDurableRefusalError)
 			}
-			return receipt, nil
+			return receipt, choreographyGitRefusalNotWritten, nil
 		}
 		taskTip, tipErr := g.opts.Mailbox.readRemoteTip(ctx, p.Branch)
 		if tipErr != nil {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitStoppedRefusalTaskRefUnreadableCauseErrorFormat, tipErr)
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitStoppedRefusalTaskRefUnreadableCauseErrorFormat, tipErr)
 		}
 		if taskTip != p.ExpectedOID {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitStoppedRefusalCannotFenceAnInconsistentTaskRefError)
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitStoppedRefusalCannotFenceAnInconsistentTaskRefError)
 		}
 		if err := g.persistAtomic(ctx, choreographyLedgerMutation{
 			Identity: digest, ExpectedLedgerOID: head.OID, NewTaskOID: p.ExpectedOID,
@@ -632,11 +640,11 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 				ProposalID: p.ProposalID, RefusalReason: ChoreographyRefusalStopping,
 				Budget: spec.Budget},
 		}); err != nil {
-			return ChoreographyReceipt{}, err
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 		}
 		head, err = g.LedgerHead(ctx)
 		if err != nil {
-			return ChoreographyReceipt{}, err
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 		}
 		wroteRefusal = choreographyGitRefusalWritten
 	}
@@ -644,10 +652,10 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 	if !sealed && (head.OID == p.ExpectedLedgerOID || claimBinding != nil && g.isRefusalUnfencedByHead(p)) {
 		taskTip, err := g.opts.Mailbox.readRemoteTip(ctx, p.Branch)
 		if err != nil {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalTaskRefUnreadableCauseErrorFormat, err)
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitRefusalTaskRefUnreadableCauseErrorFormat, err)
 		}
 		if taskTip != p.ExpectedOID {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalCannotFenceAnInconsistentTaskRefError)
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitRefusalCannotFenceAnInconsistentTaskRefError)
 		}
 		err = g.persistAtomic(ctx, choreographyLedgerMutation{
 			Identity: digest, ExpectedLedgerOID: expectedLedgerOID, ClaimBinding: claimBinding,
@@ -659,18 +667,18 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 				RefusalReason: reason, CapacityScope: scope, Budget: spec.Budget},
 		})
 		if err != nil && !errors.Is(err, errChoreographyClaimBindingMoved) {
-			return ChoreographyReceipt{}, err
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 		}
 		if err == nil {
 			wroteRefusal = choreographyGitRefusalWritten
 		}
 		head, err = g.LedgerHead(ctx)
 		if err != nil {
-			return ChoreographyReceipt{}, err
+			return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, err
 		}
 	}
 	if head.OID == p.ExpectedLedgerOID {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalHasNoDurableEpochFenceError)
+		return ChoreographyReceipt{}, choreographyGitRefusalNotWritten, fmt.Errorf(choreographyGitRefusalHasNoDurableEpochFenceError)
 	}
 	if !wroteRefusal {
 		// A pre-existing epoch change is sufficient proof of refusal even if
@@ -691,7 +699,14 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 		GraphRootOID: p.GraphRootOID,
 		OID:          p.ExpectedOID, Refused: choreographyGitReceiptRefused, FenceOID: head.OID,
 		FenceSequence: head.Sequence, RefusalReason: reason,
-		CapacityScope: scope, Budget: spec.Budget}, nil
+		CapacityScope: scope, Budget: spec.Budget}, wroteRefusal && !alreadyRefused, nil
+}
+
+func (g *GitChoreographyPersist) isRecordedClaimRefusal(proposalDigest string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, isRecorded := g.refused[proposalDigest]
+	return isRecorded
 }
 
 func (g *GitChoreographyPersist) PersistResult(ctx context.Context, p ChoreographyResultProposal,

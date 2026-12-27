@@ -31,6 +31,7 @@ const (
 	undecidedDecisionLogMessage    = "no decision on a task could be stored within execution.timeouts.decision; " +
 		"the run stops"
 	decisionWaitStoreLogField    = "store"
+	decisionWaitKindLogField     = "decisionKind"
 	decisionWaitWaitedLogField   = "waited"
 	decisionWaitBoundLogField    = "decisionTimeout"
 	decisionWaitFailuresLogField = "failures"
@@ -79,14 +80,28 @@ func isRunEndingDecisionStop(err error) bool {
 	return isUnstoredClaimDecisionStop(err) || isUndecidedDecisionStop(err)
 }
 
-// decisionFailure is one failed read or write of the first node's store or of
-// the coordination repository while it decided a proposal: the context the
-// operation ran under, the task and node of the proposal, and the error.
+type decisionWaitKind string
+
+const (
+	decisionWaitKindClaim        decisionWaitKind = "claim"
+	decisionWaitKindContinuation decisionWaitKind = "continuation claim"
+	decisionWaitKindResult       decisionWaitKind = "result"
+)
+
+type decisionWaitKey struct {
+	task string
+	kind decisionWaitKind
+}
+
 type decisionFailure struct {
 	ctx  context.Context
-	task string
+	key  decisionWaitKey
 	node string
 	err  error
+	// A later receipt can prove a fresh store only for a proposal that
+	// was absent when the broker began deciding it.
+	absentProposalDigest string
+	lookupGeneration     uint64
 }
 
 // isDecisionStoreFailure reports whether a failure while deciding a proposal
@@ -141,20 +156,19 @@ func isStoreFileFailure(err error) bool {
 	return errors.As(err, &pathErr) || errors.As(err, &syscallErr) || errors.As(err, &errno)
 }
 
-// decisionWaits are the tasks whose decision the first node failed to store,
-// each from its first failure until any decision for the task is stored. One
-// timer is armed for the oldest; it ends the run at the bound. The healthy
+// One timer covers the oldest failed task and decision kind. The healthy
 // path reads only open. mu is never held while the broker's mutex is taken.
 type decisionWaits struct {
-	open   atomic.Int32
-	mu     sync.Mutex
-	bound  time.Duration
-	clock  clock.Schedulerx
-	byTask map[string]*decisionWait
-	timer  decisionWaitTimer
-	armed  uint64
-	ended  bool
-	expire func(generation uint64)
+	open       atomic.Int32
+	generation atomic.Uint64
+	mu         sync.Mutex
+	bound      time.Duration
+	clock      clock.Schedulerx
+	byDecision map[decisionWaitKey]*decisionWait
+	timer      decisionWaitTimer
+	armed      uint64
+	ended      bool
+	expire     func(generation uint64)
 }
 
 // decisionWaitTimer is the one timer of the waits, as the scheduler arms it.
@@ -164,15 +178,17 @@ type decisionWaitTimer interface {
 
 // decisionWait is one task's wait: its first failure and its latest.
 type decisionWait struct {
-	since    time.Time
-	node     string
-	cause    error
-	failures int
+	since           time.Time
+	generation      uint64
+	node            string
+	cause           error
+	failures        int
+	absentProposals map[string]struct{}
 }
 
 // decisionWaitExpiry is the oldest wait taken by the timer that ended it.
 type decisionWaitExpiry struct {
-	task string
+	decisionWaitKey
 	wait decisionWait
 }
 
@@ -181,7 +197,7 @@ type decisionWaitExpiry struct {
 // broker built without the setting has, keeps none either.
 func (w *decisionWaits) init(bound time.Duration, scheduler clock.Schedulerx, expire func(uint64)) {
 	w.bound, w.clock, w.expire = bound, scheduler, expire
-	w.byTask = make(map[string]*decisionWait)
+	w.byDecision = make(map[decisionWaitKey]*decisionWait)
 }
 
 // isKeptLocked reports whether the waits are bounded and the run still admits
@@ -190,41 +206,52 @@ func (w *decisionWaits) isKeptLocked() bool {
 	return !w.ended && w.clock != nil && w.bound > decisionWaitUnbounded
 }
 
-// settleOpen ends task's wait, when it has one.
-func (w *decisionWaits) settleOpen(task string) (decisionWait, bool) {
+// settleOpen closes only the matching kind. A readback also needs a
+// previously absent proposal from this wait to establish a fresh store.
+func (w *decisionWaits) settleOpen(key decisionWaitKey, proposalDigest string) (decisionWait, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	wait, isOpen := w.byTask[task]
+	wait, isOpen := w.byDecision[key]
 	if !isOpen {
 		return decisionWait{}, false
 	}
-	delete(w.byTask, task)
+	if proposalDigest != choreographyBrokerAbsentState {
+		if _, wasAbsent := wait.absentProposals[proposalDigest]; !wasAbsent {
+			return decisionWait{}, false
+		}
+	}
+	delete(w.byDecision, key)
 	w.open.Add(-decisionWaitFirst)
 	w.rearmLocked()
 	return *wait, true
 }
 
-// fail records a failure for task by node, and answers whether it opened the
-// task's wait and the wait as it stands.
-func (w *decisionWaits) fail(task, node string, cause error) (decisionWait, bool, bool) {
+func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.isKeptLocked() {
 		return decisionWait{}, false, false
 	}
-	wait, isOpen := w.byTask[task]
-	if isOpen {
-		wait.node, wait.cause = node, cause
-		wait.failures++
-		return *wait, false, true
+	wait, isOpen := w.byDecision[failure.key]
+	if !isOpen {
+		wait = &decisionWait{since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst)}
+		w.byDecision[failure.key] = wait
+		w.open.Add(decisionWaitFirst)
+		if w.timer == nil {
+			w.armLocked(w.bound)
+		}
 	}
-	wait = &decisionWait{since: w.clock.Now(), node: node, cause: cause, failures: decisionWaitFirst}
-	w.byTask[task] = wait
-	w.open.Add(decisionWaitFirst)
-	if w.timer == nil {
-		w.armLocked(w.bound)
+	wait.node, wait.cause = failure.node, failure.err
+	wait.failures++
+	// A miss that preceded another operation's wait cannot establish that
+	// a subsequently discovered receipt is newer than that wait.
+	if failure.absentProposalDigest != choreographyBrokerAbsentState && (!isOpen || failure.lookupGeneration >= wait.generation) {
+		if wait.absentProposals == nil {
+			wait.absentProposals = make(map[string]struct{})
+		}
+		wait.absentProposals[failure.absentProposalDigest] = struct{}{}
 	}
-	return *wait, true, true
+	return *wait, !isOpen, true
 }
 
 // armLocked arms the one timer for the oldest wait, due after remaining.
@@ -250,15 +277,15 @@ func (w *decisionWaits) rearmLocked() {
 }
 
 // oldestLocked is the wait with the earliest first failure.
-func (w *decisionWaits) oldestLocked() (string, *decisionWait, bool) {
-	var task string
+func (w *decisionWaits) oldestLocked() (decisionWaitKey, *decisionWait, bool) {
+	var oldestKey decisionWaitKey
 	var oldest *decisionWait
-	for name, wait := range w.byTask {
+	for key, wait := range w.byDecision {
 		if oldest == nil || wait.since.Before(oldest.since) {
-			task, oldest = name, wait
+			oldestKey, oldest = key, wait
 		}
 	}
-	return task, oldest, oldest != nil
+	return oldestKey, oldest, oldest != nil
 }
 
 // takeExpired ends every wait when the timer of generation is the armed one
@@ -270,7 +297,7 @@ func (w *decisionWaits) takeExpired(generation uint64) (decisionWaitExpiry, bool
 	if !w.isKeptLocked() || generation != w.armed {
 		return decisionWaitExpiry{}, false
 	}
-	task, oldest, isAny := w.oldestLocked()
+	key, oldest, isAny := w.oldestLocked()
 	if !isAny {
 		return decisionWaitExpiry{}, false
 	}
@@ -278,7 +305,7 @@ func (w *decisionWaits) takeExpired(generation uint64) (decisionWaitExpiry, bool
 		w.armLocked(remaining)
 		return decisionWaitExpiry{}, false
 	}
-	expired := decisionWaitExpiry{task: task, wait: *oldest}
+	expired := decisionWaitExpiry{decisionWaitKey: key, wait: *oldest}
 	w.endLocked()
 	return expired, true
 }
@@ -288,7 +315,7 @@ func (w *decisionWaits) takeExpired(generation uint64) (decisionWaitExpiry, bool
 func (w *decisionWaits) disarm() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	open := len(w.byTask)
+	open := len(w.byDecision)
 	w.endLocked()
 	return open
 }
@@ -300,7 +327,7 @@ func (w *decisionWaits) endLocked() {
 	}
 	w.armed++
 	w.ended = true
-	clear(w.byTask)
+	clear(w.byDecision)
 	w.open.Store(decisionWaitNoneOpen)
 }
 
@@ -318,10 +345,10 @@ func (w *decisionWaits) waited(wait decisionWait) time.Duration {
 // of a wait is warned of, unless the store refused the write, which the
 // definitive stop has already warned of; every later one is logged at debug.
 func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
-	if b.tasks[failure.task] == nil || !isDecisionStoreFailure(failure.ctx, failure.err) {
+	if b.tasks[failure.key.task] == nil || !isDecisionStoreFailure(failure.ctx, failure.err) {
 		return
 	}
-	wait, isOpened, isKept := b.decisionWaits.fail(failure.task, failure.node, failure.err)
+	wait, isOpened, isKept := b.decisionWaits.fail(failure)
 	if !isKept {
 		return
 	}
@@ -333,29 +360,63 @@ func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 			event = b.log.Warn()
 		}
 	}
-	event.Err(failure.err).Str(ChoreographyTaskLogField, failure.task).Str(ChoreographyWorkerLogField, failure.node).
-		Str(decisionWaitStoreLogField, b.describeDecisionStore(failure.err)).
+	event.Err(failure.err).Str(ChoreographyTaskLogField, failure.key.task).Str(ChoreographyWorkerLogField, failure.node).
+		Str(decisionWaitKindLogField, string(failure.key.kind)).Str(decisionWaitStoreLogField, b.describeDecisionStore(failure.err)).
 		Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)).Int(decisionWaitFailuresLogField, wait.failures).
 		Dur(decisionWaitBoundLogField, b.decisionWaits.bound).Msg(message)
 }
 
-// settleDecisionWait ends task's wait: a decision for it was stored. With no
-// wait open it is one atomic load and a branch.
-func (b *FirstNodeBroker) settleDecisionWait(task string) {
+// settleDecisionWait records a fresh successful store. A healthy broker
+// pays one atomic load.
+func (b *FirstNodeBroker) settleDecisionWait(key decisionWaitKey) {
 	if b.decisionWaits.open.Load() != decisionWaitNoneOpen {
-		b.closeDecisionWait(task)
+		b.closeDecisionWait(key, choreographyBrokerAbsentState)
 	}
 }
 
-// closeDecisionWait is settleDecisionWait when some wait is open: it ends
-// task's wait, if it has one, at debug.
-func (b *FirstNodeBroker) closeDecisionWait(task string) {
-	wait, isClosed := b.decisionWaits.settleOpen(task)
+// A stale Claim answer can be fenced by an earlier ledger event without
+// a proposal-specific write. Only a recorded refusal settles a wait.
+func (b *FirstNodeBroker) isStoredDecisionReceipt(receipt ChoreographyReceipt) bool {
+	if receipt.Accepted {
+		return true
+	}
+	if !receipt.Refused {
+		return false
+	}
+	if persist, ok := b.persist.(interface{ isRecordedClaimRefusal(string) bool }); ok {
+		return persist.isRecordedClaimRefusal(receipt.ProposalDigest)
+	}
+	return true
+}
+
+// recoverDecisionWait recognizes only the exact receipt of an operation
+// that started from a miss. Claim and continuation share a wire kind.
+func (b *FirstNodeBroker) recoverDecisionWait(query ChoreographyReceiptQuery, receipt ChoreographyReceipt) {
+	if b.decisionWaits.open.Load() == decisionWaitNoneOpen ||
+		receipt.OID == choreographyBrokerAbsentState || receipt.Kind != query.Kind ||
+		receipt.ChoreographyRunBinding != query.ChoreographyRunBinding ||
+		receipt.Task != query.Task || receipt.Node != query.Node || receipt.Branch != query.Branch ||
+		receipt.Attempt != query.Attempt || receipt.ProposalID != query.ProposalID ||
+		query.ProposalDigest == choreographyBrokerAbsentState || receipt.ProposalDigest != query.ProposalDigest ||
+		!b.isStoredDecisionReceipt(receipt) {
+		return
+	}
+	switch query.Kind {
+	case choreographyClaimKind:
+		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindClaim}, query.ProposalDigest)
+		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindContinuation}, query.ProposalDigest)
+	case choreographyResultKind:
+		b.closeDecisionWait(decisionWaitKey{task: query.Task, kind: decisionWaitKindResult}, query.ProposalDigest)
+	}
+}
+
+func (b *FirstNodeBroker) closeDecisionWait(key decisionWaitKey, proposalDigest string) {
+	wait, isClosed := b.decisionWaits.settleOpen(key, proposalDigest)
 	if !isClosed {
 		return
 	}
-	b.log.Debug().Str(ChoreographyTaskLogField, task).Str(ChoreographyWorkerLogField, wait.node).
-		Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)).Int(decisionWaitFailuresLogField, wait.failures).
+	b.log.Debug().Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, wait.node).
+		Str(decisionWaitKindLogField, string(key.kind)).Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)).Int(decisionWaitFailuresLogField, wait.failures).
 		Msg(decisionWaitClosedLogMessage)
 }
 
@@ -385,7 +446,8 @@ func (b *FirstNodeBroker) expireDecisionWait(generation uint64) {
 		cause: expired.wait.cause}
 	b.wakeBudgetWaiters()
 	b.log.Error().Err(expired.wait.cause).Str(ChoreographyTaskLogField, expired.task).
-		Str(ChoreographyWorkerLogField, expired.wait.node).Str(decisionWaitStoreLogField, store).
+		Str(ChoreographyWorkerLogField, expired.wait.node).Str(decisionWaitKindLogField, string(expired.kind)).
+		Str(decisionWaitStoreLogField, store).
 		Dur(decisionWaitWaitedLogField, waited).Int(decisionWaitFailuresLogField, expired.wait.failures).
 		Dur(decisionWaitBoundLogField, b.decisionWaits.bound).Msg(undecidedDecisionLogMessage)
 }

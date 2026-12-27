@@ -301,15 +301,13 @@ func decisionWaitResult(t *testing.T, f *decisionWaitGitFixture, receipt Choreog
 	return proposal, pack
 }
 
-// TestDecisionWaitEndsOnAStoredCancel: a Cancel the first node stores for a
-// task whose wait is open is a decision for it: the wait ends and no stop
-// follows past the bound.
-func TestDecisionWaitEndsOnAStoredCancel(t *testing.T) {
+func TestDecisionWaitPreservesClaimWaitOnAStoredCancel(t *testing.T) {
 	fixture := newDecisionWaitGitFixture(t)
 	receipt, err := fixture.broker.AcceptClaim(t.Context(), fixture.claim)
 	require.NoError(t, err)
-	_, isOpened, _ := fixture.broker.decisionWaits.fail(fixture.claim.Task, fixture.claim.Node,
-		newDecisionWaitGitFailure(t))
+	cause := newDecisionWaitGitFailure(t)
+	_, isOpened, _ := fixture.broker.decisionWaits.fail(decisionFailure{
+		key: decisionWaitKey{task: fixture.claim.Task, kind: decisionWaitKindClaim}, node: fixture.claim.Node, err: cause})
 	require.True(t, isOpened)
 
 	_, err = fixture.broker.CancelClaim(t.Context(), ChoreographyCancellation{
@@ -318,7 +316,8 @@ func TestDecisionWaitEndsOnAStoredCancel(t *testing.T) {
 		AssignmentOID: receipt.AssignmentOID, ClaimOID: receipt.OID})
 
 	require.NoError(t, err)
-	assert.Equal(t, int32(decisionWaitNoneOpen), fixture.broker.decisionWaits.open.Load())
+	assert.Equal(t, int32(decisionWaitTestOneWait), fixture.broker.decisionWaits.open.Load())
 	fixture.clock.Advance(decisionWaitTestBound)
-	require.NoError(t, fixture.broker.fault)
+	require.True(t, isUndecidedDecisionStop(fixture.broker.fault))
+	require.ErrorIs(t, fixture.broker.fault, cause)
 }

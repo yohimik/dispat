@@ -81,7 +81,8 @@ func (p *decisionWaitPersist) LookupReceipt(ctx context.Context, q ChoreographyR
 		}
 	}
 	if p.isReplay {
-		return ChoreographyReceipt{OID: unstoredDecisionReceiptOID, Kind: q.Kind, ProposalDigest: q.ProposalDigest,
+		return ChoreographyReceipt{ChoreographyRunBinding: q.ChoreographyRunBinding,
+			OID: unstoredDecisionReceiptOID, Kind: q.Kind, ProposalID: q.ProposalID, ProposalDigest: q.ProposalDigest,
 			Task: q.Task, Attempt: q.Attempt, Node: q.Node, Branch: q.Branch, GraphRootOID: unstoredDecisionGraphRoot,
 			Refused: true, RefusalReason: ChoreographyRefusalBusy}, true, nil
 	}
@@ -250,14 +251,7 @@ func TestDecisionWaitOpensOnlyOnStoreFailures(t *testing.T) {
 	})
 }
 
-// TestDecisionWaitEndsOnEveryDurableDecision: the task's wait ends, its
-// timer stopped, when any decision for the task is stored after the failure:
-// the same claim accepted on resubmission, a written refusal of it, its
-// receipt found by its replay, the node's own receipt lookup finding it,
-// another node's claim accepted, a no-claim expiry, a blocked outcome; and
-// every wait ends when the run stops admitting claims. No stop follows past
-// the bound.
-func TestDecisionWaitEndsOnEveryDurableDecision(t *testing.T) {
+func TestDecisionWaitEndsOnFreshMatchingClaimOrStop(t *testing.T) {
 	for name, settle := range map[string]func(*testing.T, *decisionWaitFixture, ChoreographyClaimProposal){
 		"the claim accepted on resubmission": func(t *testing.T, f *decisionWaitFixture, p ChoreographyClaimProposal) {
 			receipt, err := f.broker.AcceptClaim(t.Context(), p)
@@ -270,28 +264,10 @@ func TestDecisionWaitEndsOnEveryDurableDecision(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, receipt.Accepted)
 		},
-		"the claim's receipt found on replay": func(t *testing.T, f *decisionWaitFixture, p ChoreographyClaimProposal) {
-			f.waits.isReplay = true
-			_, err := f.broker.AcceptClaim(t.Context(), p)
-			require.NoError(t, err)
-		},
-		"the node's own lookup finding the receipt": func(t *testing.T, f *decisionWaitFixture, p ChoreographyClaimProposal) {
-			f.waits.isReplay = true
-			query, err := FormatClaimReceiptQuery(p)
-			require.NoError(t, err)
-			_, isFound, err := f.broker.LookupReceipt(t.Context(), query)
-			require.NoError(t, err)
-			require.True(t, isFound)
-		},
 		"another node's claim accepted": func(t *testing.T, f *decisionWaitFixture, _ ChoreographyClaimProposal) {
 			receipt, err := f.broker.AcceptClaim(t.Context(), f.proposal(t, unstoredDecisionFirstNode, unstoredDecisionLedgerHead))
 			require.NoError(t, err)
 			require.True(t, receipt.Accepted)
-		},
-		"a blocked outcome": func(t *testing.T, f *decisionWaitFixture, p ChoreographyClaimProposal) {
-			f.broker.outcomePolicy = unstoredDecisionSkippingPolicy{}
-			require.NoError(t, f.broker.AcceptBlocked(t.Context(), ChoreographyBlockedOutcome{
-				ChoreographyRunBinding: f.binding, Task: p.Task, BlockedBy: unstoredDecisionPackage}))
 		},
 		"the stop of admission": func(t *testing.T, f *decisionWaitFixture, _ ChoreographyClaimProposal) {
 			_, err := f.broker.StopClaims(t.Context())
@@ -310,6 +286,43 @@ func TestDecisionWaitEndsOnEveryDurableDecision(t *testing.T) {
 			fixture.clock.Advance(decisionWaitTestBound)
 			require.NoError(t, fixture.broker.fault, "no stop past the bound once a decision is stored")
 			assert.Empty(t, fixture.lines(t, undecidedDecisionLogMessage))
+		})
+	}
+}
+
+func TestDecisionWaitPreservesFailedClaimWithoutMatchingStore(t *testing.T) {
+	for name, decide := range map[string]func(*testing.T, *decisionWaitFixture, ChoreographyClaimProposal){
+		"the claim's receipt found on replay": func(t *testing.T, f *decisionWaitFixture, p ChoreographyClaimProposal) {
+			f.waits.isReplay = true
+			_, err := f.broker.AcceptClaim(t.Context(), p)
+			require.NoError(t, err)
+		},
+		"the node's own lookup finding the receipt": func(t *testing.T, f *decisionWaitFixture, p ChoreographyClaimProposal) {
+			f.waits.isReplay = true
+			query, err := FormatClaimReceiptQuery(p)
+			require.NoError(t, err)
+			_, isFound, err := f.broker.LookupReceipt(t.Context(), query)
+			require.NoError(t, err)
+			require.True(t, isFound)
+		},
+		"a blocked outcome": func(t *testing.T, f *decisionWaitFixture, p ChoreographyClaimProposal) {
+			f.broker.outcomePolicy = unstoredDecisionSkippingPolicy{}
+			require.NoError(t, f.broker.AcceptBlocked(t.Context(), ChoreographyBlockedOutcome{
+				ChoreographyRunBinding: f.binding, Task: p.Task, BlockedBy: unstoredDecisionPackage}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newDecisionWaitFixture(t, decisionWaitTestBound, &unstoredDecisionPersist{})
+			cause := newDecisionWaitGitFailure(t)
+			proposal := fixture.failOnce(t, unstoredDecisionPeer, cause)
+			fixture.assertOpen(t, decisionWaitTestOneWait)
+			fixture.clock.Advance(decisionWaitTestStep)
+
+			decide(t, fixture, proposal)
+
+			fixture.assertOpen(t, decisionWaitTestOneWait)
+			fixture.clock.Advance(decisionWaitTestBound - decisionWaitTestStep)
+			fixture.assertBoundStop(t, proposal.Task, proposal.Node, decisionWaitTestBound, cause)
 		})
 	}
 }
@@ -336,20 +349,25 @@ func TestDecisionWaitsRunOneTimerForTheOldest(t *testing.T) {
 	expiries := &decisionWaitExpiries{waits: waits}
 	waits.init(decisionWaitTestBound, mock, expiries.expire)
 	cause := errors.New(unstoredDecisionStoreReason)
+	first := decisionFailure{key: decisionWaitKey{task: unstoredDecisionPackage, kind: decisionWaitKindClaim},
+		node: unstoredDecisionPeer, err: cause}
+	other := decisionFailure{key: decisionWaitKey{task: decisionWaitTestOther, kind: decisionWaitKindClaim},
+		node: unstoredDecisionPeer, err: cause}
 
-	_, isOpened, isKept := waits.fail(unstoredDecisionPackage, unstoredDecisionPeer, cause)
+	_, isOpened, isKept := waits.fail(first)
 	require.True(t, isOpened)
 	require.True(t, isKept)
 	mock.Advance(decisionWaitTestStep)
-	_, isOpened, _ = waits.fail(decisionWaitTestOther, unstoredDecisionPeer, cause)
+	_, isOpened, _ = waits.fail(other)
 	require.True(t, isOpened)
-	wait, isOpened, _ := waits.fail(unstoredDecisionPackage, decisionWaitTestPeer2, cause)
+	first.node = decisionWaitTestPeer2
+	wait, isOpened, _ := waits.fail(first)
 	require.False(t, isOpened, "a further failure extends the wait")
 	assert.Equal(t, decisionWaitTestTwo, wait.failures)
 	assert.Equal(t, decisionWaitTestStart, wait.since, "a further failure keeps the first one's time")
 	assert.Equal(t, decisionWaitTestTimer, mock.TimerCount(), "one timer for every wait")
 
-	_, isClosed := waits.settleOpen(unstoredDecisionPackage)
+	_, isClosed := waits.settleOpen(first.key, choreographyBrokerAbsentState)
 	require.True(t, isClosed)
 	assert.Equal(t, decisionWaitTestTimer, mock.TimerCount(), "re-armed for the other wait")
 	mock.Advance(decisionWaitTestBound - decisionWaitTestTick)
@@ -362,15 +380,15 @@ func TestDecisionWaitsRunOneTimerForTheOldest(t *testing.T) {
 	stale := &decisionWaits{}
 	staleExpiries := &decisionWaitExpiries{waits: stale}
 	stale.init(decisionWaitTestBound, mock, staleExpiries.expire)
-	stale.fail(unstoredDecisionPackage, unstoredDecisionPeer, cause)
+	stale.fail(first)
 	generation := stale.armed
-	stale.settleOpen(unstoredDecisionPackage)
+	stale.settleOpen(first.key, choreographyBrokerAbsentState)
 	assert.Equal(t, decisionWaitTestNoTimer, mock.TimerCount(), "the last close stops the timer")
 	staleExpiries.expire(generation)
 	assert.Empty(t, staleExpiries.taken, "a timer that lost the race with a close takes nothing")
 
 	var zero decisionWaits
-	_, _, isKept = zero.fail(unstoredDecisionPackage, unstoredDecisionPeer, cause)
+	_, _, isKept = zero.fail(first)
 	assert.False(t, isKept, "a broker built without the bound keeps no wait")
 }
 
@@ -455,7 +473,7 @@ func TestAProposalAfterTheDecisionBoundIsWarnedAsRunEnded(t *testing.T) {
 func TestDecisionWaitSettleAllocatesNothing(t *testing.T) {
 	fixture := newDecisionWaitFixture(t, decisionWaitTestBound, &unstoredDecisionPersist{})
 	allocations := testing.AllocsPerRun(decisionWaitTestRuns, func() {
-		fixture.broker.settleDecisionWait(unstoredDecisionPackage)
+		fixture.broker.settleDecisionWait(decisionWaitKey{task: unstoredDecisionPackage, kind: decisionWaitKindClaim})
 	})
 	assert.Equal(t, float64(decisionWaitTestNoAlloc), allocations)
 	fixture.assertOpen(t, decisionWaitNoneOpen)
@@ -512,8 +530,9 @@ func TestADecidedContinuationEndsItsWaitAndIsAnsweredWhileTheBrokerIsBusy(t *tes
 	continuation := f.heldContinuation(t)
 	query, err := FormatClaimReceiptQuery(continuation)
 	require.NoError(t, err)
-	_, isOpened, _ := f.broker.decisionWaits.fail(continuation.Task, continuation.Node,
-		newDecisionWaitGitFailure(t))
+	_, isOpened, _ := f.broker.decisionWaits.fail(decisionFailure{
+		key: decisionWaitKey{task: continuation.Task, kind: decisionWaitKindContinuation}, node: continuation.Node,
+		err: newDecisionWaitGitFailure(t)})
 	require.True(t, isOpened)
 	entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
 	_, err = f.broker.AcceptResult(t.Context(), f.heldResult, f.heldPayload(t))

@@ -4,11 +4,15 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -235,4 +239,162 @@ func TestDecisionWaitKeepsIndependentKindsOnOneTask(t *testing.T) {
 	require.NoError(t, fixture.broker.fault)
 	fixture.clock.Advance(decisionWaitTestTick)
 	fixture.assertBoundStop(t, newClaim.Task, newClaim.Node, decisionWaitTestBound, syscall.EIO)
+}
+
+func TestDecisionWaitOnlyRecordedRefusalClearsClaimWait(t *testing.T) {
+	fixture := newDecisionWaitGitFixture(t)
+	fixture.broker.executionStarted = false
+	cause := newDecisionWaitGitFailure(t)
+	failure := decisionFailure{
+		key:  decisionWaitKey{task: fixture.claim.Task, kind: decisionWaitKindClaim},
+		node: fixture.claim.Node, err: cause,
+	}
+	fixture.broker.decisionWaits.fail(failure)
+
+	recorded, err := fixture.broker.AcceptClaim(t.Context(), fixture.claim)
+	require.NoError(t, err)
+	require.True(t, recorded.Refused)
+	require.True(t, fixture.persist.isRecordedClaimRefusal(recorded.ProposalDigest))
+	require.Equal(t, int32(decisionWaitNoneOpen), fixture.broker.decisionWaits.open.Load())
+
+	fixture.clock.Advance(decisionWaitTestStep)
+	fixture.broker.decisionWaits.fail(failure)
+	stale := fixture.claim
+	stale.ProposalID += "-stale"
+	reply, err := fixture.broker.AcceptClaim(t.Context(), stale)
+	require.NoError(t, err)
+	require.True(t, reply.Refused)
+	require.False(t, fixture.persist.isRecordedClaimRefusal(reply.ProposalDigest))
+	require.Equal(t, recorded.FenceOID, reply.FenceOID)
+	require.Equal(t, int32(decisionWaitTestOneWait), fixture.broker.decisionWaits.open.Load())
+
+	fixture.clock.Advance(decisionWaitTestBound)
+	require.True(t, isUndecidedDecisionStop(fixture.broker.fault))
+	require.ErrorIs(t, fixture.broker.fault, cause)
+}
+
+func TestDecisionWaitDiscoversNewRecordedClaimRefusal(t *testing.T) {
+	fixture := newDecisionWaitGitFixture(t)
+	query, err := FormatClaimReceiptQuery(fixture.claim)
+	require.NoError(t, err)
+	_, isFound, err := fixture.broker.LookupReceipt(t.Context(), query)
+	require.NoError(t, err)
+	require.False(t, isFound)
+	// Model a refusal transaction whose durable write was followed by an
+	// error, leaving the broker unable to return a receipt in that call.
+	recorded, err := fixture.persist.PersistRefusal(t.Context(), fixture.claim, ChoreographyRefusalNotReady)
+	require.NoError(t, err)
+	require.True(t, fixture.persist.isRecordedClaimRefusal(recorded.ProposalDigest))
+	fixture.broker.decisionWaits.fail(decisionFailure{
+		key:  decisionWaitKey{task: fixture.claim.Task, kind: decisionWaitKindClaim},
+		node: fixture.claim.Node, err: syscall.EIO, absentProposalDigest: query.ProposalDigest,
+	})
+	fixture.clock.Advance(decisionWaitTestStep)
+
+	receipt, isFound, err := fixture.broker.LookupReceipt(t.Context(), query)
+	require.NoError(t, err)
+	require.True(t, isFound)
+	require.Equal(t, recorded.FenceOID, receipt.FenceOID)
+	require.Equal(t, int32(decisionWaitNoneOpen), fixture.broker.decisionWaits.open.Load())
+	fixture.clock.Advance(decisionWaitTestBound)
+	require.NoError(t, fixture.broker.fault)
+}
+
+type decisionReplayBlockedClaimLog struct {
+	entered chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	log     *bytes.Buffer
+}
+
+func (w *decisionReplayBlockedClaimLog) Write(message []byte) (int, error) {
+	if bytes.Contains(message, []byte(choreographyClaimAcceptedMessage)) {
+		close(w.entered)
+		<-w.release
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.log.Write(message)
+}
+
+func TestDecisionWaitPreservesFailureAfterEarlierClaimStore(t *testing.T) {
+	fixture := newDecisionWaitFixture(t, decisionWaitTestBound, &unstoredDecisionPersist{})
+	log := &decisionReplayBlockedClaimLog{entered: make(chan struct{}), release: make(chan struct{}), log: fixture.logs}
+	fixture.broker.log = zerolog.New(log).Level(zerolog.DebugLevel)
+	claim := fixture.proposal(t, unstoredDecisionPeer, unstoredDecisionLedgerHead)
+	claimDone := make(chan error, decisionReplayOneWrite)
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(log.release) }) })
+	go func() {
+		_, err := fixture.broker.AcceptClaim(t.Context(), claim)
+		claimDone <- err
+	}()
+	select {
+	case <-log.entered:
+	case <-time.After(decisionWaitGitWaitLimit):
+		t.Fatal("the successful Claim did not reach its decision log")
+	}
+
+	fixture.persist.refusalErr = syscall.ENOSPC
+	laterClaim := fixture.proposal(t, unstoredDecisionFirstNode, unstoredDecisionLedgerHead)
+	_, err := fixture.broker.AcceptClaim(t.Context(), laterClaim)
+	require.ErrorIs(t, err, syscall.ENOSPC)
+	fixture.assertOpen(t, decisionWaitTestOneWait)
+
+	release.Do(func() { close(log.release) })
+	require.NoError(t, <-claimDone)
+	fixture.clock.Advance(decisionWaitTestBound)
+	fixture.assertBoundStop(t, laterClaim.Task, laterClaim.Node, decisionWaitTestBound, syscall.ENOSPC)
+}
+
+func TestDecisionWaitRejectsAMissOlderThanAnExistingWait(t *testing.T) {
+	fixture := newDecisionReplayFixture(t)
+	query, err := FormatClaimReceiptQuery(fixture.claim)
+	require.NoError(t, err)
+	missGeneration := fixture.broker.decisionWaits.generation.Load()
+	fixture.persist.refusalErr = syscall.ENOSPC
+	laterClaim := fixture.proposal(t, unstoredDecisionFirstNode, unstoredDecisionLedgerHead)
+	_, err = fixture.broker.AcceptClaim(t.Context(), laterClaim)
+	require.ErrorIs(t, err, syscall.ENOSPC)
+	fixture.assertOpen(t, decisionWaitTestOneWait)
+
+	key := decisionWaitKey{task: fixture.claim.Task, kind: decisionWaitKindClaim}
+	fixture.broker.noteDecisionFailure(decisionFailure{ctx: t.Context(), key: key, node: laterClaim.Node, err: syscall.ENOSPC,
+		absentProposalDigest: query.ProposalDigest, lookupGeneration: missGeneration})
+	fixture.assertOldClaimLookup(t)
+
+	fixture.clock.Advance(decisionWaitTestBound)
+	fixture.assertBoundStop(t, laterClaim.Task, laterClaim.Node, decisionWaitTestBound, syscall.ENOSPC)
+}
+
+func TestDecisionWaitPreservesFailureAfterDuplicateOfRecordedRefusal(t *testing.T) {
+	fixture := newDecisionWaitGitFixture(t)
+	query, err := FormatClaimReceiptQuery(fixture.claim)
+	require.NoError(t, err)
+	_, isFound, err := fixture.broker.LookupReceipt(t.Context(), query)
+	require.NoError(t, err)
+	require.False(t, isFound)
+	recorded, err := fixture.persist.PersistRefusal(t.Context(), fixture.claim, ChoreographyRefusalNotReady)
+	require.NoError(t, err)
+	require.True(t, fixture.persist.isRecordedClaimRefusal(recorded.ProposalDigest))
+	cause := newDecisionWaitGitFailure(t)
+	fixture.broker.decisionWaits.fail(decisionFailure{
+		key:  decisionWaitKey{task: fixture.claim.Task, kind: decisionWaitKindClaim},
+		node: fixture.claim.Node, err: cause,
+	})
+
+	// The duplicate's receipt lookup missed before the other request wrote
+	// the refusal. It enters the serialized store path after that write.
+	fixture.broker.mu.Lock()
+	reply, err := fixture.broker.refuseClaimLocked(t.Context(), fixture.claim, ChoreographyRefusalNotReady)
+	fixture.broker.mu.Unlock()
+	require.NoError(t, err)
+	require.True(t, reply.Refused)
+	require.Equal(t, recorded.FenceOID, reply.FenceOID)
+	require.Equal(t, recorded.ProposalDigest, reply.ProposalDigest)
+	require.Equal(t, int32(decisionWaitTestOneWait), fixture.broker.decisionWaits.open.Load())
+
+	fixture.clock.Advance(decisionWaitTestBound)
+	require.True(t, isUndecidedDecisionStop(fixture.broker.fault))
+	require.ErrorIs(t, fixture.broker.fault, cause)
 }

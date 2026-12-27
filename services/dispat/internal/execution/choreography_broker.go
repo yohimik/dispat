@@ -429,7 +429,6 @@ func (b *FirstNodeBroker) CancelClaim(ctx context.Context,
 		return choreographyBrokerAbsentState, fmt.Errorf(choreographyBrokerCancellationHasNoDurableTaskRefError)
 	}
 	task.cancel, task.tip = receipt.OID, receipt.OID
-	b.settleDecisionWait(c.Task)
 	for _, pickup := range task.pickups {
 		if pickup.claimOID == c.ClaimOID {
 			pickup.cancelOID = receipt.OID
@@ -731,16 +730,28 @@ func (b *FirstNodeBroker) completeVirtual(first *indexedChoreographyTask) {
 // AcceptClaim is the same path for a remote choreographer and for first-node
 // local work. The caller chooses a task; the broker only checks eligibility.
 func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimProposal) (claimReceipt ChoreographyReceipt, claimErr error) {
+	key := decisionWaitKey{task: p.Task, kind: decisionWaitKindClaim}
+	failure := decisionFailure{key: key, node: p.Node}
+	isDecisionObserved := false
+	observeDecision := func() {
+		isDecisionObserved = true
+		if claimErr != nil {
+			failure.ctx, failure.err = ctx, claimErr
+			b.noteDecisionFailure(failure)
+		} else if claimReceipt.Accepted && failure.absentProposalDigest != choreographyBrokerAbsentState {
+			b.settleDecisionWait(key)
+		}
+	}
 	defer func() {
+		if !isDecisionObserved {
+			observeDecision()
+		}
 		if claimErr == nil {
 			b.logClaimDecision(p, claimReceipt)
 			b.forgetRefusedClaimDecision(p)
-			b.settleDecisionWait(p.Task)
-		} else {
-			b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: claimErr})
-		}
-		if claimErr == nil && claimReceipt.Accepted && b.afterClaimAccepted != nil {
-			b.afterClaimAccepted()
+			if claimReceipt.Accepted && b.afterClaimAccepted != nil {
+				b.afterClaimAccepted()
+			}
 		}
 	}()
 	ctx = withLedgerReadStep(ctx)
@@ -768,6 +779,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	// Exact durable replay takes precedence over current membership, readiness
 	// and capacity. A later drain or finality cannot undo an accepted attempt.
+	failure.lookupGeneration = b.decisionWaits.generation.Load()
 	if old, found, err := b.persist.LookupReceipt(ctx, query); err != nil {
 		return ChoreographyReceipt{}, err
 	} else if found {
@@ -806,8 +818,10 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		if old.Refused && old.RefusalReason == ChoreographyRefusalStale {
 			b.logLookupStaleClaim(ctx, p)
 		}
+		b.recoverDecisionWait(query, old)
 		return old, nil
 	}
+	failure.absentProposalDigest = query.ProposalDigest
 	b.nativeInputLane.RLock()
 	defer b.nativeInputLane.RUnlock()
 	// Dynamic environment and source bindings can require Git/object reads.
@@ -828,8 +842,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerCompiledPickupIdentityRequiredError)
 	}
 	if !b.executionStarted {
-		b.mu.Unlock()
-		return b.refuseUnstartedClaim(ctx, p)
+		defer b.mu.Unlock()
+		defer observeDecision()
+		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalNotReady)
 	}
 	needsBindings := precheckTask != nil && precheckTask.spec.TemplateDigest != choreographyBrokerAbsentState
 	resolver := b.resolveBindings
@@ -852,6 +867,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// Record durability before another Claim can fail and before logs or
+	// callbacks can suspend the response.
+	defer observeDecision()
 	if isResolving {
 		isCounted = false
 		defer b.endBindingResolutionLocked()
@@ -978,7 +996,6 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			if refuseErr != nil {
 				return ChoreographyReceipt{}, errors.Join(fatal, refuseErr)
 			}
-			b.settleDecisionWait(p.Task)
 			return receipt, fatal
 		}
 		if task.spec.IsInputIdentityPinned() {
@@ -1349,8 +1366,9 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	if err != nil {
 		return ChoreographyReceipt{}, err
 	}
+	key := decisionWaitKey{task: p.Task, kind: decisionWaitKindResult}
 	if old, found, err := b.persist.LookupReceipt(ctx, query); err != nil {
-		b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: err})
+		b.noteDecisionFailure(decisionFailure{ctx: ctx, key: key, node: p.Node, err: err})
 		return ChoreographyReceipt{}, err
 	} else if found {
 		if old.Kind != choreographyResultKind || old.ProposalDigest != query.ProposalDigest || old.Task != p.Task || old.Attempt != p.Attempt ||
@@ -1374,7 +1392,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 			if task.claim == p.ClaimOID {
 				task.result, task.resultOutputOID = old.OID, p.ResultDigest
 			}
-			b.settleDecisionWait(p.Task)
+			b.recoverDecisionWait(query, old)
 			return old, nil
 		}
 		if task != nil && task.result == choreographyBrokerAbsentState && task.claim == p.ClaimOID &&
@@ -1387,7 +1405,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		if task == nil || task.result != old.OID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerPersistedResultRequiresRunStateReconciliationError)
 		}
-		b.settleDecisionWait(p.Task)
+		b.recoverDecisionWait(query, old)
 		return old, nil
 	}
 	task := b.tasks[p.Task]
@@ -1410,7 +1428,8 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		}
 		receipt, settlement, err := b.persistPickupResult(ctx, task, pickup, p, payload)
 		if err != nil {
-			b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: err})
+			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: key, node: p.Node, err: err,
+				absentProposalDigest: query.ProposalDigest, lookupGeneration: b.decisionWaits.generation.Load()})
 			return ChoreographyReceipt{}, err
 		}
 		if !receipt.Accepted || receipt.Kind != choreographyResultKind ||
@@ -1420,7 +1439,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		}
 		pickup.resultReceiptOID, pickup.resultOutputOID = receipt.OID, p.ResultDigest
 		b.wakeBudgetWaiters()
-		b.settleDecisionWait(p.Task)
+		b.settleDecisionWait(key)
 		if task.claim == p.ClaimOID {
 			task.result, task.resultOutputOID = receipt.OID, p.ResultDigest
 		}
@@ -1439,7 +1458,8 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	}
 	receipt, err := b.persist.PersistResult(ctx, p, payload)
 	if err != nil {
-		b.noteDecisionFailure(decisionFailure{ctx: ctx, task: p.Task, node: p.Node, err: err})
+		b.noteDecisionFailure(decisionFailure{ctx: ctx, key: key, node: p.Node, err: err,
+			absentProposalDigest: query.ProposalDigest, lookupGeneration: b.decisionWaits.generation.Load()})
 		return ChoreographyReceipt{}, err
 	}
 	if !receipt.Accepted || receipt.Terminal || receipt.Kind != choreographyResultKind || receipt.ChoreographyRunBinding != b.binding ||
@@ -1452,7 +1472,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	if p.PickupID == choreographyBrokerAbsentState {
 		task.tip = receipt.OID
 	}
-	b.settleDecisionWait(p.Task)
+	b.settleDecisionWait(key)
 	return receipt, nil
 }
 
@@ -1499,7 +1519,6 @@ func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckPropos
 			}
 			pickup.resultReceiptOID = receipt.OID
 			b.wakeBudgetWaiters()
-			b.settleDecisionWait(p.Task)
 			return receipt, nil
 		}
 	}
@@ -1525,7 +1544,6 @@ func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckPropos
 		pickup.resultReceiptOID = receipt.OID
 	}
 	task.result, task.tip, task.resultOutputOID = receipt.OID, receipt.OID, choreographyNoAcceptedResultOutputOID
-	b.settleDecisionWait(p.Task)
 	return receipt, nil
 }
 
@@ -1569,7 +1587,6 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 	b.wakeBudgetWaiters()
 	task.claim, task.cancel, task.result, task.owner = choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState
 	task.tip = decisionOID
-	b.settleDecisionWait(d.Task)
 	if d.Retry {
 		task.attempt++
 		task.resultOutputOID = choreographyNoAcceptedResultOutputOID
@@ -1614,7 +1631,6 @@ func (b *FirstNodeBroker) AcceptLocalOutcome(ctx context.Context, outcome Choreo
 		return err
 	}
 	task.terminal, task.succeeded, task.tip = choreographyBrokerTaskTerminal, outcome.Succeeded, decisionOID
-	b.settleDecisionWait(outcome.Task)
 	task.claim = choreographyBrokerAbsentState
 	b.used[task.spec.Budget] -= task.spec.Weight
 	b.nodeUsed[outcome.Node] -= task.spec.Weight
@@ -1743,7 +1759,6 @@ func (b *FirstNodeBroker) AcceptBlocked(ctx context.Context,
 	}
 	task.terminal = choreographyBrokerTaskTerminal
 	task.tip = blockedOID
-	b.settleDecisionWait(outcome.Task)
 	if err := b.applyPackageOutcome(outcome.Package, outcome.PackageOutcome); err != nil {
 		return err
 	}
@@ -1764,9 +1779,7 @@ func (b *FirstNodeBroker) LookupReceipt(ctx context.Context, q ChoreographyRecei
 	}
 	receipt, isFound, err := b.persist.LookupReceipt(ctx, q)
 	if isFound && err == nil {
-		// The node's own lookup is how a write that landed but answered an
-		// error is learnt: its decision is stored.
-		b.settleDecisionWait(q.Task)
+		b.recoverDecisionWait(q, receipt)
 	}
 	return receipt, isFound, err
 }

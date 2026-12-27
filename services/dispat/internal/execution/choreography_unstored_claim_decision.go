@@ -210,23 +210,34 @@ func judgeFailedClaimDecision(ctx context.Context, lookup claimReceiptLookup,
 // write that fails as stopOnUnstoredClaimDecisionLocked does.
 func (b *FirstNodeBroker) refuseClaimLocked(ctx context.Context, p ChoreographyClaimProposal,
 	reason string) (ChoreographyReceipt, error) {
-	receipt, err := b.persist.PersistRefusal(ctx, p, reason)
+	receipt, err := b.persistClaimRefusal(ctx, p, reason)
 	if err != nil {
 		return receipt, b.stopOnUnstoredClaimDecisionLocked(ctx, p, err)
 	}
 	return receipt, nil
 }
 
-// refuseUnstartedClaim is refuseClaimLocked for a claim that arrives before
-// the run's execution started, which is written without the broker's lock.
-func (b *FirstNodeBroker) refuseUnstartedClaim(ctx context.Context, p ChoreographyClaimProposal) (ChoreographyReceipt, error) {
-	receipt, err := b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNotReady)
-	if err == nil {
-		return receipt, nil
+func (b *FirstNodeBroker) persistClaimRefusal(ctx context.Context, p ChoreographyClaimProposal,
+	reason string) (ChoreographyReceipt, error) {
+	var receipt ChoreographyReceipt
+	var isStored bool
+	var err error
+	if persist, ok := b.persist.(interface {
+		persistRefusalDecision(context.Context, ChoreographyClaimProposal, string) (ChoreographyReceipt, bool, error)
+	}); ok {
+		receipt, isStored, err = persist.persistRefusalDecision(ctx, p, reason)
+	} else {
+		receipt, err = b.persist.PersistRefusal(ctx, p, reason)
+		isStored = err == nil && receipt.Refused
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return receipt, b.stopOnUnstoredClaimDecisionLocked(ctx, p, err)
+	if isStored {
+		kind := decisionWaitKindClaim
+		if p.Continuation {
+			kind = decisionWaitKindContinuation
+		}
+		b.settleDecisionWait(decisionWaitKey{task: p.Task, kind: kind})
+	}
+	return receipt, err
 }
 
 // stopOnUnstoredClaimDecisionLocked judges a failed decision write on a
