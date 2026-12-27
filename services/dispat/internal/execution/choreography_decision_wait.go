@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -42,9 +43,11 @@ const (
 	// decisionWaitSoonest is the shortest a timer is armed for: a scheduler
 	// may run a callback due now before AfterFunc returns, under the waits'
 	// own lock, which the callback takes.
-	decisionWaitSoonest  = time.Nanosecond
-	decisionWaitNoneOpen = 0
-	decisionWaitFirst    = 1
+	decisionWaitSoonest      = time.Nanosecond
+	decisionWaitNoneOpen     = 0
+	decisionWaitFirst        = 1
+	decisionWaitHeadIndex    = 0
+	decisionWaitMissingIndex = -1
 )
 
 // undecidedDecisionError is the stop of a run in which the first node could
@@ -160,16 +163,17 @@ func isStoreFileFailure(err error) bool {
 // One timer covers the oldest failed task and decision kind. The healthy
 // path reads only open. mu is never held while the broker's mutex is taken.
 type decisionWaits struct {
-	open       atomic.Int32
-	generation atomic.Uint64
-	mu         sync.Mutex
-	bound      time.Duration
-	clock      clock.Schedulerx
-	byDecision map[decisionWaitKey]*decisionWait
-	timer      decisionWaitTimer
-	armed      uint64
-	ended      bool
-	expire     func(generation uint64)
+	open         atomic.Int32
+	generation   atomic.Uint64
+	mu           sync.Mutex
+	bound        time.Duration
+	clock        clock.Schedulerx
+	byDecision   map[decisionWaitKey][]decisionWait
+	failureIndex uint64
+	timer        decisionWaitTimer
+	armed        uint64
+	ended        bool
+	expire       func(generation uint64)
 }
 
 // decisionWaitTimer is the one timer of the waits, as the scheduler arms it.
@@ -177,16 +181,19 @@ type decisionWaitTimer interface {
 	Stop() bool
 }
 
-// decisionWait is one task's wait: its first failure and its latest.
+// Failures at one ledger position can share a wait. An operation with
+// its own known receipt miss keeps separate evidence at that position.
 type decisionWait struct {
-	since          time.Time
-	generation     uint64
-	ledgerSequence uint64
-	node           string
-	cause          error
-	failures       int
-	// A candidate's miss proves freshness when it belongs to this wait.
-	receiptCandidates map[string]bool
+	since              time.Time
+	generation         uint64
+	ledgerSequence     uint64
+	proposalDigest     string
+	missLedgerSequence uint64
+	isMissInWait       bool
+	lastFailure        uint64
+	node               string
+	cause              error
+	failures           int
 }
 
 // decisionWaitExpiry is the oldest wait taken by the timer that ended it.
@@ -200,7 +207,7 @@ type decisionWaitExpiry struct {
 // broker built without the setting has, keeps none either.
 func (w *decisionWaits) init(bound time.Duration, scheduler clock.Schedulerx, expire func(uint64)) {
 	w.bound, w.clock, w.expire = bound, scheduler, expire
-	w.byDecision = make(map[decisionWaitKey]*decisionWait)
+	w.byDecision = make(map[decisionWaitKey][]decisionWait)
 }
 
 // isKeptLocked reports whether the waits are bounded and the run still admits
@@ -220,28 +227,44 @@ type decisionWaitResolution struct {
 	hasLedger      bool
 }
 
-// The signed ledger orders writes independently of their response. An
-// exact receipt may also prove the write of the failed operation itself.
+// A receipt retires the failures it resolved. Later failures keep their
+// own first timestamp even if they arrived before that receipt's reply.
 func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitResolution) (decisionWait, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	wait, isOpen := w.byDecision[key]
-	if !isOpen {
+	waits := w.byDecision[key]
+	if len(waits) == decisionWaitNoneOpen {
 		return decisionWait{}, false
 	}
-	isNewer := resolution.ledgerSequence > wait.ledgerSequence
-	if resolution.proposalDigest != choreographyBrokerAbsentState {
-		wasAbsent, isCandidate := wait.receiptCandidates[resolution.proposalDigest]
-		if !isCandidate || (!wasAbsent && !isNewer) {
-			return decisionWait{}, false
+	digest := resolution.proposalDigest
+	if digest != choreographyBrokerAbsentState && !slices.ContainsFunc(waits, resolution.provesReceipt) {
+		return decisionWait{}, false
+	}
+	var retired []decisionWait
+	remaining := slices.DeleteFunc(waits, func(wait decisionWait) bool {
+		if !resolution.hasLedger || resolution.ledgerSequence > wait.ledgerSequence ||
+			(digest != choreographyBrokerAbsentState && resolution.provesReceipt(wait)) {
+			retired = append(retired, wait)
+			return true
 		}
-	} else if resolution.hasLedger && !isNewer {
+		return false
+	})
+	if len(retired) == decisionWaitNoneOpen {
 		return decisionWait{}, false
 	}
-	delete(w.byDecision, key)
-	w.open.Add(-decisionWaitFirst)
+	if len(remaining) == decisionWaitNoneOpen {
+		delete(w.byDecision, key)
+		w.open.Add(-decisionWaitFirst)
+	} else {
+		w.byDecision[key] = remaining
+	}
 	w.rearmLocked()
-	return *wait, true
+	return summarizeDecisionWait(retired), true
+}
+
+func (r decisionWaitResolution) provesReceipt(wait decisionWait) bool {
+	return wait.proposalDigest == r.proposalDigest &&
+		(wait.isMissInWait || r.ledgerSequence > wait.missLedgerSequence)
 }
 
 func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool) {
@@ -250,26 +273,50 @@ func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool)
 	if !w.isKeptLocked() {
 		return decisionWait{}, false, false
 	}
-	wait, isOpen := w.byDecision[failure.key]
-	if !isOpen {
-		wait = &decisionWait{since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst),
-			ledgerSequence: failure.ledgerSequence}
-		w.byDecision[failure.key] = wait
+	waits := w.byDecision[failure.key]
+	isOpened := len(waits) == decisionWaitNoneOpen
+	missLedgerSequence := failure.ledgerSequence
+	isMissInWait := isOpened
+	if !isOpened {
+		missLedgerSequence = waits[decisionWaitHeadIndex].ledgerSequence
+		isMissInWait = failure.lookupGeneration >= waits[decisionWaitHeadIndex].generation
+	}
+	waitIndex := slices.IndexFunc(waits, func(wait decisionWait) bool {
+		return wait.ledgerSequence == failure.ledgerSequence && wait.proposalDigest == failure.absentProposalDigest
+	})
+	if waitIndex == decisionWaitMissingIndex {
+		waitIndex = len(waits)
+		waits = append(waits, decisionWait{
+			since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst),
+			ledgerSequence: failure.ledgerSequence, proposalDigest: failure.absentProposalDigest,
+			missLedgerSequence: missLedgerSequence,
+		})
+		w.byDecision[failure.key] = waits
+	}
+	if isOpened {
 		w.open.Add(decisionWaitFirst)
 		if w.timer == nil {
 			w.armLocked(w.bound)
 		}
 	}
+	wait := &waits[waitIndex]
+	w.failureIndex++
+	wait.lastFailure = w.failureIndex
 	wait.node, wait.cause = failure.node, failure.err
 	wait.failures++
-	if digest := failure.absentProposalDigest; digest != choreographyBrokerAbsentState {
-		if wait.receiptCandidates == nil {
-			wait.receiptCandidates = make(map[string]bool)
+	wait.isMissInWait = wait.isMissInWait || isMissInWait
+	return summarizeDecisionWait(waits), isOpened, true
+}
+
+func summarizeDecisionWait(waits []decisionWait) decisionWait {
+	summary := decisionWait{since: waits[decisionWaitHeadIndex].since}
+	for _, wait := range waits {
+		summary.failures += wait.failures
+		if wait.lastFailure > summary.lastFailure {
+			summary.node, summary.cause, summary.lastFailure = wait.node, wait.cause, wait.lastFailure
 		}
-		wait.receiptCandidates[digest] = wait.receiptCandidates[digest] ||
-			!isOpen || failure.lookupGeneration >= wait.generation
 	}
-	return *wait, !isOpen, true
+	return summary
 }
 
 // armLocked arms the one timer for the oldest wait, due after remaining.
@@ -287,23 +334,23 @@ func (w *decisionWaits) rearmLocked() {
 		w.timer = nil
 		w.armed++
 	}
-	_, oldest, isAny := w.oldestLocked()
-	if !isAny {
+	_, oldest := w.oldestLocked()
+	if len(oldest) == decisionWaitNoneOpen {
 		return
 	}
-	w.armLocked(oldest.since.Add(w.bound).Sub(w.clock.Now()))
+	w.armLocked(oldest[decisionWaitHeadIndex].since.Add(w.bound).Sub(w.clock.Now()))
 }
 
 // oldestLocked is the wait with the earliest first failure.
-func (w *decisionWaits) oldestLocked() (decisionWaitKey, *decisionWait, bool) {
+func (w *decisionWaits) oldestLocked() (decisionWaitKey, []decisionWait) {
 	var oldestKey decisionWaitKey
-	var oldest *decisionWait
-	for key, wait := range w.byDecision {
-		if oldest == nil || wait.since.Before(oldest.since) {
-			oldestKey, oldest = key, wait
+	var oldest []decisionWait
+	for key, waits := range w.byDecision {
+		if oldest == nil || waits[decisionWaitHeadIndex].since.Before(oldest[decisionWaitHeadIndex].since) {
+			oldestKey, oldest = key, waits
 		}
 	}
-	return oldestKey, oldest, oldest != nil
+	return oldestKey, oldest
 }
 
 // takeExpired ends every wait when the timer of generation is the armed one
@@ -315,15 +362,15 @@ func (w *decisionWaits) takeExpired(generation uint64) (decisionWaitExpiry, bool
 	if !w.isKeptLocked() || generation != w.armed {
 		return decisionWaitExpiry{}, false
 	}
-	key, oldest, isAny := w.oldestLocked()
-	if !isAny {
+	key, oldest := w.oldestLocked()
+	if len(oldest) == decisionWaitNoneOpen {
 		return decisionWaitExpiry{}, false
 	}
-	if remaining := oldest.since.Add(w.bound).Sub(w.clock.Now()); remaining > decisionWaitUnbounded {
+	if remaining := oldest[decisionWaitHeadIndex].since.Add(w.bound).Sub(w.clock.Now()); remaining > decisionWaitUnbounded {
 		w.armLocked(remaining)
 		return decisionWaitExpiry{}, false
 	}
-	expired := decisionWaitExpiry{decisionWaitKey: key, wait: *oldest}
+	expired := decisionWaitExpiry{decisionWaitKey: key, wait: summarizeDecisionWait(oldest)}
 	w.endLocked()
 	return expired, true
 }
