@@ -33,8 +33,9 @@ import (
 )
 
 const (
-	recordPreflightRefusalLogText = "refusing to release: the fleet's record settings cannot carry out this plan"
-	recordPreflightPassedLogText  = "fleet record settings can carry out this plan"
+	recordPreflightUnfetchableCode = "E340"
+	recordPreflightRefusalLogText  = "refusing to release: the fleet's record settings cannot carry out this plan"
+	recordPreflightPassedLogText   = "fleet record settings can carry out this plan"
 	// recordProblemKeySeparator joins the fields one problem is told apart by;
 	// a repository name cannot contain it.
 	recordProblemKeySeparator = "\x00"
@@ -217,7 +218,7 @@ func addCheckpointProblems(add func(recordProblem), in recordPolicyPlan, need re
 		add(detachedPushProblem(in.control, control, "a control checkpoint for "+need.pkg))
 	}
 	if !owner.isPushEnabled && !owner.isTagPushEnabled {
-		add(recordProblem{repository: need.owner, setting: owner.commitSetting(need.owner, "push"),
+		add(recordProblem{code: recordPreflightUnfetchableCode, repository: need.owner, setting: owner.commitSetting(need.owner, "push"),
 			text: "does not push its release records, but repository " + in.control +
 				" pushes a checkpoint naming its release of " + need.pkg +
 				"; nobody could fetch the revision that checkpoint pins"})
@@ -266,16 +267,31 @@ func addRouteProblems(add func(recordProblem), in recordPolicyPlan, need release
 		child := in.repositories[hop.child]
 		switch {
 		case child.verificationBranch == "":
-			add(recordProblem{repository: hop.child,
+			add(recordProblem{code: recordPreflightUnfetchableCode, repository: hop.child,
 				setting: child.commitSetting(hop.child, "branch") + ", or a branch in the fleet roster",
 				text: "has no branch to verify the revision repository " + hop.parent +
 					" pins for package " + need.pkg + " against"})
 		case (isWriting[hop.child] || isSettling(hop.child)) && !child.isPushEnabled:
-			add(recordProblem{repository: hop.child, setting: child.commitSetting(hop.child, "push"),
+			add(recordProblem{code: recordPreflightUnfetchableCode, repository: hop.child, setting: child.commitSetting(hop.child, "push"),
 				text: "does not push the commit it writes for this release, but repository " + hop.parent +
 					" pushes a fleet link to it for package " + need.pkg + "; nobody could fetch the revision that link pins"})
 		}
 	}
+}
+
+// preflightRecordPlan verifies the fixed release paths before receipt recovery
+// or execution can write any records for this plan.
+func (w *workspaceRecorder) preflightRecordPlan(ctx context.Context, pl *plan.Plan) error {
+	w.setLinkPlan(pl)
+	if err := w.verifyPlannedHeads(pl); err != nil {
+		w.app.logError(err).Msg("repository changed after workspace composition")
+		return err
+	}
+	if err := w.verifyPushBranches(ctx, pl); err != nil {
+		w.app.logError(err).Msg("source repository verification failed")
+		return err
+	}
+	return w.checkRecordPolicy(ctx, pl)
 }
 
 // checkRecordPolicy runs the preflight over one plan and refuses it, in one

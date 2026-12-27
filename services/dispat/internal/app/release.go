@@ -742,6 +742,11 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 		a.logError(err).Msg(releasePinnedPlanFailureMessage)
 		return nil, err
 	}
+	if fleet != nil {
+		if err := fleet.preflightRecordPlan(ctx, pl); err != nil {
+			return nil, err
+		}
+	}
 	beforeSettlement := pl
 	replan := func(ctx context.Context, opts ReleaseOptions) (*plan.Plan, error) {
 		if fleet != nil {
@@ -757,7 +762,11 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 				return nil, a.reportPreflightFailure(err)
 			}
 		}
-		return selected(ctx, opts)
+		recomputed, err := selected(ctx, opts)
+		if err == nil && fleet != nil {
+			err = fleet.preflightRecordPlan(ctx, recomputed)
+		}
+		return recomputed, err
 	}
 	if fleet == nil {
 		pl, err = a.settleReceipts(ctx, opts, pl, replan)
@@ -779,12 +788,16 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 		if err != nil {
 			return nil, err
 		}
+		if fleet != nil {
+			if err := fleet.preflightRecordPlan(ctx, pl); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := a.finishPlanningRefs(ctx, planningRefs); err != nil {
 		return nil, a.reportPreflightFailure(err)
 	}
 	if fleet != nil {
-		fleet.setLinkPlan(pl)
 		fleet.setSnapshotPlan(pl)
 		if err := fleet.refuseRecordedVersions(pl); err != nil {
 			return nil, err
@@ -793,22 +806,6 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 	if blocked := a.releaseBlocked(pl); blocked != "" {
 		a.log.Error().Str("reason", blocked).Msg("refusing to release")
 		return nil, errors.New(blocked)
-	}
-	if fleet != nil {
-		if err := fleet.verifyPlannedHeads(pl); err != nil {
-			a.logError(err).Msg("repository changed after workspace composition")
-			return nil, err
-		}
-		if err := fleet.verifyPushBranches(ctx, pl); err != nil {
-			a.logError(err).Msg("source repository verification failed")
-			return nil, err
-		}
-		// Every repository's record settings against this plan, before any
-		// hook, build or publish command: a setting that cannot record one
-		// package must not let the packages before it publish first.
-		if err := fleet.checkRecordPolicy(ctx, pl); err != nil {
-			return nil, err
-		}
 	}
 	// The branch guard fires before any GitHub verification or hook: a run on
 	// the wrong branch is refused whatever its plan says. It sits after the
