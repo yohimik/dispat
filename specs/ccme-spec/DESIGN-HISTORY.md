@@ -2557,3 +2557,12 @@ visited-set update a 170-second bound. Mathics timed out when the bound covered 
 Each depth still expands the same ordered frontier, so the first rejection witness and the state and outcome
 counts are preserved. The six-level B search and focused witness and evaluator-failure checks passed in Mathics
 10.0.1. No claim changed. The checks have yet to run in Wolfram.
+
+## 2026-12-27: Bounded batches for the trusted folder writer checks
+
+The five trusted folder writer enumerations in `verify-math.wls` now construct their timelines under a bound and
+evaluate them in consecutive batches of at most 64. Each batch keeps the original 180-second ceiling, and the
+check confirms the same ordered partition and counts of 1,130, 525, 944, 500 and 878 before traversing it. A
+missing, malformed or unfinished batch fails its original assertion. The timeline lists are local to each
+enumeration. The checks establish the same claims and retain the existing controls and final count. All six
+focused folder checks passed in Mathics 10.0.1. Wolfram execution is pending.

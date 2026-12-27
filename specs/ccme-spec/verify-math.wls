@@ -1779,27 +1779,53 @@ folderSecondTimelinesOf[kindsList_] := Flatten[Table[
           {firstAt, 0, Length[withRead]}],
         {readAt, 0, Length[base]}]],
     {kinds, kindsList}], 5];
-folderTimelines = folderTimelinesOf[{{}, {folderCommand}, {folderFrame}, {folderRestoration},
+(* Check the exact ordered partition before traversing it. Only a completed
+   batch of passing timelines returns True to checkFiniteParts. *)
+folderTimelineBatchSize = 64;
+folderTimelineCounterexampleTag = "folderTimelineCounterexample";
+folderTimelinePart[part_] := Module[{checkedCount = 0}, Catch[
+  If[!ListQ[part] || part === {} || Length[part] > folderTimelineBatchSize,
+    Throw["invalid folder timeline batch", folderTimelineCounterexampleTag]];
+  Do[
+    If[!ListQ[timeline] || timeline === {} || !TrueQ[folderCheckExact[timeline, folderSpec]],
+      Throw[{"timeline", checkedCount + 1, timeline}, folderTimelineCounterexampleTag]];
+    checkedCount++,
+    {timeline, part}];
+  If[checkedCount === Length[part], True, {"checked timeline count", checkedCount}],
+  folderTimelineCounterexampleTag]];
+SetAttributes[checkFolderTimelines, HoldFirst];
+checkFolderTimelines[enumeration_, expectedCount_] := Block[{folderCases, folderParts, folderBuildResult},
+  folderBuildResult = CheckAbort[Check[TimeConstrained[
+    (folderCases = enumeration;
+     If[!ListQ[folderCases] || Length[folderCases] =!= expectedCount,
+       {"folder timeline count", Length[folderCases]},
+       folderParts = finiteBatches[folderCases, folderTimelineBatchSize];
+       If[ListQ[folderParts] && Flatten[folderParts, 1] === folderCases,
+         True, "incomplete or out-of-order folder timeline partition"]]),
+    180, $TimedOut], $Failed], $Aborted];
+  If[folderBuildResult === True, checkFiniteParts[folderParts, folderTimelinePart], folderBuildResult]];
+
+folderTimelineResult = checkFolderTimelines[folderTimelinesOf[{{}, {folderCommand}, {folderFrame}, {folderRestoration},
   {folderFrame, folderCommand}, {folderFrame, folderRestoration}, {folderCommand, folderRestoration},
-  {folderFrame, folderCommand, folderRestoration}}];
-folderLeaverTimelines = folderTimelinesOf[{{folderLeaver}, {folderFrame, folderLeaver},
-  {folderLeaver, folderRestoration}, {folderFrame, folderLeaver, folderRestoration}}];
-folderChurnTimelines = folderTimelinesOf[{{folderChurnCommand}, {folderFrame, folderChurnCommand},
-  {folderChurnCommand, folderRestoration}}];
-folderUncapturedTimelines = folderTimelinesOf[{{folderUncapturedCommand}, {folderFrame, folderUncapturedCommand},
-  {folderUncapturedCommand, folderRestoration}}];
-folderSecondTimelines = folderSecondTimelinesOf[{{folderFrame}, {folderRestoration}, {folderFrame, folderCommand},
-  {folderFrame, folderRestoration}}];
+  {folderFrame, folderCommand, folderRestoration}}], 1130];
 requireTrue["trusted folder writers: a revalidation reports exactly the foreign writes that persist, from what the frame and the restoration register and around each command",
-  Length[folderTimelines] == 1130 && AllTrue[folderTimelines, folderCheckExact[#, folderSpec] &]];
+  folderTimelineResult];
+folderLeaverResult = checkFolderTimelines[folderTimelinesOf[{{folderLeaver}, {folderFrame, folderLeaver},
+  {folderLeaver, folderRestoration}, {folderFrame, folderLeaver, folderRestoration}}], 525];
 requireTrue["trusted folder writers: a publication that leaves without its command opens no window",
-  Length[folderLeaverTimelines] == 525 && AllTrue[folderLeaverTimelines, folderCheckExact[#, folderSpec] &]];
+  folderLeaverResult];
+folderChurnResult = checkFolderTimelines[folderTimelinesOf[{{folderChurnCommand}, {folderFrame, folderChurnCommand},
+  {folderChurnCommand, folderRestoration}}], 944];
 requireTrue["trusted folder writers: a command that creates and deletes a file in its folder fails no check",
-  Length[folderChurnTimelines] == 944 && AllTrue[folderChurnTimelines, folderCheckExact[#, folderSpec] &]];
+  folderChurnResult];
+folderUncapturedResult = checkFolderTimelines[folderTimelinesOf[{{folderUncapturedCommand}, {folderFrame, folderUncapturedCommand},
+  {folderUncapturedCommand, folderRestoration}}], 500];
 requireTrue["trusted folder writers: a command whose end is not captured leaves its folder compared as any other",
-  Length[folderUncapturedTimelines] == 500 && AllTrue[folderUncapturedTimelines, folderCheckExact[#, folderSpec] &]];
+  folderUncapturedResult];
+folderSecondResult = checkFolderTimelines[folderSecondTimelinesOf[{{folderFrame}, {folderRestoration}, {folderFrame, folderCommand},
+  {folderFrame, folderRestoration}}], 878];
 requireTrue["trusted folder writers: a registration's close keeps the registered content only where its writer wrote after the read, so a second foreign write is reported",
-  Length[folderSecondTimelines] == 878 && AllTrue[folderSecondTimelines, folderCheckExact[#, folderSpec] &]];
+  folderSecondResult];
 requireTrue["trusted folder writers: captures around a frame, a command's folder compared with its revalidation alone or left out after it, a window open from the revalidation or compared with the command's start, a window for a publication without its command or left open after an uncaptured end, a close that keeps the open set or the registered content of a path written before the read, and a build's read during a command taken live misreport",
   !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderForeign, 2, folderForeign}, {folderFrame, folderEnd, 1}}, folderCapture] &&
