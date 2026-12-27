@@ -5779,6 +5779,138 @@ requireTrue["run-on hand-off, negative control: deferring the claim until captur
     ronTimes[late][[1]] - ronTimes[late][[2]] < row[[4]]]]]];
 $IterationLimit = ronSavedIterationLimit;
 
+(* Bounded decision wait (§28.3, vector 67). Two tasks use a three-tick
+   decision window. Each task has a deadline for each decision kind.
+   A store error, a new durable decision, a reply and a clock wake are
+   distinct events. A store can land before its error is observed. It stays
+   unconfirmed until a lookup establishes its durability. An old receipt
+   reports a store that predates the operation which started the wait.
+   Stop and timeout are absorbing outcomes of admission. *)
+dtWindow = 3;
+dtClaim = 1;
+dtContinuation = 2;
+dtResult = 3;
+dtKinds = {dtClaim, dtContinuation, dtResult};
+dtIdle = {Infinity, Infinity, Infinity};
+dtNoWaits = {dtIdle, dtIdle};
+dtInitial = {0, dtNoWaits, "admitting"};
+dtTick = {"tick", None, None};
+dtStop = {"stop", None, None};
+
+(* State: {tick, {deadlines for A, deadlines for B}, admission outcome}.
+   Each deadline row is ordered Claim, continuation Claim, Result. *)
+dtStep[{tick_, deadlines_, outcome_}, {event_, task_, kind_}, rule_] := Which[
+  outcome =!= "admitting", {tick, deadlines, outcome},
+  event === "tick", {tick + 1, deadlines,
+    If[AnyTrue[Flatten[deadlines], IntegerQ[#] && tick + 1 >= # &], "decision timeout", outcome]},
+  event === "stop", {tick, dtNoWaits, "stopped"},
+  MemberQ[{"store failed", "store error after durability"}, event] && MemberQ[dtKinds, kind] &&
+      (deadlines[[task, kind]] === Infinity || rule === "reset on retry"),
+    {tick, ReplacePart[deadlines, {task, kind} -> tick + dtWindow], outcome},
+  event === "decision stored" || event === "new store discovered" ||
+      (MemberQ[{"old receipt lookup", "old receipt replay"}, event] && rule === "settle on old receipt"),
+    {tick, Switch[rule,
+      "clear all tasks", dtNoWaits,
+      "clear all kinds", ReplacePart[deadlines, task -> dtIdle],
+      _, ReplacePart[deadlines, {task, kind} -> Infinity]], outcome},
+  True, {tick, deadlines, outcome}];
+dtTrace[events_, rule_ : "spec"] := FoldList[dtStep[#1, #2, rule] &, dtInitial, events];
+dtFinish[events_, rule_ : "spec"] := Last[dtTrace[events, rule]];
+dtFailA = {"store failed", 1, dtClaim};
+dtFailB = {"store failed", 2, dtClaim};
+dtFailResultA = {"store failed", 1, dtResult};
+dtStoreA = {"decision stored", 1, dtClaim};
+dtStoreB = {"decision stored", 2, dtClaim};
+dtStoreResultA = {"decision stored", 1, dtResult};
+dtReplyA = {"reply", 1, dtClaim};
+dtSilence = ConstantArray[dtTick, dtWindow];
+
+requireTrue["decision wait: the first failed Claim, continuation Claim or Result store starts its deadline and a reply opens no wait",
+  dtFinish[{dtTick, dtReplyA, dtTick}] === {2, dtNoWaits, "admitting"} &&
+    And @@ Table[dtFinish[{dtTick, dtReplyA, dtTick, {"store failed", 1, kind}}] ===
+      {2, {ReplacePart[dtIdle, kind -> 2 + dtWindow], dtIdle}, "admitting"}, {kind, {1, 2, 3}}]];
+
+requireTrue["decision wait: same-kind retries and replies leave the first failed-store deadline unchanged",
+  And @@ Table[With[{failure = {"store failed", 1, kind}},
+    dtFinish[{failure, dtReplyA, dtTick, failure, dtReplyA, dtTick, failure}] ===
+      {2, {ReplacePart[dtIdle, kind -> dtWindow], dtIdle}, "admitting"}], {kind, {1, 2, 3}}]];
+
+requireTrue["decision wait: a fresh matching store clears its wait before any reply, and a later failure can start a new wait",
+  And @@ Table[With[{failure = {"store failed", 1, kind}, store = {"decision stored", 1, kind}},
+    dtFinish[Join[{failure, dtTick, store}, dtSilence]] === {1 + dtWindow, dtNoWaits, "admitting"} &&
+    dtFinish[{failure, dtTick, store, dtTick, failure}] ===
+      {2, {ReplacePart[dtIdle, kind -> 2 + dtWindow], dtIdle}, "admitting"}], {kind, {1, 2, 3}}]];
+
+requireTrue["decision wait: discovering that the store reported as failed actually landed confirms settlement",
+  With[{errorAfterStore = {"store error after durability", 1, dtResult},
+      matchingReceipt = {"new store discovered", 1, dtResult}},
+    dtFinish[{errorAfterStore, dtTick}] === {1, {{Infinity, Infinity, dtWindow}, dtIdle}, "admitting"} &&
+    dtFinish[Join[{errorAfterStore, dtTick, matchingReceipt}, dtSilence]] ===
+      {1 + dtWindow, dtNoWaits, "admitting"} &&
+    dtFinish[Join[{dtFailResultA, dtTick, matchingReceipt}, dtSilence]] ===
+      {1 + dtWindow, dtNoWaits, "admitting"}]];
+
+requireTrue["decision wait: storing a decision for one task preserves the other task's deadline",
+  dtFinish[{dtFailA, dtTick, dtStoreB}] === {1, {{dtWindow, Infinity, Infinity}, dtIdle}, "admitting"} &&
+  dtFinish[Join[{dtFailA, dtTick, dtFailB, dtStoreA}, dtSilence]] ===
+    {1 + dtWindow, {dtIdle, {1 + dtWindow, Infinity, Infinity}}, "decision timeout"}];
+
+requireTrue["decision wait: two kinds on the same task keep independent deadlines",
+  dtFinish[{dtFailA, dtTick, dtFailResultA, dtStoreA}] ===
+    {1, {{Infinity, Infinity, 1 + dtWindow}, dtIdle}, "admitting"} &&
+  dtFinish[Join[{dtFailA, dtTick, dtFailResultA, dtStoreA}, dtSilence]] ===
+    {1 + dtWindow, {{Infinity, Infinity, 1 + dtWindow}, dtIdle}, "decision timeout"}];
+
+requireTrue["decision wait: with two armed deadlines the earlier one ends the run even after repeated replies and before a later store",
+  dtFinish[{dtFailB, dtTick, dtFailA, dtTick, dtReplyA, dtReplyA, dtTick, dtStoreB}] ===
+    {dtWindow, {{1 + dtWindow, Infinity, Infinity}, {dtWindow, Infinity, Infinity}}, "decision timeout"}];
+
+requireTrue["decision wait: looking up or replaying an old Claim receipt preserves a later Result's deadline",
+  And @@ Table[With[{history = {dtStoreA, dtTick, dtFailResultA, dtTick, {event, 1, dtClaim}},
+      pending = {{Infinity, Infinity, 1 + dtWindow}, dtIdle}},
+    dtFinish[history] === {2, pending, "admitting"} &&
+    dtFinish[Join[history, Rest[dtSilence]]] === {1 + dtWindow, pending, "decision timeout"}],
+    {event, {"old receipt lookup", "old receipt replay"}}]];
+
+requireTrue["decision wait: the run fails at the deadline without another request, including if the failed request got a reply",
+  With[{trace = dtTrace[Join[{dtFailA, dtReplyA}, dtSilence]], pending = {{dtWindow, Infinity, Infinity}, dtIdle}},
+    trace[[-2]] === {dtWindow - 1, pending, "admitting"} &&
+    Last[trace] === {dtWindow, pending, "decision timeout"} &&
+    dtFinish[Prepend[dtSilence, dtFailA]] === {dtWindow, pending, "decision timeout"}]];
+
+requireTrue["decision wait: stopping admission disarms the wait and creates no second timeout failure",
+  dtFinish[Join[{dtFailA}, Most[dtSilence], {dtStop, dtFailB}, dtSilence]] ===
+    {dtWindow - 1, dtNoWaits, "stopped"} &&
+  dtFinish[Join[Prepend[dtSilence, dtFailA], {dtStop}]] ===
+    {dtWindow, {{dtWindow, Infinity, Infinity}, dtIdle}, "decision timeout"}];
+
+(* Relative to the clock, one more tick and retry returns the mutant to the
+   same wait with the full window left. That cycle can repeat indefinitely. *)
+dtRelative[{tick_, deadlines_, outcome_}] := {Map[# - tick &, deadlines, {2}], outcome};
+requireTrue["decision wait, negative control: resetting the deadline on each retry keeps a permanent store failure alive",
+  With[{events = Join[{dtFailA}, Flatten[ConstantArray[{dtTick, dtFailA}, dtWindow + 1], 1]],
+      opened = dtFinish[{dtFailA}, "reset on retry"]},
+    dtFinish[events][[3]] === "decision timeout" &&
+    dtRelative[dtFinish[events, "reset on retry"]] === {{{dtWindow, Infinity, Infinity}, dtIdle}, "admitting"} &&
+    dtRelative[dtStep[dtStep[opened, dtTick, "reset on retry"], dtFailA, "reset on retry"]] === dtRelative[opened]]];
+
+requireTrue["decision wait, negative control: clearing every deadline on another task's durable decision loses the first wait",
+  With[{events = Join[{dtFailA, dtTick, dtStoreB}, dtSilence]},
+    dtFinish[events][[3]] === "decision timeout" &&
+    dtFinish[events, "clear all tasks"] === {1 + dtWindow, dtNoWaits, "admitting"}]];
+
+requireTrue["decision wait, negative control: clearing by task alone loses a wait of another kind",
+  With[{events = Join[{dtFailResultA, dtTick, dtStoreA}, dtSilence]},
+    dtFinish[events][[3]] === "decision timeout" &&
+    dtFinish[events, "clear all kinds"] === {1 + dtWindow, dtNoWaits, "admitting"}]];
+
+requireTrue["decision wait, negative control: treating an old same-kind lookup or replay as fresh loses the later wait",
+  And @@ Table[With[{events = Join[{dtStoreResultA, dtTick, dtFailResultA, dtTick, {event, 1, dtResult}},
+      Rest[dtSilence]]},
+    dtFinish[events] === {1 + dtWindow, {{Infinity, Infinity, 1 + dtWindow}, dtIdle}, "decision timeout"} &&
+    dtFinish[events, "settle on old receipt"] === {1 + dtWindow, dtNoWaits, "admitting"}],
+    {event, {"old receipt lookup", "old receipt replay"}}]];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},

@@ -2942,3 +2942,29 @@ Section 28.3 now cites the progress conditions in §13.11 beside the run-on term
 model checks termination with at most one executing-node crash and, independently, at most one unpersisted
 decision lost at a first-node restart. Its unlimited-loss cycle is a negative control. The protocol has no
 restart limit. The unchanged model passed all 35 assertions in Mathics 10.0.1.
+
+## 2026-12-27: A decision the first node cannot store stalls for a bounded time
+
+Section 28.3 says that a disconnected first node stalls new claims and admission, and said nothing of how long. When
+the first node's store or the coordination repository kept failing while it decided a node's Claim, continuation Claim
+or Result, without refusing a write for good, for example a listing of a task branch that kept failing or a store that
+stopped answering, each attempt was answered as unsettled. The run neither finished nor failed, and a node that
+stopped submitting, as one does after its report window, did not end it either.
+
+Section 28.3 now bounds that stall by `execution.timeouts.decision`, counted from the first failure to store a decision
+for the task and kind. Failures include reads and writes of the first node's store or the coordination repository
+needed to decide the proposal. A refusal or stale-proposal answer defined by the protocol starts no wait. Only a new
+durable decision of the same kind for the same task clears the deadline. The node's resubmission or another node's
+proposal can produce that decision. A later lookup can also establish that the exact operation first reported as
+failed actually stored the decision. Replaying a receipt already durable before that operation leaves the deadline
+unchanged. The earliest outstanding deadline ends the run
+even if no further attempt arrives. Once the run stops admitting claims it follows the cancellation bound. The first
+node's own Claims and Results count as any node's.
+
+Vector 67 and the mathematical check distinguish a fresh durable decision from its reply and receipt replay. The check
+uses two tasks, all three decision kinds and a three-tick window. It checks the original deadlines of overlapping waits,
+expiry without another request and stopping admission before expiry. Receipt lookups and replays leave a later Result's
+deadline armed, including replays from the same kind. The controls demonstrate how moving a deadline on retries,
+clearing it for another task or kind, or treating a same-kind replay as fresh can hide a timeout. The model ends at the admission outcome. Shutdown, cancellation, failures
+within a single in-flight storage operation and restart behavior follow their own rules. The block passes in Mathics
+10.0.1 and has not been run in Wolfram.

@@ -11506,6 +11506,12 @@ different task or node of its own choice. It atomically persists accepted claim 
 authoritative CAS domain, then returns an exact signed receipt. Execution also requires the worker to create and
 confirm the exact remote OID of its signed pending ref from that Claim before any command or hook starts. A
 disconnected first node stalls new claims and admission; it is a persistence dependency, not central task selection.
+In every mode that stall is bounded. The first failed store of a decision on a Claim, continuation Claim or Result
+starts a deadline for that task and decision kind at `execution.timeouts.decision` after the failure. Further failures
+of the same kind for that task leave its deadline in place. Only a newly durable decision of the same kind for the same task clears the deadline. This includes a store
+first reported as failed whose durability a later lookup establishes. A reply or replay of a decision already
+durable before the operation that first started the wait leaves the deadline in place. The first node ends
+the run as a failure at the earliest outstanding deadline if the run still admits claims.
 The orchestrator cannot certify a peer's actual free local slots from a timestamp: the peer enforces and
 attests its own cross-run limit. A failed attempt is not a logical terminal failure until its retry/exhaustion
 decision is durable. First-node local work uses the same broker rules.
@@ -12658,6 +12664,18 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     of task 2. With `execution.runOn: false`, in `interpretation` and `hybrid`, or where an initially admitted node does
     not implement protocol 6, the bootstrap signs protocol 5 without run-on claims, A proposes none and the run is the
     one vector 61 describes.
+
+67. In each mode, fail the first store of a decision on a Claim, continuation Claim or Result of task A. An
+    unsettled reply, a repeated failure, a durable decision for another task and a durable decision of another
+    kind for A leave the original deadline in place. With no further request for A, the first node fails the
+    run at that deadline if it still admits claims. In a separate run, store a decision of the failed kind for
+    A before the deadline and drop its reply. That wait ends when the decision becomes durable. If a later
+    lookup discovers that the very store reported as failed actually landed, that lookup ends the wait.
+    With waits pending for different kinds or tasks,
+    the earliest outstanding deadline fails the run. Look up or replay A's earlier signed Claim receipt after
+    a later Result decision for A fails to store. The Result wait stays armed. A replay of a receipt of the
+    failed kind that was already durable before the operation that started its wait also leaves the wait armed. If the run stops
+    admitting claims before the deadline, the cancellation bound governs the stop without a second failure.
 
 ### 28.9 Operational diagnostics
 
