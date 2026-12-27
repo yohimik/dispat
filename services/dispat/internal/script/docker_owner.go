@@ -142,7 +142,9 @@ func (r *DockerRuntime) sweepTasks(parent context.Context) {
 		r.log.Warn(taskListWarning, logger.Duration(dockerDurationKey, time.Since(started)))
 		return
 	}
-	r.log.Debug(taskListComplete, logger.Duration(dockerDurationKey, time.Since(started)))
+	if r.log.IsEnabled(logger.LevelDebug) {
+		r.log.Debug(taskListComplete, logger.Duration(dockerDurationKey, time.Since(started)))
+	}
 	for row := range strings.SplitSeq(rows.String(), taskLineSeparator) {
 		if ctx.Err() != nil {
 			return
@@ -152,7 +154,9 @@ func (r *DockerRuntime) sweepTasks(parent context.Context) {
 		}
 		candidate := owner.judge(row)
 		id := logger.Str(taskContainerKey, candidate.id)
-		r.log.Debug(taskOwnerDebug, id, logger.Int(taskPIDKey, candidate.pid), logger.Str(taskVerdictKey, candidate.verdict))
+		if r.log.IsEnabled(logger.LevelDebug) {
+			r.log.Debug(taskOwnerDebug, id, logger.Int(taskPIDKey, candidate.pid), logger.Str(taskVerdictKey, candidate.verdict))
+		}
 		if candidate.verdict != taskOwnerDead {
 			continue
 		}
