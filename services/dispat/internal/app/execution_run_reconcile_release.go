@@ -72,30 +72,81 @@ const (
 // native effect cannot be resumed by this cleanup path.
 func (a *App) reconcileCompletedRelease(ctx context.Context,
 	journal *firstRunJournal, identity firstRunIdentity) (err error) {
+	opened, err := a.openRetainedRelease(ctx, journal, identity, false)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, opened.plan.close())
+	}()
+	localEffects, err := requireNormalRetainedSeal(ctx, opened.persist, opened.retained.Carrier.Tasks, a.log, identity.Run)
+	if err != nil {
+		return err
+	}
+	if err := a.verifyRetainedReleaseEffects(ctx, retainedReleaseEffectOptions{
+		Identity:     identity,
+		Binding:      opened.bootstrap.ChoreographyRunBinding,
+		Mailbox:      opened.mailbox,
+		Repositories: opened.bootstrap.PinnedInputs.Repositories,
+		Plan:         opened.plan,
+		Tasks:        opened.retained.Carrier.Tasks,
+		Events:       localEffects,
+	}); err != nil {
+		return err
+	}
+	if err := a.recoverPriorRunNodeSlots(ctx, priorRunNodeSlotRecoveryOptions{
+		Identity: identity,
+		Roster:   opened.retained.Roster,
+		Mailbox:  opened.mailbox,
+		Signer:   opened.signer,
+		Limits:   opened.limits,
+	}); err != nil {
+		return err
+	}
+	// The lock may already have been deleted when the process died. Exact
+	// compare-and-delete accepts that absence, and refuses any foreign owner.
+	if err := reconcileUnstartedReleaseLocksWithGit(ctx, identity, a.git); err != nil {
+		return err
+	}
+	return journal.markCompleted()
+}
+
+type openedRetainedRelease struct {
+	bootstrap execution.RunBootstrap
+	retained  execution.RetainedChoreographyIdentity
+	mailbox   *execution.GitMailbox
+	persist   *execution.GitChoreographyPersist
+	plan      *peerReleasePlan
+	signer    *execution.Signer
+	limits    execution.TransferLimits
+}
+
+func (a *App) openRetainedRelease(ctx context.Context, journal *firstRunJournal,
+	identity firstRunIdentity, readOnly bool) (result *openedRetainedRelease, err error) {
 	settings := a.cfg.Execution
 	if settings == nil || settings.SecretEnv == retainedRunAbsentValueText {
-		return fmt.Errorf(retainedReleaseMissingSecretReferenceErrorFormat, identity.Run)
+		return nil, fmt.Errorf(retainedReleaseMissingSecretReferenceErrorFormat, identity.Run)
 	}
 	signer, err := execution.NewSigner(os.Getenv(settings.SecretEnv))
 	if err != nil {
-		return fmt.Errorf(retainedReleaseSigningKeyUnavailableErrorFormat, err)
+		return nil, fmt.Errorf(retainedReleaseSigningKeyUnavailableErrorFormat, err)
 	}
 	limits := formatTransferLimits(settings)
 	local := execution.NewGitMailbox(retainedRunAbsentValueText, a.git, signer, a.log)
 	bootstrap, err := local.ReadChoreographyBootstrap(ctx, identity.BootstrapOID,
 		int64(limits.MaxManifestBytes), limits.MaxPackBytes)
 	if err != nil {
-		return fmt.Errorf(retainedReleaseBootstrapUnauthenticErrorFormat, err)
+		return nil, fmt.Errorf(retainedReleaseBootstrapUnauthenticErrorFormat, err)
 	}
 	binding := bootstrap.ChoreographyRunBinding
 	if !execution.DistributionMode(bootstrap.Mode).IsValid() || binding.Run != identity.Run ||
 		binding.Generation != identity.Generation ||
 		bootstrap.ReturnEndpoint != identity.Endpoint ||
 		bootstrap.ReturnCertSHA256 != identity.CertPin {
-		return fmt.Errorf(retainedReleaseBootstrapIdentityMismatchError)
+		return nil, fmt.Errorf(retainedReleaseBootstrapIdentityMismatchError)
 	}
 	if _, err := decodePinnedReleaseSelection(bootstrap.PinnedInputs.Selection); err != nil {
-		return fmt.Errorf(retainedReleaseSelectionMismatchErrorFormat, err)
+		return nil, fmt.Errorf(retainedReleaseSelectionMismatchErrorFormat, err)
 	}
 	mailbox := execution.NewGitMailbox(bootstrap.CoordinationEndpoint, a.git, signer, a.log)
 	retained, err := execution.ReadRetainedChoreographyIdentity(ctx,
@@ -103,10 +154,10 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 			BootstrapOID: identity.BootstrapOID, MaxDocumentBytes: int64(limits.MaxManifestBytes),
 			MaxTagBytes: limits.MaxPackBytes})
 	if err != nil {
-		return fmt.Errorf(retainedReleaseLedgerReadMismatchErrorFormat, err)
+		return nil, fmt.Errorf(retainedReleaseLedgerReadMismatchErrorFormat, err)
 	}
 	if retained.Ledger.OID != identity.LedgerRootOID {
-		return fmt.Errorf(retainedReleaseLedgerIdentityMismatchError)
+		return nil, fmt.Errorf(retainedReleaseLedgerIdentityMismatchError)
 	}
 	ledger, roster := retained.Ledger, retained.Roster
 	sources := make(map[string]string, len(bootstrap.PinnedInputs.Repositories))
@@ -119,25 +170,27 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		MaxPackBytes:        limits.MaxPackBytes, Log: a.log, Clock: a.clk,
 	})
 	if err != nil {
-		return fmt.Errorf(retainedReleaseReplanFailureErrorFormat, err)
+		return nil, fmt.Errorf(retainedReleaseReplanFailureErrorFormat, err)
 	}
 	defer func() {
-		err = errors.Join(err, private.close())
+		if result == nil {
+			err = errors.Join(err, private.close())
+		}
 	}()
 	recomputedSpecs, err := private.interpretedReleaseSpecs(roster)
 	if err != nil {
-		return fmt.Errorf(retainedReleaseRosterPolicyErrorFormat, err)
+		return nil, fmt.Errorf(retainedReleaseRosterPolicyErrorFormat, err)
 	}
 	applyChoreographyRetrySafety(recomputedSpecs, bootstrap.JoinPolicy.RetryAfterUncertainAttempt)
 	applyChoreographyAttemptLimit(recomputedSpecs, bootstrap.JoinPolicy)
 	if err := bindSignedInputIdentity(bootstrap, recomputedSpecs); err != nil {
-		return err
+		return nil, err
 	}
 	if bootstrap.Mode == hybridModeName {
 		if err := execution.BindChoreographyHybridPolicy(execution.ChoreographyLogicalGraphInventory{
 			Binding: binding, SemanticGraphDigest: retained.Carrier.SemanticGraphDigest, Tasks: recomputedSpecs,
 		}, &bootstrap.PinnedInputs); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	specs := retained.Carrier.Tasks
@@ -147,9 +200,12 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		RecomputedPackages: releaseChoreographyPackagePolicies(private.compiled),
 		SignedPackages:     retained.Carrier.PackagePolicies,
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	verifyFirst := func(context.Context) error {
+		if readOnly {
+			return fmt.Errorf(retirementFeedWriteRefused)
+		}
 		loaded, readErr := journal.read()
 		if readErr != nil {
 			return fmt.Errorf(retainedReleaseOwnershipLostErrorFormat, readErr)
@@ -177,7 +233,7 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		Tasks:             specs, Templates: retained.Carrier.Templates,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	nodes := make(map[string]int, len(roster.Nodes))
 	first := retainedRunAbsentValueText
@@ -191,6 +247,10 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 	for _, budget := range roster.Budgets {
 		budgets[budget.Name] = budget.Capacity
 	}
+	var replay execution.ChoreographyPersistable = persist
+	if readOnly {
+		replay = retirementReplay{persist}
+	}
 	if _, err := execution.RecoverFirstNodeBroker(ctx, execution.FirstNodeBrokerOptions{
 		Binding: binding, GraphRootOID: retained.GraphRootOID,
 		InitialMembershipEpochOID: retained.InitializationCompleteOID,
@@ -199,40 +259,14 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		NodeCapacity: nodes, Budgets: budgets, ClaimsAhead: bootstrap.ClaimsAhead,
 		CancelResponseDuration: config.ResolveExecutionDurations(a.cfg.Execution).Cancel,
 		Clock:                  a.clk,
-		OutcomePolicy:          private.compiled.NewOutcomeEvaluator(), Persist: persist,
+		OutcomePolicy:          private.compiled.NewOutcomeEvaluator(), Persist: replay,
 	}); err != nil {
-		return fmt.Errorf(retainedReleaseBrokerReplayErrorFormat, err)
+		return nil, fmt.Errorf(retainedReleaseBrokerReplayErrorFormat, err)
 	}
-	localEffects, err := requireNormalRetainedSeal(ctx, persist, specs, a.log, identity.Run)
-	if err != nil {
-		return err
-	}
-	if err := a.verifyRetainedReleaseEffects(ctx, retainedReleaseEffectOptions{
-		Identity:     identity,
-		Binding:      binding,
-		Mailbox:      mailbox,
-		Repositories: bootstrap.PinnedInputs.Repositories,
-		Plan:         private,
-		Tasks:        specs,
-		Events:       localEffects,
-	}); err != nil {
-		return err
-	}
-	if err := a.recoverPriorRunNodeSlots(ctx, priorRunNodeSlotRecoveryOptions{
-		Identity: identity,
-		Roster:   roster,
-		Mailbox:  mailbox,
-		Signer:   signer,
-		Limits:   limits,
-	}); err != nil {
-		return err
-	}
-	// The lock may already have been deleted when the process died. Exact
-	// compare-and-delete accepts that absence, and refuses any foreign owner.
-	if err := reconcileUnstartedReleaseLocksWithGit(ctx, identity, a.git); err != nil {
-		return err
-	}
-	return journal.markCompleted()
+	return &openedRetainedRelease{
+		bootstrap: bootstrap, retained: retained, mailbox: mailbox, persist: persist,
+		plan: private, signer: signer, limits: limits,
+	}, nil
 }
 
 type retainedReleaseEffectOptions struct {

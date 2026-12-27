@@ -36,6 +36,7 @@ const (
 	cmdPreview     = "preview"     // print one package's pending release notes
 	cmdCompute     = "compute"     // derive the graph and the baselines from manifests
 	cmdDiagnostics = "diagnostics" // diagnose one commit message, without repository discovery
+	cmdRecover     = "recover"     // retire the retained locator of a stopped run
 	cmdSemver      = "semver"      // parse or build one semantic version without a workspace
 	// cmdChoreographer serves the tasks an orchestrator addressed to this node. It
 	// is the one command that starts nothing and finishes nothing: it reads
@@ -578,6 +579,12 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		}
 		if len(rest) > 1 {
 			log.Error().Strs("args", rest[1:]).Msg("unexpected arguments")
+			return true
+		}
+	case cmdRecover:
+		if len(rest) != 2 || rest[1] != retireRunAction {
+			log.Error().Msg(retireRunUsageError)
+			usage(inv.cmd)
 			return true
 		}
 	case cmdDiagnostics:

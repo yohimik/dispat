@@ -268,6 +268,37 @@ the version stage updates that range to the published provider version (`W197`).
 [the auto-version reconciliation](../../configuration/autoversion.md#picking-up-providers-released-without-you), not a
 release triggered by the provider.
 
+### Retire a stopped distributed release
+
+If the next release reports that the prior run has no normal signed seal, use the same checkout and first-node
+account that started the run. Keep its journal, signing configuration, mailbox and node-slot state available.
+Checkout retirement requires a supported Unix checkout. Use the run ID from the refusal.
+
+```console
+dispat recover retire-run --run <run>
+```
+
+Before retiring the run, settle every accepted pickup against the signed stop on that run's ledger. A pickup must
+have its own verified settlement or a stop that prevents it from acting later. If a peer is still polling the
+stopped run, stop it through its normal shutdown path and check that its pickup is settled. dispat can give back
+a retained first-node slot when it can write a durable disposition under the original capacity authority from
+verified finality for that exact slot.
+
+The command verifies exact native Git release records. It can also establish no effect when the signed ledger
+shows that the publication never received a claim and its native Git destination has no tag for that version.
+A destination that currently shows no artifact is insufficient if a request may still be outstanding. An accepted
+publication through a script or GitHub requires destination evidence that this command cannot verify. The command
+keeps the checkout blocked when a pickup, slot, publication or release record cannot be verified. For an unresolved
+publication, the refusal identifies the task and destination and explains which evidence is missing. Unverifiable
+first-node hooks also prevent retirement.
+
+dispat saves the retirement proof, returns the exact locks recorded for the run, then retires the checkout's
+locator. The lock remotes must support atomic ref updates and allow writes under `refs/dispat/retirement-locks/`
+so each lock return and its receipt reach the remote together. Rerun the same command after an interruption.
+If a lock was replaced, dispat preserves the replacement and refuses retirement. The old ledger, task outcomes
+and release records are preserved. After a successful retirement, the next plan accounts for recorded versions
+and can still propose versions whose publication had no effect.
+
 ### After upgrading dispat
 
 A distributed run is retired by the release that started it. If a run sealed by the previous release is still

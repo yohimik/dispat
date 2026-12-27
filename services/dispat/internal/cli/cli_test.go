@@ -368,6 +368,7 @@ func TestEveryDocumentedFlagIsAccepted(t *testing.T) {
 		cmdInit:         {"init"},
 		cmdPreview:      {"preview"},
 		cmdDiagnostics:  {"diagnostics", "feat: accepted"},
+		cmdRecover:      {"recover", "retire-run", "--run", "0123456789abcdef0123456789abcdef"},
 		cmdSemver:       {"semver", "build", "1", "2", "3"},
 		cmdChangelog:    {"changelog"},
 		cmdAutoversion:  {"autoversion"},

@@ -440,6 +440,13 @@ command composes the whole fleet as it is now.`,
 			"--network <name> uses that entry of execution.decentralized.sonic.networks instead of its network, for example to fund a testnet job.",
 		flags: []string{"reward", config.NetworkFlag}},
 	{
+		name:  cmdRecover,
+		args:  retireRunAction,
+		short: "retire the checkout locator of an externally reconciled stopped run",
+		long:  "Use dispat recover retire-run --run <run> from the original checkout after settling the stopped run. The signed ledger, native publication evidence and physical slots must all support retirement.",
+		flags: []string{retireRunFlag},
+	},
+	{
 		name:  cmdChoreographer,
 		short: "serve the tasks an orchestrator addressed to this node",
 		long:  workerCompiledUsageText,

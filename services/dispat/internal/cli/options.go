@@ -41,6 +41,8 @@ type options struct {
 	// miner, marketplace, release and run: the entry of a named sonic block this invocation uses
 	sonicNetwork *string
 
+	retirementRunIDs *[]string
+
 	// preview
 	pvChangelog, pvGithub *bool
 
@@ -155,6 +157,7 @@ func declareFlags(fs *pflag.FlagSet) *options {
 	o.declareSemverFlags(fs)
 	o.declareSonicFlags(fs)
 	o.declareReleaseFlags(fs)
+	o.retirementRunIDs = fs.StringArray(retireRunFlag, nil, "recover retire-run: the original run ID from the retained checkout")
 	o.declareHelpFlags(fs)
 	return o
 }

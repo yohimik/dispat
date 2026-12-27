@@ -261,6 +261,9 @@ var foreignFlagHints = map[foreignFlag]string{
 // fills in write and reps for the commands whose flags carry a request.
 func (r *runner) validateFlags() (int, bool) {
 	cmd := r.inv.cmd
+	if cmd == cmdRecover {
+		return r.validateRetirementRun()
+	}
 	if code, done := r.validateWorkerLinks(); done {
 		return code, true
 	}
@@ -1327,6 +1330,8 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 		DistributionMode: public.DistributionMode(*o.distributionMode), ReturnEndpoint: *o.returnEndpoint,
 		ReturnListen: *o.returnListen}
 	switch r.inv.cmd {
+	case cmdRecover:
+		return r.runRetirement(ctx, a, log)
 	case cmdStatus:
 		// A clean plan that releases nothing is exit 3, apart from exit 1's
 		// real failures, so a pipeline can gate on --require-release without
@@ -1542,7 +1547,7 @@ func (r *runner) refuseWorkerAuthority(log zerolog.Logger) (int, bool) {
 // is exactly what a placement decision must not be.
 func isRefusedUnderWorkerAuthority(command string) bool {
 	switch command {
-	case cmdRelease, cmdCommit, cmdGithub, cmdChangelog, cmdAutoversion, cmdCompute, cmdChoreographer, cmdMarketplace, cmdMiner:
+	case cmdRelease, cmdCommit, cmdGithub, cmdChangelog, cmdAutoversion, cmdCompute, cmdChoreographer, cmdRecover, cmdMarketplace, cmdMiner:
 		return true
 	}
 	return false

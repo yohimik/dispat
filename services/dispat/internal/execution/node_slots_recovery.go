@@ -202,6 +202,16 @@ func (w *Worker) RecoverHeldNodeSlotsForRun(ctx context.Context, run string) err
 	return w.recoverHeldNodeSlots(ctx, run)
 }
 
+// RecoverHeldNodeSlotsForRetirement authenticates the same retained finality
+// as ordinary recovery, with a caller-provided durable disposition operation.
+func (w *Worker) RecoverHeldNodeSlotsForRetirement(ctx context.Context, run string,
+	settle func(context.Context, NodeSlotLease, string) error) error {
+	if run == nodeSlotAbsentIdentityText || settle == nil {
+		return fmt.Errorf(nodeSlotRecoveryRunMissingErrorText)
+	}
+	return w.recoverHeldNodeSlotsIn(ctx, nodeSlotRecoveryScope{run: run, settle: settle})
+}
+
 func (w *Worker) recoverHeldNodeSlots(ctx context.Context, onlyRun string) error {
 	return w.recoverHeldNodeSlotsIn(ctx, nodeSlotRecoveryScope{run: onlyRun})
 }
@@ -212,11 +222,18 @@ type nodeSlotRecoveryScope struct {
 	run       string
 	leases    map[string]struct{}
 	isServing bool
+	settle    func(context.Context, NodeSlotLease, string) error
 }
 
 func (w *Worker) recoverHeldNodeSlotsIn(ctx context.Context, scope nodeSlotRecoveryScope) error {
 	if w == nil || w.NodeSlots == nil {
 		return nil
+	}
+	settle := scope.settle
+	if settle == nil {
+		settle = func(ctx context.Context, lease NodeSlotLease, evidence string) error {
+			return w.NodeSlots.ReleaseSettled(ctx, lease.ID, evidence)
+		}
 	}
 	held, err := w.NodeSlots.Held(ctx)
 	if err != nil {
@@ -429,7 +446,7 @@ func (w *Worker) recoverHeldNodeSlotsIn(ctx context.Context, scope nodeSlotRecov
 					return fmt.Errorf(nodeSlotExactDecisionMissingErrorFormat, err)
 				}
 			}
-			if err := w.NodeSlots.ReleaseSettled(ctx, state.lease.ID, evidence); err != nil {
+			if err := settle(ctx, state.lease, evidence); err != nil {
 				return err
 			}
 		}
@@ -441,8 +458,7 @@ func (w *Worker) recoverHeldNodeSlotsIn(ctx context.Context, scope nodeSlotRecov
 				*state.lease.Intent.NativeRecovery, *state.finality); err != nil {
 				return fmt.Errorf(nodeSlotNativeFinalityMissingErrorFormat, err)
 			}
-			if err := w.NodeSlots.ReleaseSettled(ctx, state.lease.ID,
-				state.finality.TaskOID); err != nil {
+			if err := settle(ctx, state.lease, state.finality.TaskOID); err != nil {
 				return err
 			}
 		}
