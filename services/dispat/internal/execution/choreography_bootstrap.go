@@ -4,6 +4,7 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,6 +19,7 @@ import (
 )
 
 const choreographyBootstrapKind MessageKind = "choreography-bootstrap"
+const choreographyBootstrapJSONNull = "null"
 const ChoreographyProtocolVersion = 3
 
 // ObjectStoreDir identifies the verified local cache holding fetched
@@ -80,8 +82,7 @@ func (m *GitMailbox) PrepareChoreographyBootstrap(ctx context.Context,
 	opts ChoreographyBootstrapOptions) (string, error) {
 	if m == nil || opts.Bootstrap == nil || !isChoreographyBootstrapPolicySigned(*opts.Bootstrap) ||
 		!opts.Bootstrap.ChoreographyRunBinding.valid() || opts.MaxDocumentBytes <= bootstrapNoObjectBytes ||
-		opts.MaxTagBytes <= bootstrapNoObjectBytes || len(opts.Bootstrap.PinnedInputs.Repositories) == bootstrapNoEntriesCount ||
-		len(opts.Bootstrap.PinnedInputs.Selection) == bootstrapNoEntriesCount || len(opts.Bootstrap.PinnedInputs.Options) == bootstrapNoEntriesCount ||
+		opts.MaxTagBytes <= bootstrapNoObjectBytes || !validChoreographyBootstrapPinnedInputs(opts.Bootstrap.PinnedInputs) ||
 		len(opts.Bootstrap.TagClosurePacks) != bootstrapNoEntriesCount {
 		return bootstrapAbsentIdentityText, fmt.Errorf(bootstrapIncompleteErrorText)
 	}
@@ -291,9 +292,7 @@ func (m *GitMailbox) ReadChoreographyBootstrap(ctx context.Context, oid string,
 	if _, err := NewDistributionPolicy(bootstrap); err != nil {
 		return RunBootstrap{}, &Rejection{Reason: ReasonUnreadable}
 	}
-	if !bootstrap.ChoreographyRunBinding.valid() ||
-		len(bootstrap.PinnedInputs.Repositories) == bootstrapNoEntriesCount ||
-		len(bootstrap.PinnedInputs.Selection) == bootstrapNoEntriesCount || len(bootstrap.PinnedInputs.Options) == bootstrapNoEntriesCount {
+	if !bootstrap.ChoreographyRunBinding.valid() || !validChoreographyBootstrapPinnedInputs(bootstrap.PinnedInputs) {
 		return RunBootstrap{}, &Rejection{Reason: ReasonUnreadable}
 	}
 	if gitx.RequireTransportEndpoint(bootstrap.CoordinationEndpoint) != nil ||
@@ -411,6 +410,14 @@ func (m *GitMailbox) ReadChoreographyBootstrap(ctx context.Context, oid string,
 		return RunBootstrap{}, &Rejection{Reason: ReasonChain}
 	}
 	return bootstrap, nil
+}
+
+func validChoreographyBootstrapPinnedInputs(inputs PinnedRunInputs) bool {
+	return len(inputs.Repositories) != bootstrapNoEntriesCount &&
+		len(inputs.Selection) != bootstrapNoEntriesCount &&
+		!bytes.Equal(bytes.TrimSpace(inputs.Selection), []byte(choreographyBootstrapJSONNull)) &&
+		len(inputs.Options) != bootstrapNoEntriesCount &&
+		!bytes.Equal(bytes.TrimSpace(inputs.Options), []byte(choreographyBootstrapJSONNull))
 }
 
 func validChoreographyBootstrapAttemptPolicy(bootstrap RunBootstrap) bool {
