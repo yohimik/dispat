@@ -79,6 +79,12 @@
 .facts li + li { margin-top: .32rem; }
 .facts li::marker { color: var(--ifm-color-primary); }
 
+.citation {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
 .stat {
   color: var(--ifm-color-primary);
   display: block;
@@ -133,7 +139,8 @@
 .controls button:not(:disabled):hover { background: var(--site-wash); }
 
 .controls button:focus-visible,
-.proof:focus-visible {
+.proof:focus-visible,
+.citation:focus-visible {
   outline: 2px solid var(--ifm-color-primary);
   outline-offset: 2px;
 }

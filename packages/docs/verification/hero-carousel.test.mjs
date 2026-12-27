@@ -191,5 +191,6 @@ test('token claims are conditional and the formula retains its MathML and origin
   assert.match(markup, /Choose the feasible execution strategy with the lowest expected completion time/);
   assert.match(markup, /leaves open whether dispat attains it/);
   assert.match(markup, /Graham.*identical slots with fixed task durations and zero overhead/);
-  assert.match(markup, /1,280 modeled cases, choosing with hindsight gave a lower expected finish time in 216/);
+  assert.match(markup, /Minimizing makespan for independent, nonpreemptive jobs on two identical machines is <a [^>]*>NP-hard<\/a>\./);
+  assert.match(markup, /href="https:\/\/perso\.ens-lyon\.fr\/loris\.marchal\/scheduling\/ptas\.pdf#page=10"[^>]*aria-label="NP-hard \(Schuurman and Woeginger, section 0\.3\.1\)"/);
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 yohimik
 
+import Link from '@docusaurus/Link';
 import type {FC} from 'react';
 
 import styles from './styles.module.css';
@@ -13,6 +14,7 @@ export interface DispatTheoremProps extends BaseDispatTheoremProps {
 
 const FORMULA_TEX = String.raw`T=\min_{\pi\in\Pi}\int_{\Omega_\pi}C_\pi(\omega)\,\mathrm{d}P_\pi(\omega)`;
 const DIFFERENTIAL_SPACING = '0.1667em';
+const TWO_MACHINE_SCHEDULING_SOURCE = 'https://perso.ens-lyon.fr/loris.marchal/scheduling/ptas.pdf#page=10';
 
 export const DispatTheorem: FC<DispatTheoremProps> = (props) => {
   const {} = props;
@@ -51,7 +53,11 @@ export const DispatTheorem: FC<DispatTheoremProps> = (props) => {
       </p>
       <ul className={styles.facts}>
         <li>Graham's list scheduling on <i>s</i> identical slots with fixed task durations and zero overhead finishes within <i>2 − 1/s</i> times the optimum.</li>
-        <li>In a Mathics check of 1,280 modeled cases, choosing with hindsight gave a lower expected finish time in 216.</li>
+        <li>
+          Minimizing makespan for independent, nonpreemptive jobs on two identical machines is{' '}
+          <Link className={styles.citation} to={TWO_MACHINE_SCHEDULING_SOURCE}
+            aria-label="NP-hard (Schuurman and Woeginger, section 0.3.1)">NP-hard</Link>.
+        </li>
       </ul>
     </>
   );
