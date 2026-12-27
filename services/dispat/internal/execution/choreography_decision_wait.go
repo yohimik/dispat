@@ -178,12 +178,12 @@ type decisionWaitTimer interface {
 
 // decisionWait is one task's wait: its first failure and its latest.
 type decisionWait struct {
-	since           time.Time
-	generation      uint64
-	node            string
-	cause           error
-	failures        int
-	absentProposals map[string]struct{}
+	since             time.Time
+	generation        uint64
+	node              string
+	cause             error
+	failures          int
+	receiptCandidates map[string]struct{}
 }
 
 // decisionWaitExpiry is the oldest wait taken by the timer that ended it.
@@ -207,7 +207,7 @@ func (w *decisionWaits) isKeptLocked() bool {
 }
 
 // settleOpen closes only the matching kind. A readback also needs a
-// previously absent proposal from this wait to establish a fresh store.
+// receipt candidate validated by the request or the durable writer.
 func (w *decisionWaits) settleOpen(key decisionWaitKey, proposalDigest string) (decisionWait, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -216,7 +216,7 @@ func (w *decisionWaits) settleOpen(key decisionWaitKey, proposalDigest string) (
 		return decisionWait{}, false
 	}
 	if proposalDigest != choreographyBrokerAbsentState {
-		if _, wasAbsent := wait.absentProposals[proposalDigest]; !wasAbsent {
+		if _, isCandidate := wait.receiptCandidates[proposalDigest]; !isCandidate {
 			return decisionWait{}, false
 		}
 	}
@@ -246,12 +246,46 @@ func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool)
 	// A miss that preceded another operation's wait cannot establish that
 	// a subsequently discovered receipt is newer than that wait.
 	if failure.absentProposalDigest != choreographyBrokerAbsentState && (!isOpen || failure.lookupGeneration >= wait.generation) {
-		if wait.absentProposals == nil {
-			wait.absentProposals = make(map[string]struct{})
-		}
-		wait.absentProposals[failure.absentProposalDigest] = struct{}{}
+		wait.allowReceiptReadback(failure.absentProposalDigest)
 	}
 	return *wait, !isOpen, true
+}
+
+func (w *decisionWait) allowReceiptReadback(proposalDigest string) {
+	if w.receiptCandidates == nil {
+		w.receiptCandidates = make(map[string]struct{})
+	}
+	w.receiptCandidates[proposalDigest] = struct{}{}
+}
+
+type decisionWriteEvidenceKey struct{}
+
+type decisionWriteEvidence struct {
+	generation uint64
+	digest     string
+}
+
+// Watch the durable write independently of the receipt returned by the
+// persistence call. Refusal can reuse a previous fence without writing.
+func (b *FirstNodeBroker) watchDecisionWrite(ctx context.Context) (context.Context, *decisionWriteEvidence) {
+	if b.decisionWaits.open.Load() == decisionWaitNoneOpen {
+		return ctx, nil
+	}
+	evidence := &decisionWriteEvidence{generation: b.decisionWaits.generation.Load()}
+	return context.WithValue(ctx, decisionWriteEvidenceKey{}, evidence), evidence
+}
+
+// Retain evidence if the write landed but the operation returned an error.
+// The exact receipt must still be verified before closing the wait.
+func (w *decisionWaits) rememberDecisionWrite(key decisionWaitKey, evidence *decisionWriteEvidence) {
+	if evidence == nil || evidence.digest == choreographyBrokerAbsentState {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if wait := w.byDecision[key]; wait != nil && wait.generation <= evidence.generation {
+		wait.allowReceiptReadback(evidence.digest)
+	}
 }
 
 // armLocked arms the one timer for the oldest wait, due after remaining.
@@ -389,8 +423,8 @@ func (b *FirstNodeBroker) isStoredDecisionReceipt(receipt ChoreographyReceipt) b
 	return true
 }
 
-// recoverDecisionWait recognizes only the exact receipt of an operation
-// that started from a miss. Claim and continuation share a wire kind.
+// recoverDecisionWait checks the exact receipt of a possible fresh store.
+// Claim and continuation share a wire kind.
 func (b *FirstNodeBroker) recoverDecisionWait(query ChoreographyReceiptQuery, receipt ChoreographyReceipt) {
 	if b.decisionWaits.open.Load() == decisionWaitNoneOpen ||
 		receipt.OID == choreographyBrokerAbsentState || receipt.Kind != query.Kind ||

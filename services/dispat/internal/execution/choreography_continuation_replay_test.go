@@ -15,6 +15,12 @@ import (
 
 const decisionReplayLaterSuffix = "-later-continuation"
 
+// Direct registration fixtures bypass the receipt lookup.
+func (b *FirstNodeBroker) registerContinuation(ctx context.Context, result choreographyContinuationResult,
+	proposal ChoreographyClaimProposal, digest string) *choreographyPendingContinuation {
+	return b.registerContinuationAfterMiss(ctx, result, proposal, continuationReceiptMiss{digest: digest})
+}
+
 type decisionReplayInterleavedStore struct {
 	*GitChoreographyPersist
 	afterMiss   func()
@@ -81,11 +87,11 @@ func TestDecisionWaitRejectsAContinuationMissBeforeAnotherWait(t *testing.T) {
 	require.True(t, isUndecidedDecisionStop(f.broker.fault), "a refusal stored before the later failed operation cannot cancel its deadline")
 }
 
-type decisionReplayLostRefusalReply struct {
+type decisionReplayLostClaimReply struct {
 	*decisionReplayInterleavedStore
 }
 
-func (s *decisionReplayLostRefusalReply) persistRefusalDecision(ctx context.Context, c ChoreographyClaimProposal, reason string) (ChoreographyReceipt, bool, error) {
+func (s *decisionReplayLostClaimReply) persistRefusalDecision(ctx context.Context, c ChoreographyClaimProposal, reason string) (ChoreographyReceipt, bool, error) {
 	_, wrote, err := s.GitChoreographyPersist.persistRefusalDecision(ctx, c, reason)
 	if !wrote || err != nil {
 		return ChoreographyReceipt{}, false, err
@@ -93,9 +99,26 @@ func (s *decisionReplayLostRefusalReply) persistRefusalDecision(ctx context.Cont
 	return ChoreographyReceipt{}, false, syscall.EIO
 }
 
+func (s *decisionReplayLostClaimReply) PersistClaim(ctx context.Context, proposal ChoreographyClaimProposal) (ChoreographyReceipt, error) {
+	_, err := s.GitChoreographyPersist.PersistClaim(ctx, proposal)
+	if err != nil {
+		return ChoreographyReceipt{}, err
+	}
+	return ChoreographyReceipt{}, syscall.EIO
+}
+
+func TestDecisionWaitDiscoversAMatchingAcceptanceWrittenDuringAnotherWait(t *testing.T) {
+	requireMatchingClaimWrittenDuringAnotherWait(t, true)
+}
+
 func TestDecisionWaitDiscoversAMatchingRefusalWrittenDuringAnotherWait(t *testing.T) {
+	requireMatchingClaimWrittenDuringAnotherWait(t, false)
+}
+
+func requireMatchingClaimWrittenDuringAnotherWait(t *testing.T, executionStarted bool) {
+	t.Helper()
 	f := newDecisionWaitGitFixture(t)
-	f.broker.executionStarted = false
+	f.broker.executionStarted = executionStarted
 	earlier := f.claim
 	query, err := FormatClaimReceiptQuery(earlier)
 	require.NoError(t, err)
@@ -103,7 +126,7 @@ func TestDecisionWaitDiscoversAMatchingRefusalWrittenDuringAnotherWait(t *testin
 	later.ProposalID += decisionReplayLaterSuffix
 	laterQuery, err := FormatClaimReceiptQuery(later)
 	require.NoError(t, err)
-	store := &decisionReplayLostRefusalReply{decisionReplayInterleavedStore: &decisionReplayInterleavedStore{GitChoreographyPersist: f.persist}}
+	store := &decisionReplayLostClaimReply{decisionReplayInterleavedStore: &decisionReplayInterleavedStore{GitChoreographyPersist: f.persist}}
 	f.broker.persist = store
 	store.afterMiss = func() {
 		store.failLookup = laterQuery.ProposalDigest
@@ -115,12 +138,18 @@ func TestDecisionWaitDiscoversAMatchingRefusalWrittenDuringAnotherWait(t *testin
 	}
 	_, err = f.broker.AcceptClaim(t.Context(), earlier)
 	require.ErrorIs(t, err, syscall.EIO)
-	require.True(t, f.persist.isRecordedClaimRefusal(query.ProposalDigest))
+	if executionStarted {
+		require.NotEmpty(t, f.persist.acceptedCursor(query.ProposalDigest).OID)
+	} else {
+		require.True(t, f.persist.isRecordedClaimRefusal(query.ProposalDigest))
+	}
 	require.Equal(t, int32(decisionWaitTestOneWait), f.broker.decisionWaits.open.Load())
 	r, found, err := f.broker.LookupReceipt(t.Context(), query)
 	require.NoError(t, err)
-	require.True(t, found && r.Refused)
+	require.True(t, found)
+	require.Equal(t, executionStarted, r.Accepted)
+	require.Equal(t, !executionStarted, r.Refused)
 	assert.Equal(t, int32(decisionWaitNoneOpen), f.broker.decisionWaits.open.Load())
 	f.clock.Advance(decisionWaitTestBound - decisionWaitTestStep)
-	require.NoError(t, f.broker.fault, "the newer durable refusal must close the original wait")
+	require.NoError(t, f.broker.fault, "the newer durable decision must close the original wait")
 }

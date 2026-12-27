@@ -137,6 +137,7 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 	// The continuation's claim and the Result are looked up on two task
 	// branches; one listing and one fetch read both.
 	ctx = withReceiptReadStep(ctx, query.Branch, p.Branch)
+	miss := continuationReceiptMiss{digest: query.ProposalDigest, generation: b.decisionWaits.generation.Load()}
 	if old, found, err := b.persist.LookupReceipt(ctx, query); err != nil || found {
 		if err != nil {
 			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: decisionWaitKey{task: continuation.Task, kind: decisionWaitKindContinuation},
@@ -150,7 +151,7 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 		}
 		return receipt, ChoreographyContinuationAnswer{Receipt: old}, nil
 	}
-	entry := b.registerContinuation(ctx, continuationResultOf(p), continuation, query.ProposalDigest)
+	entry := b.registerContinuationAfterMiss(ctx, continuationResultOf(p), continuation, miss)
 	receipt, err := b.AcceptResult(ctx, p, payload)
 	if err != nil {
 		b.abandonContinuation(entry)
@@ -261,23 +262,28 @@ func (b *FirstNodeBroker) validateContinuationIdentity(c ChoreographyClaimPropos
 	return nil
 }
 
-// registerContinuation takes the Result's place in the broker's arrival
+type continuationReceiptMiss struct {
+	digest     string
+	generation uint64
+}
+
+// registerContinuationAfterMiss takes the Result's place in the broker's arrival
 // order, before the Result is judged. A resubmission of the same
 // continuation joins the pending one.
-func (b *FirstNodeBroker) registerContinuation(ctx context.Context, result choreographyContinuationResult,
-	c ChoreographyClaimProposal, digest string) *choreographyPendingContinuation {
+func (b *FirstNodeBroker) registerContinuationAfterMiss(ctx context.Context, result choreographyContinuationResult,
+	c ChoreographyClaimProposal, miss continuationReceiptMiss) *choreographyPendingContinuation {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.continuations == nil {
 		b.continuations = make(map[choreographyContinuationResult]*choreographyPendingContinuation)
 	}
-	if entry := b.continuations[result]; entry != nil && entry.digest == digest {
+	if entry := b.continuations[result]; entry != nil && entry.digest == miss.digest {
 		return entry
 	}
 	b.forgetDecidedContinuationsLocked()
 	b.arrivalCounter++
-	entry := &choreographyPendingContinuation{result: result, proposal: c, digest: digest,
-		lookupGeneration: b.decisionWaits.generation.Load(), arrival: b.arrivalCounter, done: make(chan struct{}), abandoned: make(chan struct{})}
+	entry := &choreographyPendingContinuation{result: result, proposal: c, digest: miss.digest,
+		lookupGeneration: miss.generation, arrival: b.arrivalCounter, done: make(chan struct{}), abandoned: make(chan struct{})}
 	if b.continuations[result] == nil {
 		b.continuations[result] = entry
 		// A Result that arrives from now on, while this one is accepted and
@@ -291,7 +297,7 @@ func (b *FirstNodeBroker) registerContinuation(ctx context.Context, result chore
 		key := decisionWaitKey{task: c.Task, kind: decisionWaitKindContinuation}
 		if entry.err != nil {
 			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: key, node: c.Node, err: entry.err,
-				absentProposalDigest: digest, lookupGeneration: entry.lookupGeneration})
+				absentProposalDigest: miss.digest, lookupGeneration: entry.lookupGeneration})
 		}
 		close(entry.done)
 	}

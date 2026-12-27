@@ -1031,7 +1031,8 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		}
 		p.resolvedBindings = &resolved
 	}
-	receipt, err := b.persist.PersistClaim(ctx, p)
+	storeCtx, evidence := b.watchDecisionWrite(ctx)
+	receipt, err := b.persist.PersistClaim(storeCtx, p)
 	if errors.Is(err, errChoreographyClaimBindingMoved) {
 		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
 			Str(ChoreographyWorkerLogField, p.Node).Msg(choreographyClaimBindingMovedMessage)
@@ -1059,6 +1060,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			b.fault = err
 			b.wakeBudgetWaiters()
 		}
+		b.decisionWaits.rememberDecisionWrite(key, evidence)
 		return ChoreographyReceipt{}, b.stopOnUnstoredClaimDecisionLocked(ctx, p, err)
 	}
 	if !receipt.Accepted || receipt.Kind != choreographyClaimKind || receipt.ChoreographyRunBinding != b.binding || receipt.Task != p.Task ||
