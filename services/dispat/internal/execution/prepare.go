@@ -253,17 +253,17 @@ func (c *Coordinator) prepareProvider(ctx context.Context, packageName string) (
 		return preparationMissingIdentity, prerequisiteErr
 	}
 	prepared.Request.TaskID = task
-	_, runErr := c.waitCompiledStage(ctx, task, prepared.Request)
+	outcome, runErr := c.waitCompiledStage(ctx, task, prepared.Request)
 	if _, accepted := c.choreographyPending.Load(task); accepted {
 		// An unreleasing provider has task finality but no release-package
 		// outcome. Its failed terminal is a required-input blocker in the
 		// shared broker/frontier graph.
 		settleErr := c.SettleChoreographyTask(ctx, task, preparationMissingIdentity)
 		if settleErr != nil {
-			return c.Local.Name, fmt.Errorf(preparationSettlementErrorFormat, packageName, settleErr)
+			return outcome.Node, fmt.Errorf(preparationSettlementErrorFormat, packageName, settleErr)
 		}
 	}
-	return c.Local.Name, runErr
+	return outcome.Node, runErr
 }
 
 // formatPrepareTask names one preparation. It is the package's name under the
