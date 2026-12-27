@@ -147,7 +147,7 @@ func TestFinalReleaseLockObjectFailureCleansOrReportsTheAttemptRef(t *testing.T)
 // happened when the source's native record commit runs. A Git failure there
 // must leave no tag or control checkpoint, report the package as published,
 // and retain generated files for inspection. After the operator discards that
-// incomplete record, the same release converges cleanly.
+// incomplete record, retry settles the durable receipt.
 func TestFinalOrchestratedSourceCommitFaultNeedsAReviewedRetry(t *testing.T) {
 	fleet := newFinalFaultFleet(t)
 	control := fleet.control
@@ -173,15 +173,21 @@ func TestFinalOrchestratedSourceCommitFaultNeedsAReviewedRetry(t *testing.T) {
 
 	// A failed native commit intentionally retains the staged changelog for
 	// review. Remove that incomplete generated record before retrying.
+	require.NotEmpty(t, remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef])
+	target := control.Git("-C", fleet.sourceRemote, "rev-parse", finalPinReceiptRef+"^{commit}")
+	require.Equal(t, fleet.sourceBefore, target)
 	control.Git("-C", "sources/lib", "reset", "--hard", "HEAD")
 	_ = os.Remove(control.Path("sources", "lib", "packages", "lib", "CHANGELOG.md"))
 	retry := control.Release()
 	require.Equal(t, 0, retry.Code, "stdout:\n%s\nstderr:\n%s", retry.Stdout, retry.Stderr)
-	assert.Equal(t, 2, finalPublishCount(t, control), "the untagged publication is retried once")
+	requireDiagnostic(t, retry, "W246")
+	assert.Equal(t, 1, finalPublishCount(t, control), "the durable receipt prevents a second upload")
 	assert.Equal(t, 1, len(polyrepoTags(control, "sources/lib")))
 	sourceAfter := control.Git("-C", "sources/lib", "rev-parse", "HEAD")
+	assert.Equal(t, target, sourceAfter)
 	assert.Equal(t, sourceAfter, control.Git("-C", fleet.sourceRemote, "rev-parse", "lib@0.1.0^{commit}"))
 	assert.Equal(t, sourceAfter, control.Git("rev-parse", "HEAD:sources/lib"))
+	assert.Empty(t, remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef])
 }
 
 // TestFinalOrchestratedTagVerificationFaultNeverAdvancesControl: the source

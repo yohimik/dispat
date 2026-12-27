@@ -16,9 +16,9 @@ import (
 // boundary between a source release commit and its tag. Hooks run between the
 // two transactions; if an afterCommit hook commits into the source, the tag
 // transaction re-proves the recorded revision and refuses, so the truthful
-// release commit remains for repair while no tag, remote ref, or control
-// checkpoint may advertise it. Recording that exact revision and checkpointing
-// it makes retry a publication no-op.
+// release commit remains for repair while no tag, remote branch, or control
+// checkpoint may advertise it. A later tag without a matching prepared
+// marker leaves the receipt held until explicit record repair.
 func TestRecordSourceChangeAfterCommitPreservesTheUnadvertisedRevision(t *testing.T) {
 	fleet := newFinalFaultFleet(t)
 	control := fleet.control
@@ -53,6 +53,8 @@ func TestRecordSourceChangeAfterCommitPreservesTheUnadvertisedRevision(t *testin
 		control.Git("-C", fleet.sourceRemote, "rev-parse", "refs/heads/"+control.Git("branch", "--show-current")))
 	assert.Equal(t, fleet.sourceBefore, control.Git("rev-parse", "HEAD:sources/lib"))
 	assert.Equal(t, controlBefore, control.Git("rev-parse", "HEAD"))
+	assert.Empty(t, remoteRefs(t, control, fleet.sourceRemote)[finalPinTagRef])
+	assert.Empty(t, control.Git("-C", "sources/lib", "for-each-ref", "--format=%(objectname)", finalPinPreparedRef))
 
 	control.Git("-C", "sources/lib", "reset", "-q", "--hard", releaseCommit)
 	repairFinalPinRecord(t, fleet, releaseCommit)

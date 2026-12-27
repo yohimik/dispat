@@ -49,21 +49,64 @@ func rewriteFinalFleetConfig(t *testing.T, fleet finalFaultFleet, publish string
 	fleet.control.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
 }
 
+const (
+	finalPinReleaseTag  = "lib@0.1.0"
+	finalPinTagRef      = "refs/tags/" + finalPinReleaseTag
+	finalPinReceiptRef  = "refs/dispat/receipts/" + finalPinReleaseTag
+	finalPinPreparedRef = "refs/dispat/prepared/" + finalPinReleaseTag
+)
+
 func repairFinalPinRecord(t *testing.T, fleet finalFaultFleet, sourcePin string) {
 	t.Helper()
 	control := fleet.control
-	control.Git("-C", "sources/lib", "tag", "-a", "lib@0.1.0", "-m", "release lib@0.1.0", sourcePin)
-	control.Git("-C", "sources/lib", "push", "-q", "origin",
-		"HEAD:refs/heads/"+harness.DefaultBranch,
-		"refs/tags/lib@0.1.0:refs/tags/lib@0.1.0")
+	const source = "sources/lib"
+	branch := "refs/heads/" + harness.DefaultBranch
+	receipt := remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef]
+	require.NotEmpty(t, receipt, "the failed record must retain the exact publication receipt")
+	require.Equal(t, receipt, control.Git("-C", source, "rev-parse", finalPinReceiptRef))
+	require.Equal(t, fleet.sourceBefore, control.Git("-C", source, "rev-parse", finalPinReceiptRef+"^{commit}"))
+	require.Equal(t, sourcePin, control.Git("-C", source, "rev-parse", "HEAD"))
+	require.Equal(t, fleet.sourceBefore, control.Git("-C", source, "rev-parse", sourcePin+"^"))
+	require.Equal(t, "chore(release): "+finalPinReleaseTag, control.Git("-C", source, "log", "-1", "--format=%s", sourcePin))
+	prepared := control.Git("-C", source, "for-each-ref", "--format=%(objectname)", finalPinPreparedRef)
+	if control.Git("-C", source, "tag", "--list", finalPinReleaseTag) == "" {
+		control.Git("-C", source, "tag", "-a", finalPinReleaseTag, "-m", "release "+finalPinReleaseTag, sourcePin)
+	}
+	require.Equal(t, sourcePin, control.Git("-C", source, "rev-parse", finalPinTagRef+"^{commit}"))
+	control.Git("-C", source, "push", "-q", "--atomic", "origin", "HEAD:"+branch, finalPinTagRef+":"+finalPinTagRef)
+	require.Equal(t, sourcePin, control.Git("-C", fleet.sourceRemote, "rev-parse", branch))
+	require.Equal(t, sourcePin, control.Git("-C", fleet.sourceRemote, "rev-parse", finalPinTagRef+"^{commit}"))
+	require.Equal(t, control.Git("-C", source, "rev-parse", finalPinTagRef),
+		control.Git("-C", fleet.sourceRemote, "rev-parse", finalPinTagRef))
 	control.Git("add", "sources/lib")
 	control.Git("commit", "-q", "-m", "chore(release): repair lib@0.1.0 checkpoint")
-	control.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
+	control.Git("push", "-q", "origin", "HEAD:"+branch)
+	require.Equal(t, sourcePin, control.Git("-C", fleet.controlRemote, "rev-parse", branch+":"+source))
+
+	if prepared == "" {
+		refused := control.Release()
+		require.NotZero(t, refused.Code, "an unbound later tag must be refused\nstdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr)
+		require.Contains(t, refused.Stdout+refused.Stderr, "no prepared finalization binds it; receipt kept")
+		require.Equal(t, 1, finalPublishCount(t, control))
+		require.Equal(t, receipt, remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef])
+		require.Equal(t, receipt, control.Git("-C", source, "rev-parse", finalPinReceiptRef))
+		require.Equal(t, sourcePin, control.Git("-C", fleet.sourceRemote, "rev-parse", finalPinTagRef+"^{commit}"))
+		require.Equal(t, sourcePin, control.Git("-C", fleet.controlRemote, "rev-parse", branch+":"+source))
+
+		// The reviewed branch, tag and checkpoint now verify. Retire only
+		// the receipt we observed, refusing even a concurrent replacement.
+		control.Git("-C", source, "push", "-q", "--force-with-lease="+finalPinReceiptRef+":"+receipt,
+			"origin", ":"+finalPinReceiptRef)
+		control.Git("-C", source, "update-ref", "-d", finalPinReceiptRef, receipt)
+	}
+
 	retry := control.Release()
 	require.Equal(t, 0, retry.Code, "stdout:\n%s\nstderr:\n%s", retry.Stdout, retry.Stderr)
 	assert.Equal(t, 1, finalPublishCount(t, control),
 		"the repaired immutable record prevents a second upload")
 	assert.Equal(t, sourcePin, control.Git("rev-parse", "HEAD:sources/lib"))
+	assert.Empty(t, remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef])
+	assert.Empty(t, control.Git("-C", source, "for-each-ref", "--format=%(objectname)", finalPinReceiptRef))
 }
 
 // TestFinalLivePinWriteFaultsStopBeforeTagAndCheckpoint: publication has
@@ -71,7 +114,8 @@ func repairFinalPinRecord(t *testing.T, fleet finalFaultFleet, sourcePin string)
 // revision to later legs. If the private coordinator becomes unwritable or
 // its destination is replaced by a directory, the commit remains reviewable
 // but no tag or control checkpoint may claim the incomplete transaction.
-// Explicitly recording that exact commit makes retry a publication no-op.
+// Retry refuses an unbound later tag. Reviewed record repair and retirement of
+// the exact receipt make retry a publication no-op.
 func TestFinalLivePinWriteFaultsStopBeforeTagAndCheckpoint(t *testing.T) {
 	digest := sha256.Sum256([]byte("lib-source"))
 	pinName := hex.EncodeToString(digest[:]) + ".pin"
@@ -113,6 +157,8 @@ func TestFinalLivePinWriteFaultsStopBeforeTagAndCheckpoint(t *testing.T) {
 			sourceAfter := control.Git("-C", "sources/lib", "rev-parse", "HEAD")
 			require.NotEqual(t, fleet.sourceBefore, sourceAfter, "the truthful source commit survives")
 			assert.Empty(t, polyrepoTags(control, "sources/lib"), "no tag may outrun the failed live pin")
+			assert.Empty(t, remoteRefs(t, control, fleet.sourceRemote)[finalPinTagRef])
+			assert.Empty(t, control.Git("-C", "sources/lib", "for-each-ref", "--format=%(objectname)", finalPinPreparedRef))
 			assert.Equal(t, fleet.sourceBefore, control.Git("rev-parse", "HEAD:sources/lib"))
 			assert.Equal(t, controlBefore, control.Git("rev-parse", "HEAD"))
 
@@ -298,8 +344,7 @@ func TestFinalMutationCommonDirectoryRepliesRefuseBeforePublication(t *testing.T
 // after upload and before native recording. The release commit re-proves the
 // head the run expects before it writes, so the package is already published
 // yet no source release commit, tag, or checkpoint can be written. Once the
-// unplanned commit is removed, the absent tag makes retry upload and record the
-// release once more.
+// unplanned commit is removed, retry records the receipt's exact target.
 func TestFinalSourceChangeAfterPublicationLeavesNoFalseRecord(t *testing.T) {
 	fleet := newFinalFaultFleet(t)
 	control := fleet.control
@@ -322,13 +367,20 @@ func TestFinalSourceChangeAfterPublicationLeavesNoFalseRecord(t *testing.T) {
 	assert.Empty(t, polyrepoTags(control, "sources/lib"))
 	assert.Equal(t, fleet.sourceBefore, control.Git("rev-parse", "HEAD:sources/lib"))
 	assert.Equal(t, controlBefore, control.Git("rev-parse", "HEAD"))
+	require.NotEmpty(t, remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef])
+	target := control.Git("-C", fleet.sourceRemote, "rev-parse", finalPinReceiptRef+"^{commit}")
+	require.Equal(t, fleet.sourceBefore, target)
 
 	control.Git("-C", "sources/lib", "reset", "-q", "--hard", fleet.sourceBefore)
 	_ = os.Remove(control.Path("sources", "lib", "packages", "lib", "CHANGELOG.md"))
 	rewriteFinalFleetConfig(t, fleet, "printf 'published\\n' >> ../../publish-count", false)
 	retry := control.Release()
 	require.Equal(t, 0, retry.Code, "stdout:\n%s\nstderr:\n%s", retry.Stdout, retry.Stderr)
-	assert.Equal(t, 2, finalPublishCount(t, control), "the unrecorded upload has no durable baseline")
+	requireDiagnostic(t, retry, "W246")
+	assert.Equal(t, 1, finalPublishCount(t, control), "the durable receipt prevents a second upload")
+	assert.Equal(t, target, control.Git("-C", fleet.sourceRemote, "rev-parse", finalPinTagRef+"^{commit}"))
+	assert.Equal(t, target, control.Git("rev-parse", "HEAD:sources/lib"))
+	assert.Empty(t, remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef])
 }
 
 // TestFinalSourceTagWriteFaultKeepsCommitBelowTheCheckpoint: the source

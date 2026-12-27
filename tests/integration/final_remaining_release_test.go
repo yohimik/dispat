@@ -120,18 +120,17 @@ func TestFinalConflictQuarantineLookupRefusalsPreserveBothSides(t *testing.T) {
 	}
 }
 
-// TestFinalSourceTagPushFailureKeepsTheAlreadyPushedBranch: source recording
-// pushes its branch and immutable tag separately. If only the tag push fails,
-// the advanced source branch and local tag are truthful partial publication
-// records, while the source remote has no baseline tag and control must not
-// checkpoint it. Explicitly pushing that exact tag and checkpoint makes retry
-// a publication no-op.
-func TestFinalSourceTagPushFailureKeepsTheAlreadyPushedBranch(t *testing.T) {
+// TestFinalAtomicSourceRecordRefusalLeavesRemoteBranchAndTagUnchanged:
+// refusing the source record transaction keeps its remote receipt and local
+// prepared record. The control repository cannot checkpoint it until the
+// exact record is repaired, and retry never uploads the package again.
+func TestFinalAtomicSourceRecordRefusalLeavesRemoteBranchAndTagUnchanged(t *testing.T) {
 	fleet := newFinalFaultFleet(t)
 	control := fleet.control
 	sourceRoot := filepath.Join(canonicalRoot(t, control), "sources", "lib")
 	fault := harness.NewGitFault(t, harness.GitFault{
-		Pattern: "*-C " + sourceRoot + " *push -- origin refs/tags/lib@0.1.0:refs/tags/lib@0.1.0*",
+		Pattern: "*-C " + sourceRoot + " *push --atomic --porcelain* -- origin HEAD:refs/heads/" +
+			harness.DefaultBranch + " " + finalPinTagRef + ":" + finalPinTagRef + " :" + finalPinReceiptRef,
 	})
 
 	failed := control.CommandEnv(fault.Env())
@@ -145,21 +144,20 @@ func TestFinalSourceTagPushFailureKeepsTheAlreadyPushedBranch(t *testing.T) {
 	assert.Equal(t, 1, finalPublishCount(t, control))
 	sourceAfter := control.Git("-C", "sources/lib", "rev-parse", "HEAD")
 	require.NotEqual(t, fleet.sourceBefore, sourceAfter)
-	assert.Equal(t, sourceAfter,
+	assert.Equal(t, fleet.sourceBefore,
 		control.Git("-C", fleet.sourceRemote, "rev-parse", "refs/heads/"+harness.DefaultBranch),
-		"the source branch push landed before the tag push failed")
+		"the refused transaction must leave the branch unchanged")
 	assert.Empty(t, control.Git("-C", fleet.sourceRemote, "tag", "--list", "lib@0.1.0"))
-	assert.NotEmpty(t, strings.TrimSpace(control.Git("-C", "sources/lib", "tag", "--list", "lib@0.1.0")))
+	assert.Equal(t, sourceAfter, control.Git("-C", "sources/lib", "rev-parse", finalPinTagRef+"^{commit}"))
+	receipt := remoteRefs(t, control, fleet.sourceRemote)[finalPinReceiptRef]
+	require.NotEmpty(t, receipt)
+	assert.Equal(t, []string{"dispat prepared v1", receipt, sourceAfter, sourceAfter},
+		strings.Split(control.Git("-C", "sources/lib", "cat-file", "-p", finalPinPreparedRef), "\n"))
 	assert.Equal(t, fleet.sourceBefore, control.Git("rev-parse", "HEAD:sources/lib"),
 		"control never checkpoints a source whose tag is absent remotely")
+	assert.Equal(t, fleet.controlBefore, control.Git("rev-parse", "HEAD"))
+	assert.Equal(t, fleet.controlBefore, control.Git("-C", fleet.controlRemote, "rev-parse", "refs/heads/"+harness.DefaultBranch))
 
-	control.Git("-C", "sources/lib", "push", "-q", "origin",
-		"refs/tags/lib@0.1.0:refs/tags/lib@0.1.0")
-	control.Git("add", "sources/lib")
-	control.Git("commit", "-q", "-m", "chore(release): repair lib@0.1.0 checkpoint")
-	control.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
-	retry := control.Release()
-	require.Equal(t, 0, retry.Code, "stdout:\n%s\nstderr:\n%s", retry.Stdout, retry.Stderr)
-	assert.Equal(t, 1, finalPublishCount(t, control), "the repaired immutable tag prevents duplicate publication")
-	assert.Equal(t, sourceAfter, control.Git("rev-parse", "HEAD:sources/lib"))
+	repairFinalPinRecord(t, fleet, sourceAfter)
+	assert.Empty(t, control.Git("-C", "sources/lib", "for-each-ref", "--format=%(objectname)", finalPinPreparedRef))
 }
