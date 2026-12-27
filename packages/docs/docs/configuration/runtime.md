@@ -51,6 +51,9 @@ container. Install tools in the image if they need to survive across commands. T
 configured shell and any executable your scripts call, including `dispat` for nested commands.
 Docker needs access to the repository directory and to the temporary output file for commands that export
 [script outputs](./scripts.md).
+Image task containers carry `io.dispat.*` ownership labels, and the first image task of a later dispat
+process removes containers and temporary environment files left by a killed dispat process when it can
+confirm the owner is gone and the boot session matches.
 Because the checkout keeps its host path inside a Linux container, an image runtime needs a Linux or macOS
 host. On Windows, dispat refuses such a command before starting Docker: run dispat inside WSL or select
 `type: os`. A [Buildx target](#building-a-dockerfile-target) sends the checkout as its build context
