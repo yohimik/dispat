@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -679,6 +680,7 @@ var LockEnabled = []string{"DISPAT_UNSAFE_DISABLE_LOCK=false"}
 type Proc struct {
 	repo           *Repo
 	cmd            *exec.Cmd
+	scope          processScope
 	stdout, stderr *synchronizedBuffer
 }
 
@@ -722,8 +724,10 @@ func (r *Repo) StartReleaseEnv(env []string, flags ...string) *Proc {
 	}
 	var stdout, stderr synchronizedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	require.NoError(r.T, cmd.Start(), "launching dispat")
-	return &Proc{repo: r, cmd: cmd, stdout: &stdout, stderr: &stderr}
+	scope, err := startScopedProcess(cmd)
+	require.NoError(r.T, err, "launching dispat")
+	r.T.Cleanup(scope.close)
+	return &Proc{repo: r, cmd: cmd, scope: scope, stdout: &stdout, stderr: &stderr}
 }
 
 // StartCommandEnv launches dispat with exactly the given arguments, in the
@@ -751,8 +755,10 @@ func (r *Repo) StartCommandBinEnv(bin string, env []string, args ...string) *Pro
 	}
 	var stdout, stderr synchronizedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	require.NoError(r.T, cmd.Start(), "launching dispat")
-	return &Proc{repo: r, cmd: cmd, stdout: &stdout, stderr: &stderr}
+	scope, err := startScopedProcess(cmd)
+	require.NoError(r.T, err, "launching dispat")
+	r.T.Cleanup(scope.close)
+	return &Proc{repo: r, cmd: cmd, scope: scope, stdout: &stdout, stderr: &stderr}
 }
 
 // Signal delivers sig to the running dispat process (os.Interrupt is what a
@@ -771,7 +777,10 @@ func (p *Proc) Signal(sig os.Signal) {
 const waitLimit = 3 * time.Minute
 const minimumProcessWaitLimit = 0
 const processWaitLimitError = "process wait limit must be positive"
-const processDescendantOutputOpenError = "a descendant kept its output open"
+const killedProcessWaitLimit = 10 * time.Second
+const killedProcessGroupWaitErrorFormat = "process scope for %q did not stop within %s: %v"
+const processScopeFinishErrorFormat = "process scope for %q did not close within %s: %v"
+const processDescendantOutputOpenErrorFormat = "process %q did not close its output within %s after being killed"
 
 // Wait blocks until the process exits and returns the run's outcome. The
 // output buffers also support safe live snapshots through CapturedOutput.
@@ -794,41 +803,71 @@ func (p *Proc) CapturedOutput() (string, string) {
 	return p.stdout.String(), p.stderr.String()
 }
 
-// KillForDiagnostic collects a worker's output after a bounded release has
-// already failed and been killed. Its nonzero exit is diagnostic evidence.
+// KillForDiagnostic ends a worker's process scope before returning its output.
 func (p *Proc) KillForDiagnostic(limit time.Duration) RunResult {
-	_ = p.cmd.Process.Kill()
-	return p.WaitFor(limit)
+	p.repo.T.Helper()
+	p.requireWaitLimit(limit)
+	defer p.scope.close()
+	return p.result(p.waitForKilledProcess(p.waitForExit(), limit))
 }
 
 // WaitForDiagnostic observes retained state after a bounded child is killed
 // and before the test fails with its captured process output.
 func (p *Proc) WaitForDiagnostic(limit time.Duration, onTimeout func()) RunResult {
 	p.repo.T.Helper()
+	p.requireWaitLimit(limit)
+	defer p.scope.close()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	exited := p.waitForExit()
+	select {
+	case err := <-exited:
+		if scopeErr := p.scope.finish(ctx); scopeErr != nil {
+			p.repo.T.Fatalf(processScopeFinishErrorFormat, p.cmd.Args, limit, scopeErr)
+		}
+		return p.result(err)
+	case <-ctx.Done():
+		p.waitForKilledProcess(exited, killedProcessWaitLimit)
+		if onTimeout != nil {
+			onTimeout()
+		}
+		p.repo.T.Fatalf("dispat was still running %s after the test began waiting for it, and was killed\nstdout:\n%s\nstderr:\n%s",
+			limit, p.stdout.String(), p.stderr.String())
+		return RunResult{}
+	}
+}
+
+func (p *Proc) requireWaitLimit(limit time.Duration) {
+	p.repo.T.Helper()
 	if limit <= minimumProcessWaitLimit {
 		p.repo.T.Fatal(processWaitLimitError)
 	}
+}
+
+func (p *Proc) waitForExit() <-chan error {
 	exited := make(chan error, 1)
 	go func() { exited <- p.cmd.Wait() }()
-	var err error
-	select {
-	case err = <-exited:
-	case <-time.After(limit):
-		_ = p.cmd.Process.Kill()
-		select {
-		case <-exited:
-			if onTimeout != nil {
-				onTimeout()
-			}
-			p.repo.T.Fatalf("dispat was still running %s after the test began waiting for it, and was killed\nstdout:\n%s\nstderr:\n%s",
-				limit, p.stdout.String(), p.stderr.String())
-		case <-time.After(10 * time.Second):
-			// A descendant still holds the output pipes, so the buffers are
-			// still being written and must not be read.
-			p.repo.T.Fatalf("dispat was still running %s after the test began waiting for it, and was killed; "+
-				processDescendantOutputOpenError, limit)
-		}
+	return exited
+}
+
+func (p *Proc) waitForKilledProcess(exited <-chan error, limit time.Duration) error {
+	p.repo.T.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	if err := p.scope.terminate(ctx, p.cmd.Process); err != nil {
+		p.repo.T.Fatalf(killedProcessGroupWaitErrorFormat, p.cmd.Args, limit, err)
 	}
+	select {
+	case err := <-exited:
+		return err
+	case <-ctx.Done():
+		p.repo.T.Fatalf(processDescendantOutputOpenErrorFormat, p.cmd.Args, limit)
+		return ctx.Err()
+	}
+}
+
+func (p *Proc) result(err error) RunResult {
+	p.repo.T.Helper()
 	code := 0
 	if err != nil {
 		var exitErr *exec.ExitError
