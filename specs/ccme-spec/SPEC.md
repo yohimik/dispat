@@ -11480,8 +11480,27 @@ mismatch in that run (§28.3) counting as not eligible, waits until the bootstra
 finite admission deadline. This covers choreographer-only, orchestrator-only and either-node placement;
 expiry produces a signed no-claim task failure and derives dependent blocking under the graph's ordinary
 policy, without a fabricated command result. An eligible node whose capacity is occupied is not missing
-placement: its queued tasks MUST NOT expire under this rule. Waiting does
-not block unrelated ready work. A run that cannot offer the return route or authorized admission fails before
+placement: its queued tasks MUST NOT expire under this rule while it is live. At and after the deadline an admitted
+node counts as eligible for a ready, unclaimed task only while it is live for that task: it holds an accepted attempt
+of the run without exact finality, or less than the run's signed admission window (`execution.timeouts.admission`,
+from execution start to the bootstrap admission deadline) has passed since the latest of the node's first admission
+in this run, the first node's latest start, the event that made the task ready, the latest signed release of run
+budget (§28.4), and the node's latest sign of life in this run, if any. A sign of life is a Claim, Result or
+acknowledgement from that node that the first node accepted and that changed durable run state. The first admission
+sets its own anchor once per node and run. Later signed changes of endpoint or capacity renew neither anchor and
+release no run budget. A drain, exact replay, receipt query, refusal, feed read or probe does not count as a sign
+of life, including a refusal written to the ledger.
+The first node keeps the times in memory without adding a message, Git command or durable write to the claim and
+hand-off path. The bound is one window of unbroken first-node running time after the latest applicable anchor.
+Each restart starts a fresh window. A first node that restarts more often than one window never reaches the bound.
+A node that is not live stays admitted and its accepted attempts are unaffected. A task
+that expires because its only eligible nodes are not live has the ordinary no-claim terminal, a later claim of it is
+refused as for any task that is not ready, and it never runs; a later sign of life makes the node live again for tasks
+still unclaimed, whose claims follow the ordinary rule. Liveness, like the deadline, is the first node's judgement by
+its own clock and no ledger reader checks it. Where expiry at or after the deadline is withheld because a node counts
+as eligible, the first node MUST report a warning, once per task, naming the task, each such node and the time since
+its latest sign of life or its first admission if it has given none. Waiting does not block unrelated ready work.
+A run that cannot offer the return route or authorized admission fails before
 effects. This replaces fixed-roster preflight only for absent future participants; each admitted node still
 passes the same capability, platform, protocol and transport checks before its first offer or proposal.
 The deadline decision atomically advances an inert canonical task ref to a typed no-claim terminal and appends
@@ -12231,7 +12250,17 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     identical, and the second node creates only its own pickup refs after its accepted Claim. A ready task with
     no admitted eligible node reaches signed no-claim finality after the admission deadline for each placement
     class, including an impossible orchestrator platform. Expiry does not fabricate a command result, and a
-    compatible task waiting only for occupied capacity remains queued.
+    compatible task waiting only for occupied capacity remains queued while that node is live. An admitted node that
+    then sends nothing, as one that cannot fetch its slot notice, keeps a task only it may run queued until one
+    admission window of unbroken first-node running time has passed since the latest of that node's first admission,
+    the first node's latest start, task readiness, the latest signed release of run budget, and the node's latest
+    sign of life, if any. There is one warning naming the task and the node where it is kept past the deadline.
+    With a three-tick window from tick 0 and a sole eligible peer first admitted at tick 2 for a task ready at tick 0,
+    expiry is at tick 5 if no anchor advances and no attempt or offer prevents it. A slower node can claim it at
+    tick 4 under the ordinary rule. An exact join replay, refused proposal or later signed endpoint or capacity
+    change leaves the expiry at tick 5. On expiry the task reaches the same signed no-claim finality.
+    The silent node, coming back after the expiry, has its claim of that task refused, and its claim of a task still
+    unclaimed is decided by the ordinary rule; no task runs twice.
 42. Submit two joins with one node identity, a stale membership epoch, a changed input or graph digest, an
     unauthenticated endpoint and incompatible capacity authorities. At most one exact identity is admitted;
     none of the mismatches creates capacity or a claim. Repeating one identical accepted join returns its

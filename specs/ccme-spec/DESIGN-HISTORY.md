@@ -2813,3 +2813,53 @@ identical repeat reaches the state of the ledger without it, a differing one is 
 before it retries never appends one. Its controls fail as expected: a reader that applies both records releases the slot
 or discharges the edges twice, and a writer that retries without reading appends the repeat. They pass in Mathics
 10.0.1 run as a separate block and have not been run in Wolfram. Vector 65 is new.
+
+## 2026-12-27: An admitted node that never answers stops counting as eligible
+
+Section 28.3 kept a ready task queued past the admission deadline while an eligible node occupied its capacity.
+An admitted node that lost access to its slot notice or return route could neither claim nor drain. In testing
+the release still held the lock after 45 seconds. There was no timer or log entry for the wait.
+
+The first node now applies the signed admission window (`execution.timeouts.admission`). It measures from the
+latest of the node's first admission in this run, the first node's latest start, task readiness, the latest
+signed release of run budget, and the node's latest sign of life in this run. An accepted attempt without exact
+finality keeps its node live for this rule. The first node keeps the times in memory without adding a message,
+Git command or durable write to the claim and hand-off path. The bound is one window of unbroken first-node
+running time after the latest applicable anchor. A first node that restarts more often than one window never
+reaches the bound. There is no wall-time bound across restarts.
+
+A sign of life is an accepted Claim, Result or acknowledgement that changed durable run state. The first
+admission is its own anchor, once per node and run. A drain, exact replay, receipt query, refusal, feed read
+or probe cannot keep the task waiting. An exact join replay returns its original receipt and a refused proposal
+may itself have a signed record. Renewing on either would let repeating traffic postpone expiry indefinitely.
+A later signed change of capacity or endpoint resets neither anchor. One node could alternate two values
+indefinitely while never claiming, even if only increases renewed the window. A capacity revision also frees
+no run-budget charge. Section 28.4 releases those charges on exact settlement of bounded attempts. A local
+lease freed after a refusal does not release run budget.
+
+A finite graph and bounded attempts give finitely many durable Claims, Results, acknowledgements and run-budget
+releases. The initially named roster and bounded enrollment give finitely many first admissions. Each task enters
+readiness a bounded number of times, including retry-ready transitions on bounded attempts. Once those anchors
+stop advancing, the first node can reach the bound in a full admission window of unbroken running time. A ready
+task still without a claim or durable offer then expires if no eligible node holds an accepted attempt without
+exact finality and the first node can persist the expiry. The ordinary finality and fencing rules settle attempts
+and offers.
+
+At or after the bootstrap deadline, a held task gets one warning naming the task, each node it waits for and
+how long it has been since each node's last sign of life or first admission. Expiry produces the ordinary signed
+no-claim terminal with no numbered code (§28.9). Dependent tasks are blocked under the graph's policy. The ledger
+holds the ordinary no-claim event. A later proposal for the expired task is refused as not ready. The node stays
+admitted and can claim another task still open under the ordinary rule. A node occupied by another run that
+cannot claim within this run's window can now see its task expire. A longer admission window extends the wait.
+
+The admission window governs ready tasks that have no accepted claim. The separate decision wait
+(`execution.timeouts.decision`) starts when the first node fails to store a decision. A durable store for the
+same task and decision kind clears that wait. Its expiry stops the run, while no-claim expiry ends the affected
+task and applies the graph's ordinary blocking policy. These timeouts can be configured independently.
+
+Vector 41 uses the five anchors and exercises an admission at tick 2 of a three-tick window. In the model,
+a slower peer can claim at tick 4 and a silent peer's task expires at tick 5. The checks cover fast, slow, silent
+and returning nodes, a budget release after readiness, first-node restart, exact attempt protection, a late claim
+refusal and a single start per task. The controls remove the bound, count from execution start or readiness alone,
+or renew on replay, refusal or signed membership revisions. The block passes in Mathics 10.0.1 and has not been
+run in Wolfram.

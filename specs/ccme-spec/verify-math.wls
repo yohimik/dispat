@@ -5102,6 +5102,217 @@ requireTrue["duplicate settlement, negative controls: a reader that applies both
   AllTrue[dsLedgers, Function[l, AllTrue[Select[Range[Length[l]], l[[#, 1]] =!= "claim" &], Length[dsRetry[l, #, False]] == Length[l] + 1 &]]]];
 $IterationLimit = dsSavedIterationLimit;
 
+(* A node that is admitted and eligible but never answers (§28.3).
+   Discrete clock: a three-tick window from execution start and deadline 3.
+   Restart is a fresh start. The checks separate the clock, request decisions
+   and the bounded signed attempt transitions that can move its anchors. *)
+snSavedIterationLimit = $IterationLimit;
+$IterationLimit = 10^7;
+snWindow = 3;
+snHorizon = 16;
+snNever = 10^6;
+snSignOfLifeQ[kind_, accepted_, changed_] :=
+  accepted && changed && MemberQ[{"claim", "result", "acknowledgement"}, kind];
+snLiveQ[tick_, anchors_, hasAttempt_] := hasAttempt || tick - Max[anchors] < snWindow;
+snMayExpireQ[tick_, ready_, live_, hasClaim_, hasOffer_] :=
+  tick >= snWindow && tick >= ready && !live && !hasClaim && !hasOffer;
+snAnchors[anchors_, rule_] := Switch[rule, "start only", {0}, "readiness only", {anchors[[3]]}, _, anchors];
+
+(* The matrix retains all 720 inherited cases and also runs them with nodes
+   2, 3 and 4 admitted at tick 2. Tasks are ready at ticks 0, 2 and 4.
+   Nodes are fast, slow by d ticks, silent, or returning at b. The slot on
+   each node is charged until a Result one tick after the accepted claim.
+   Proposal handling precedes expiry at one tick; the decisive late-join
+   claims below arrive strictly inside or strictly outside their window. *)
+snProposalTick[node_, available_, delay_, comeback_] :=
+  Switch[node, 1, available, 2, available + delay, 3, snNever, 4, Max[available, comeback]];
+snSimulate[eligible_, delay_, comeback_, admissions_, rule_] :=
+  Module[{size = Length[eligible], ready, status, starts, refusals, owner, nodeSet = Union @@ eligible,
+    endTick = {-1, -1, -1, -1}, last = {0, 0, 0, 0}, release = 0},
+    ready = Range[0, 2 (size - 1), 2];
+    status = ConstantArray["open", size];
+    starts = ConstantArray[0, size];
+    refusals = ConstantArray[0, size];
+    owner = ConstantArray[0, size];
+    Do[
+      Do[If[status[[task]] === "claimed" && endTick[[owner[[task]]]] == tick,
+        status[[task]] = "done";
+        If[snSignOfLifeQ["result", True, True], last[[owner[[task]]]] = tick];
+        release = tick], {task, size}];
+      Do[
+        If[status[[task]] === "open" || status[[task]] === "expired",
+          Do[
+            If[endTick[[node]] < tick &&
+                snProposalTick[node, Max[ready[[task]], endTick[[node]] + 1, admissions[[node]]], delay, comeback] == tick,
+              If[status[[task]] === "open",
+                status[[task]] = "claimed"; owner[[task]] = node; starts[[task]]++;
+                endTick[[node]] = tick + 1;
+                If[snSignOfLifeQ["claim", True, True], last[[node]] = tick];
+                Break[],
+                refusals[[task]]++]],
+            {node, eligible[[task]]}]],
+        {task, size}];
+      If[rule =!= "no bound" && tick >= snWindow,
+        Do[If[status[[task]] === "open" && tick >= ready[[task]] &&
+            !AnyTrue[eligible[[task]], Function[node,
+              admissions[[node]] <= tick && snLiveQ[tick,
+                snAnchors[{admissions[[node]], 0, ready[[task]], release, last[[node]]}, rule],
+                endTick[[node]] > tick]]],
+          status[[task]] = "expired"], {task, size}]];
+      If[!MemberQ[status, "open" | "claimed"] && (FreeQ[nodeSet, 4] || tick >= comeback), Break[]],
+      {tick, 0, snHorizon}];
+    Table[{status[[task]], starts[[task]], refusals[[task]]}, {task, size}]];
+(* Absent nodes have no effect on a run. Reuse identical inputs across the
+   matrix while retaining each of the inherited configurations. *)
+snCached[eligible_, delay_, comeback_, admissions_] :=
+  snCached[eligible, delay, comeback, admissions] =
+    snSimulate[eligible, delay, comeback, admissions, "spec"];
+snMatrixCase[eligible_, delay_, comeback_, admissions_] := Module[{nodes = Union @@ eligible},
+  snCached[eligible, If[MemberQ[nodes, 2], delay, 0], If[MemberQ[nodes, 4], comeback, 4],
+    Table[If[MemberQ[nodes, node], admissions[[node]], 0], {node, 4}]]];
+snEligibleSets = {{1}, {2}, {3}, {4}, {3, 1}, {3, 2}, {3, 4}};
+snSafeRunQ[eligible_, outcome_] := And @@ Table[
+  If[outcome[[task, 1]] === "done", outcome[[task, 2]] == 1,
+    outcome[[task, 1]] === "expired" && outcome[[task, 2]] == 0 &&
+      Intersection[eligible[[task]], {1, 2}] === {}], {task, Length[eligible]}];
+snCheckMatrix[configurations_, count_] := Length[configurations] == count &&
+  And @@ Flatten[Table[snSafeRunQ[eligible, snMatrixCase[eligible, delay, comeback, admissions]],
+    {eligible, configurations}, {delay, 0, 2}, {comeback, {4, 7}},
+    {admissions, {{0, 0, 0, 0}, {0, 2, 2, 2}}}]];
+requireTrue["silent node: all 84 one-task cases terminate safely without losing a fast or slow node or accepting a late claim",
+  snCheckMatrix[Tuples[snEligibleSets, 1], 7]];
+requireTrue["silent node: all 588 two-task cases terminate safely without losing a fast or slow node or accepting a late claim",
+  snCheckMatrix[Tuples[snEligibleSets, 2], 49]];
+requireTrue["silent node: all 768 three-task cases terminate safely without losing a fast or slow node or accepting a late claim",
+  snCheckMatrix[Tuples[{{1}, {2}, {3}, {3, 4}}, 3], 64]];
+requireTrue["silent node: the returning node is refused for an expired task and starts another task still open exactly once",
+  Module[{outcome = snSimulate[{{4}, {3, 4}}, 2, 4, {0, 0, 0, 0}, "spec"]},
+    outcome[[1, 1]] === "expired" && outcome[[1, 2]] == 0 && outcome[[1, 3]] > 0 &&
+      outcome[[2, 1 ;; 2]] === {"done", 1}]];
+requireTrue["silent node, negative controls: in the inherited 42-case and 24-case matrices, no bound hangs a silent-only task and the execution-start clock loses a slow node",
+  Module[{one, two, initial = {0, 0, 0, 0}},
+    one = Flatten[Table[{eligible, snSimulate[eligible, delay, comeback, initial, "no bound"]},
+      {eligible, Tuples[snEligibleSets, 1]}, {delay, 0, 2}, {comeback, {4, 7}}], 2];
+    two = Flatten[Table[{eligible, snSimulate[eligible, delay, comeback, initial, "start only"]},
+      {eligible, Tuples[{{2}, {3}}, 2]}, {delay, 0, 2}, {comeback, {4, 7}}], 2];
+    Length[one] == 42 && AnyTrue[one, #[[1]] === {{3}} && #[[2, 1, 1]] === "open" &] &&
+      Length[two] == 24 && AnyTrue[two, Function[row,
+        AnyTrue[Range[2], row[[1, #]] === {2} && row[[2, #, 1]] === "expired" &]]]]];
+
+(* A one-task trace with explicit event ticks. A proposal can be accepted
+   only after admission and readiness and before no-claim finality.
+   Abrupt request and restart schedules are kept separate from the matrix
+   so the five anchors can be distinguished at their exact boundaries. *)
+snTrace[ready_, events_, rule_] := Module[
+  {admitted = snNever, firstStart = 0, release = 0, last = 0, expiry = None, claim = None, refusals = 0, kind, value},
+  Do[
+    Do[If[event[[1]] == tick,
+      kind = event[[2]]; value = event[[3]];
+      Switch[kind,
+        "admission", If[admitted == snNever, admitted = tick],
+        "restart", firstStart = tick,
+        "budget release", release = tick,
+        "proposal", Which[expiry =!= None, refusals++, admitted <= tick && ready <= tick && claim === None,
+          claim = tick; If[snSignOfLifeQ["claim", True, True], last = tick]],
+        _, If[snSignOfLifeQ[kind, value[[1]], value[[2]]] || rule === kind ||
+            (rule === "capacity increases" && kind === "capacity" && value[[3]] == 2), last = tick]]],
+      {event, events}];
+    If[expiry === None && snMayExpireQ[tick, ready, admitted <= tick &&
+        snLiveQ[tick, snAnchors[{admitted, firstStart, ready, release, last}, rule], False], claim =!= None, False],
+      expiry = tick],
+    {tick, 0, snHorizon}];
+  {expiry, claim, refusals, admitted, release, last}];
+snJoinAtTwo = {{2, "admission", None}};
+requireTrue["silent node: each of the five clock inputs changes the expiry boundary when uniquely latest",
+  AllTrue[Range[5], Function[i, With[{anchors = 2 IdentityMatrix[5][[i]]},
+    snLiveQ[4, anchors, False] && !snLiveQ[5, anchors, False] &&
+      !snLiveQ[4, Delete[anchors, i], False]]]]];
+requireTrue["silent node: a tick-2 admission permits a tick-4 claim, the readiness-only clock refuses it, and an active run accepts a later join",
+  snTrace[0, snJoinAtTwo, "spec"] === {5, None, 0, 2, 0, 0} &&
+    snTrace[0, {{1, "proposal", None}, {2, "admission", None}, {4, "proposal", None}}, "spec"] ===
+      {None, 4, 0, 2, 0, 4} &&
+    snTrace[0, Append[snJoinAtTwo, {4, "proposal", None}], "readiness only"] === {3, None, 1, 2, 0, 0} &&
+    snTrace[5, {{4, "admission", None}, {5, "proposal", None}}, "spec"] === {None, 5, 0, 4, 0, 5}];
+requireTrue["silent node: a later admission event cannot reset first admission, and a proposal after expiry is refused",
+  snTrace[0, Join[snJoinAtTwo, {{4, "admission", None}, {6, "proposal", None}}], "spec"] ===
+    {5, None, 1, 2, 0, 0}];
+requireTrue["silent node: a signed budget release after readiness grants a waiting claimant a full window",
+  snTrace[0, {{0, "admission", None}, {4, "proposal", None}}, "spec"] === {3, None, 1, 0, 0, 0} &&
+    snTrace[0, {{0, "admission", None}, {2, "budget release", None}, {4, "proposal", None}}, "spec"] ===
+      {None, 4, 0, 0, 2, 4}];
+requireTrue["silent node: accepted attempts remain live, and a claim or durable offer prevents no-claim expiry",
+  snLiveQ[12, ConstantArray[0, 5], True] && !snLiveQ[12, ConstantArray[0, 5], False] &&
+    !snMayExpireQ[4, 0, False, True, False] && !snMayExpireQ[4, 0, False, False, True] &&
+    !snMayExpireQ[2, 0, False, False, False] && !snMayExpireQ[4, 5, False, False, False]];
+snRestarts[ticks_] := Prepend[Table[{tick, "restart", None}, {tick, ticks}], {0, "admission", None}];
+requireTrue["silent node: continuous running reaches expiry one window after the final restart, and frequent restarts prevent it",
+  snTrace[0, snRestarts[{2}], "spec"][[1]] === 5 &&
+    snTrace[0, snRestarts[{2, 4, 6}], "spec"][[1]] === 9 &&
+    snTrace[0, snRestarts[Range[2, snHorizon, 2]], "spec"][[1]] === None && 2 < snWindow];
+requireTrue["silent node: only fresh durable Claim, Result and acknowledgement decisions count as signs of life",
+  AllTrue[{"claim", "result", "acknowledgement"}, Function[kind,
+    snSignOfLifeQ[kind, True, True] && !snSignOfLifeQ[kind, True, False] &&
+      !snSignOfLifeQ[kind, False, True] && !snSignOfLifeQ[kind, False, False]]] &&
+  !AnyTrue[{"admission", "drain", "receipt query", "capacity", "endpoint", "feed read", "probe"},
+    snSignOfLifeQ[#, True, True] &]];
+(* The isolated clock takes durable decision and signed release times
+   separately so the acknowledgement input can be tested on its own. *)
+requireTrue["silent node: a fresh durable acknowledgement can be the latest activity input to the clock",
+  snTrace[0, {{0, "admission", None}, {1, "budget release", None},
+    {2, "acknowledgement", {True, True}}}, "spec"] === {5, None, 0, 0, 1, 2} &&
+  snTrace[0, {{0, "admission", None}, {1, "budget release", None},
+    {2, "acknowledgement", {True, False}}}, "spec"] === {4, None, 0, 0, 1, 0}];
+snPeriodic[kind_, decisions_] := Join[snJoinAtTwo, Table[{tick, kind, decisions}, {tick, 4, snHorizon, 2}]];
+requireTrue["silent node, negative controls: renewing from exact Join replay or refused Claim keeps a task queued indefinitely",
+  AllTrue[{{"join replay", {True, False}}, {"refused claim", {False, True}}}, Function[row,
+    With[{events = snPeriodic[row[[1]], row[[2]]]},
+      snTrace[0, events, "spec"] === {5, None, 0, 2, 0, 0} && snTrace[0, events, row[[1]]][[1]] === None]]] &&
+  2 < snWindow];
+snRevisions[kind_, from_, every_] := Join[snJoinAtTwo,
+  Table[{tick, kind, {True, True, 1 + Mod[(tick - from)/every, 2], tick}}, {tick, from, snHorizon, every}]];
+requireTrue["silent node, negative controls: alternating signed capacity or endpoint updates renew neither first admission, activity nor budget",
+  AllTrue[{"capacity", "endpoint"}, Function[kind, With[{events = snRevisions[kind, 4, 2]},
+    snTrace[0, events, "spec"] === {5, None, 0, 2, 0, 0} && snTrace[0, events, kind][[1]] === None]]] &&
+  With[{events = snRevisions["capacity", 3, 1]},
+    (* First reduction at 3, then an increase at every even tick. *)
+    snTrace[0, events, "spec"] === {5, None, 0, 2, 0, 0} &&
+      snTrace[0, events, "capacity increases"][[1]] === None] &&
+  2 < snWindow];
+
+(* One exact attempt has at most one charge. The abstraction admits each
+   request kind once even if both Result and acknowledgement were possible.
+   A terminal or retry transition can release a held charge once. Fresh
+   membership revisions, duplicates and refusals move neither counter.
+   Field order: charged at least once, still charged, Result, acknowledgement,
+   count of accepted requests, count of signed run-budget releases. *)
+snAttemptStep[state_, action_] := Module[{step = state},
+  Switch[action,
+    "claim", If[!state[[1]], step[[1]] = True; step[[2]] = True; step[[5]]++],
+    "result", If[state[[2]] && !state[[3]], step[[3]] = True; step[[5]]++],
+    "acknowledgement", If[state[[2]] && !state[[4]], step[[4]] = True; step[[5]]++],
+    "terminal" | "retry", If[state[[2]], step[[2]] = False; step[[6]]++]];
+  step];
+snAttemptActions = {"claim", "result", "acknowledgement", "terminal", "retry", "capacity", "endpoint", "refused claim", "replay"};
+snAttemptSuccessors[states_] := Union[states, Flatten[Table[
+  snAttemptStep[state, action], {state, states}, {action, snAttemptActions}], 1]];
+requireTrue["silent node: each bounded attempt creates at most three activity anchors and releases at most one run-budget charge",
+  Module[{states = FixedPoint[snAttemptSuccessors, {{False, False, False, False, 0, 0}}]},
+    AllTrue[states, #[[5]] <= 3 && #[[6]] <= 1 && (!#[[1]] || #[[6]] + Boole[#[[2]]] == 1) &] &&
+    MemberQ[states, {True, False, True, True, 3, 1}] &&
+    AllTrue[states, Function[state, AllTrue[{"capacity", "endpoint", "refused claim", "replay"},
+      snAttemptStep[state, #] === state &]]]]];
+(* Summing the per-attempt bound over a finite graph bounds the request
+   anchors and releases. First admissions are once per bounded roster and
+   readiness is bounded by the graph and its retry steps. After the last
+   applicable event, with no attempt/offer protection and no new restart,
+   age increases by one each tick and reaches the window. *)
+requireTrue["silent node: after the last applicable anchor and an unbroken window, a ready unclaimed task can expire",
+  AllTrue[Range[0, snWindow], Function[age,
+    snMayExpireQ[12 + age, 12, snLiveQ[12 + age, {12, 12, 12, 12, 12}, False], False, False] ===
+      (age == snWindow)]]];
+Clear[snCached];
+$IterationLimit = snSavedIterationLimit;
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
