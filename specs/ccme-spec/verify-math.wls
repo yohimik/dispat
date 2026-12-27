@@ -170,36 +170,49 @@ listTime[edges_, durations_, slots_, priority_] := Module[
   If[And @@ done, clock, $Failed]
 ];
 
+(* Partition the cases without dropping a remainder. An unfinished part or
+   a counterexample is a failed check, with the part that produced it. *)
+finiteBatches[cases_, batchSize_] := Table[
+  Take[cases, {start, Min[start + batchSize - 1, Length[cases]]}],
+  {start, 1, Length[cases], batchSize}];
+finitePartFailureTag = "finitePartFailure";
+checkFiniteParts[parts_, run_] := Module[{result, partNumber = 0}, Catch[
+  If[!ListQ[parts] || parts === {}, Throw["no finite parts", finitePartFailureTag]];
+  Do[
+    partNumber++;
+    result = CheckAbort[Check[TimeConstrained[run[part], 180, $TimedOut], $Failed], $Aborted];
+    If[result =!= True, Throw[{"part", partNumber, result}, finitePartFailureTag]],
+    {part, parts}];
+  True, finitePartFailureTag]];
+
 finiteCount = 0;
 graphCount = 0;
-finiteResult = Check[TimeConstrained[Catch[
+finiteCounterexampleTag = "finiteCounterexample";
+finiteDAGPart[{n_, edgeSets_}] := Module[{priorities, work, longest, observed}, Catch[
+  priorities = DeleteDuplicates[{Range[n], Reverse[Range[n]], RotateLeft[Range[n], 1]}];
   Do[
-    allEdges = Subsets[Range[n], {2}];
-    priorities = DeleteDuplicates[{Range[n], Reverse[Range[n]], RotateLeft[Range[n], 1]}];
+    graphCount++;
     Do[
-      graphCount++;
+      work = Total[durations];
+      longest = span[edges, durations];
       Do[
-        work = Total[durations];
-        longest = span[edges, durations];
+        If[!TrueQ[listTime[edges, durations, n, priority] == longest],
+          Throw[{"ASAP", n, edges, durations, priority, longest}, finiteCounterexampleTag]];
         Do[
-          Do[
-            observed = listTime[edges, durations, slots, priority];
-            finiteCount++;
-            If[!TrueQ[observed >= Max[longest, work/slots] &&
-                observed <= work/slots + (1 - 1/slots) longest],
-              Throw[{n, edges, durations, slots, priority, observed,
-                longest, work}, "finiteCounterexample"]];
-            If[!TrueQ[listTime[edges, durations, n, priority] == longest],
-              Throw[{"ASAP", n, edges, durations, priority, longest},
-                "finiteCounterexample"]],
-            {priority, priorities}],
+          observed = listTime[edges, durations, slots, priority];
+          finiteCount++;
+          If[!TrueQ[observed >= Max[longest, work/slots] &&
+              observed <= work/slots + (1 - 1/slots) longest],
+            Throw[{n, edges, durations, slots, priority, observed, longest, work}, finiteCounterexampleTag]],
           {slots, 1, Min[n, 3]}],
-        {durations, Tuples[{1, 2}, n]}],
-      {edges, Subsets[allEdges]}],
-    {n, 1, 4}];
-  True,
-  "finiteCounterexample"
-], 180, $TimedOut], $Failed];
+        {priority, priorities}],
+      {durations, Tuples[{1, 2}, n]}],
+    {edges, edgeSets}];
+  True, finiteCounterexampleTag]];
+finiteDAGParts = Flatten[Table[
+  Table[{n, edgeSets}, {edgeSets, finiteBatches[Subsets[Subsets[Range[n], {2}]], 4]}],
+  {n, 1, 4}], 1];
+finiteResult = checkFiniteParts[finiteDAGParts, finiteDAGPart];
 requireTrue["bounded DAG list bounds and enough-slot ASAP", finiteResult];
 Print["Finite DAG checks: ", graphCount,
   " topologically labelled DAGs, ", finiteCount,
@@ -605,44 +618,49 @@ requireTrue["speculative builds never lengthen the failure-free release span; st
    when the rule is inverted or when every consumer speculates); speculation
    never lengthens the failure-free span; a failure only removes the blocked
    publications from the work and the span. *)
+(* Each part fixes the graph and own causes. Settlement and the decision
+   to wait depend on neither duration vector, so compute them once per
+   failure set. Duration checks depend on the blocked sets alone. *)
+releaseCaseParts = Flatten[Table[
+  Table[{packageCount, packageEdges, own},
+    {packageEdges, Subsets[Subsets[Range[packageCount], {2}]]},
+    {own, releaseSubsets[packageCount]}],
+  {packageCount, 1, releaseMaximumPackageCount}], 2];
 releaseEngineCount = 0;
-releaseEngineResult = Module[
- {builds, publications, failureFreeWork, waitingSpan, engineEdges, engineSpan, blocked, rebuilt, realized},
- Check[TimeConstrained[Catch[
+releaseEnginePart[{packageCount_, packageEdges_, own_}] := Module[
+  {durations, failureSets, blockedSets, blocked, builds, publications, failureFreeWork,
+    waitingEdges, waitingSpan, engineEdges, engineSpan, realized}, Catch[
+  durations = Tuples[releaseDurationChoices, 2 packageCount];
+  failureSets = releaseSubsets[packageCount];
+  waitingEdges = releaseEdges[packageCount, packageEdges, releaseWaitingRelation];
+  engineEdges = releaseSpeculatingEdges[packageCount, packageEdges, own];
+  blockedSets = Table[
+    blocked = First[releaseSettle[packageCount, packageEdges, failed, own]];
+    If[!TrueQ[AllTrue[packageEdges, Function[edge,
+          MemberQ[failed, Last[edge]] || MemberQ[blocked, Last[edge]] ||
+            !(MemberQ[failed, First[edge]] || MemberQ[blocked, First[edge]]) ||
+            MemberQ[engineEdges, {releaseTaskPublish[First[edge]], releaseTaskBuild[Last[edge]]}]]]],
+      Throw[{"wait", packageCount, packageEdges, failed, own}, releaseCounterexampleTag]];
+    blocked, {failed, failureSets}];
   Do[
+    builds = Take[duration, packageCount];
+    publications = Drop[duration, packageCount];
+    failureFreeWork = Total[builds] + Total[publications];
+    waitingSpan = span[waitingEdges, releaseDurations[packageCount, builds, publications, {}, {}]];
+    engineSpan = span[engineEdges, releaseDurations[packageCount, builds, publications, {}, {}]];
+    If[!TrueQ[engineSpan <= waitingSpan],
+      Throw[{"failure-free span", packageCount, packageEdges, duration, own}, releaseCounterexampleTag]];
     Do[
-      Do[
-        builds = Take[durations, packageCount];
-        publications = Drop[durations, packageCount];
-        failureFreeWork = Total[builds] + Total[publications];
-        waitingSpan = span[releaseEdges[packageCount, packageEdges, releaseWaitingRelation],
-          releaseDurations[packageCount, builds, publications, {}, {}]];
-        Do[
-          engineEdges = releaseSpeculatingEdges[packageCount, packageEdges, own];
-          engineSpan = span[engineEdges,
-            releaseDurations[packageCount, builds, publications, {}, {}]];
-          Do[
-            {blocked, rebuilt} = releaseSettle[packageCount, packageEdges, failed, own];
-            realized = releaseDurations[packageCount, builds, publications, {}, blocked];
-            releaseEngineCount++;
-            If[!TrueQ[engineSpan <= waitingSpan &&
-                AllTrue[packageEdges, Function[edge,
-                  MemberQ[failed, Last[edge]] || MemberQ[blocked, Last[edge]] ||
-                    !(MemberQ[failed, First[edge]] || MemberQ[blocked, First[edge]]) ||
-                    MemberQ[engineEdges,
-                      {releaseTaskPublish[First[edge]], releaseTaskBuild[Last[edge]]}]]] &&
-                span[engineEdges, realized] <= engineSpan &&
-                Total[realized] == failureFreeWork - Total[publications[[blocked]]]],
-              Throw[{packageCount, packageEdges, durations, failed, own},
-                releaseCounterexampleTag]],
-            {failed, releaseSubsets[packageCount]}],
-          {own, releaseSubsets[packageCount]}],
-        {durations, Tuples[releaseDurationChoices, 2 packageCount]}],
-      {packageEdges, Subsets[Subsets[Range[packageCount], {2}]]}],
-    {packageCount, 1, releaseMaximumPackageCount}];
-  True,
-  releaseCounterexampleTag
- ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+      realized = releaseDurations[packageCount, builds, publications, {}, blocked];
+      If[!TrueQ[span[engineEdges, realized] <= engineSpan &&
+            Total[realized] == failureFreeWork - Total[publications[[blocked]]]],
+        Throw[{"blocked publications", packageCount, packageEdges, duration, blocked, own},
+          releaseCounterexampleTag]],
+      {blocked, DeleteDuplicates[blockedSets]}],
+    {duration, durations}];
+  releaseEngineCount += Length[durations] Length[failureSets];
+  True, releaseCounterexampleTag]];
+releaseEngineResult = checkFiniteParts[releaseCaseParts, releaseEnginePart];
 requireTrue["speculation only where a failure alone blocks: a consumer that proceeds waited, no longer span, failures only remove publications",
   releaseEngineResult];
 (* Vector 80g: two providers and no cause of its own. Neither failure alone
@@ -659,38 +677,34 @@ requireTrue["two providers: a consumer speculates only on a provider whose failu
 (* The optional rebuild of section 19.2a for consumers that proceed: every
    consumer speculates, and releaseSettle names the rebuilds, the consumers of
    a rebuilt consumer included. *)
+(* A duration check only reads the blocked and rebuilt sets, so an identical
+   settlement from two failure sets needs the same check just once. *)
 releaseReworkCount = 0;
-releaseReworkResult = Module[
- {builds, publications, speculativeEdges, failureFreeSpan, failureFreeWork, blocked, rebuilt, realized},
- Check[TimeConstrained[Catch[
+releaseReworkPart[{packageCount_, packageEdges_, own_}] := Module[
+  {durations, failureSets, settlements, builds, publications, speculativeEdges, failureFreeSpan,
+    failureFreeWork, blocked, rebuilt, realized}, Catch[
+  durations = Tuples[releaseDurationChoices, 2 packageCount];
+  failureSets = releaseSubsets[packageCount];
+  settlements = DeleteDuplicates[Table[releaseSettle[packageCount, packageEdges, failed, own],
+    {failed, failureSets}]];
+  speculativeEdges = releaseEdges[packageCount, packageEdges, releaseSpeculativeRelation];
   Do[
+    builds = Take[duration, packageCount];
+    publications = Drop[duration, packageCount];
+    failureFreeSpan = span[speculativeEdges, releaseDurations[packageCount, builds, publications, {}, {}]];
+    failureFreeWork = Total[builds] + Total[publications];
     Do[
-      Do[
-        builds = Take[durations, packageCount];
-        publications = Drop[durations, packageCount];
-        speculativeEdges = releaseEdges[packageCount, packageEdges, releaseSpeculativeRelation];
-        failureFreeSpan = span[speculativeEdges,
-          releaseDurations[packageCount, builds, publications, {}, {}]];
-        failureFreeWork = Total[builds] + Total[publications];
-        Do[
-          Do[
-            {blocked, rebuilt} = releaseSettle[packageCount, packageEdges, failed, own];
-            realized = releaseDurations[packageCount, builds, publications, rebuilt, blocked];
-            releaseReworkCount++;
-            If[!TrueQ[span[speculativeEdges, realized] <= failureFreeSpan +
-                  releaseReworkChain[packageCount, packageEdges, builds, rebuilt] &&
-                Total[realized] == failureFreeWork - Total[publications[[blocked]]] +
-                  Total[builds[[rebuilt]]]],
-              Throw[{packageCount, packageEdges, durations, failed, own},
-                releaseCounterexampleTag]],
-            {own, releaseSubsets[packageCount]}],
-          {failed, releaseSubsets[packageCount]}],
-        {durations, Tuples[releaseDurationChoices, 2 packageCount]}],
-      {packageEdges, Subsets[Subsets[Range[packageCount], {2}]]}],
-    {packageCount, 1, releaseMaximumPackageCount}];
-  True,
-  releaseCounterexampleTag
- ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+      {blocked, rebuilt} = settlement;
+      realized = releaseDurations[packageCount, builds, publications, rebuilt, blocked];
+      If[!TrueQ[span[speculativeEdges, realized] <= failureFreeSpan +
+            releaseReworkChain[packageCount, packageEdges, builds, rebuilt] &&
+          Total[realized] == failureFreeWork - Total[publications[[blocked]]] + Total[builds[[rebuilt]]]],
+        Throw[{packageCount, packageEdges, duration, settlement, own}, releaseCounterexampleTag]],
+      {settlement, settlements}],
+    {duration, durations}];
+  releaseReworkCount += Length[durations] Length[failureSets];
+  True, releaseCounterexampleTag]];
+releaseReworkResult = checkFiniteParts[releaseCaseParts, releaseReworkPart];
 requireTrue["rework adds its builds to the work and at most one rebuild chain to the span",
   releaseReworkResult];
 requireTrue["a rebuild after a failed provider can end later than waiting would",
@@ -1206,28 +1220,20 @@ requireTrue["devDependencies cycles: ordering by provider, one pass for every de
    this check tests that the two models agree, and the readings themselves
    are pinned by the checks on the vectors above. *)
 releaseModelsCount = 0;
-releaseModelsResult = Module[{edges, sources},
- Check[TimeConstrained[Catch[
+releaseModelsPart[{packageCount_, packageEdges_, own_}] := Module[{edges, sources, blocked}, Catch[
+  edges = Table[Join[pair, {releaseBlockingKind}], {pair, packageEdges}];
+  sources = Select[Range[packageCount], Function[package,
+    MemberQ[own, package] || releaseProviders[packageEdges, package] === {}]];
   Do[
+    blocked = First[releaseSettle[packageCount, packageEdges, failed, own]];
     Do[
-      Do[
-        Do[
-          edges = Table[Join[pair, {releaseBlockingKind}], {pair, packageEdges}];
-          sources = Select[Range[packageCount], Function[package,
-            MemberQ[own, package] || releaseProviders[packageEdges, package] === {}]];
-          Do[
-            releaseModelsCount++;
-            If[releaseKindSettle[packageCount, edges, sources, failed, reading] =!=
-                First[releaseSettle[packageCount, packageEdges, failed, own]],
-              Throw[{reading, packageCount, packageEdges, own, failed}, releaseCounterexampleTag]],
-            {failed, releaseSubsets[packageCount]}],
-          {own, releaseSubsets[packageCount]}],
-        {packageEdges, Subsets[Subsets[Range[packageCount], {2}]]}],
-      {packageCount, 1, releaseMaximumPackageCount}],
-    {reading, {releaseRunReading, releaseKindsReading, releasePathReading}}];
-  True,
-  releaseCounterexampleTag
- ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+      releaseModelsCount++;
+      If[releaseKindSettle[packageCount, edges, sources, failed, reading] =!= blocked,
+        Throw[{reading, packageCount, packageEdges, own, failed}, releaseCounterexampleTag]],
+      {reading, {releaseRunReading, releaseKindsReading, releasePathReading}}],
+    {failed, releaseSubsets[packageCount]}];
+  True, releaseCounterexampleTag]];
+releaseModelsResult = checkFiniteParts[releaseCaseParts, releaseModelsPart];
 requireTrue["the two release models agree where every edge is blocking and every package releases",
   releaseModelsResult];
 Print["Release graph checks: ", releaseFailureFreeCount, " failure-free, ",
@@ -1260,15 +1266,17 @@ lanePreparationChoices = {0, 1};
 laneExclusiveKind = "exclusive";
 laneSharedKind = "shared";
 laneCounterexampleTag = "laneCounterexample";
-laneIntervals[preparations_, publications_, records_, starts_, recordStarts_] := Join[
+laneCommandIntervals[preparations_, publications_, starts_] := Join[
   Flatten[Table[
     If[preparations[[package]] > 0,
       {{starts[[package]] - preparations[[package]], starts[[package]], laneExclusiveKind}}, {}],
     {package, Length[publications]}], 1],
   Table[{starts[[package]], starts[[package]] + publications[[package]], laneSharedKind},
-    {package, Length[publications]}],
-  Table[{recordStarts[[package]], recordStarts[[package]] + records[[package]], laneExclusiveKind},
     {package, Length[publications]}]];
+laneRecordInterval[start_, duration_] := {start, start + duration, laneExclusiveKind};
+laneIntervals[preparations_, publications_, records_, starts_, recordStarts_] := Join[
+  laneCommandIntervals[preparations, publications, starts],
+  MapThread[laneRecordInterval, {recordStarts, records}]];
 laneOverlaps[first_, second_] := first[[1]] < second[[2]] && second[[1]] < first[[2]];
 laneAdmits[intervals_, slots_] := Module[{count = Length[intervals], horizon},
   horizon = Max[intervals[[All, 2]]];
@@ -1279,25 +1287,43 @@ laneAdmits[intervals_, slots_] := Module[{count = Length[intervals], horizon},
     And @@ Table[
       Count[intervals, {start_, end_, kind_} /; kind === laneSharedKind && start <= instant < end] <= slots,
       {instant, 0, horizon - 1}]];
-laneRecordingAdmits[preparations_, records_, starts_, recordStarts_, recordSlots_, horizon_] :=
+(* Recording occupancy can only increase at a unit start. On the integer
+   clock, also check time zero for units already open there. *)
+laneRecordingAdmits[preparations_, records_, starts_, recordStarts_, recordSlots_, horizon_] := Module[
+  {unitStarts = starts - preparations, unitEnds = recordStarts + records, events},
+  If[recordSlots >= Length[starts], Return[True]];
+  events = Select[DeleteDuplicates[Prepend[Ceiling /@ unitStarts, 0]], 0 <= # <= horizon - 1 &];
   And @@ Table[
-    Total[Table[If[starts[[package]] - preparations[[package]] <= instant <
-        recordStarts[[package]] + records[[package]], 1, 0], {package, Length[starts]}]] <= recordSlots,
-    {instant, 0, horizon - 1}];
-(* Every admitted schedule's makespan, enumerated up to horizon. *)
+    Total[MapThread[Boole[#1 <= instant < #2] &, {unitStarts, unitEnds}]] <= recordSlots,
+    {instant, events}]];
+laneRecordsAreDisjoint[starts_, ends_] := And @@ Flatten[Table[
+  ends[[first]] <= starts[[second]] || ends[[second]] <= starts[[first]],
+  {first, Length[starts]}, {second, first + 1, Length[starts]}]];
+(* A record can only rule out a schedule. Reject overlapping commands and
+   preparations first, then consider only record starts that overlap neither.
+   A placement that exceeds recording capacity with the earliest possible
+   records cannot regain capacity by moving them later. Check capacity again
+   with the actual record starts, and compare the records to each other. *)
+laneRecordStarts[earliest_, duration_, horizon_, commands_] := Select[
+  Range[earliest, horizon - duration], Function[start,
+    !AnyTrue[commands, laneOverlaps[#, laneRecordInterval[start, duration]] &]]];
 laneMakespansWithin[preparations_, publications_, records_, slots_, recordSlots_, horizon_] := Module[
-  {count = Length[publications], startChoices, recordChoices, makespans = {}, intervals},
+  {count = Length[publications], startChoices, recordChoices, makespans = {}, commands, recordEnds},
   startChoices = Tuples[Table[Range[preparations[[package]],
       horizon - publications[[package]] - records[[package]]], {package, count}]];
   Do[
-    recordChoices = Tuples[Table[Range[starts[[package]] + publications[[package]],
-      horizon - records[[package]]], {package, count}]];
-    Do[
-      intervals = laneIntervals[preparations, publications, records, starts, recordStarts];
-      If[laneAdmits[intervals, slots] &&
-          laneRecordingAdmits[preparations, records, starts, recordStarts, recordSlots, horizon],
-        AppendTo[makespans, Max[intervals[[All, 2]]]]],
-      {recordStarts, recordChoices}],
+    commands = laneCommandIntervals[preparations, publications, starts];
+    If[TrueQ[laneAdmits[commands, slots] &&
+        laneRecordingAdmits[preparations, records, starts, starts + publications, recordSlots, horizon]],
+      recordChoices = Tuples[Table[
+        laneRecordStarts[starts[[package]] + publications[[package]], records[[package]], horizon, commands],
+        {package, count}]];
+      Do[
+        recordEnds = recordStarts + records;
+        If[TrueQ[laneRecordsAreDisjoint[recordStarts, recordEnds] &&
+            laneRecordingAdmits[preparations, records, starts, recordStarts, recordSlots, horizon]],
+          AppendTo[makespans, Max[recordEnds]]],
+        {recordStarts, recordChoices}]],
     {starts, startChoices}];
   makespans];
 (* Up to the serial horizon, with no recording capacity that binds. *)
@@ -1332,34 +1358,34 @@ laneDowngradeOwnerTerm[preparations_, publications_, records_, slots_] :=
     Total[Table[If[preparations[[package]] > 0, publications[[package]], 0],
       {package, Length[publications]}]]];
 laneCount = 0;
-laneResult = Module[{preparations, publications, records, makespans, serial},
- Check[TimeConstrained[Catch[
+laneOwnerPart[{packages_, slots_, durationCases_}] := Module[
+  {preparations, publications, records, makespans, serial}, Catch[
   Do[
-    Do[
-      preparations = Take[durations, packages];
-      publications = Take[Drop[durations, packages], packages];
-      records = Drop[durations, 2 packages];
-      makespans = laneMakespans[preparations, publications, records, slots];
-      serial = laneSerialSchedule[preparations, publications, records];
-      laneCount++;
-      If[!TrueQ[makespans =!= {} &&
-          Min[makespans] == laneDowngradeOwnerTerm[preparations, publications, records, slots] &&
-          laneDowngradeOwnerTerm[preparations, publications, records, slots] >=
-            laneOwnerTerm[preparations, publications, records, slots] &&
-          laneAdmits[serial, slots] &&
-          Max[serial[[All, 2]]] == Total[preparations + publications + records] &&
-          Min[makespans] <= Max[serial[[All, 2]]]],
-        Throw[{preparations, publications, records, slots}, laneCounterexampleTag]];
-      If[slots >= packages && Total[preparations] == 0 &&
-          !TrueQ[Min[makespans] == Max[publications] + Total[records]],
-        Throw[{"floor", publications, records, slots}, laneCounterexampleTag]],
-      {durations, Tuples[Join[ConstantArray[lanePreparationChoices, packages],
-        ConstantArray[laneDurationChoices, 2 packages]]]},
-      {slots, 1, packages}],
-    {packages, 1, laneMaximumPackageCount}];
-  True,
-  laneCounterexampleTag
- ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+    preparations = Take[durations, packages];
+    publications = Take[Drop[durations, packages], packages];
+    records = Drop[durations, 2 packages];
+    makespans = laneMakespans[preparations, publications, records, slots];
+    serial = laneSerialSchedule[preparations, publications, records];
+    laneCount++;
+    If[!TrueQ[makespans =!= {} &&
+        Min[makespans] == laneDowngradeOwnerTerm[preparations, publications, records, slots] &&
+        laneDowngradeOwnerTerm[preparations, publications, records, slots] >=
+          laneOwnerTerm[preparations, publications, records, slots] &&
+        laneAdmits[serial, slots] &&
+        Max[serial[[All, 2]]] == Total[preparations + publications + records] &&
+        Min[makespans] <= Max[serial[[All, 2]]]],
+      Throw[{preparations, publications, records, slots}, laneCounterexampleTag]];
+    If[slots >= packages && Total[preparations] == 0 &&
+        !TrueQ[Min[makespans] == Max[publications] + Total[records]],
+      Throw[{"floor", publications, records, slots}, laneCounterexampleTag]],
+    {durations, durationCases}];
+  True, laneCounterexampleTag]];
+laneParts = Flatten[Table[
+  Table[{packages, slots, durationCases}, {slots, 1, packages},
+    {durationCases, finiteBatches[Tuples[Join[ConstantArray[lanePreparationChoices, packages],
+      ConstantArray[laneDurationChoices, 2 packages]]], 8]}],
+  {packages, 1, laneMaximumPackageCount}], 2];
+laneResult = checkFiniteParts[laneParts, laneOwnerPart];
 requireTrue["owner lane: owner terms O <= O' bound every schedule, serial units admitted, overlap floor max(p) + sum(r)",
   laneResult];
 requireTrue["owner lane strictly shortens an owner's three publications",

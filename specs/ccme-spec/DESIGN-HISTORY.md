@@ -2530,3 +2530,14 @@ The shared bottleneck check in `verify-math.wls` (block 17) keeps its two sign c
 checks an overlapping schedule in which elapsed time bounds the work divided by rate and the span separately, while
 their sum exceeds elapsed time. The claim is unchanged. The check passed in Mathics 10.0.1, and replacing the maximum
 with the sum failed. Wolfram was outside the verification scope.
+
+## 2026-12-27: Independent time bounds for long finite enumerations
+
+The bounded list-scheduling check partitions its DAGs. Blocks 24, 26 and 42 partition the release graphs and
+settlements by package count, edge set and own causes. Waiting depends on the failure set and the graph, while the
+work and span comparisons share identical settlements. Block 43 partitions the owner durations by publication and
+slot counts. It and the other owner makespan checks reject incompatible command and preparation placements before
+placing records. If the earliest possible record ends already exceed recording capacity, later records cannot make
+that placement feasible. The actual record choices still face exclusivity and capacity, with capacity checked where
+occupancy can increase. No claim changed. Focused cases passed in Mathics 10.0.1. Wolfram was outside the verification
+scope.
