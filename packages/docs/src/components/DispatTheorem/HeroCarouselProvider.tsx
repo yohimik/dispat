@@ -3,7 +3,7 @@
 
 import {
   createContext, useEffect, useReducer, useRef,
-  type FC, type FocusEventHandler, type PointerEventHandler, type ReactNode,
+  type FC, type FocusEventHandler, type PointerEventHandler, type ReactNode, type RefObject,
 } from 'react';
 
 import {INITIAL_CAROUSEL_STATE, isRotationActive, reduceCarousel, type CarouselAction} from './carousel';
@@ -17,6 +17,7 @@ export interface HeroCarouselProviderProps extends BaseHeroCarouselProviderProps
 }
 
 interface HeroCarouselContextValue {
+  regionRef: RefObject<HTMLElement | null>;
   state: typeof INITIAL_CAROUSEL_STATE;
   dispatch: (action: CarouselAction) => void;
   onPointerEnter: PointerEventHandler;
@@ -38,6 +39,7 @@ export const HeroCarouselContext = createContext<HeroCarouselContextValue | null
 
 const ROTATION_INTERVAL_MILLISECONDS = 8000;
 const SWIPE_THRESHOLD_PIXELS = 48;
+const HOVER_CAPABILITY_QUERY = '(any-hover: hover)';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const TOUCH_POINTER_TYPE = 'touch';
 
@@ -47,6 +49,7 @@ export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
     (previous: typeof INITIAL_CAROUSEL_STATE, action: CarouselAction) => reduceCarousel({state: previous, action}),
     INITIAL_CAROUSEL_STATE,
   );
+  const regionRef = useRef<HTMLElement | null>(null);
   const swipeStart = useRef<SwipeStart | null>(null);
   const isPlaying = isRotationActive({state});
 
@@ -55,7 +58,15 @@ export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
     const lifetime = new AbortController();
     const update = () => dispatch({type: 'motion', matches: preference.matches});
     preference.addEventListener('change', update, {signal: lifetime.signal});
-    update();
+    const region = regionRef.current;
+
+    // The server-rendered panel can gain focus or hover before React hears any events.
+    dispatch({
+      type: 'hydrate',
+      hasFocus: region?.contains(document.activeElement) ?? false,
+      isHovered: window.matchMedia(HOVER_CAPABILITY_QUERY).matches && region?.matches(':hover') === true,
+      isMotionReduced: preference.matches,
+    });
     return () => lifetime.abort();
   }, []);
 
@@ -100,7 +111,7 @@ export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
 
   return (
     <HeroCarouselContext.Provider value={{
-      state, dispatch, onPointerEnter, onPointerLeave, onFocus, onBlur, onSwipeStart, onSwipeEnd, onSwipeCancel,
+      regionRef, state, dispatch, onPointerEnter, onPointerLeave, onFocus, onBlur, onSwipeStart, onSwipeEnd, onSwipeCancel,
     }}>
       {children}
     </HeroCarouselContext.Provider>

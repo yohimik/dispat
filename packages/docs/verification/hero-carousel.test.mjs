@@ -62,7 +62,10 @@ const SLIDE_TITLES = [
   'Fewer input tokens for an AI review',
   'Minimum expected modeled finish time',
 ];
-const READY_STATE = reduceCarousel({state: INITIAL_CAROUSEL_STATE, action: {type: 'motion', matches: false}});
+const READY_STATE = reduceCarousel({
+  state: INITIAL_CAROUSEL_STATE,
+  action: {type: 'hydrate', hasFocus: false, isHovered: false, isMotionReduced: false},
+});
 const SLIDE_GROUP_PATTERN = /<div[^>]*role="group" aria-roledescription="slide"[^>]*>/g;
 
 function renderCarousel(options) {
@@ -109,6 +112,30 @@ test('auto rotation waits for hydration and stops when paused, hovered, focused 
   assert.equal(automatic.index, OPENING_INDEX);
   assert.equal(automatic.announcedIndex, null);
   assert.match(renderCarousel({state: automatic}), /role="status"><\/span>/);
+});
+
+test('hydration starts rotation only after existing focus, hover and reduced motion are considered', () => {
+  const unrelatedMotionChange = reduceCarousel({state: INITIAL_CAROUSEL_STATE, action: {type: 'motion', matches: false}});
+  assert.equal(isRotationActive({state: unrelatedMotionChange}), false);
+
+  const blockers = [
+    {hasFocus: true, isHovered: false, isMotionReduced: false},
+    {hasFocus: false, isHovered: true, isMotionReduced: false},
+    {hasFocus: true, isHovered: true, isMotionReduced: true},
+  ];
+  for (const snapshot of blockers) {
+    const hydrated = reduceCarousel({state: INITIAL_CAROUSEL_STATE, action: {type: 'hydrate', ...snapshot}});
+    assert.equal(hydrated.isReady, true);
+    assert.equal(isRotationActive({state: hydrated}), false);
+    const advance = {type: 'advance', count: HERO_SLIDE_COUNT};
+    assert.equal(reduceCarousel({state: hydrated, action: advance}), hydrated);
+    const motionEnabled = reduceCarousel({state: hydrated, action: {type: 'motion', matches: false}});
+    const mouseLeft = reduceCarousel({state: motionEnabled, action: {type: 'hover', matches: false}});
+    assert.equal(isRotationActive({state: mouseLeft}), !snapshot.hasFocus);
+    const focusLeft = reduceCarousel({state: mouseLeft, action: {type: 'focus', matches: false}});
+    assert.equal(isRotationActive({state: focusLeft}), true);
+    assert.equal(reduceCarousel({state: focusLeft, action: advance}).index, TOKEN_INDEX);
+  }
 });
 
 test('the server shows the entire release recovery slide and disables controls until hydration', () => {

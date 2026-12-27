@@ -87,7 +87,9 @@ export const HeroCarousel: FC<HeroCarouselProps> = (props) => {
   const carousel = useContext(HeroCarouselContext);
   const id = useId();
   if (!carousel) throw new Error(MISSING_PROVIDER_ERROR);
-  const {state, dispatch, onPointerEnter, onPointerLeave, onFocus, onBlur, onSwipeStart, onSwipeEnd, onSwipeCancel} = carousel;
+  const {
+    regionRef, state, dispatch, onPointerEnter, onPointerLeave, onFocus, onBlur, onSwipeStart, onSwipeEnd, onSwipeCancel,
+  } = carousel;
   const slideDeckId = `${id}-slides`;
   const announcement = state.announcedIndex === null
     ? EMPTY_ANNOUNCEMENT
@@ -97,6 +99,7 @@ export const HeroCarousel: FC<HeroCarouselProps> = (props) => {
 
   return (
     <section
+      ref={regionRef}
       className={`${styles.theorem} ${className}`}
       aria-label="dispat features and scheduling"
       aria-roledescription="carousel"

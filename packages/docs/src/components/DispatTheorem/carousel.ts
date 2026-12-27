@@ -25,6 +25,7 @@ interface CarouselState {
 }
 
 export type CarouselAction =
+  | {type: 'hydrate'; hasFocus: boolean; isHovered: boolean; isMotionReduced: boolean}
   | {type: 'next' | 'previous' | 'advance'; count: number}
   | {type: 'select'; index: number}
   | {type: 'motion' | 'hover' | 'focus'; matches: boolean}
@@ -47,8 +48,12 @@ export function isRotationActive(options: RotationOptions): boolean {
 export function reduceCarousel(options: CarouselReducerOptions): CarouselState {
   const {state, action} = options;
   switch (action.type) {
+    case 'hydrate': {
+      const {hasFocus, isHovered, isMotionReduced} = action;
+      return {...state, isReady: true, hasFocus, isHovered, isMotionReduced};
+    }
     case 'motion':
-      return {...state, isReady: true, isMotionReduced: action.matches};
+      return {...state, isMotionReduced: action.matches};
     case 'hover':
       return {...state, isHovered: action.matches};
     case 'focus':
