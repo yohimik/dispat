@@ -2486,3 +2486,17 @@ password. Conformance vector 24 says both halves. `verify-math.wls` models the r
 user part, the password, whether the value parses, the scp form and a local path; it checks the whole table of 34 rows
 and the twelve cases the implementation's test pins, and shows that the earlier reading refuses the bare account in both
 spellings.
+
+## 2026-12-27: The mathematical checks count their passes and run whole in Mathics
+
+`verify-math.wls` stopped at its first FAIL and in Mathics 3 10.0.1 never reached its end, so each check was run as a
+separate copy. Mathics counts every evaluation of a variable whose value is not a literal against `$IterationLimit`,
+resets the count only once per top-level statement, and past the default 4096 abandons the whole statement, printing
+only `$IterationLimit::itlim`. A check inside such a statement prints neither PASS nor FAIL. The settlement, input
+identity, continuation claim, settlement from the ledger and share blocks (from f4508bc3 on) and the claim admission
+block (8bde8a03, 6ebd0fd5) were run in Mathics with a raised iteration limit that was never in the file, so the
+committed file printed no PASS line for them at the default limit; run with only the limit raised, all 31 of the
+settlement to join model checks pass. No claim was false. The limit is now raised at the top of the file, with the
+reason. Every check that passes is counted, a failing check is reported and the run goes on, and the last statement
+counts the checks in the file's own text: it prints the final line only when every one passed, and otherwise the
+number passed and exits non-zero. A check made to hit a tiny iteration limit turns the run red. No check changed.

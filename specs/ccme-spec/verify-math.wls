@@ -17,14 +17,33 @@
 
 Print["Wolfram Language: ", $Version];
 
+(* Mathics counts every evaluation of a variable whose value is not a literal
+   (a list holding True, False, symbols or expressions) against
+   $IterationLimit, and resets the count only once per top-level statement;
+   past the limit it prints $IterationLimit::itlim and abandons the whole
+   statement, which prints nothing else. Wolfram bounds one evaluation chain
+   instead, which none of these enumerations comes near. A long enumeration
+   in one statement exceeds the default 4096 in Mathics, so the limit is
+   raised for the whole file; Mathics refuses Infinity. *)
+$IterationLimit = 10^9;
+
+(* Every check that passes adds one to checksPassed, and the last line of
+   the file compares it with checksRequired, the number of checks the file
+   holds. An interpreter can abandon a whole statement without a result:
+   Mathics does so past $IterationLimit, printing only the message, so a
+   check inside it would print neither PASS nor FAIL. Such a check is not
+   counted, and the run fails at the end. A failing check is reported and
+   the run continues, so one run lists every failure; it still ends
+   non-zero. checksRequired is counted from the file's own text at its end,
+   so a new check needs no number kept by hand. *)
+checksPassed = 0;
+checksFailed = {};
+recordPass[label__] := (checksPassed++; Print["PASS ", label]);
+recordFail[label_, detail_] := (AppendTo[checksFailed, label]; Print["FAIL ", label, ": ", detail]);
 SetAttributes[requireTrue, HoldRest];
 requireTrue[label_, expression_] := Module[{answer},
-  answer = Check[TimeConstrained[expression, 180, $TimedOut], $Failed];
-  If[TrueQ[answer],
-    Print["PASS ", label],
-    Print["FAIL ", label, ": ", InputForm[answer]];
-    Exit[1]
-  ]
+  answer = CheckAbort[Check[TimeConstrained[expression, 180, $TimedOut], $Failed], $Aborted];
+  If[TrueQ[answer], recordPass[label], recordFail[label, InputForm[answer]]]
 ];
 
 requireTrue["weighted slot capacity: W <= s T implies T >= W/s",
@@ -116,7 +135,7 @@ finiteResult = Check[TimeConstrained[Catch[
 If[finiteResult =!= True,
   Print["FAIL bounded DAG list bounds and enough-slot ASAP: ", InputForm[finiteResult]];
   Exit[1]];
-Print["PASS bounded DAG list bounds and enough-slot ASAP"];
+recordPass["bounded DAG list bounds and enough-slot ASAP"];
 Print["Finite DAG checks: ", graphCount,
   " topologically labelled DAGs, ", finiteCount,
   " duration/slot/priority schedules; 1 <= n <= 4, durations in {1,2}, slots <= 3."];
@@ -3799,12 +3818,12 @@ claimScheduleResult = claimScheduleFailures[claimNewRule];
 If[claimScheduleResult =!= {},
   Print["FAIL claim admission schedule: ", InputForm[First[claimScheduleResult]]];
   Exit[1]];
-Print["PASS claim admission: every schedule of vector 56 has the outcomes the text requires"];
+recordPass["claim admission: every schedule of vector 56 has the outcomes the text requires"];
 claimReaderFailures = Select[claimReaderCases, claimReaderVerdict[#[[2]], #[[3]], #[[4]]] =!= #[[5]] &];
 If[claimReaderFailures =!= {},
   Print["FAIL claim admission reader: ", InputForm[First[claimReaderFailures]]];
   Exit[1]];
-Print["PASS claim admission: the reader gives each reader case its verdict"];
+recordPass["claim admission: the reader gives each reader case its verdict"];
 If[claimDepthReduction != 0,
   Print["claim admission: depth reduction ", claimDepthReduction, " active, depths ", claimChecks[[All, 3]],
     ": state and outcome counts and the search's rejections are not asserted"]];
@@ -3812,6 +3831,7 @@ If[Min[claimChecks[[All, 3]]] < 1,
   Print["FAIL claim admission: the depth reduction ", claimDepthReduction, " leaves a run with no depth"];
   Exit[1]];
 claimReached = ConstantArray[0, Length[claimReachedNames]];
+claimRunsReported = 0;
 claimResults = Table[claimRun[check[[2]], claimNewRule, check[[3]]], {check, claimChecks}];
 If[!ListQ[claimResults] || Length[claimResults] != Length[claimChecks],
   Print["FAIL claim admission: the runs gave no result list: ", InputForm[claimResults]];
@@ -3820,8 +3840,14 @@ Do[
   If[!ListQ[claimResults[[k]]] || First[claimResults[[k]]] =!= claimPassResult,
     Print["FAIL claim admission ", claimChecks[[k, 1]], ": ", InputForm[claimResults[[k]]]];
     Exit[1]];
-  Print["PASS claim admission ", claimChecks[[k, 1]], ": ", claimResults[[k, 2]], " states"],
+  Print["claim admission ", claimChecks[[k, 1]], ": ", claimResults[[k, 2]], " states"];
+  claimRunsReported++,
   {k, Length[claimChecks]}];
+(* Counted once the loop above has finished, so that a loop the interpreter
+   abandons is not counted. *)
+If[claimRunsReported == 3 && Length[claimChecks] == 3,
+  recordPass["claim admission: the runs B, A and C end in the pass result"],
+  recordFail["claim admission: the runs B, A and C", claimRunsReported]];
 claimStates = Table[claimResults[[k, 2]], {k, Length[claimChecks]}];
 claimReachedTable = Table[{claimReachedNames[[k]], claimReached[[k]]}, {k, Length[claimReachedNames]}];
 Print["Claim admission outcomes reached: ", claimReachedTable];
@@ -3833,6 +3859,7 @@ If[claimDepthReduction == 0 && (claimStates =!= claimStatesExpected || claimReac
    each property that rejected it, and fail the search
    (with a depth reduction, where it can); the search stops at the first
    rejecting run. *)
+claimBrokenReported = 0;
 claimVariantResults = Table[
   Module[{failures},
     failures = claimScheduleFailures[rule];
@@ -3863,12 +3890,16 @@ Do[
       Print["FAIL claim admission: the broken rule ", rule, " passes the search"];
       Exit[1]];
     If[search === None,
-      Print["PASS claim admission: the broken rule ", rule, " is rejected by ", Length[failures],
+      Print["claim admission: the broken rule ", rule, " is rejected by ", Length[failures],
         " of the schedules, and again without each property that rejected it; first ", InputForm[First[failures]]],
-      Print["PASS claim admission: the broken rule ", rule, " is rejected by ", Length[failures],
+      Print["claim admission: the broken rule ", rule, " is rejected by ", Length[failures],
         " of the schedules, and again without each property that rejected it; first ", InputForm[First[failures]],
-        "; the search rejects it in ", search[[1]], ": ", InputForm[search[[2]]]]]],
+        "; the search rejects it in ", search[[1]], ": ", InputForm[search[[2]]]]];
+    claimBrokenReported++],
   {variant, claimVariantResults}];
+If[claimBrokenReported == 24 && Length[claimBrokenRules] == 24,
+  recordPass["claim admission: each of the 24 broken rules is rejected"],
+  recordFail["claim admission: the 24 broken rules", claimBrokenReported]];
 
 (* The share among the nodes not held up (§28.3), as one node chooses it.
    The share of a node's continuation is taken among the executors of the
@@ -4115,4 +4146,15 @@ requireTrue["fleet link URLs, negative control: the earlier reading that refuses
     Select[linkUrlPinned, anyUser[#[[2]]] =!= #[[3]] &][[All, 1]] ===
       {"ssh://git@example.test/acme/sdk.git", "git@example.test:acme/sdk.git"}]];
 
-Print["All optional CCME mathematical checks passed."];
+(* The checks this file holds, counted in its own text: every line that
+   starts, after its indent, with a call of requireTrue or recordPass, less
+   the two lines that define them. *)
+checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
+  StringLength[trimmed] >= StringLength[prefix] && StringTake[trimmed, StringLength[prefix]] === prefix];
+checksSourceLines = ReadList[$InputFileName, String];
+checksRequired = Length[Select[checksSourceLines, checksLineStartsWith[#, "requireTrue" <> "["] &]] - 1 +
+  Length[Select[checksSourceLines, checksLineStartsWith[#, "recordPass" <> "["] &]] - 1;
+If[checksPassed == checksRequired && checksFailed === {},
+  Print["All optional CCME mathematical checks passed."],
+  Print["FAIL ", checksPassed, " of ", checksRequired, " checks passed; failed: ", checksFailed];
+  Exit[1]];
