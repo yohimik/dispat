@@ -200,10 +200,7 @@ finiteResult = Check[TimeConstrained[Catch[
   True,
   "finiteCounterexample"
 ], 180, $TimedOut], $Failed];
-If[finiteResult =!= True,
-  Print["FAIL bounded DAG list bounds and enough-slot ASAP: ", InputForm[finiteResult]];
-  Exit[1]];
-recordPass["bounded DAG list bounds and enough-slot ASAP"];
+requireTrue["bounded DAG list bounds and enough-slot ASAP", finiteResult];
 Print["Finite DAG checks: ", graphCount,
   " topologically labelled DAGs, ", finiteCount,
   " duration/slot/priority schedules; 1 <= n <= 4, durations in {1,2}, slots <= 3."];
@@ -3921,15 +3918,9 @@ claimSearchRejection[rule_] := Catch[
 (* Results are computed in statements that print nothing and reported in
    later ones. *)
 claimScheduleResult = claimScheduleFailures[claimNewRule];
-If[claimScheduleResult =!= {},
-  Print["FAIL claim admission schedule: ", InputForm[First[claimScheduleResult]]];
-  Exit[1]];
-recordPass["claim admission: every schedule of vector 56 has the outcomes the text requires"];
+requireTrue["claim admission: every schedule of vector 56 has the outcomes the text requires", If[claimScheduleResult === {}, True, {claimScheduleResult}]];
 claimReaderFailures = Select[claimReaderCases, claimReaderVerdict[#[[2]], #[[3]], #[[4]]] =!= #[[5]] &];
-If[claimReaderFailures =!= {},
-  Print["FAIL claim admission reader: ", InputForm[First[claimReaderFailures]]];
-  Exit[1]];
-recordPass["claim admission: the reader gives each reader case its verdict"];
+requireTrue["claim admission: the reader gives each reader case its verdict", If[claimReaderFailures === {}, True, {claimReaderFailures}]];
 If[claimDepthReduction != 0,
   Print["claim admission: depth reduction ", claimDepthReduction, " active, depths ", claimChecks[[All, 3]],
     ": state and outcome counts and the search's rejections are not asserted"]];
@@ -3949,18 +3940,20 @@ Do[
   Print["claim admission ", claimChecks[[k, 1]], ": ", claimResults[[k, 2]], " states"];
   claimRunsReported++,
   {k, Length[claimChecks]}];
-(* Counted once the loop above has finished, so that a loop the interpreter
-   abandons is not counted. *)
-If[claimRunsReported == 3 && Length[claimChecks] == 3,
-  recordPass["claim admission: the runs B, A and C end in the pass result"],
-  recordFail["claim admission: the runs B, A and C", claimRunsReported]];
+(* Count the completed runs and their full-depth mirror comparison together. *)
 claimStates = Table[claimResults[[k, 2]], {k, Length[claimChecks]}];
 claimReachedTable = Table[{claimReachedNames[[k]], claimReached[[k]]}, {k, Length[claimReachedNames]}];
 Print["Claim admission outcomes reached: ", claimReachedTable];
-If[claimDepthReduction == 0 && (claimStates =!= claimStatesExpected || claimReached =!= claimReachedExpected),
-  Print["FAIL claim admission: the counts differ from the Python mirror's: states ", claimStates, " against ",
-    claimStatesExpected, ", outcomes ", claimReached, " against ", claimReachedExpected];
-  Exit[1]];
+requireTrue["claim admission: the runs B, A and C end in the pass result",
+  Which[
+    !TrueQ[claimRunsReported == 3 && Length[claimChecks] == 3],
+      {"expected three runs", "reported", claimRunsReported, "configured", Length[claimChecks]},
+    !IntegerQ[claimDepthReduction] || claimDepthReduction < 0 || !TrueQ[Min[claimChecks[[All, 3]]] >= 1],
+      {"invalid depth reduction or run depth", claimDepthReduction, claimChecks[[All, 3]]},
+    claimDepthReduction > 0, True,
+    claimStates === claimStatesExpected && claimReached === claimReachedExpected, True,
+    True, {"the counts differ from the Python mirror's", "states", claimStates, "expected", claimStatesExpected,
+      "outcomes", claimReached, "expected", claimReachedExpected}]];
 (* A broken variant must fail two schedules, still fail at least one without
    each property that rejected it, and fail the search
    (with a depth reduction, where it can); the search stops at the first
@@ -4003,9 +3996,9 @@ Do[
         "; the search rejects it in ", search[[1]], ": ", InputForm[search[[2]]]]];
     claimBrokenReported++],
   {variant, claimVariantResults}];
-If[claimBrokenReported == 24 && Length[claimBrokenRules] == 24,
-  recordPass["claim admission: each of the 24 broken rules is rejected"],
-  recordFail["claim admission: the 24 broken rules", claimBrokenReported]];
+requireTrue["claim admission: each of the 24 broken rules is rejected",
+  If[claimBrokenReported == 24 && Length[claimBrokenRules] == 24, True,
+    {"expected 24 rejected rules", "reported", claimBrokenReported, "configured", Length[claimBrokenRules]}]];
 
 (* The share among the nodes not held up (§28.3), as one node chooses it.
    The share of a node's continuation is taken among the executors of the
@@ -4253,14 +4246,18 @@ requireTrue["fleet link URLs, negative control: the earlier reading that refuses
       {"ssh://git@example.test/acme/sdk.git", "git@example.test:acme/sdk.git"}]];
 
 (* The checks this file holds, counted in its own text: every line that
-   starts, after its indent, with a call of requireTrue or recordPass, less
-   the two lines that define them. *)
+   starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
   StringLength[trimmed] >= StringLength[prefix] && StringTake[trimmed, StringLength[prefix]] === prefix];
-checksSourceLines = ReadList[$InputFileName, String];
-checksRequired = Length[Select[checksSourceLines, checksLineStartsWith[#, "requireTrue" <> "["] &]] - 1 +
-  Length[Select[checksSourceLines, checksLineStartsWith[#, "recordPass" <> "["] &]] - 1;
-If[checksPassed == checksRequired && checksFailed === {},
-  Print["All optional CCME mathematical checks passed."],
-  Print["FAIL ", checksPassed, " of ", checksRequired, " checks passed; failed: ", checksFailed];
-  Exit[1]];
+checksSourceLines = Check[ReadList[$InputFileName, String], $Failed];
+checksRequired = If[ListQ[checksSourceLines] && AllTrue[checksSourceLines, StringQ],
+  Length[Select[checksSourceLines, checksLineStartsWith[#, "requireTrue" <> "["] &]] - 1,
+  $Failed];
+Which[
+  !IntegerQ[checksRequired] || checksRequired < 1,
+    Print["FAIL mathematical checks could not be counted from the source file"]; Exit[1],
+  checksPassed === checksRequired && checksFailed === {},
+    Print["All optional CCME mathematical checks passed."],
+  True,
+    Print["FAIL ", checksPassed, " of ", checksRequired, " checks passed; failed: ", checksFailed];
+    Exit[1]];

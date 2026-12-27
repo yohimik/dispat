@@ -2514,3 +2514,12 @@ dominate. The comments say why the cases cover the domain. Beside each, except t
 integer-grid check already decides again, an exact grid evaluates the claim as written. Mathics's `Expand` does not
 merge equal ceiling terms, so the improvement check names each ceiling first. The checks pass in Mathics 3 10.0.1,
 and a mutated statement fails for each. No claim changed.
+
+## 2026-12-27: Every mathematical check reports through one guard
+
+The bounded DAG enumeration and four claim admission checks in `verify-math.wls` now use the same counted guard as
+all other checks. A statement abandoned before its assertion can no longer leave an unconditional pass behind. The
+three-run check counts a pass only when all runs complete and, at full depth, their state and outcome counts match the
+Python mirror. The expected count comes from the source's check calls. A source read or count failure exits non-zero.
+No mathematical claim changed. Focused checks in Mathics 10.0.1 passed, including controls for the abandoned statements
+and the unreadable source. Wolfram was outside the verification scope.
