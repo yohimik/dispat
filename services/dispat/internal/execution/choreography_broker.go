@@ -102,7 +102,7 @@ const (
 	choreographyBrokerClaimOmitsSignedPredecessorIdentitiesError                               = "execution: claim omits signed predecessor identities"
 	choreographyBrokerClaimPredecessorNamedIsNotLogicallyFinalErrorFormat                      = "execution: claim predecessor %q is not logically final"
 	choreographyBrokerClaimPredecessorNamedNamesAnotherSignedResultErrorFormat                 = "execution: claim predecessor %q names another signed result"
-	choreographyBrokerFatalBindingCauseFormat                                                  = "%w: %v"
+	choreographyBrokerFatalBindingCauseFormat                                                  = "%w: %w"
 	choreographyBrokerPersistenceReturnedAMismatchedClaimError                                 = "execution: persistence returned a mismatched claim"
 	choreographyBrokerNodeNamedHasNoCurrentAdmittedAuthorityErrorFormat                        = "execution: node %q has no current admitted authority"
 	choreographyBrokerJoinDiffersFromPinnedCompleteGraphError                                  = "execution: join differs from pinned complete graph"
