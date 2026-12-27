@@ -89,6 +89,7 @@ type choreographyNoClaimBrokerRefusal struct {
 	disposition choreographyNoClaimDisposition
 	task        string
 	reason      string
+	recheckAt   time.Time
 }
 
 func (r *choreographyNoClaimBrokerRefusal) Error() string {
@@ -203,11 +204,11 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 			fmt.Sprintf(choreographyNoClaimDeadlineReasonFormat, deadline.Sub(now)),
 			choreographyNoClaimDispositionDeadlineFuture)
 	}
-	if nodes := b.waitingExpiryNodesLocked(task); len(nodes) > choreographyNoClaimNoRemainingEdges {
+	if nodes, recheckAt := b.waitingExpiryNodesLocked(task, now); len(nodes) > choreographyNoClaimNoRemainingEdges {
 		b.warnWaitingForNodesLocked(task, nodes, now)
-		return refuseChoreographyNoClaimAfterTransition(taskID,
-			fmt.Sprintf(choreographyNoClaimEligibleReasonFormat, nodes[choreographyWaitingFirstNodeIndex]),
-			choreographyNoClaimDispositionEligible)
+		return &choreographyNoClaimBrokerRefusal{task: taskID, disposition: choreographyNoClaimDispositionEligible,
+			reason:    fmt.Sprintf(choreographyNoClaimEligibleReasonFormat, nodes[choreographyWaitingFirstNodeIndex]),
+			recheckAt: recheckAt}
 	}
 	policyDigest, err := digestChoreographyAdmissionPolicy(b.joinPolicy)
 	if err != nil {
@@ -248,13 +249,16 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 // proposes nothing more of the run. No other refusal is final. Call with mu
 // held, for a refusal persisted now or replayed from the ledger.
 func (b *FirstNodeBroker) noteFinalClaimRefusalLocked(node, reason string) {
-	if reason != ChoreographyRefusalBindingsMismatch {
+	if reason != ChoreographyRefusalBindingsMismatch || b.finallyRefused[node] {
 		return
 	}
 	if b.finallyRefused == nil {
 		b.finallyRefused = make(map[string]bool)
 	}
 	b.finallyRefused[node] = choreographyNoClaimNodeFinallyRefused
+	if !b.replaying {
+		b.wakeBudgetWaiters()
+	}
 }
 
 // isNoClaimEligibleLocked reports whether node could still claim a task of

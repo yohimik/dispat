@@ -14,6 +14,9 @@ const (
 	choreographyWaitingForEligibleNodesField   = "eligibleNodes"
 	choreographyWaitingUnknownActivityAge      = "at least %s since first-node restart"
 	choreographyWaitingFirstNodeIndex          = 0
+	choreographyLivenessReplaying              = true
+	choreographyLivenessReplayComplete         = false
+	choreographyLivenessNoAcceptedWeight       = 0
 	choreographyWarningRecorded                = true
 )
 
@@ -40,15 +43,77 @@ func (b *FirstNodeBroker) noteMemberActivityLocked(node string) {
 	b.memberActivity[node] = activity
 }
 
-func (b *FirstNodeBroker) waitingExpiryNodesLocked(task *indexedChoreographyTask) []string {
+// Only durable graph and capacity transitions update these anchors. On
+// recovery they are at or before firstNodeStartedAt.
+func (b *FirstNodeBroker) dischargeEdgeLocked(task *indexedChoreographyTask) {
+	task.remaining--
+	if task.remaining == choreographyBrokerNoClaimableEdges && b.executionStarted && !b.replaying {
+		task.readyAt = b.choreographyNow()
+	}
+}
+
+func (b *FirstNodeBroker) releaseChoreographyBudgetLocked(task *indexedChoreographyTask, node string) {
+	b.used[task.spec.Budget] -= task.spec.Weight
+	b.nodeUsed[node] -= task.spec.Weight
+	b.budgetReleasedAt = b.choreographyNow()
+}
+
+func (b *FirstNodeBroker) waitingExpiryNodesLocked(task *indexedChoreographyTask,
+	now time.Time) ([]string, time.Time) {
+	window := time.Duration(b.joinPolicy.AdmissionDurationSeconds) * time.Second
+	common := laterChoreographyAnchor(b.firstNodeStartedAt, b.initialTasksReadyAt, task.readyAt, b.budgetReleasedAt)
 	var eligible []string
+	var recheckAt time.Time
+	var waitsForSettlement bool
 	for node := range b.members {
-		if b.isNoClaimEligibleLocked(task.spec, node) {
+		if !b.isNoClaimEligibleLocked(task.spec, node) {
+			continue
+		}
+		// Only accepted nonvirtual attempts carry positive run weight. It
+		// stays charged after contact loss and before an exact settlement.
+		if b.nodeUsed[node] > choreographyLivenessNoAcceptedWeight {
 			eligible = append(eligible, node)
+			waitsForSettlement = true
+			continue
+		}
+		activity := b.memberActivity[node]
+		until := laterChoreographyAnchor(common, activity.admittedAt, activity.lastAcceptedAt).Add(window)
+		if now.Before(until) {
+			eligible = append(eligible, node)
+			recheckAt = laterChoreographyAnchor(recheckAt, until)
 		}
 	}
+	if waitsForSettlement {
+		// Every exact release already wakes the observer.
+		recheckAt = time.Time{}
+	}
 	slices.Sort(eligible)
-	return eligible
+	return eligible, recheckAt
+}
+
+func laterChoreographyAnchor(instants ...time.Time) time.Time {
+	var latest time.Time
+	for _, instant := range instants {
+		if instant.After(latest) {
+			latest = instant
+		}
+	}
+	return latest
+}
+
+// The liveness timer is separate from the indexed event read. Moving it
+// after a join or budget release must not restart that read.
+func (b *FirstNodeBroker) admissionRecheckTimer(deadline time.Time) (<-chan time.Time, func()) {
+	if deadline.IsZero() {
+		return nil, func() {}
+	}
+	delay := deadline.Sub(b.choreographyNow())
+	if b.clock != nil {
+		timer := b.clock.NewTimer(delay)
+		return timer.Channel(), func() { timer.Stop() }
+	}
+	timer := time.NewTimer(delay)
+	return timer.C, func() { timer.Stop() }
 }
 
 func (b *FirstNodeBroker) warnWaitingForNodesLocked(task *indexedChoreographyTask, nodes []string, now time.Time) {

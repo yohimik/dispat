@@ -160,11 +160,13 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 	acceptedPickups := make(map[string]compiledAcceptedPickupResult)
 	acceptedAcks := make(map[string]ChoreographyEvent)
 	admissionClosed := compiledStageAdmissionWindowOpen
+	var recheckAdmissionAt time.Time
 	resumeAfterExpiryRefusal := func(expireErr error) bool {
 		var refused *choreographyNoClaimBrokerRefusal
 		if !errors.As(expireErr, &refused) || refused.task != taskID {
 			return false
 		}
+		recheckAdmissionAt = refused.recheckAt
 		switch refused.disposition {
 		case choreographyNoClaimDispositionAdvanced,
 			choreographyNoClaimDispositionPreparedBlocked:
@@ -173,7 +175,7 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 			deadline = time.Time{}
 			admissionClosed = compiledStageAdmissionWindowOpen
 		case choreographyNoClaimDispositionEligible:
-			// The member can claim after occupied capacity becomes free.
+			// Wait for a liveness deadline or a signed capacity or membership change.
 			deadline = time.Time{}
 			admissionClosed = compiledStageAdmissionWindowClosed
 		case choreographyNoClaimDispositionDeadlineFuture:
@@ -202,6 +204,7 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 	}()
 	lastWait := compiledStageAbsentIdentity
 	for {
+		recheckAdmissionAt = time.Time{}
 		wake := c.choreographyBroker.EligibilityWake()
 		c.choreographyBroker.mu.Lock()
 		stopping := c.choreographyBroker.stopping
@@ -209,6 +212,8 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 		indexed := c.choreographyBroker.tasks[taskID]
 		waitingForPredecessor := indexed != nil && indexed.remaining > compiledStageNoPredecessors &&
 			!indexed.terminal && indexed.claim == compiledStageAbsentIdentity
+		canCheckExpiry := indexed != nil && indexed.attempt == compiledStageFirstAttempt &&
+			indexed.offeredNode == compiledStageAbsentIdentity && indexed.queueFence == compiledStageAbsentIdentity
 		preparedBlocked := indexed != nil && indexed.remaining == compiledStageNoPredecessors &&
 			indexed.preparedBlockedBy != compiledStageAbsentIdentity && !indexed.terminal &&
 			indexed.claim == compiledStageAbsentIdentity
@@ -262,14 +267,15 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 			err = context.Canceled
 			timedOut = isCompiledTaskWaitExpired(activeCtx, deadline)
 		} else {
-			if admissionClosed && claimOID == compiledStageAbsentIdentity {
-				if !waitingForPredecessor && !c.choreographyBroker.IsEligibleNodeAdmitted(taskID) {
-					if expireErr := c.choreographyBroker.ExpireUnclaimed(activeCtx, taskID); expireErr != nil {
-						if !resumeAfterExpiryRefusal(expireErr) {
-							return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, expireErr
-						}
+			if admissionClosed && canCheckExpiry && !waitingForPredecessor && claimOID == compiledStageAbsentIdentity && activeCtx.Err() == nil {
+				if expireErr := c.choreographyBroker.ExpireUnclaimed(activeCtx, taskID); expireErr != nil {
+					if !resumeAfterExpiryRefusal(expireErr) {
+						return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, expireErr
+					}
+					if !admissionClosed {
 						continue
 					}
+				} else {
 					admissionClosed = compiledStageAdmissionWindowOpen
 					continue
 				}
@@ -277,8 +283,10 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 			if claimOID == compiledStageAbsentIdentity {
 				claimWait.observe(taskID, waitingForPredecessor)
 			}
+			recheck, stopRecheck := c.choreographyBroker.admissionRecheckTimer(recheckAdmissionAt)
 			got, woke := eventWait.await(compiledTaskEventAwait{Parent: activeCtx, Deadline: deadline,
-				Cursor: cursor, Wake: wake})
+				Cursor: cursor, Wake: wake, Recheck: recheck, Clock: c.choreographyBroker.clock})
+			stopRecheck()
 			if woke {
 				continue
 			}
@@ -339,19 +347,8 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 				return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, err
 			}
 			if claimOID == compiledStageAbsentIdentity {
-				if waitingForPredecessor {
-					// A successor cannot expire before its predecessor has signed finality.
-					deadline = time.Time{}
-					admissionClosed = compiledStageAdmissionWindowClosed
-					continue
-				}
-				if expireErr := c.choreographyBroker.ExpireUnclaimed(activeCtx, taskID); expireErr != nil {
-					if !resumeAfterExpiryRefusal(expireErr) {
-						return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, expireErr
-					}
-					continue
-				}
 				deadline = time.Time{}
+				admissionClosed = compiledStageAdmissionWindowClosed
 				continue
 			}
 			bound := c.Timeouts.Cancel
@@ -421,6 +418,7 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 		cursor = next
 		switch event.Kind {
 		case ChoreographyClaimAccepted:
+			admissionClosed = compiledStageAdmissionWindowOpen
 			claimOID, assignmentOID, claimedNode, claimedAttempt =
 				event.TaskOID, event.AssignmentOID, event.Node, event.Attempt
 			claimedPickupID = event.PickupID

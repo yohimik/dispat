@@ -77,6 +77,7 @@ func RecoverFirstNodeBroker(ctx context.Context, opts FirstNodeBrokerOptions) (*
 	}
 	// Past local activity stamps were held only by the previous process.
 	clear(broker.memberActivity)
+	broker.replaying = choreographyLivenessReplaying
 	cursor := ChoreographyEventCursor{}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -113,6 +114,7 @@ func RecoverFirstNodeBroker(ctx context.Context, opts FirstNodeBrokerOptions) (*
 				}
 				continue
 			}
+			broker.replaying = choreographyLivenessReplayComplete
 			return broker, nil
 		}
 		if head.Sequence <= cursor.Sequence {

@@ -52,8 +52,7 @@ func (b *FirstNodeBroker) decidePickupAttempt(ctx context.Context,
 // capacity is released and the logical task is retried or final.
 func (b *FirstNodeBroker) applyPickupDecision(task *indexedChoreographyTask,
 	pickup *indexedChoreographyPickup, d ChoreographyDecision, decisionOID string) error {
-	b.used[task.spec.Budget] -= task.spec.Weight
-	b.nodeUsed[pickup.node] -= task.spec.Weight
+	b.releaseChoreographyBudgetLocked(task, pickup.node)
 	b.wakeBudgetWaiters()
 	pickup.settled = choreographyPickupDecisionBrokerSettled
 	task.tip = decisionOID

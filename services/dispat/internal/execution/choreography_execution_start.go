@@ -113,6 +113,7 @@ func (b *FirstNodeBroker) StartExecution(ctx context.Context) (ChoreographyEvent
 	}
 	b.executionStarted, b.admissionDeadlineUTC = choreographyExecutionStartAccepted, deadline
 	b.executionStartSequence = cursor.Sequence
+	b.initialTasksReadyAt = b.choreographyNow()
 	b.announceReadyPreparationLocked()
 	b.wakeBudgetWaiters()
 	return cursor, nil

@@ -6,6 +6,8 @@ package execution
 import (
 	"context"
 	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const compiledTaskEventResultBuffer = 1
@@ -41,6 +43,8 @@ type compiledTaskEventAwait struct {
 	Deadline time.Time
 	Cursor   ChoreographyEventCursor
 	Wake     <-chan struct{}
+	Recheck  <-chan time.Time
+	Clock    clock.Schedulerx
 }
 
 func newCompiledTaskEventWait(read func(context.Context, ChoreographyEventCursor) (ChoreographyEvent,
@@ -64,6 +68,8 @@ func (w *compiledTaskEventWait) await(request compiledTaskEventAwait) (compiledT
 		return got, false
 	case <-request.Wake:
 		return compiledTaskEventResult{}, true
+	case <-request.Recheck:
+		return compiledTaskEventResult{}, true
 	}
 }
 
@@ -71,6 +77,8 @@ func (w *compiledTaskEventWait) start(request compiledTaskEventAwait) {
 	w.parent, w.deadline, w.cursor = request.Parent, request.Deadline, request.Cursor
 	if request.Deadline.IsZero() {
 		w.ctx, w.cancel = context.WithCancel(request.Parent)
+	} else if request.Clock != nil {
+		w.ctx, w.cancel = request.Clock.WithDeadline(request.Parent, request.Deadline)
 	} else {
 		w.ctx, w.cancel = context.WithDeadline(request.Parent, request.Deadline)
 	}

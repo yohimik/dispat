@@ -360,6 +360,7 @@ type indexedChoreographyTask struct {
 	frameReady               bool
 	preparedInputOID         string
 	warnedWaitingForNode     bool
+	readyAt                  time.Time
 	pickups                  map[string]*indexedChoreographyPickup
 	// sharePreviousClaim is the number of the claim the owner held before
 	// this task's: a continuation's share counts from it.
@@ -474,6 +475,9 @@ type FirstNodeBroker struct {
 	clock                  clock.Schedulerx
 	memberActivity         map[string]choreographyMemberActivity
 	firstNodeStartedAt     time.Time
+	initialTasksReadyAt    time.Time
+	budgetReleasedAt       time.Time
+	replaying              bool
 	tasks                  map[string]*indexedChoreographyTask
 	nodeCaps               map[string]int
 	nodeUsed               map[string]int
@@ -727,7 +731,7 @@ func (b *FirstNodeBroker) completeVirtual(first *indexedChoreographyTask) {
 				(child.preparedBlockedBy == choreographyBrokerAbsentState || blocker < child.preparedBlockedBy) {
 				child.preparedBlockedBy = blocker
 			}
-			child.remaining--
+			b.dischargeEdgeLocked(child)
 			if child.spec.Virtual && child.remaining == choreographyBrokerNoClaimableEdges {
 				queue = append(queue, child)
 			}
@@ -1222,9 +1226,8 @@ func (b *FirstNodeBroker) nodeEligible(spec ChoreographyTaskSpec, name string) b
 	}
 }
 
-// IsEligibleNodeAdmitted checks stable signed placement, not free capacity.
-// An occupied eligible worker keeps a ready task queued past the admission
-// deadline; only absence of every eligible member permits no-claim expiry.
+// IsEligibleNodeAdmitted checks stable signed placement. No-claim expiry
+// additionally judges each admitted node’s liveness for the exact task.
 func (b *FirstNodeBroker) IsEligibleNodeAdmitted(taskID string) bool {
 	if b == nil {
 		return choreographyBrokerNodeIneligible
@@ -1596,8 +1599,7 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 	if decisionOID == choreographyBrokerAbsentState {
 		return fmt.Errorf(choreographyBrokerPersistenceReturnedNoDecisionCommitError)
 	}
-	b.used[task.spec.Budget] -= task.spec.Weight
-	b.nodeUsed[task.owner] -= task.spec.Weight
+	b.releaseChoreographyBudgetLocked(task, task.owner)
 	b.wakeBudgetWaiters()
 	task.claim, task.cancel, task.result, task.owner = choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState
 	task.tip = decisionOID
@@ -1646,8 +1648,7 @@ func (b *FirstNodeBroker) AcceptLocalOutcome(ctx context.Context, outcome Choreo
 	}
 	task.terminal, task.succeeded, task.tip = choreographyBrokerTaskTerminal, outcome.Succeeded, decisionOID
 	task.claim = choreographyBrokerAbsentState
-	b.used[task.spec.Budget] -= task.spec.Weight
-	b.nodeUsed[outcome.Node] -= task.spec.Weight
+	b.releaseChoreographyBudgetLocked(task, outcome.Node)
 	if err := b.applyPackageOutcome(task.spec.Package, outcome.PackageOutcome); err != nil {
 		return err
 	}
@@ -1695,7 +1696,7 @@ func (b *FirstNodeBroker) discharge(task *indexedChoreographyTask) {
 			(next.preparedBlockedBy == choreographyBrokerAbsentState || blocker < next.preparedBlockedBy) {
 			next.preparedBlockedBy = blocker
 		}
-		next.remaining--
+		b.dischargeEdgeLocked(next)
 		if next.spec.Virtual && next.remaining == choreographyBrokerNoClaimableEdges {
 			b.completeVirtual(next)
 		}
