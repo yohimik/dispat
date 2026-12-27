@@ -10,6 +10,7 @@ package integration
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -867,7 +868,15 @@ func TestChoreographyVerifiesAMovedDetachedPeerAgainstTheRoster(t *testing.T) {
 			if tc.refused {
 				assert.NotZero(t, res.Code, "stdout:\n%s", res.Stdout)
 				combined := res.Stdout + res.Stderr
-				assert.Contains(t, combined, "has no branch to verify revision")
+				refusal := slices.IndexFunc(res.Events, func(event harness.Event) bool {
+					return event.Str("code") == "E340"
+				})
+				require.NotEqual(t, -1, refusal, "expected E340 preflight refusal, stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+				event := res.Events[refusal]
+				assert.Equal(t, []string{"sdk"}, eventStrings(event, "repositories"))
+				assert.Contains(t, event.Str("error"), "repository api pins for package api-pkg")
+				assert.Contains(t, eventStrings(event, "settings"),
+					"commit.branch in sdk's own configuration, or a branch in the fleet roster")
 				assert.Contains(t, combined, "commit.branch")
 				assert.Contains(t, combined, "fleet roster")
 				assert.Equal(t, 1, api.TagCount("api-pkg@"), "the second release never published")

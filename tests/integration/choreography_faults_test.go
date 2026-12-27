@@ -18,6 +18,8 @@ package integration
 
 import (
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -43,6 +45,14 @@ func faultingConsumerFleet(t *testing.T) (*choreographyFleet, string) {
 	return fleet, marker
 }
 
+func assertSettlementFaultPhase(t *testing.T, res harness.RunResult, cause string) {
+	t.Helper()
+	assert.True(t, slices.ContainsFunc(res.Events, func(event harness.Event) bool {
+		return event.Str("message") == "acquiring publish repository guard failed" &&
+			strings.HasPrefix(event.Str("error"), cause)
+	}), "settlement should fail at %q, stdout:\n%s\nstderr:\n%s", cause, res.Stdout, res.Stderr)
+}
+
 // TestChoreographyFaultRefusesASettlementItCannotRecord: a settlement is made
 // before publication precisely so that it can fail, and every Git call it
 // makes is a way it does. Whichever one refuses, the consumer never publishes
@@ -53,14 +63,17 @@ func TestChoreographyFaultRefusesASettlementItCannotRecord(t *testing.T) {
 		// wanted is what the run says about the call that failed, which is how
 		// a row proves it reached the arm it is about rather than some other
 		// invocation of the same verb.
-		wanted  string
-		matches int
-		fault   harness.GitFault
+		wanted     string
+		phaseCause string
+		matches    int
+		fault      harness.GitFault
 	}{
 		{name: "the links this repository already records", wanted: "reading its fleet links",
-			matches: 1, fault: harness.GitFault{Pattern: "*ls-tree -z*", Nth: 1}},
+			phaseCause: "repository api: reading its fleet links: git ls-tree",
+			matches:    2, fault: harness.GitFault{Pattern: "*ls-tree -z*", Nth: 2}},
 		{name: "the tree the settlement starts from", wanted: "recording fleet links",
-			matches: 2, fault: harness.GitFault{Pattern: "*ls-tree -z*", Nth: 2}},
+			phaseCause: "repository api: recording fleet links: git ls-tree",
+			matches:    3, fault: harness.GitFault{Pattern: "*ls-tree -z*", Nth: 3}},
 		{name: "the temporary index it builds the commit in", wanted: "recording fleet links",
 			matches: 1, fault: harness.GitFault{Pattern: "*read-tree*"}},
 		{name: "the pins written into that index", wanted: "recording fleet links",
@@ -84,6 +97,9 @@ func TestChoreographyFaultRefusesASettlementItCannotRecord(t *testing.T) {
 			assert.Contains(t, res.Stdout+res.Stderr, harness.GitFaultMarker,
 				"the run stopped on the injected failure")
 			assert.Contains(t, res.Stdout+res.Stderr, tc.wanted)
+			if tc.phaseCause != "" {
+				assertSettlementFaultPhase(t, res, tc.phaseCause)
+			}
 			assert.Equal(t, tc.matches, fault.Matches(), "exactly the selected calls were made")
 			assert.Equal(t, 0, api.TagCount("api-pkg@"), "the consumer never published")
 			assert.NoFileExists(t, marker, "no publish stage ran for the refused package")
@@ -104,9 +120,9 @@ func TestChoreographyFaultRefusesASettlementItCannotRecord(t *testing.T) {
 // before it publishes rather than pinning a guess.
 //
 // The provider is quiet here — it released in the first run and has not moved
-// since — so the settlement is the fourth and last time this run asks that
-// repository what it is at: the plan, the post-plan check, the snapshot guard
-// and then this.
+// since — so the settlement is the fifth time this run asks that repository
+// what it is at: the plan, the post-plan check, the record preflight, the
+// snapshot guard and then this.
 func TestChoreographyFaultCannotReadTheRevisionToSettle(t *testing.T) {
 	fleet, marker := faultingConsumerFleet(t)
 	api := fleet.peer("api")
@@ -115,10 +131,11 @@ func TestChoreographyFaultCannotReadTheRevisionToSettle(t *testing.T) {
 	fleet.workOnly("api", "fix(api-pkg): a change of its own")
 
 	fault := harness.NewGitFault(t, harness.GitFault{
-		Pattern: "*/.links/sdk rev-parse HEAD^{commit}*", Nth: 4})
+		Pattern: "*/.links/sdk rev-parse HEAD^{commit}*", Nth: 5})
 	res := api.CommandEnv(append(fileProtocolEnv(), fault.Env()...), "--package", "*")
 	assert.NotZero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	assert.Contains(t, res.Stdout+res.Stderr, "repository sdk: reading the revision to settle")
+	assertSettlementFaultPhase(t, res, "repository sdk: reading the revision to settle: git rev-parse HEAD^{commit}")
 	assert.Equal(t, 1, api.TagCount("api-pkg@"), "the second release never published")
 	assert.NoFileExists(t, marker, "no publish stage ran for the refused package")
 
@@ -380,9 +397,9 @@ func TestChoreographyFaultCannotReadTheConsumersOwnRevision(t *testing.T) {
 		nth    int
 		wanted string
 	}{
-		{name: "the revision it settles on top of", nth: 4,
+		{name: "the revision it settles on top of", nth: 5,
 			wanted: "repository api: reading the revision to settle"},
-		{name: "the parent of the commit it builds", nth: 6,
+		{name: "the parent of the commit it builds", nth: 7,
 			wanted: "repository api: recording fleet links"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -399,6 +416,7 @@ func TestChoreographyFaultCannotReadTheConsumersOwnRevision(t *testing.T) {
 			res := api.CommandEnv(append(fileProtocolEnv(), fault.Env()...), "--package", "*")
 			assert.NotZero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 			assert.Contains(t, res.Stdout+res.Stderr, tc.wanted)
+			assertSettlementFaultPhase(t, res, tc.wanted+": git rev-parse HEAD^{commit}")
 			assert.Equal(t, 0, api.TagCount("api-pkg@"), "the consumer never published")
 			assert.NoFileExists(t, marker, "no publish stage ran for the refused package")
 
