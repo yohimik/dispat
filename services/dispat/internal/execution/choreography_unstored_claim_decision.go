@@ -65,7 +65,7 @@ func refusedClaimDecisionSpanOf(span time.Duration) time.Duration {
 // first and last refused. It has a lock of its own.
 type refusedClaimDecisions struct {
 	mu     sync.Mutex
-	clock  clock.Clockx
+	clock  clock.Schedulerx
 	span   time.Duration
 	byNode map[string]refusedClaimDecision
 }
@@ -89,12 +89,8 @@ type claimRefusal struct {
 	isLasting bool
 }
 
-// init gives the memory its clock, the system clock when there is none.
-func (r *refusedClaimDecisions) init(scheduler clock.Clockx) {
+func (r *refusedClaimDecisions) init(scheduler clock.Schedulerx) {
 	r.clock, r.span = scheduler, refusedClaimDecisionSpanOf(refusedClaimDecisionSpan)
-	if r.clock == nil {
-		r.clock = clock.NewSystem(clock.SystemOptions{})
-	}
 	r.byNode = make(map[string]refusedClaimDecision)
 }
 
@@ -102,7 +98,12 @@ func (r *refusedClaimDecisions) init(scheduler clock.Clockx) {
 func (r *refusedClaimDecisions) noteRefusal(node, proposal string) claimRefusal {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	now := r.clock.Now()
+	var now time.Time
+	if r.clock == nil {
+		now = time.Now()
+	} else {
+		now = r.clock.Now()
+	}
 	entry, isKnown := r.byNode[node]
 	if isKnown && entry.proposal == proposal {
 		entry.lastRefuse = now
