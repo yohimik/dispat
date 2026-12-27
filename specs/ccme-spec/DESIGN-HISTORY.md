@@ -2927,3 +2927,11 @@ exact duration tuples, including late decisions. A separate void check shows tha
 cancellation evidence until predecessor acceptance strands an attempt whose predecessor was refused.
 These checks pass in Mathics 10.0.1 and have not been run
 in Wolfram.
+
+## 2026-12-27: The run-on model checks its cases in batches
+
+The run-on reachability checks apply the 180-second ceiling to each breadth-first level. The safety checks
+and the 1,296-case timing comparison use consecutive batches of at most 64 cases and verify that the
+batches reconstruct the original case list in order. The original cases, assertions and negative controls
+all pass in Mathics 10.0.1. The specification claims are unchanged. The batched checks have not been run
+in Wolfram.

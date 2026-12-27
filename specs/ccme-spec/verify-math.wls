@@ -5326,6 +5326,31 @@ $IterationLimit = snSavedIterationLimit;
    interleave. The timing check below separates capture and ref delays. *)
 ronSavedIterationLimit = $IterationLimit;
 $IterationLimit = 10^7;
+
+ronBatchTimeoutSeconds = 180;
+SetAttributes[ronGuardBatch, HoldFirst];
+ronGuardBatch[expression_] :=
+  CheckAbort[Check[TimeConstrained[expression, ronBatchTimeoutSeconds, $TimedOut], $Failed], $Aborted];
+
+(* Recombine the ordered batches before checking them so that an omitted,
+   duplicated or reordered case cannot make the property pass. *)
+ronCaseBatchSize = 64;
+ronCaseBatchFailureTag = "run-on case batch";
+ronCheckAllBatches[cases_, predicate_] := Module[{batches, result, batchNumber = 0}, Catch[
+  batches = ronGuardBatch[Table[
+    Take[cases, {start, Min[start + ronCaseBatchSize - 1, Length[cases]]}],
+    {start, 1, Length[cases], ronCaseBatchSize}]];
+  If[!ListQ[batches] || batches === {} || Flatten[batches, 1] =!= cases,
+    result = If[ListQ[batches], "incomplete or out-of-order case partition", batches];
+    Throw[Failure[ronCaseBatchFailureTag, <|"partition" -> result|>], ronCaseBatchFailureTag]];
+  Do[
+    batchNumber++;
+    result = ronGuardBatch[AllTrue[batch, predicate]];
+    If[result =!= True,
+      Throw[Failure[ronCaseBatchFailureTag, <|"batch" -> batchNumber, "result" -> result|>],
+        ronCaseBatchFailureTag]],
+    {batch, batches}];
+  True, ronCaseBatchFailureTag]];
 (* Task fields: command phase, claim kind, downstream terminal, start count.
    "Accepted" here folds together exact acceptance and any required positive
    output admission. "Failed" includes rejected required output admission.
@@ -5447,17 +5472,25 @@ ronChainRank[state_] := With[{chain = state[[1]]},
     Boole[state[[2]]] + Boole[state[[4]]]) + Boole[state[[3]] > 0]];
 ronClosedTaskQ[task_] := task[[3]] =!= "open" && task[[1]] =!= "running";
 ronChainFinalQ[state_] := state[[3]] == 0 && AllTrue[state[[1]], ronClosedTaskQ];
+(* Each breadth-first level is its own batch. The next frontier is formed
+   only after every state in the current level has been checked. *)
 ronReachable[initial_, step_, rank_, final_] := Module[
-  {seen = {}, frontier = {initial}, successors, edgesAdvance = True, sinksFinal = True},
-  While[frontier =!= {},
-    seen = Union[seen, frontier];
-    successors = Table[step[state], {state, frontier}];
-    Do[With[{children = successors[[i]], state = frontier[[i]], height = rank[frontier[[i]]]},
-      If[children === {} && !final[state], sinksFinal = False];
-      If[children =!= {} && !AllTrue[children, rank[#] > height &], edgesAdvance = False]],
-      {i, Length[frontier]}];
-    frontier = Complement[Union @@ successors, seen]];
-  {seen, edgesAdvance, sinksFinal}];
+  {seen = {}, frontier = {initial}, successors, edgesAdvance = True, sinksFinal = True,
+   level = 0, batchResult = True},
+  While[frontier =!= {} && batchResult === True,
+    level++;
+    batchResult = ronGuardBatch[
+      seen = Union[seen, frontier];
+      successors = Table[step[state], {state, frontier}];
+      If[Length[successors] =!= Length[frontier] || !AllTrue[successors, ListQ], False,
+        Do[With[{children = successors[[i]], state = frontier[[i]], height = rank[frontier[[i]]]},
+          If[children === {} && !final[state], sinksFinal = False];
+          If[children =!= {} && !AllTrue[children, rank[#] > height &], edgesAdvance = False]],
+          {i, Length[frontier]}];
+        frontier = Complement[Union @@ successors, seen];
+        True]]];
+  If[batchResult === True, {seen, edgesAdvance, sinksFinal},
+    Failure["run-on reachability", <|"level" -> level, "result" -> batchResult|>]]];
 
 ronGates = {"open", "accepted", "failed"};
 ronPeerGraph[gate_] := ronPeerGraph[gate] =
@@ -5465,7 +5498,9 @@ ronPeerGraph[gate_] := ronPeerGraph[gate] =
 ronPeerGate[state_] := state[[1, 2, 3]];
 ronGraph[length_, step_] := Module[{local, peers},
   local = ronReachable[ronInitial[length], step, ronChainRank, ronChainFinalQ];
+  If[Head[local] === Failure, Return[local]];
   peers = Table[ronPeerGraph[gate], {gate, ronGates}];
+  If[AnyTrue[peers, Head[#] === Failure &], Return[First[Select[peers, Head[#] === Failure &]]]];
   {local[[1]], peers[[All, 1]], local[[2]] && AllTrue[peers, #[[2]] &],
     local[[3]] && And @@ Table[peers[[i, 3]], {i, 2, 3}]}];
 ronGraphQ[graph_, length_] := MatchQ[graph, {_List, _List, True | False, True | False}] &&
@@ -5477,27 +5512,38 @@ ronGraphQ[graph_, length_] := MatchQ[graph, {_List, _List, True | False, True | 
 ronProductCount[graph_] := With[{gates = graph[[1, All, 1, 2, 3]], peerCounts = Map[Length, graph[[2]]]},
   Total[Table[Count[gates, ronGates[[i]]] peerCounts[[i]], {i, 3}]]];
 
-(* Separate top-level calls keep each graph within requireTrue's own limit.
+ronCheckGraph[graph_, length_] := If[Head[graph] === Failure, graph, ronGraphQ[graph, length]];
+
+(* Compute each graph in guarded levels before reporting its assertion.
    Mathics 10.0.1 reports $Failed when a previous Check prints in the same
    top-level statement, even though the next calculation itself succeeds. *)
+ronSpecTwo = ronGraph[2, ronStep[#, "spec"] &];
 requireTrue["run-on: build two tasks on A plus the dependent task on B with run-on enabled",
-  ronGraphQ[ronSpecTwo = ronGraph[2, ronStep[#, "spec"] &], 2]];
+  ronCheckGraph[ronSpecTwo, 2]];
+ronOffTwo = ronGraph[2, ronStep[#, "off"] &];
 requireTrue["run-on: build two tasks on A plus the dependent task on B with run-on disabled",
-  ronGraphQ[ronOffTwo = ronGraph[2, ronStep[#, "off"] &], 2]];
+  ronCheckGraph[ronOffTwo, 2]];
+ronTodayTwo = ronGraph[2, ronTodayStep];
 requireTrue["run-on: build two tasks on A plus the dependent task on B under today's rules",
-  ronGraphQ[ronTodayTwo = ronGraph[2, ronTodayStep], 2]];
+  ronCheckGraph[ronTodayTwo, 2]];
+ronSpecThree = ronGraph[3, ronStep[#, "spec"] &];
 requireTrue["run-on: build three tasks on A plus the dependent task on B with run-on enabled",
-  ronGraphQ[ronSpecThree = ronGraph[3, ronStep[#, "spec"] &], 3]];
+  ronCheckGraph[ronSpecThree, 3]];
+ronOffThree = ronGraph[3, ronStep[#, "off"] &];
 requireTrue["run-on: build three tasks on A plus the dependent task on B with run-on disabled",
-  ronGraphQ[ronOffThree = ronGraph[3, ronStep[#, "off"] &], 3]];
+  ronCheckGraph[ronOffThree, 3]];
+ronTodayThree = ronGraph[3, ronTodayStep];
 requireTrue["run-on: build three tasks on A plus the dependent task on B under today's rules",
-  ronGraphQ[ronTodayThree = ronGraph[3, ronTodayStep], 3]];
+  ronCheckGraph[ronTodayThree, 3]];
+ronSpecFour = ronGraph[4, ronStep[#, "spec"] &];
 requireTrue["run-on: build four tasks on A plus the dependent task on B with run-on enabled",
-  ronGraphQ[ronSpecFour = ronGraph[4, ronStep[#, "spec"] &], 4]];
+  ronCheckGraph[ronSpecFour, 4]];
+ronOffFour = ronGraph[4, ronStep[#, "off"] &];
 requireTrue["run-on: build four tasks on A plus the dependent task on B with run-on disabled",
-  ronGraphQ[ronOffFour = ronGraph[4, ronStep[#, "off"] &], 4]];
+  ronCheckGraph[ronOffFour, 4]];
+ronTodayFour = ronGraph[4, ronTodayStep];
 requireTrue["run-on: build four tasks on A plus the dependent task on B under today's rules",
-  ronGraphQ[ronTodayFour = ronGraph[4, ronTodayStep], 4]];
+  ronCheckGraph[ronTodayFour, 4]];
 
 ronSpec = {ronSpecTwo, ronSpecThree, ronSpecFour};
 ronOff = {ronOffTwo, ronOffThree, ronOffFour};
@@ -5514,17 +5560,22 @@ ronOneOnA[chain_] := Count[chain, {"running", __}] <= 1;
 ronChainSafeQ[chain_] :=
   ronNoPrematureOfferQ[chain] && ronNoPrematureReadQ[chain] && ronNoFailedPredecessorQ[chain] &&
   ronOneOnA[chain] && AllTrue[chain, #[[4]] <= 1 &];
-ronSafeProductQ[graph_] :=
-  AllTrue[DeleteDuplicates[graph[[1, All, 1]]], ronChainSafeQ] &&
+ronCheckProductSafety[graph_] := Module[{chainResult},
+  If[Head[graph] === Failure, Return[graph]];
+  chainResult = ronCheckAllBatches[DeleteDuplicates[graph[[1, All, 1]]], ronChainSafeQ];
+  If[chainResult =!= True, Return[chainResult]];
   AllTrue[Join @@ graph[[2]], #[[4]] <= 1 &] &&
-  AllTrue[Join[graph[[2, 1]], graph[[2, 3]]], #[[2]] === "none" &];
+  AllTrue[Join[graph[[2, 1]], graph[[2, 3]]], #[[2]] === "none" &]];
 
+ronSafetyTwo = ronCheckProductSafety[ronSpecTwo];
 requireTrue["run-on: every reachable two-task chain with its dependent peer gates offers, reads and acceptance, and starts each command at most once",
-  ronSafeProductQ[ronSpecTwo]];
+  ronSafetyTwo];
+ronSafetyThree = ronCheckProductSafety[ronSpecThree];
 requireTrue["run-on: every reachable three-task chain with its dependent peer gates offers, reads and acceptance, and starts each command at most once",
-  ronSafeProductQ[ronSpecThree]];
+  ronSafetyThree];
+ronSafetyFour = ronCheckProductSafety[ronSpecFour];
 requireTrue["run-on: every reachable four-task chain with its dependent peer gates offers, reads and acceptance, and starts each command at most once",
-  ronSafeProductQ[ronSpecFour]];
+  ronSafetyFour];
 requireTrue["run-on: every modelled execution terminates with at most one A crash and at most one lost decision at first-node restart",
   AllTrue[Join[ronSpec, ronOff, ronToday], #[[3 ;; 4]] === {True, True} &]];
 requireTrue["run-on off: all three reachable state sets equal the independent ordinary model with its second node",
@@ -5555,13 +5606,15 @@ requireTrue["run-on, negative control: repeated first-node losses restore an exa
   !MemberQ[ronStep[ronUnstoredAgain, "spec"], ronAfterLoss] &&
   MemberQ[ronStep[ronUnstoredAgain, "repeat loss"], ronAfterLoss] &&
   ronChainRank[ronAfterLoss] < ronChainRank[ronUnstoredAgain]];
+ronRepeatLossGraph = ronGraph[2, ronStep[#, "repeat loss"] &];
+ronRepeatLossResult = If[ronCheckGraph[ronRepeatLossGraph, 2] === True && !ronRepeatLossGraph[[3]],
+  ronCheckProductSafety[ronRepeatLossGraph], False];
 requireTrue["run-on, negative control: permitting repeat loss in the two-task graph preserves safety, but introduces a cycle",
-  Module[{graph = ronGraph[2, ronStep[#, "repeat loss"] &]},
-    ronGraphQ[graph, 2] && !graph[[3]] && ronSafeProductQ[graph]]];
+  ronRepeatLossResult];
+ronEarlyClaimGraph = ronGraph[2, ronStep[#, "off early"] &];
 requireTrue["run-on off, negative control: an early ordinary claim reaches a state that today's rules forbid",
-  Module[{wrong = ronGraph[2, ronStep[#, "off early"] &]},
-    ronGraphQ[wrong, 2] && wrong[[1]] =!= ronTodayTwo[[1]] &&
-      AnyTrue[wrong[[1]], !ronNoFailedPredecessorQ[#[[1]]] &]]];
+  ronGraphQ[ronEarlyClaimGraph, 2] && ronEarlyClaimGraph[[1]] =!= ronTodayTwo[[1]] &&
+    AnyTrue[ronEarlyClaimGraph[[1]], !ronNoFailedPredecessorQ[#[[1]]] &]];
 ronReadyUnaccepted = {{{"prepared", "ordinary", "open", 1}, {"prepared", "run-on", "open", 1}}, False, 0, False};
 ronVoidOwed = {{{"prepared", "ordinary", "failed", 1}, {"prepared", "run-on", "open", 1}}, True, 0, True};
 ronDeepPrefix = {{{"prepared", "ordinary", "open", 1}, {"prepared", "run-on", "open", 1}, ronEmptyTask}, False, 0, False};
@@ -5709,15 +5762,17 @@ ronTimes[{duration_, capture_, send_, wait_, decision_, pending_, successor_}] :
       {accepted + pending, starts, accepted + pending + successor + capture + send + wait,
        Max[starts + successor + capture, accepted] + send + wait}]];
 ronGridAxes = {{1, 4}, {0, 1, 2}, {0, 1, 2}, {0, 2, 5}, {0, 1, 2, 3, 6, 9}, {0, 1}, {1, 3}};
-ronGrid = Tuples[ronGridAxes];
+ronGrid = ronGuardBatch[Tuples[ronGridAxes]];
 requireTrue["run-on hand-off: retain all 864 original tuples and add two decision durations",
   Module[{original = Tuples[ReplacePart[ronGridAxes, 5 -> {0, 1, 3, 9}]]},
     Length[original] == 864 && Complement[original, ronGrid] === {} && Length[ronGrid] == 1296]];
-requireTrue["run-on hand-off: in 1,296 cases, full send plus acceptance saving holds exactly when the claim is confirmed by capture end",
-  Length[ronGrid] == 1296 && AllTrue[ronGrid, Function[row, With[{times = ronTimes[row]},
+ronTimingResult = If[Length[ronGrid] == 1296,
+  ronCheckAllBatches[ronGrid, Function[row, With[{times = ronTimes[row]},
     times[[1]] - times[[2]] == row[[3]] + row[[4]] - Max[0, row[[5]] - row[[1]] - row[[2]]] &&
     ((times[[1]] - times[[2]] == row[[3]] + row[[4]]) === (row[[5]] <= row[[1]] + row[[2]])) &&
-    (row[[5]] > row[[1]] + row[[2]] || times[[4]] <= times[[3]])]]]];
+    (row[[5]] > row[[1]] + row[[2]] || times[[4]] <= times[[3]])]]], False];
+requireTrue["run-on hand-off: in 1,296 cases, full send plus acceptance saving holds exactly when the claim is confirmed by capture end",
+  ronTimingResult];
 requireTrue["run-on hand-off, negative control: deferring the claim until capture ends can save less than acceptance wait",
   AnyTrue[ronGrid, Function[row, With[{late = ReplacePart[row, 5 -> row[[1]] + row[[2]] + row[[5]]]},
     ronTimes[late][[1]] - ronTimes[late][[2]] == row[[3]] + row[[4]] - row[[5]] &&
