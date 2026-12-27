@@ -2,6 +2,7 @@ package integration
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,29 +46,13 @@ const (
 	// unstoredDecisionFirstTag and unstoredDecisionSecondTag are the tags
 	// of the first two packages the budget rig releases, and
 	// unstoredDecisionReleaseTags all three.
-	unstoredDecisionFirstTag  = "alpha@0.1.0"
-	unstoredDecisionSecondTag = "beta@0.1.0"
-	// unstoredDecisionAfterFirstTag arms the hold of the first listing of the
-	// last package's task branch once the first package's tag is written.
-	unstoredDecisionAfterFirstTag = "*tag*" + unstoredDecisionFirstTag + "*"
-	// unstoredDecisionLastTask is the task of the last package the budget
-	// rig builds: while the second package builds, its claims are refused
-	// for the budget without a listing, so the first listing of its branch
-	// after the first tag opens a decision on a claim, never a result. It
-	// comes as the second build ends, while the first node publishes the
-	// second package.
-	unstoredDecisionLastTask = "gamma:1:"
-	// unstoredDecisionSpanBuildWindow is how long each build of the span
-	// rig takes: long enough that the first package is published and tagged
-	// while the second still builds.
-	unstoredDecisionSpanBuildWindow = 4 * time.Second
-	// unstoredDecisionPublishedLine and unstoredDecisionPushLine mark, in
-	// the first node's debug log, a package's publication and a push of
-	// the run's branches: the push after the second package's publication
-	// carries its local outcome, so the store refuses no write but the held
-	// claim's decision once it is blocked.
-	unstoredDecisionPublishedLine = `"message":"published"`
-	unstoredDecisionPushLine      = `"args":["push","--atomic"`
+	unstoredDecisionFirstTag       = "alpha@0.1.0"
+	unstoredDecisionSecondTag      = "beta@0.1.0"
+	unstoredDecisionAfterSecondTag = "*tag*" + unstoredDecisionSecondTag + "*"
+	unstoredDecisionFirstPublish   = "alpha:2:"
+	unstoredDecisionSecondPublish  = "beta:2:"
+	unstoredDecisionLastTask       = "gamma:1:"
+	unstoredDecisionPublished      = "published"
 )
 
 // unstoredDecisionReleaseTags are the tags of the budget rig's packages.
@@ -243,26 +228,51 @@ func TestExecutionUnstorableWorkerClaimDecisionRecoversFromAFreshClone(t *testin
 // left and builds the first two no more.
 func TestExecutionUnstorableWorkerClaimDecisionRecoveryPushesTheStoppedTags(t *testing.T) {
 	skipDistributedModeOnWindows(t)
-	rig, workers := newUnstoredDecisionSpanBudgetRig(t)
+	publicKey, seed := executionLateJoinIdentity(t)
+	rig := newUnstoredDecisionSpanRecoveryRig(t, publicKey)
 	gate := harness.NewGitFault(t, harness.GitFault{Pattern: objectWriterClaimLookup(unstoredDecisionLastTask),
-		ArmAfter: unstoredDecisionAfterFirstTag, Nth: 1, Hold: true})
-	t.Cleanup(gate.Resume)
+		ArmAfter: unstoredDecisionAfterSecondTag, Nth: 1, Hold: true})
 	run := rig.repo.StartReleaseEnv(rig.env(gate.Env()...), "release", "--return-endpoint", rig.returnURL,
 		"--log-level", "debug")
+	var worker *executionWorker
+	var unblock func()
+	var isRunWaited, isWorkerStopped bool
+	t.Cleanup(func() {
+		gate.Resume()
+		if unblock != nil {
+			unblock()
+		}
+		if !isRunWaited {
+			run.Signal(os.Interrupt)
+			run.WaitFor(objectWriterRunWait)
+		}
+		if worker != nil && !isWorkerStopped {
+			stopAll(t, []*executionWorker{worker})
+		}
+	})
+
+	// A held refusal lookup can own the broker lock. Keep the only node
+	// that can propose Gamma out of the run until the first two publishes settle.
+	waitForUnstoredDecisionPublications(t, rig, run)
+	require.False(t, gate.IsHeld(), "the last task's lookup starts after the worker joins")
+	t.Log("both local tags and signed publication terminals preceded the worker start")
+	identity := executionLateJoinIdentitySeedEnv + "=" + seed
+	worker = rig.startWorker(executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.IdentityKeyEnv = executionLateJoinIdentitySeedEnv
+		settings.Concurrency = models.Int(unstoredDecisionNodeSlots)
+	}), 0, identity)
 	isHeld := assert.Eventually(t, gate.IsHeld, objectWriterHoldWait, objectWriterHoldPoll)
 	stdout, _ := run.CapturedOutput()
-	require.True(t, isHeld, "stdout:\n%s", stdout)
-	isQuiet := assert.Eventually(t, func() bool {
-		out, _ := run.CapturedOutput()
-		return isPushedAfterPublication(out, unstoredDecisionSecondTag)
-	}, objectWriterHoldWait, objectWriterHoldPoll)
-	stdout, _ = run.CapturedOutput()
-	require.True(t, isQuiet, "stdout:\n%s", stdout)
-	unblock := blockObjectStore(t, filepath.Join(rig.repo.Root, ".git"))
+	require.True(t, isHeld, "Git fault:\n%s\nstdout:\n%s", gate.Record(), stdout)
+	t.Logf("last task lookup held after the worker start:\n%s", gate.Record())
+	unblock = blockObjectStore(t, filepath.Join(rig.repo.Root, ".git"))
 	gate.Resume()
+	isRunWaited = true
 	first := run.WaitFor(objectWriterRunWait)
-	stopAll(t, workers)
+	stopAll(t, []*executionWorker{worker})
+	isWorkerStopped = true
 	unblock()
+	unblock = nil
 
 	require.Equal(t, 1, first.Code, "stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr)
 	require.Contains(t, first.Stdout, objectWriterUnstoredDecisionMessage, "the run stopped on a refused decision")
@@ -272,15 +282,14 @@ func TestExecutionUnstorableWorkerClaimDecisionRecoveryPushesTheStoppedTags(t *t
 	for _, tag := range unstoredDecisionStoppedTags {
 		rig.repo.Git("push", "origin", "refs/tags/"+tag)
 	}
-	removeNodeSlots(t, workers[0].stateDir, executionNode)
+	removeNodeSlots(t, worker.stateDir, executionNode)
 	rig.repo.Git("push", "origin", "--delete", lockTag)
-	worker := rig.startWorker(executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
-		settings.Name = executionNode
-		settings.Concurrency = models.Int(unstoredDecisionNodeSlots)
-	}), 0, executionNodeHomeEnv(t, workers[0].stateDir)...)
+	worker = worker.restart(t, rig.repo, 0, identity, executionBuildLogEnv+"="+rig.builds)
+	isWorkerStopped = false
 	clone := harness.Clone(t, rig.origin)
 	res := clone.CommandEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
 	stopAll(t, []*executionWorker{worker})
+	isWorkerStopped = true
 
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	assert.ElementsMatch(t, executionPlacementPackages[len(unstoredDecisionStoppedTags):], executionReleasedPackages(res),
@@ -291,34 +300,54 @@ func TestExecutionUnstorableWorkerClaimDecisionRecoveryPushesTheStoppedTags(t *t
 	}
 }
 
-// isPushedAfterPublication reports whether a debug log shows a push of the
-// run's branches after the publication of the package tagged tag.
-func isPushedAfterPublication(log, tag string) bool {
-	lines := strings.Split(log, "\n")
-	published := slices.IndexFunc(lines, func(line string) bool {
-		return strings.Contains(line, unstoredDecisionPublishedLine) && strings.Contains(line, `"tag":"`+tag+`"`)
-	})
-	if published < 0 {
-		return false
+func waitForUnstoredDecisionPublications(t *testing.T, rig *executionRig, run *harness.Proc) {
+	t.Helper()
+	deadline := time.NewTimer(objectWriterHoldWait)
+	defer deadline.Stop()
+	poll := time.NewTicker(objectWriterHoldPoll)
+	defer poll.Stop()
+	for {
+		if slices.Equal(packageTags(rig.repo.TagList()), unstoredDecisionStoppedTags) {
+			var isFirstPublished, isSecondPublished bool
+			for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
+				if event.Kind != executionLateJoinTerminalKind || event.PackageOutcome != unstoredDecisionPublished {
+					continue
+				}
+				switch event.Task {
+				case unstoredDecisionFirstPublish:
+					isFirstPublished = true
+				case unstoredDecisionSecondPublish:
+					isSecondPublished = true
+				}
+			}
+			if isFirstPublished && isSecondPublished {
+				return
+			}
+		}
+		select {
+		case <-deadline.C:
+			stdout, stderr := run.CapturedOutput()
+			t.Fatalf("first two publications did not settle\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+		case <-poll.C:
+		}
 	}
-	return slices.ContainsFunc(lines[published+1:], func(line string) bool {
-		return strings.Contains(line, unstoredDecisionPushLine)
-	})
 }
 
-// newUnstoredDecisionSpanBudgetRig is newUnstoredDecisionBudgetRig on a
-// build whose span is harness.RefusedDecisionSpan, whose first node does not
-// push its tags.
-func newUnstoredDecisionSpanBudgetRig(t *testing.T) (*executionRig, []*executionWorker) {
+func newUnstoredDecisionSpanRecoveryRig(t *testing.T, publicKey string) *executionRig {
 	t.Helper()
-	pinned := map[string]*models.RunOnly{}
-	for _, name := range executionPlacementPackages {
-		pinned[name] = placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator)
-	}
-	rig := newExecutionPlacementRig(t, executionPlacementPackages, executionTimedBuild(unstoredDecisionSpanBuildWindow),
-		func(cfg *models.File) { cfg.Concurrency = []int{1, 1} }, pinPackages(pinned))
+	rig := newExecutionPlacementRig(t, executionPlacementPackages,
+		func(*harness.Repo) string { return executionRecordingScript },
+		func(cfg *models.File) {
+			cfg.Concurrency = []int{1, 1}
+			cfg.Execution.Workers[0].LateJoin = true
+			cfg.Execution.Workers[0].IdentityPublicKey = publicKey
+		}, pinPackages(map[string]*models.RunOnly{
+			"alpha": placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
+			"beta":  placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
+			"gamma": placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
+		}))
 	rig.repo.UseBinary(harness.BuildVariant(t, harness.RefusedDecisionSpanLDFlag))
-	return rig, rig.startWorkers([]string{executionNode}, unstoredDecisionNodeSlots)
+	return rig
 }
 
 // packageTags are the package version tags among tags.
