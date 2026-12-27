@@ -351,7 +351,7 @@ func TestSyncLockBudgetConfigurable(t *testing.T) {
 		seedFile(t, root, n+"/package.json", `{"name": "@acme/`+n+`", "version": "1.0.0"}`)
 	}
 	p := avPlan(root, space, names...)
-	r := &fakeRunner{delay: 30 * time.Millisecond}
+	r := &fakeRunner{overlap: &fakeRunnerOverlap{test: t, command: "locksync", target: 2}}
 	res := newExecutor(execSpec{Runner: r, Build: 4, Publish: 4}).Run(context.Background(), p)
 	for _, n := range names {
 		require.Equal(t, StatusPublished, res[n].Status, "%s: %v", n, res[n].Err)
@@ -649,7 +649,7 @@ func TestSyncLockOnlyBudgetConfigurable(t *testing.T) {
 	}
 	p := avPlan(root, space, names...)
 
-	r := &fakeRunner{delay: 30 * time.Millisecond}
+	r := &fakeRunner{overlap: &fakeRunnerOverlap{test: t, command: "locksync", target: 2}}
 	res := newExecutor(execSpec{Runner: r, Build: 4, Publish: 4}).Run(context.Background(), p)
 	for _, n := range names {
 		require.Equal(t, StatusPublished, res[n].Status, "%s: %v", n, res[n].Err)

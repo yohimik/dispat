@@ -42,14 +42,13 @@ func relationOf(t *testing.T, build models.StageWait, isBlocking *bool) *model.S
 // three, because publishing against a version that was never published is
 // invalid whatever the builds did.
 func TestStageRelationChainLaunchOrder(t *testing.T) {
-	chain := func(t *testing.T, build models.StageWait) *fakeRunner {
+	chain := func(t *testing.T, build models.StageWait, r *fakeRunner) {
 		t.Helper()
 		p := mkPlan(planSpec{
 			Relation: relationOf(t, build, nil),
 			Deps:     map[string][]string{"b": {"a"}, "c": {"b"}},
 			Names:    []string{"a", "b", "c"},
 		})
-		r := &fakeRunner{delay: 30 * time.Millisecond}
 		res := newExecutor(execSpec{Runner: r, Tagger: &fakeTagger{}, Build: 4, Publish: 4}).
 			Run(context.Background(), p)
 		for _, name := range []string{"a", "b", "c"} {
@@ -57,24 +56,26 @@ func TestStageRelationChainLaunchOrder(t *testing.T) {
 		}
 		assert.Less(t, r.indexOf("publish a"), r.indexOf("publish b"), "the publish chain holds")
 		assert.Less(t, r.indexOf("publish b"), r.indexOf("publish c"), "the publish chain holds")
-		return r
 	}
 
 	t.Run("none lets the whole chain build at once", func(t *testing.T) {
-		r := chain(t, models.StageWaitNone)
+		r := &fakeRunner{overlap: &fakeRunnerOverlap{test: t, command: "build", target: 3}}
+		chain(t, models.StageWaitNone, r)
 		assert.Equal(t, 3, r.maxCur["build"],
 			"no build waits for a provider, so all three are in flight together")
 	})
 
 	t.Run("build serialises the builds", func(t *testing.T) {
-		r := chain(t, models.StageWaitBuild)
+		r := &fakeRunner{delay: 30 * time.Millisecond}
+		chain(t, models.StageWaitBuild, r)
 		assert.Less(t, r.indexOf("build a"), r.indexOf("build b"))
 		assert.Less(t, r.indexOf("build b"), r.indexOf("build c"))
 		assert.Equal(t, 1, r.maxCur["build"], "each build waits for the one before it")
 	})
 
 	t.Run("publish holds each build behind the provider's publish", func(t *testing.T) {
-		r := chain(t, models.StageWaitPublish)
+		r := &fakeRunner{delay: 30 * time.Millisecond}
+		chain(t, models.StageWaitPublish, r)
 		assert.Less(t, r.indexOf("publish a"), r.indexOf("build b"))
 		assert.Less(t, r.indexOf("publish b"), r.indexOf("build c"))
 	})
@@ -86,14 +87,13 @@ func TestStageRelationChainLaunchOrder(t *testing.T) {
 // they may overlap each other while both wait for a, and under `none` they
 // overlap a as well.
 func TestStageRelationDiamondLaunchOrder(t *testing.T) {
-	diamond := func(t *testing.T, build models.StageWait) *fakeRunner {
+	diamond := func(t *testing.T, build models.StageWait, r *fakeRunner) {
 		t.Helper()
 		p := mkPlan(planSpec{
 			Relation: relationOf(t, build, nil),
 			Deps:     map[string][]string{"b": {"a"}, "c": {"a"}, "d": {"b", "c"}},
 			Names:    []string{"a", "b", "c", "d"},
 		})
-		r := &fakeRunner{delay: 30 * time.Millisecond}
 		res := newExecutor(execSpec{Runner: r, Tagger: &fakeTagger{}, Build: 4, Publish: 4}).
 			Run(context.Background(), p)
 		for _, name := range []string{"a", "b", "c", "d"} {
@@ -103,16 +103,20 @@ func TestStageRelationDiamondLaunchOrder(t *testing.T) {
 			assert.Less(t, r.indexOf("publish a"), r.indexOf("publish "+after), "the publish order holds")
 			assert.Less(t, r.indexOf("publish "+after), r.indexOf("publish d"), "and converges")
 		}
-		return r
 	}
 
 	t.Run("none lets every build run at once", func(t *testing.T) {
-		r := diamond(t, models.StageWaitNone)
+		r := &fakeRunner{overlap: &fakeRunnerOverlap{test: t, command: "build", target: 4}}
+		diamond(t, models.StageWaitNone, r)
 		assert.Equal(t, 4, r.maxCur["build"], "no build waits for a provider")
 	})
 
 	t.Run("build waits for the providers' builds only", func(t *testing.T) {
-		r := diamond(t, models.StageWaitBuild)
+		r := &fakeRunner{
+			delay:   30 * time.Millisecond,
+			overlap: &fakeRunnerOverlap{test: t, command: "build", dirs: []string{"b", "c"}, target: 2},
+		}
+		diamond(t, models.StageWaitBuild, r)
 		for _, after := range []string{"b", "c"} {
 			assert.Less(t, r.indexOf("build a"), r.indexOf("build "+after))
 			assert.Less(t, r.indexOf("build "+after), r.indexOf("build d"))
@@ -122,7 +126,8 @@ func TestStageRelationDiamondLaunchOrder(t *testing.T) {
 	})
 
 	t.Run("publish waits for the providers' publishes", func(t *testing.T) {
-		r := diamond(t, models.StageWaitPublish)
+		r := &fakeRunner{delay: 30 * time.Millisecond}
+		diamond(t, models.StageWaitPublish, r)
 		for _, after := range []string{"b", "c"} {
 			assert.Less(t, r.indexOf("publish a"), r.indexOf("build "+after))
 			assert.Less(t, r.indexOf("publish "+after), r.indexOf("build d"))

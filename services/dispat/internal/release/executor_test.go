@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,7 @@ type fakeRunner struct {
 	envs    map[string][]string
 	fail    map[string]bool
 	delay   time.Duration
+	overlap *fakeRunnerOverlap
 	current map[string]int
 	maxCur  map[string]int
 	guard   func(dir, command string)
@@ -66,6 +68,7 @@ func (r *fakeRunner) Run(_ context.Context, dir, command string, env []string, _
 	if r.recorded != nil {
 		r.recorded(dir, command)
 	}
+	r.overlap.wait(dir, command)
 
 	if r.delay > 0 {
 		time.Sleep(r.delay)
@@ -78,6 +81,54 @@ func (r *fakeRunner) Run(_ context.Context, dir, command string, env []string, _
 		return errors.New("boom")
 	}
 	return nil
+}
+
+const fakeRunnerOverlapTimeout = 5 * time.Second
+
+type fakeRunnerOverlap struct {
+	test    *testing.T
+	command string
+	dirs    []string
+	target  int
+
+	mu      sync.Mutex
+	ready   chan struct{}
+	timer   *time.Timer
+	arrived int
+}
+
+func (g *fakeRunnerOverlap) wait(dir, command string) {
+	if g == nil || command != g.command || len(g.dirs) > 0 && !slices.Contains(g.dirs, dir) {
+		return
+	}
+	g.mu.Lock()
+	if g.ready == nil {
+		g.ready = make(chan struct{})
+		g.timer = time.AfterFunc(fakeRunnerOverlapTimeout, g.expire)
+	}
+	select {
+	case <-g.ready:
+		g.mu.Unlock()
+		return
+	default:
+	}
+	g.arrived++
+	if g.arrived == g.target {
+		g.timer.Stop()
+		close(g.ready)
+	}
+	g.mu.Unlock()
+	<-g.ready
+}
+
+func (g *fakeRunnerOverlap) expire() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.arrived == g.target {
+		return
+	}
+	g.test.Errorf("command %q reached %d of %d required in-flight calls before the overlap deadline", g.command, g.arrived, g.target)
+	close(g.ready)
 }
 
 func (r *fakeRunner) indexOf(key string) int {
@@ -523,7 +574,10 @@ func TestRunConcurrencyLimits(t *testing.T) {
 func TestRunSeparateStageBudgets(t *testing.T) {
 	names := []string{"p1", "p2", "p3", "p4"}
 	p := mkPlan(planSpec{Names: names})
-	r := &fakeRunner{delay: 10 * time.Millisecond}
+	r := &fakeRunner{
+		delay:   10 * time.Millisecond,
+		overlap: &fakeRunnerOverlap{test: t, command: "build", target: 2},
+	}
 	res := newExecutor(execSpec{Runner: r, Tagger: &fakeTagger{}, Changelog: &fakeChangelog{}, Build: 3, Publish: 1}).Run(context.Background(), p)
 
 	for _, n := range names {
@@ -1463,7 +1517,11 @@ func TestPublishGroupsPreserveCrossRepositoryConcurrencyWithoutBlockingSiblings(
 	p.Releases["source-a"].Pkg.Repository = "source"
 	p.Releases["source-b"].Pkg.Repository = "source"
 	p.Releases["other"].Pkg.Repository = "other"
-	runner := &fakeRunner{delay: 20 * time.Millisecond, fail: map[string]bool{"publish source-a": true}}
+	runner := &fakeRunner{
+		delay:   20 * time.Millisecond,
+		fail:    map[string]bool{"publish source-a": true},
+		overlap: &fakeRunnerOverlap{test: t, command: "publish", dirs: []string{"source-a", "other"}, target: 2},
+	}
 	executor := newExecutor(execSpec{Runner: runner, Build: 3, Publish: 2})
 	executor.PublishGroup = func(rel *plan.Release) string { return rel.Pkg.Repository }
 
