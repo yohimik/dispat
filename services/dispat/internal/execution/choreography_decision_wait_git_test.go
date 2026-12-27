@@ -154,7 +154,7 @@ func newDecisionWaitGitFixture(t *testing.T) *decisionWaitGitFixture {
 	broker.resolveBindings = func(context.Context, string, string) (ChoreographyTaskBindings, error) {
 		return bindings, nil
 	}
-	mock := clock.NewMock(clock.MockOptions{Start: decisionWaitTestStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: decisionWaitTestStart}})
 	broker.decisionWaits.init(decisionWaitTestBound, mock, broker.expireDecisionWait)
 	transport := &decisionWaitTransport{transportx: fixture.mailbox.remote}
 	fixture.mailbox.remote = transport

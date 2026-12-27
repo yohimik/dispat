@@ -51,7 +51,7 @@ func (s *decisionReplayInterleavedStore) persistRefusalDecision(ctx context.Cont
 func TestDecisionWaitRejectsAContinuationMissBeforeAnotherWait(t *testing.T) {
 	f := newSettlementEntryFixture(t, choreographyBrokerAbsentState)
 	f.stopPreparation()
-	mock := clock.NewMock(clock.MockOptions{Start: decisionWaitTestStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: decisionWaitTestStart}})
 	f.broker.decisionWaits.init(decisionWaitTestBound, mock, f.broker.expireDecisionWait)
 	old := f.heldContinuation(t)
 	query, err := FormatClaimReceiptQuery(old)

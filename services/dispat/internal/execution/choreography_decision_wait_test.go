@@ -99,7 +99,6 @@ func (p *decisionWaitPersist) PersistBlocked(context.Context, ChoreographyBlocke
 type decisionWaitFixture struct {
 	*unstoredDecisionFixture
 	waits *decisionWaitPersist
-	clock *clock.Mock
 }
 
 func newDecisionWaitFixture(t *testing.T, bound time.Duration, persist *unstoredDecisionPersist) *decisionWaitFixture {
@@ -107,9 +106,9 @@ func newDecisionWaitFixture(t *testing.T, bound time.Duration, persist *unstored
 	fixture := newUnstoredDecisionFixture(t, persist, unstoredDecisionTemplate{})
 	waits := &decisionWaitPersist{unstoredDecisionPersist: persist}
 	fixture.broker.persist = waits
-	mock := clock.NewMock(clock.MockOptions{Start: decisionWaitTestStart})
-	fixture.broker.decisionWaits.init(bound, mock, fixture.broker.expireDecisionWait)
-	return &decisionWaitFixture{unstoredDecisionFixture: fixture, waits: waits, clock: mock}
+	fixture.clock.Set(decisionWaitTestStart)
+	fixture.broker.decisionWaits.init(bound, fixture.clock, fixture.broker.expireDecisionWait)
+	return &decisionWaitFixture{unstoredDecisionFixture: fixture, waits: waits}
 }
 
 // failOnce submits node's claim once while its replay lookup fails with err.
@@ -344,7 +343,7 @@ func (e *decisionWaitExpiries) expire(generation uint64) {
 // older re-arms the timer for the other at its own bound, and closing the
 // last stops it. A closed wait's timer that fires late takes nothing.
 func TestDecisionWaitsRunOneTimerForTheOldest(t *testing.T) {
-	mock := clock.NewMock(clock.MockOptions{Start: decisionWaitTestStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: decisionWaitTestStart}})
 	waits := &decisionWaits{}
 	expiries := &decisionWaitExpiries{waits: waits}
 	waits.init(decisionWaitTestBound, mock, expiries.expire)
@@ -393,20 +392,18 @@ func TestDecisionWaitsRunOneTimerForTheOldest(t *testing.T) {
 }
 
 // TestDecisionWaitAndTheDefinitiveStopEndTheRunOnce: the two stops of a run
-// that cannot store a decision never both fire. Two refusals stop the run at
-// once and the bound adds nothing past it; one refusal and silence end it at
-// the bound; after the bound's stop a refusal is not judged again. Each run
-// logs one error line.
+// that cannot store a decision never both fire. Refusals through the
+// definitive span stop the run without a second failure at the bound. One
+// refusal and silence end the run at the bound. After that stop, a refusal
+// is not judged again. Each run logs one error line.
 func TestDecisionWaitAndTheDefinitiveStopEndTheRunOnce(t *testing.T) {
-	t.Run("two refusals, then the bound passes", func(t *testing.T) {
-		// The default bound outlasts the definitive stop's span between two
-		// refusals, whatever that span is.
+	t.Run("refusals through the span, then the bound passes", func(t *testing.T) {
 		persist := &unstoredDecisionPersist{claimErr: newUnstoredDecisionStoreRefusal()}
 		fixture := newDecisionWaitFixture(t, decisionWaitTestDefault, persist)
 		proposal := fixture.proposal(t, unstoredDecisionPeer, unstoredDecisionLedgerHead)
 
-		err := fixture.submitRefusedTwice(t, t.Context(), proposal)
-		fixture.clock.Advance(decisionWaitTestDefault)
+		err := fixture.submitRefusedThroughTheSpan(t, t.Context(), proposal)
+		fixture.clock.Advance(decisionWaitTestDefault - refusedClaimDecisionSpan)
 
 		fixture.assertStopped(t, err, proposal)
 		assert.Empty(t, fixture.lines(t, undecidedDecisionLogMessage), "one stop, one error")
@@ -525,7 +522,7 @@ func TestDecisionWaitIgnoresAResultBodySlowerThanItsWindow(t *testing.T) {
 // at once while the broker is held (review M4).
 func TestADecidedContinuationEndsItsWaitAndIsAnsweredWhileTheBrokerIsBusy(t *testing.T) {
 	f := newSettlementEntryFixture(t, unstoredDecisionPackage)
-	mock := clock.NewMock(clock.MockOptions{Start: decisionWaitTestStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: decisionWaitTestStart}})
 	f.broker.decisionWaits.init(decisionWaitTestBound, mock, f.broker.expireDecisionWait)
 	continuation := f.heldContinuation(t)
 	query, err := FormatClaimReceiptQuery(continuation)

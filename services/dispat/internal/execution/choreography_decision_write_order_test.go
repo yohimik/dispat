@@ -197,7 +197,7 @@ func TestDecisionWaitKeepsFailureAfterPartialSettlement(t *testing.T) {
 }
 
 func TestDecisionWaitKeepsOriginalDeadlineAcrossUnrelatedLedgerProgress(t *testing.T) {
-	mock := clock.NewMock(clock.MockOptions{Start: decisionWaitTestStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: decisionWaitTestStart}})
 	waits := &decisionWaits{}
 	expiries := &decisionWaitExpiries{waits: waits}
 	waits.init(decisionWaitTestBound, mock, expiries.expire)
@@ -221,7 +221,7 @@ const (
 )
 
 func TestDecisionWaitKeepsReceiptEvidenceAcrossPartialSettlement(t *testing.T) {
-	mock := clock.NewMock(clock.MockOptions{Start: decisionWaitTestStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: decisionWaitTestStart}})
 	waits := &decisionWaits{}
 	expiries := &decisionWaitExpiries{waits: waits}
 	waits.init(decisionWaitTestBound, mock, expiries.expire)
