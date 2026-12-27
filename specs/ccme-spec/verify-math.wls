@@ -4,16 +4,10 @@
 (* Optional exact checks for the ideal task-time claims in SPEC.md section 13.11.
    Run from any directory: wolframscript -file specs/ccme-spec/verify-math.wls
    Finite enumeration below is evidence for small cases, not a proof for all DAGs.
-   Mathics 9.0.0 runs the file but cannot decide its symbolic checks: the 1st
-   to 5th, 13th, 15th to 18th, 28th and 29th requireTrue use FullSimplify or
-   Reduce (Mathics has no Reduce and leaves an Implies inert), so they report
-   FAIL there and need Wolfram proper; each is also checked by a finite grid
-   or an algebra system outside this file. Every other check is decided by
-   enumeration with constructs both interpreters have, the poset width of the
-   12th included, or, for the expected completion-time objective at the end of
-   the file, by exact sums and integrals. Those seven pass in Mathics 9.0.0
-   when run as a separate block, since the file stops at its first FAIL there,
-   and have not been run in Wolfram. *)
+   The claims first checked with FullSimplify or Reduce are decided by sign
+   certificates that both interpreters evaluate with Together and Expand
+   (see below), with an exact grid of the claim as written beside them. Every
+   other check is decided by enumeration or by exact sums and integrals. *)
 
 Print["Wolfram Language: ", $Version];
 
@@ -46,23 +40,97 @@ requireTrue[label_, expression_] := Module[{answer},
   If[TrueQ[answer], recordPass[label], recordFail[label, InputForm[answer]]]
 ];
 
+(* Sign certificates, decided with Together and Expand only, so that an
+   interpreter without Reduce and assumption-driven FullSimplify, Mathics
+   among them, decides them as Wolfram does. Each case of a claim is written
+   as a substitution that parametrizes it by variables that are nonnegative
+   or positive; the comment of each check says why its cases cover the
+   claim's domain. Over a common denominator, a rational function of such
+   variables is nonnegative everywhere when its numerator is a polynomial
+   with no negative coefficient and its denominator a nonzero polynomial with
+   no negative coefficient that keeps a term in the positive variables alone,
+   so the check holds for every real value in the case, not on a grid. *)
+certificateTerms[polynomial_] := If[Head[polynomial] === Plus, List @@ polynomial, {polynomial}];
+areCertificateCoefficientsNonnegative[polynomial_, variables_] :=
+  PolynomialQ[polynomial, variables] &&
+    AllTrue[certificateTerms[polynomial], TrueQ[(# /. Thread[variables -> 1]) >= 0] &];
+isCertifiedNonnegative[expression_, nonnegative_, positive_] := Module[
+  {together = Together[expression], numerator, denominator, variables = Join[nonnegative, positive]},
+  numerator = Expand[Numerator[together]];
+  denominator = Expand[Denominator[together]];
+  areCertificateCoefficientsNonnegative[numerator, variables] &&
+    areCertificateCoefficientsNonnegative[denominator, variables] &&
+    Expand[denominator /. Thread[nonnegative -> 0]] =!= 0];
+(* Strictly positive: also a positive term in the positive variables alone. *)
+isCertifiedPositive[expression_, nonnegative_, positive_] :=
+  isCertifiedNonnegative[expression, nonnegative, positive] &&
+    Expand[Numerator[Together[expression]] /. Thread[nonnegative -> 0]] =!= 0;
+(* A Max whose one argument is certified at least every other is replaced by
+   that argument, innermost first; a Min likewise by its certified least.
+   Max and Min are first renamed to heads without attributes: Mathics matches
+   a pattern with the Flat head Max against the whole expression, and keeps
+   Max[{a, b}] with its list, so the arguments are also flattened. *)
+certifiedExtreme[arguments_, nonnegative_, positive_, sign_] := Select[arguments, Function[candidate,
+  AllTrue[arguments, isCertifiedNonnegative[sign (candidate - #), nonnegative, positive] &]]];
+certifiedResolve[expression_, nonnegative_, positive_] := FixedPoint[
+  ReplaceAll[#, {
+    certifiedMax[arguments__] /; FreeQ[{arguments}, certifiedMax | certifiedMin] &&
+        certifiedExtreme[Flatten[{arguments}], nonnegative, positive, 1] =!= {} :>
+      First[certifiedExtreme[Flatten[{arguments}], nonnegative, positive, 1]],
+    certifiedMin[arguments__] /; FreeQ[{arguments}, certifiedMax | certifiedMin] &&
+        certifiedExtreme[Flatten[{arguments}], nonnegative, positive, -1] =!= {} :>
+      First[certifiedExtreme[Flatten[{arguments}], nonnegative, positive, -1]]}] &,
+  expression /. {Max -> certifiedMax, Min -> certifiedMin}, 20];
+(* A case is {substitution, nonnegative variables, positive variables}. *)
+isCertifiedZeroInCase[expression_, {substitution_, nonnegative_, positive_}] := Module[
+  {resolved = certifiedResolve[expression /. substitution, nonnegative, positive]},
+  FreeQ[resolved, certifiedMax | certifiedMin] && Together[resolved] === 0];
+isCertifiedNonnegativeInCase[expression_, {substitution_, nonnegative_, positive_}] := Module[
+  {resolved = certifiedResolve[expression /. substitution, nonnegative, positive]},
+  FreeQ[resolved, certifiedMax | certifiedMin] && isCertifiedNonnegative[resolved, nonnegative, positive]];
+(* The exact grid on which each claim below is also evaluated as written, a
+   check of the cases' parametrizations rather than of the claim. *)
+certificateGrid = {0, 1/2, 1, 2, 3};
+certificatePositiveGrid = {1/2, 1, 2, 3};
+certificateFreeGrid = {-1, 0, 1/2, 1, 3/2, 2, 3, 4};
+
+(* W <= s T means T = (W + g)/s with g = s T - W >= 0, for s > 0. *)
 requireTrue["weighted slot capacity: W <= s T implies T >= W/s",
-  FullSimplify[W <= s T \[Implies] T >= W/s,
-    Element[{W, s, T}, Reals] && W >= 0 && s > 0]];
+  isCertifiedNonnegativeInCase[T - W/s, {{T -> (W + g)/s}, {W, g}, {s}}] &&
+    AllTrue[Tuples[{certificateGrid, certificatePositiveGrid, certificateFreeGrid}],
+      !(#[[1]] <= #[[2]] #[[3]]) || #[[3]] >= #[[1]]/#[[2]] &]];
+(* With w = W/s >= 0, either L >= w (L = w + u) or w >= L (w = L + u), u >= 0,
+   and T is a >= 0 above the larger of the two, which the hypothesis states. *)
 requireTrue["independent work and span lower bounds",
-  FullSimplify[(T >= W/s && T >= L) \[Implies] T >= Max[L, W/s],
-    Element[{W, L, s, T}, Reals] && W >= 0 && L >= 0 && s > 0]];
+  AllTrue[{{{W -> s w, L -> w + u, T -> w + u + a}, {w, u, a}, {s}},
+      {{W -> s (l + u), L -> l, T -> l + u + a}, {l, u, a}, {s}}},
+    isCertifiedNonnegativeInCase[T - Max[L, W/s], #] &] &&
+    AllTrue[Tuples[{certificateGrid, certificateGrid, certificatePositiveGrid, certificateFreeGrid}],
+      !(#[[4]] >= #[[1]]/#[[3]] && #[[4]] >= #[[2]]) || #[[4]] >= Max[#[[2]], #[[1]]/#[[3]]] &]];
+(* The system has no solution: with s = 1 + r, r >= 0, the bound on idle is
+   idle = (s - 1) L - g with g >= 0, s T = W + idle gives T, and then
+   W/s + (1 - 1/s) L - T is nonnegative, so T > W/s + (1 - 1/s) L fails. *)
 requireTrue["Graham idle-capacity step",
-  Reduce[Element[{s, T, W, L, idle}, Reals] && s >= 1 && W >= 0 &&
-    L >= 0 && idle >= 0 && s T == W + idle && idle <= (s - 1) L &&
-    T > W/s + (1 - 1/s) L, {s, T, W, L, idle}, Reals] === False];
+  isCertifiedNonnegativeInCase[W/s + (1 - 1/s) L - T,
+      {{s -> 1 + r, idle -> r L - g, T -> (W + r L - g)/(1 + r)}, {W, L, g, r}, {}}] &&
+    AllTrue[Tuples[{{1, 3/2, 2, 3}, certificateGrid, certificateGrid, certificateGrid}],
+      Function[point, Module[{slots = point[[1]], work = point[[2]], longest = point[[3]], idleTime = point[[4]]},
+        idleTime > (slots - 1) longest ||
+          (work + idleTime)/slots <= work/slots + (1 - 1/slots) longest]]]];
+(* s = 1 + r with r >= 0, and with w = W/s either L = w + u or w = L + u. *)
 requireTrue["Graham expression under one-pool assumptions",
-  FullSimplify[W/s + (1 - 1/s) L <= (2 - 1/s) Max[L, W/s],
-    Element[{W, L, s}, Reals] && W >= 0 && L >= 0 && s >= 1]];
+  AllTrue[{{{s -> 1 + r, W -> (1 + r) w, L -> w + u}, {r, w, u}, {}},
+      {{s -> 1 + r, W -> (1 + r) (l + u), L -> l}, {r, l, u}, {}}},
+    isCertifiedNonnegativeInCase[(2 - 1/s) Max[L, W/s] - (W/s + (1 - 1/s) L), #] &] &&
+    AllTrue[Tuples[{certificateGrid, certificateGrid, {1, 3/2, 2, 3}}],
+      #[[1]]/#[[3]] + (1 - 1/#[[3]]) #[[2]] <= (2 - 1/#[[3]]) Max[#[[2]], #[[1]]/#[[3]]] &]];
+(* With q = W/(h c) >= 0, either L = q + u or q = L + u, u >= 0; h, c and v
+   are positive. *)
 requireTrue["uniform-speed scaling of work and span",
-  FullSimplify[PiecewiseExpand[Max[L/v, W/(h c v)] - Max[L, W/(h c)]/v,
-      Element[{W, L, h, c, v}, Reals] && W >= 0 && L >= 0 && h > 0 && c > 0 && v > 0] == 0,
-    Element[{W, L, h, c, v}, Reals] && W >= 0 && L >= 0 && h > 0 && c > 0 && v > 0]];
+  AllTrue[{{{W -> h c q, L -> q + u}, {q, u}, {h, c, v}}, {{W -> h c (l + u), L -> l}, {l, u}, {h, c, v}}},
+    isCertifiedZeroInCase[Max[L/v, W/(h c v)] - Max[L, W/(h c)]/v, #] &] &&
+    AllTrue[Tuples[{certificateGrid, certificateGrid, {1, 2}, {1, 3}, certificatePositiveGrid}],
+      Max[#[[2]]/#[[5]], #[[1]]/(#[[3]] #[[4]] #[[5]])] == Max[#[[2]], #[[1]]/(#[[3]] #[[4]])]/#[[5]] &]];
 requireTrue["a fixed chain ignores additional slots",
   FullSimplify[L/s + (1 - 1/s) L == L,
     Element[{L, s}, Reals] && L >= 0 && s >= 1]];
@@ -253,12 +321,17 @@ Print[horizontalWidthReportPrefix, horizontalWidthGraphCount,
   horizontalWidthReportSeparator, horizontalWidthScheduleCount,
   horizontalWidthReportSuffix];
 
+(* The two bounds are equivalent for every W >= 0, L > 0, h > 0, c > 0 and
+   v >= 1: L/v - W/(h c v) is L/(h v) > 0 times h - W/(c L), so the two
+   differences have one sign. The grid evaluates the equivalence as written. *)
 requireTrue[horizontalCrossoverLabel,
-  Module[{spanBound = W/(h c v) <= L/v, hostBound = h >= W/(c L)},
-    FullSimplify[(spanBound && hostBound) || (!spanBound && !hostBound),
-      Element[{W, L, h, c, v}, Reals] && W >= horizontalZeroWork &&
-        L > horizontalZeroDuration && h > horizontalZeroCount &&
-        c > horizontalZeroCount && v >= horizontalOneSpeedup]]];
+  Together[(L/v - W/(h c v)) - (L/(h v)) (h - W/(c L))] === horizontalZeroCount &&
+    isCertifiedPositive[L/(h v), {}, {L, h, v}] &&
+    AllTrue[Tuples[{certificateGrid, certificatePositiveGrid, certificatePositiveGrid, {1, 2},
+        {horizontalOneSpeedup, 2}}],
+      Function[point, Module[{spanBound = point[[1]]/(point[[3]] point[[4]] point[[5]]) <= point[[2]]/point[[5]],
+          hostBound = point[[3]] >= point[[1]]/(point[[4]] point[[2]])},
+        (spanBound && hostBound) || (!spanBound && !hostBound)]]]];
 horizontalPackingDurations = {horizontalPackingLongestDuration,
   horizontalLongDuration, horizontalLongDuration, horizontalLongDuration};
 horizontalPackingAllSlots = Length[horizontalPackingDurations];
@@ -281,47 +354,78 @@ horizontalModelAssumptions = Element[{h, n, c}, Integers] &&
   c >= horizontalOneCount && Element[{d, v, a}, Reals] &&
   d > horizontalZeroDuration && v >= horizontalOneSpeedup &&
   a > horizontalZeroDuration;
+(* For integers h >= Ceiling[n/c] the hosts hold every task, h c = n + k with
+   an integer k >= 0, so n/(h c) and n/((h + 1) c) lie in (0, 1] and both
+   ceilings are 1: the certificates below show it for every real k >= 0,
+   n > 0 and c > 0. With the ceilings at 1 the two equalities hold for all
+   d, v and a. The enumeration evaluates them as written, with symbolic d, v
+   and a, for n <= 24, c <= 6 and the four smallest h the premise allows. *)
+horizontalCeilingOne[expression_] := expression /. Ceiling[_] -> horizontalOneCount;
 requireTrue[horizontalTailLabel,
-  FullSimplify[
-    horizontalRunTime[h, n, c, d, v, a] ==
-      d/v + a (h - horizontalOneCount) &&
-    horizontalRunTime[h + horizontalOneCount, n, c, d, v, a] -
-      horizontalRunTime[h, n, c, d, v, a] == a,
-    horizontalModelAssumptions && h >= Ceiling[n/c]]];
+  isCertifiedNonnegative[1 - n/(n + k), {k}, {n}] && isCertifiedPositive[n/(n + k), {k}, {n}] &&
+    isCertifiedNonnegative[1 - n/(n + k + c), {k}, {n, c}] && isCertifiedPositive[n/(n + k + c), {k}, {n, c}] &&
+    Together[horizontalCeilingOne[horizontalRunTime[h, n, c, d, v, a]] -
+      (d/v + a (h - horizontalOneCount))] === horizontalZeroCount &&
+    Together[horizontalCeilingOne[horizontalRunTime[h + horizontalOneCount, n, c, d, v, a] -
+      horizontalRunTime[h, n, c, d, v, a]] - a] === horizontalZeroCount &&
+    AllTrue[Flatten[Table[{tasks, slots, hosts}, {tasks, 1, 24}, {slots, 1, 6},
+        {hosts, Ceiling[tasks/slots], Ceiling[tasks/slots] + 3}], 2],
+      Function[point,
+        Together[horizontalRunTime[point[[3]], point[[1]], point[[2]], d, v, a] -
+          (d/v + a (point[[3]] - horizontalOneCount))] === horizontalZeroCount &&
+        Together[horizontalRunTime[point[[3]] + horizontalOneCount, point[[1]], point[[2]], d, v, a] -
+          horizontalRunTime[point[[3]], point[[1]], point[[2]], d, v, a] - a] === horizontalZeroCount]]];
+(* The run time with h hosts less the one with h + 1 is exactly the saved
+   compute (d/v) (Ceiling[n/(h c)] - Ceiling[n/((h + 1) c)]) less a, for
+   every value with the ceilings kept as unknowns, so one more host is faster
+   exactly when the saving exceeds a. Mathics's Expand does not merge equal
+   ceiling terms, so each distinct ceiling is named by a symbol first. The
+   grid evaluates the equivalence as written. *)
+horizontalCeilingsNamed[expression_] := Module[{terms = Union[Cases[expression, _Ceiling, Infinity]]},
+  expression /. Thread[terms -> Table[horizontalCeiling[index], {index, Length[terms]}]]];
 requireTrue[horizontalImprovementLabel,
-  Module[{isFaster = horizontalRunTime[h + horizontalOneCount, n, c, d, v, a] <
-      horizontalRunTime[h, n, c, d, v, a],
-    isSavingMore = (d/v) (Ceiling[n/(h c)] -
-      Ceiling[n/((h + horizontalOneCount) c)]) > a},
-    FullSimplify[(isFaster && isSavingMore) || (!isFaster && !isSavingMore),
-      horizontalModelAssumptions]]];
+  Together[horizontalCeilingsNamed[(horizontalRunTime[h, n, c, d, v, a] -
+      horizontalRunTime[h + horizontalOneCount, n, c, d, v, a]) -
+    ((d/v) (Ceiling[n/(h c)] - Ceiling[n/((h + horizontalOneCount) c)]) - a)]] === horizontalZeroCount &&
+    AllTrue[Tuples[{Range[1, 6], Range[1, 12], {1, 2, 3}, {1, 3}, {horizontalOneSpeedup, 2}, {1/2, 1, 2}}],
+      Function[point, Module[{hosts = point[[1]], tasks = point[[2]], slots = point[[3]], duration = point[[4]],
+          speedup = point[[5]], setup = point[[6]], isFaster, isSavingMore},
+        isFaster = horizontalRunTime[hosts + horizontalOneCount, tasks, slots, duration, speedup, setup] <
+          horizontalRunTime[hosts, tasks, slots, duration, speedup, setup];
+        isSavingMore = (duration/speedup) (Ceiling[tasks/(hosts slots)] -
+          Ceiling[tasks/((hosts + horizontalOneCount) slots)]) > setup;
+        (isFaster && isSavingMore) || (!isFaster && !isSavingMore)]]]];
 
 (* Mandatory serial work and delayed predecessor edges may overlap in elapsed
    time; their maximum is a lower bound, while their sum could double count. *)
+(* As for the independent bounds at the top: with w = Q/R >= 0, either
+   L = w + u or w = L + u, u >= 0, and T is a >= 0 above the larger. *)
 requireTrue[horizontalSharedBoundLabel,
-  FullSimplify[
-    (T >= Q/R && T >= L) \[Implies] T >= Max[Q/R, L],
-    Element[{T, Q, R, L}, Reals] && Q >= horizontalZeroWork &&
-      R > horizontalZeroRate && L >= horizontalZeroDuration]];
+  AllTrue[{{{Q -> R w, L -> w + u, T -> w + u + a}, {w, u, a}, {R}},
+      {{Q -> R (l + u), L -> l, T -> l + u + a}, {l, u, a}, {R}}},
+    isCertifiedNonnegativeInCase[T - Max[Q/R, L], #] &] &&
+    AllTrue[Tuples[{certificateFreeGrid, certificateGrid, certificatePositiveGrid, certificateGrid}],
+      !(#[[1]] >= #[[2]]/#[[3]] && #[[1]] >= #[[4]]) || #[[1]] >= Max[#[[2]]/#[[3]], #[[4]]] &]];
+(* The system has no solution: every start that meets the three precedence
+   constraints is taskStartA = e0 plus each predecessor's duration and delay
+   plus a slack e1, e2 or e3 >= 0, and then the completion time less the
+   path's durations and delays is e0 + e1 + e2 + e3 >= 0, never negative.
+   The grid evaluates the constraints as written. *)
 requireTrue[horizontalTransferLabel,
-  Reduce[
-    Element[{taskStartA, taskStartB, taskStartC, taskDurationA,
-      taskDurationB, taskDurationC, transferDelayAB, transferDelayBC,
-      completionTime}, Reals] &&
-    taskDurationA >= horizontalZeroDuration &&
-    taskDurationB >= horizontalZeroDuration &&
-    taskDurationC >= horizontalZeroDuration &&
-    transferDelayAB >= horizontalZeroDuration &&
-    transferDelayBC >= horizontalZeroDuration &&
-    taskStartA >= horizontalZeroDuration &&
-    taskStartB >= taskStartA + taskDurationA + transferDelayAB &&
-    taskStartC >= taskStartB + taskDurationB + transferDelayBC &&
-    completionTime >= taskStartC + taskDurationC &&
-    completionTime < taskDurationA + transferDelayAB + taskDurationB +
-      transferDelayBC + taskDurationC,
-    {taskStartA, taskStartB, taskStartC, taskDurationA, taskDurationB,
-      taskDurationC, transferDelayAB, transferDelayBC, completionTime},
-    Reals] === False];
+  isCertifiedNonnegativeInCase[completionTime - (taskDurationA + transferDelayAB + taskDurationB +
+      transferDelayBC + taskDurationC),
+    {{taskStartA -> e0, taskStartB -> e0 + taskDurationA + transferDelayAB + e1,
+        taskStartC -> e0 + taskDurationA + transferDelayAB + e1 + taskDurationB + transferDelayBC + e2,
+        completionTime -> e0 + taskDurationA + transferDelayAB + e1 + taskDurationB + transferDelayBC + e2 +
+          taskDurationC + e3},
+      {e0, e1, e2, e3, taskDurationA, taskDurationB, taskDurationC, transferDelayAB, transferDelayBC}, {}}] &&
+    AllTrue[Tuples[{{0, 1}, {0, 2}, {0, 1}, {0, 1}, {0, 1}, {0, 1, 2, 3}, {0, 2, 3, 4, 5}, {3, 4, 5, 6, 7}}],
+      Function[point, Module[{durationA = point[[1]], durationB = point[[2]], durationC = point[[3]],
+          delayAB = point[[4]], delayBC = point[[5]], startA = point[[6]], startC = point[[7]], completion = point[[8]]},
+        AllTrue[Range[0, 6], Function[startB,
+          !(startB >= startA + durationA + delayAB && startC >= startB + durationB + delayBC &&
+              completion >= startC + durationC &&
+              completion < durationA + delayAB + durationB + delayBC + durationC)]]]]]];
 (* Two independent jobs start together at time zero: the duration-1 job
    occupies the sole task slot, and the duration-100 record occupies the
    separate recording unit without taking a task slot. *)
@@ -595,32 +699,34 @@ requireTrue["a rebuild after a failed provider can end later than waiting would"
         releaseDurations[2, builds, publications, {2}, {}]] == 6 &&
       span[releaseEdges[2, edges, releaseWaitingRelation],
         releaseDurations[2, builds, publications, {}, {}]] == 5]];
+(* The saving with symbolic durations, decided for every nonnegative value
+   by cases: under build either b1 = p0 + u or p0 = b1 + u; under none
+   b1 = b0 + p0 + u, or b1 = b0 + w with p0 = w + u, or b0 = b1 + u; every
+   other duration and u, w >= 0. In each case every Max and Min of the two
+   spans and of the saving is resolved by certificate, and the difference is
+   zero. *)
+releaseSymbolicSaving[relation_] := Module[{durations = {b0, 0, p0, b1, 0, p1}},
+  span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], durations] -
+    span[releaseEdges[2, {{1, 2}}, relation], durations]];
 requireTrue["one provider and one consumer: speculation saves Min[b1, p0]",
-  Module[{durations = {b0, 0, p0, b1, 0, p1}},
-    Reduce[Element[{b0, p0, b1, p1}, Reals] && b0 >= 0 && p0 >= 0 &&
-      b1 >= 0 && p1 >= 0 &&
-      span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], durations] -
-        span[releaseEdges[2, {{1, 2}}, releaseSpeculativeRelation], durations] !=
-        Min[b1, p0], {b0, p0, b1, p1}, Reals] === False]];
+  AllTrue[{{{b1 -> p0 + u}, {b0, p0, u, p1}, {}}, {{p0 -> b1 + u}, {b0, b1, u, p1}, {}}},
+    isCertifiedZeroInCase[releaseSymbolicSaving[releaseSpeculativeRelation] - Min[b1, p0], #] &]];
 (* Under none the consumer's build waits for nothing of the provider. The
    instance (1, 1), (2, 1) is the one where Min[b1, p0] would be wrong. *)
 requireTrue["one provider and one consumer under none: speculation saves Min[b1, b0 + p0]",
-  Module[{durations = {b0, 0, p0, b1, 0, p1}},
-    span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], {1, 0, 1, 2, 0, 1}] == 5 &&
-      span[releaseEdges[2, {{1, 2}}, releaseNoneRelation], {1, 0, 1, 2, 0, 1}] == 3 &&
-      Reduce[Element[{b0, p0, b1, p1}, Reals] && b0 >= 0 && p0 >= 0 &&
-        b1 >= 0 && p1 >= 0 &&
-        span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], durations] -
-          span[releaseEdges[2, {{1, 2}}, releaseNoneRelation], durations] !=
-          Min[b1, b0 + p0], {b0, p0, b1, p1}, Reals] === False]];
+  span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], {1, 0, 1, 2, 0, 1}] == 5 &&
+    span[releaseEdges[2, {{1, 2}}, releaseNoneRelation], {1, 0, 1, 2, 0, 1}] == 3 &&
+    AllTrue[{{{b1 -> b0 + p0 + u}, {b0, p0, u, p1}, {}}, {{b1 -> b0 + w, p0 -> w + u}, {b0, w, u, p1}, {}},
+        {{b0 -> b1 + u}, {b1, u, p0, p1}, {}}},
+      isCertifiedZeroInCase[releaseSymbolicSaving[releaseNoneRelation] - Min[b1, b0 + p0], #] &]];
 
-(* The two Reduce checks above, decided again by finite exact enumeration,
-   which an interpreter without Reduce can run. Both sides are positively
-   homogeneous and piecewise linear in (b0, p0, b1, p1), and every linear
-   piece and every breakpoint hyperplane has coefficients in {-1, 0, 1}, so
-   the extreme rays of every cell have integer generators with coordinates
-   at most 4 (a 3 by 3 minor of a {-1, 0, 1} matrix): equality on the grid
-   {0, ..., 4}^4 proves each identity on the whole nonnegative orthant. *)
+(* The two checks above, decided again by finite exact enumeration. Both
+   sides are positively homogeneous and piecewise linear in (b0, p0, b1,
+   p1), and every linear piece and every breakpoint hyperplane has
+   coefficients in {-1, 0, 1}, so the extreme rays of every cell have
+   integer generators with coordinates at most 4 (a 3 by 3 minor of a
+   {-1, 0, 1} matrix): equality on the grid {0, ..., 4}^4 proves each
+   identity on the whole nonnegative orthant. *)
 releaseGridSaving[relation_, saving_] := AllTrue[Tuples[Range[0, 4], 4], Function[point,
   span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation],
       {point[[1]], 0, point[[2]], point[[3]], 0, point[[4]]}] -

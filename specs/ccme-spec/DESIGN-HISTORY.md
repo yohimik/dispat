@@ -2500,3 +2500,17 @@ settlement to join model checks pass. No claim was false. The limit is now raise
 reason. Every check that passes is counted, a failing check is reported and the run goes on, and the last statement
 counts the checks in the file's own text: it prints the final line only when every one passed, and otherwise the
 number passed and exits non-zero. A check made to hit a tiny iteration limit turns the run red. No check changed.
+
+## 2026-12-27: Sign certificates for the symbolic checks
+
+Twelve checks of `verify-math.wls` used `FullSimplify` with assumptions or `Reduce`, which Mathics cannot decide: the
+weighted slot capacity, the work and span lower bounds, the Graham step and expression, uniform-speed scaling, the
+work/span crossover, the serial setup tail, the exact improvement of one more host, the shared bottleneck bound, the
+transfer-delay path bound, and the one-provider savings under build and none. Each now states the same claim for every
+real value in its domain by sign certificates: the claim is split into cases, each written as a substitution by
+nonnegative or positive parameters, and over a common denominator a rational function of such parameters with no
+negative coefficient is nonnegative everywhere; a Max or Min is resolved only where one argument is certified to
+dominate. The comments say why the cases cover the domain. Beside each, except the two savings, which the existing
+integer-grid check already decides again, an exact grid evaluates the claim as written. Mathics's `Expand` does not
+merge equal ceiling terms, so the improvement check names each ceiling first. The checks pass in Mathics 3 10.0.1,
+and a mutated statement fails for each. No claim changed.
