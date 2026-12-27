@@ -210,7 +210,7 @@ func TestChoreographyUnstorableFatalBindingStopEndsTheRun(t *testing.T) {
 	}
 	var reported []error
 	opts.OnFatalBinding = func(err error) { reported = append(reported, err) }
-	mock := clock.NewMock(clock.MockOptions{Start: unstoredDecisionStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: unstoredDecisionStart}})
 	opts.Clock = mock
 	broker, err := NewFirstNodeBroker(opts)
 	require.NoError(t, err)

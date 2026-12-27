@@ -189,7 +189,7 @@ func newUnstoredDecisionFixture(t *testing.T, persist *unstoredDecisionPersist,
 		Placement: PlacementAnyNode}
 	persist.binding, persist.root, persist.head = binding, unstoredDecisionGraphRoot, unstoredDecisionLedgerHead
 	fixture := &unstoredDecisionFixture{persist: persist, logs: &bytes.Buffer{}, binding: binding, template: template,
-		clock: clock.NewMock(clock.MockOptions{Start: unstoredDecisionStart})}
+		clock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: unstoredDecisionStart}})}
 	options := FirstNodeBrokerOptions{Binding: binding, GraphRootOID: persist.root,
 		InitialMembershipEpochOID: "initial-epoch", FirstNode: unstoredDecisionFirstNode,
 		Members: []ChoreographyRuntimeNode{
@@ -834,7 +834,7 @@ func TestChoreographyRefusalAfterAReadyFrameIsJudged(t *testing.T) {
 
 // newRefusedClaimDecisions is a memory on its own clock.
 func newRefusedClaimDecisions() (*refusedClaimDecisions, *clock.Mock) {
-	mock := clock.NewMock(clock.MockOptions{Start: unstoredDecisionStart})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: unstoredDecisionStart}})
 	refused := &refusedClaimDecisions{}
 	refused.init(mock)
 	return refused, mock
