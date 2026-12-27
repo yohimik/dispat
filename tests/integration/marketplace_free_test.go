@@ -51,13 +51,12 @@ type freeNetworkOptions struct {
 	miners           []string
 }
 
+// newFreeNetwork builds the project and the identities of its pinned miners. For a TinyGo build it returns nil,
+// after it requires that build's refusal to serve as a miner: the scenario after it does not apply.
 func newFreeNetwork(t *testing.T, options freeNetworkOptions) *freeNetwork {
 	t.Helper()
 	if os.Getuid() <= 0 {
 		t.Skip("requires non-root POSIX Docker client")
-	}
-	if harness.IsTinyGo() {
-		t.Skip("a TinyGo build refuses to serve as a miner")
 	}
 	repo, env := runtimeDockerFixture(t)
 	script, err := os.ReadFile(repo.Path("bin/docker"))
@@ -99,7 +98,23 @@ func newFreeNetwork(t *testing.T, options freeNetworkOptions) *freeNetwork {
 	repo.Commit("feat(api,app): introduce packages")
 	repo.Git("push", "origin", "HEAD:refs/heads/main")
 	repo.Git("remote", "set-url", "origin", bondedE2ESourceURL)
+	if harness.IsTinyGo() {
+		n.requireMinerRefusedByTinyGo(options.miners[0])
+		return nil
+	}
 	return n
+}
+
+// requireMinerRefusedByTinyGo requires that a TinyGo build refuses to serve free work as the pinned miner name,
+// without a transaction, a read of the chain, a journal or a seed in its output.
+func (n *freeNetwork) requireMinerRefusedByTinyGo(name string) {
+	n.t.Helper()
+	miner := n.addMiner(name, true)
+	refused := miner.repo.StartCommandEnv(miner.env, "miner").WaitFor(tinyGoMinerRefusalWait)
+	require.NotZero(n.t, refused.Code)
+	output := refused.Stdout + refused.Stderr
+	require.Contains(n.t, output, tinyGoMinerWorkspaceRefusal)
+	n.requireNoChain(output)
 }
 
 // node gives a repository an environment with the chain's endpoint and no wallet key.
@@ -227,6 +242,9 @@ func requireFreeAtInfo(t *testing.T, output, message string, count int) {
 
 func TestFreeRunHandsATaskToAPinnedMinerWithoutAWalletOrAChain(t *testing.T) {
 	n := newFreeNetwork(t, freeNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha", "beta"}})
+	if n == nil {
+		return
+	}
 	willing, unwilling := n.addMiner("alpha", true), n.addMiner("beta", false)
 	n.start(unwilling, "miner")
 	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
@@ -258,6 +276,9 @@ func TestFreeQuorumOfPinnedMinersAgreesWithoutAChain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := newFreeNetwork(t, freeNetworkOptions{matches: tc.matches, maximum: tc.maximum, miners: tc.miners})
+			if n == nil {
+				return
+			}
 			var miners []*bondedNode
 			for _, name := range tc.miners {
 				miner := n.addMiner(name, true)
@@ -280,6 +301,9 @@ func TestFreeQuorumOfPinnedMinersAgreesWithoutAChain(t *testing.T) {
 
 func TestFreeQuorumAdmitsAThirdMinerWhenTheFirstTwoDisagree(t *testing.T) {
 	n := newFreeNetwork(t, freeNetworkOptions{matches: 2, maximum: 3, miners: []string{"alpha", "beta", "gamma"}})
+	if n == nil {
+		return
+	}
 	dissenter, agreeing, third := n.addMiner("alpha", true, "REPORT_TEXT="+freeDissent), n.addMiner("beta", true), n.addMiner("gamma", true)
 	n.start(dissenter, "miner")
 	n.start(agreeing, "miner")
@@ -298,6 +322,9 @@ func TestFreeQuorumAdmitsAThirdMinerWhenTheFirstTwoDisagree(t *testing.T) {
 
 func TestFreeMinerKilledDuringItsTaskLeavesNothingToRecover(t *testing.T) {
 	n := newFreeNetwork(t, freeNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	if n == nil {
+		return
+	}
 	slow := filepath.Join(t.TempDir(), "slow")
 	require.NoError(t, os.WriteFile(slow, nil, 0o600))
 	miner := n.addMiner("alpha", true, "SLOW_FLAG="+slow)
@@ -324,6 +351,9 @@ func TestFreeMinerKilledDuringItsTaskLeavesNothingToRecover(t *testing.T) {
 
 func TestFreeQuorumReplacesASilentMinerWithTheNextProposal(t *testing.T) {
 	n := newFreeNetwork(t, freeNetworkOptions{matches: 2, maximum: 3, miners: []string{"alpha", "beta", "gamma"}})
+	if n == nil {
+		return
+	}
 	// alpha's task runs until its assignment's deadline stops it: it never returns a result.
 	slow := filepath.Join(t.TempDir(), "slow")
 	require.NoError(t, os.WriteFile(slow, nil, 0o600))
@@ -352,6 +382,9 @@ func TestFreeQuorumReplacesASilentMinerWithTheNextProposal(t *testing.T) {
 // it reads the chain when it starts, and the free task adds no request, no transaction and no journal.
 func TestFreeTaskSendsNothingFromAMinerThatAlsoServesSonic(t *testing.T) {
 	n := newFreeNetwork(t, freeNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	if n == nil {
+		return
+	}
 	miner := n.addSonicMiner("alpha")
 	n.start(miner, "miner")
 	startup, unchanged := int64(0), 0
