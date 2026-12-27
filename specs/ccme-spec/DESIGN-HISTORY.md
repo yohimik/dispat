@@ -2968,3 +2968,20 @@ deadline armed, including replays from the same kind. The controls demonstrate h
 clearing it for another task or kind, or treating a same-kind replay as fresh can hide a timeout. The model ends at the admission outcome. Shutdown, cancellation, failures
 within a single in-flight storage operation and restart behavior follow their own rules. The block passes in Mathics
 10.0.1 and has not been run in Wolfram.
+
+## 2026-12-27: Retire a stopped checkout after reconciliation
+
+A run may stop without its normal signed seal and leave its checkout unable to plan again. Sections 28.4 and 28.6
+allow an authenticated operator to retire that checkout after reconciling the old generation. The proof covers the
+exact signed stop, independently settled pickups, quiescence of first-node work, all affected native outcomes under
+§19.4, and each original capacity lease. Destination absence while an old request can still land leaves the locks
+held. A published exact artifact requires its matching authoritative native record. Retirement uses a protected
+local proof and preserves the existing feed and outcomes.
+
+Vector 68 orders a durable proof, exact conditional returns of the complete repository lock set and retirement of
+the locator. The VCS protocol admits this authenticated operator recovery. The finite check models a native claim,
+two pickups, two leases and two locks. It separates storage from its reply and checks both terminal paths after
+cuts. Recovery reaches a fresh plan from the authoritative release records in both cases. Its controls let an
+absent read replace a fence, a terminal settle a different pickup, a ref name identify a different lock, or locator
+retirement precede proof. They also let process death, a different checkout or one lease's disposition clear
+another lease. Each control exhibits a violating trace.

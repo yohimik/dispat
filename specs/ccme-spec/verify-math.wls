@@ -5911,6 +5911,314 @@ requireTrue["decision wait, negative control: treating an old same-kind lookup o
     dtFinish[events, "settle on old receipt"] === {1 + dtWindow, dtNoWaits, "admitting"}],
     {event, {"old receipt lookup", "old receipt replay"}}]];
 
+(* Same-checkout retirement (§§28.4, 28.6, vector 68). The retained
+   journal, gate and authenticated identities name one stopped generation,
+   one native claim, two independent peer pickups and two local leases of
+   one capacity authority. Model identity verification by exact equality.
+   An external read is a snapshot, and may be stale before the next write.
+   Slot quiescence includes fencing delayed starts. A command reply or cut
+   is separate from the durable write it reports or leaves uncertain. *)
+{rtEffect, rtRead, rtRecord, rtStop, rtPeers, rtSlots, rtHint, rtProof,
+  rtLocks, rtLocator, rtPending, rtFirstNode} = Range[12];
+rtInitial = {"Unsent", "Unread", "None", "Open", {"Pending", "Pending"},
+  {"Held", "Held"}, "None", None, {"Old", "Old"}, "Active", None, "Unfenced"};
+rtStopID = {"run", "generation", "epoch", "stopped head", "graph"};
+rtRequestID = {"native task", "native claim", "destination", "package", "version", "artifact", "stable request"};
+rtPeerIDs = {"first pickup", "second pickup"};
+rtLeaseIDs = {{"capacity", "lease A", "run", "task A", "attempt A", "no accepted claim"},
+  {"capacity", "lease B", "run", "task B", "attempt B", "accepted claim"}};
+rtLockIDs = {{"repository A", "release ref", "old object A"}, {"repository B", "release ref", "old object B"}};
+
+rtPeersFinalQ[peers_] := AllTrue[peers, MemberQ[{"Terminal", "Fenced"}, #] &];
+rtSlotsFinalQ[slots_] := slots === {"Disposed", "Disposed"};
+rtKnownLocksQ[locks_] := AllTrue[locks, MemberQ[{"Old", "Returned"}, #] &];
+rtActualOutcomeQ[effect_, record_] :=
+  (effect === "Fenced" && record === "None") || (effect === "ExactPublished" && record === "Exact");
+rtObservedOutcomeQ[read_, record_] :=
+  (read === "FencedAbsent" && record === "None") || (read === "Exact" && record === "Exact");
+rtEvidenceQ[s_] :=
+  s[[rtStop]] === rtStopID && s[[rtFirstNode]] === "Fenced" &&
+    rtPeersFinalQ[s[[rtPeers]]] && rtSlotsFinalQ[s[[rtSlots]]] &&
+    rtActualOutcomeQ[s[[rtEffect]], s[[rtRecord]]] && rtObservedOutcomeQ[s[[rtRead]], s[[rtRecord]]];
+
+rtProofKey[s_] := {rtStopID, s[[rtFirstNode]], {rtRequestID, s[[rtRead]], s[[rtRecord]]},
+  Transpose[{rtPeerIDs, s[[rtPeers]]}], Transpose[{rtLeaseIDs, s[[rtSlots]]}], rtLockIDs};
+rtValidProofQ[s_] := s[[rtProof]] =!= None && s[[rtProof]] === rtProofKey[s] && rtEvidenceQ[s];
+rtCanProveQ[s_, rule_] :=
+  s[[rtStop]] === rtStopID && s[[rtFirstNode]] === "Fenced" &&
+    (rtPeersFinalQ[s[[rtPeers]]] || (rule === "one pickup" && s[[rtPeers, 2]] === "Terminal")) &&
+    (rtSlotsFinalQ[s[[rtSlots]]] || (rule === "process death" && s[[rtHint]] === "ProcessDead") ||
+      (rule === "fresh checkout" && s[[rtHint]] === "OtherCheckout") ||
+      (rule === "reuse lease" && s[[rtSlots, 1]] === "Disposed")) &&
+    (rtObservedOutcomeQ[s[[rtRead]], s[[rtRecord]]] ||
+      (rule === "absence only" && s[[rtRead]] === "Absent" && s[[rtRecord]] === "None"));
+
+rtWriteEvidence[s_, event_, change_] :=
+  ReplacePart[s, {change, rtPending -> {"Reply", event}}];
+
+(* The counterpart actions belong to ordinary stop, settlement and native
+   record recovery. None is written by the checkout retirement operation. *)
+rtEvidenceStep[s_, event_] := Switch[event,
+  "queue", If[s[[rtEffect]] === "Unsent" && s[[rtFirstNode]] === "Unfenced" && s[[rtStop]] === "Open",
+    ReplacePart[s, rtEffect -> "Queued"], $Failed],
+  "fence", If[MemberQ[{"Unsent", "Queued"}, s[[rtEffect]]], ReplacePart[s, rtEffect -> "Fenced"], $Failed],
+  "late exact", If[s[[rtEffect]] === "Queued", ReplacePart[s, rtEffect -> "ExactPublished"], $Failed],
+  "late conflict", If[s[[rtEffect]] === "Queued", ReplacePart[s, rtEffect -> "Conflicting"], $Failed],
+  "read destination", With[{seen = Switch[s[[rtEffect]], "Fenced", "FencedAbsent",
+      "ExactPublished", "Exact", "Conflicting", "Conflict", _, "Absent"]},
+    If[seen === s[[rtRead]], $Failed, ReplacePart[s, rtRead -> seen]]],
+  "stop", If[s[[rtStop]] =!= rtStopID, rtWriteEvidence[s, event, rtStop -> rtStopID], $Failed],
+  "other stop", If[s[[rtStop]] === "Open",
+    rtWriteEvidence[s, event, rtStop -> ReplacePart[rtStopID, 4 -> "other head"]], $Failed],
+  "fence first node", If[s[[rtFirstNode]] === "Unfenced",
+    ReplacePart[s, rtFirstNode -> "Fenced"], $Failed],
+  "first peer", If[s[[rtPeers, 1]] === "Pending",
+    rtWriteEvidence[s, event, {rtPeers, 1} -> "Fenced"], $Failed],
+  "second peer", If[s[[rtPeers, 2]] === "Pending",
+    rtWriteEvidence[s, event, {rtPeers, 2} -> "Terminal"], $Failed],
+  "quiesce provisional", If[s[[rtSlots, 1]] === "Held",
+    ReplacePart[s, {rtSlots, 1} -> "Quiescent"], $Failed],
+  "quiesce accepted", If[s[[rtSlots, 2]] === "Held",
+    ReplacePart[s, {rtSlots, 2} -> "Quiescent"], $Failed],
+  "dispose provisional", If[s[[rtSlots, 1]] === "Quiescent",
+    rtWriteEvidence[s, event, {rtSlots, 1} -> "Disposed"], $Failed],
+  "dispose accepted", If[s[[rtSlots, 2]] === "Quiescent",
+    rtWriteEvidence[s, event, {rtSlots, 2} -> "Disposed"], $Failed],
+  "matching record", If[s[[rtEffect]] === "ExactPublished" && s[[rtRecord]] === "None",
+    rtWriteEvidence[s, event, rtRecord -> "Exact"], $Failed],
+  "conflicting record", If[s[[rtEffect]] === "ExactPublished" && s[[rtRecord]] === "None",
+    rtWriteEvidence[s, event, rtRecord -> "Conflict"], $Failed],
+  "process dead", ReplacePart[s, rtHint -> "ProcessDead"],
+  "other checkout", ReplacePart[s, rtHint -> "OtherCheckout"],
+  _, $Failed];
+
+(* Prepare is an exact read, including the lock set on each retry. A write
+   may be cut before durability or after it and before its reply. A retry
+   starts with a new read of the same proof/action and the durable states.
+   Returned records a known exact deletion, distinct from unexplained
+   Missing. Foreign acquisition can race with a prepared conditional write. *)
+rtNextWrite[s_, rule_] := Which[
+  s[[rtLocator]] =!= "Active" || !rtKnownLocksQ[s[[rtLocks]]], None,
+  rule === "locator first" && s[[rtProof]] === None, "Locator",
+  s[[rtProof]] === None, If[rtCanProveQ[s, rule], "Proof", None],
+  s[[rtProof]] =!= rtProofKey[s], None,
+  s[[rtLocks, 1]] === "Old", 1,
+  s[[rtLocks, 2]] === "Old", 2,
+  True, "Locator"];
+rtStore[s_, target_, rule_] := Which[
+  target === "Proof" && rtNextWrite[s, rule] === target,
+    rtWriteEvidence[s, target, rtProof -> rtProofKey[s]],
+  target === "Locator" && rtNextWrite[s, rule] === target,
+    rtWriteEvidence[s, target, rtLocator -> "Retired"],
+  IntegerQ[target] && (rtNextWrite[s, rule] === target ||
+      (rule === "delete by name" && s[[rtLocks, target]] === "Successor")),
+    rtWriteEvidence[s, target, {rtLocks, target} -> "Returned"],
+  True, $Failed];
+rtLockEvent[s_, lock_, owner_] :=
+  If[s[[rtLocator]] === "Active" &&
+      MemberQ[If[owner === "Missing", {"Old"}, {"Old", "Returned"}], s[[rtLocks, lock]]],
+    ReplacePart[s, {rtLocks, lock} -> owner], $Failed];
+rtStep[s_List, event_, rule_] := Module[{pending = s[[rtPending]], target},
+  Switch[event,
+    "cut", If[pending =!= None, ReplacePart[s, rtPending -> None], $Failed],
+    "reply", If[ListQ[pending] && First[pending] === "Reply", ReplacePart[s, rtPending -> None], $Failed],
+    "store", If[ListQ[pending] && First[pending] === "Prepared", rtStore[s, Last[pending], rule], $Failed],
+    "retry", If[pending === None && (target = rtNextWrite[s, rule]) =!= None,
+      ReplacePart[s, rtPending -> {"Prepared", target}], $Failed],
+    "successor A", rtLockEvent[s, 1, "Successor"],
+    "successor B", rtLockEvent[s, 2, "Successor"],
+    "missing A", rtLockEvent[s, 1, "Missing"],
+    "missing B", rtLockEvent[s, 2, "Missing"],
+    "late exact" | "late conflict" | "fence", rtEvidenceStep[s, event],
+    "old child starts", If[s[[rtSlots, 2]] === "Held",
+      ReplacePart[s, {rtSlots, 2} -> "Running"], $Failed],
+    "fresh plan", If[pending === None && s[[rtLocator]] === "Retired" &&
+        s[[rtLocks]] === {"Returned", "Returned"},
+      ReplacePart[s, rtLocator -> If[s[[rtRecord]] === "Exact", "Accounted", "Owed"]], $Failed],
+    _, If[pending === None && s[[rtProof]] === None && s[[rtLocator]] === "Active",
+      rtEvidenceStep[s, event], $Failed]
+  ]];
+rtStep[$Failed, _, _] := $Failed;
+rtTrace[start_, events_, rule_ : "spec"] := FoldList[rtStep[#1, #2, rule] &, start, events];
+rtFinish[start_, events_, rule_ : "spec"] := Last[rtTrace[start, events, rule]];
+
+rtStateSafeQ[s_] :=
+  (s[[rtLocator]] === "Active" ||
+    (rtValidProofQ[s] && s[[rtLocks]] === {"Returned", "Returned"})) &&
+  (!MemberQ[s[[rtLocks]], "Returned"] || rtValidProofQ[s]);
+rtEdgeSafeQ[before_, after_] :=
+  (before[[rtProof]] === None || before[[rtProof]] === after[[rtProof]]) &&
+  before[[{rtRecord, rtStop, rtPeers, rtSlots, rtFirstNode}]] ===
+    after[[{rtRecord, rtStop, rtPeers, rtSlots, rtFirstNode}]] &&
+  And @@ MapThread[(#1 =!= "Successor" || #2 === "Successor") &, {before[[rtLocks]], after[[rtLocks]]}];
+
+(* Enumerate reachable recovery states and labelled edges from a state
+   obtained by the same transition relation. A cut consumes only the
+   volatile prepared write or reply. The graph permits each cut repeatedly. *)
+rtRecoveryEvents[s_] := {"retry", "store", "reply", "cut", "successor A", "successor B",
+  "missing A", "missing B", "fresh plan"};
+rtExplore[start_, choose_] := Module[{seen = {start}, frontier = {start}, edges = {}, layer, next},
+  While[frontier =!= {},
+    layer = Flatten[Table[With[{to = rtStep[from, event, "spec"]},
+      If[to === $Failed, Nothing, {from, event, to}]], {from, frontier}, {event, choose[from]}], 1];
+    layer = DeleteCases[layer, Nothing];
+    edges = Join[edges, layer];
+    next = If[layer === {}, {}, Complement[layer[[All, 3]], seen]];
+    seen = Join[seen, next];
+    frontier = next];
+  {seen, edges}];
+(* The evidence graph takes the ordinary stop, pickup, slot and external
+   reconciliation stages in that order. Both pickups and both slots can
+   settle in either order. The send, if any, precedes the stop. The late
+   effect is explored independently of the read and of the external fence.
+   Cut and reply edges are distinct for each evidence write. *)
+rtEvidenceEvents[s_] := Which[
+  s[[rtPending]] =!= None, {"cut", "reply"},
+  s[[rtStop]] =!= rtStopID, {"queue", "stop", "other stop"},
+  s[[rtFirstNode]] =!= "Fenced", {"fence first node"},
+  !rtPeersFinalQ[s[[rtPeers]]], {"first peer", "second peer"},
+  !rtSlotsFinalQ[s[[rtSlots]]], {"quiesce provisional", "quiesce accepted", "dispose provisional", "dispose accepted"},
+  True, {"fence", "read destination", "late exact", "late conflict", "matching record", "conflicting record"}];
+rtLiveFromEverySettledStateQ[{states_, edges_}, plan_] := Module[{live, added, candidates},
+  live = Select[states, #[[rtLocator]] === plan &];
+  candidates = Select[states, rtKnownLocksQ[#[[rtLocks]]] &];
+  While[True,
+    added = Complement[Cases[edges, {from_, _, to_} /; MemberQ[live, to] :> from], live];
+    If[added === {}, Break[]];
+    live = Join[live, added]];
+  live =!= {} && Complement[candidates, live] === {} && Complement[live, candidates] === {}];
+
+rtStopEvents = {"stop", "reply"};
+rtFirstNodeEvents = {"fence first node"};
+rtFirstPeerEvents = {"first peer", "reply"};
+rtSecondPeerEvents = {"second peer", "reply"};
+rtProvisionalEvents = {"quiesce provisional", "dispose provisional", "reply"};
+rtAcceptedEvents = {"quiesce accepted", "dispose accepted", "reply"};
+rtPrerequisites = {rtStopEvents, rtFirstNodeEvents, rtFirstPeerEvents, rtSecondPeerEvents,
+  rtProvisionalEvents, rtAcceptedEvents};
+rtFenceEvents = {"read destination", "fence", "read destination"};
+rtExactEvents = {"read destination", "late exact", "read destination", "matching record", "cut"};
+rtSettlements = Join @@ rtPrerequisites;
+rtQueuedStart = rtStep[rtInitial, "queue", "spec"];
+rtFenceStart = rtFinish[rtQueuedStart, Join[rtSettlements, rtFenceEvents]];
+rtExactStart = rtFinish[rtQueuedStart, Join[rtSettlements, rtExactEvents]];
+rtRecoverCut = {"retry", "store", "cut"};
+rtRecoverReply = {"retry", "store", "reply"};
+rtRecoverWithCuts = Join[Flatten[ConstantArray[rtRecoverCut, 4], 1], {"fresh plan"}];
+
+requireTrue["retirement: absent observation does not stop a queued request and cannot justify the late exact result",
+  Module[{pending = rtFinish[rtQueuedStart, Join[rtSettlements, {"read destination"}]], late},
+    late = rtStep[pending, "late exact", "spec"];
+    pending[[rtEffect]] === "Queued" && pending[[rtRead]] === "Absent" &&
+      late[[rtEffect]] === "ExactPublished" && late[[rtRead]] === "Absent" &&
+      rtStep[pending, "retry", "spec"] === $Failed && rtStep[late, "retry", "spec"] === $Failed &&
+      rtStep[rtStep[late, "read destination", "spec"], "retry", "spec"] === $Failed]];
+
+requireTrue["retirement: the exact stop, old first-node fence, both pickups and both durable dispositions are independent gates",
+  Module[{histories},
+    histories = Table[Join @@ Delete[rtPrerequisites, gone], {gone, Length[rtPrerequisites]}];
+    histories = Join[histories, {Join[{"other stop", "reply"}, Join @@ Rest[rtPrerequisites]],
+      Join[rtSettlements, Most[rtFenceEvents]], Join[Most[rtSettlements], {"cut"}]}];
+    And @@ Table[With[{events = If[history === histories[[-2]], history, Join[history, rtFenceEvents]]},
+      With[{s = rtFinish[rtQueuedStart, events]},
+        ListQ[s] && (rtStep[s, "retry", "spec"] =!= $Failed) === (history === Last[histories])]],
+      {history, histories}]]];
+
+requireTrue["retirement: missing or conflicting native records and conflicting effects keep exclusion",
+  With[{published = Join[rtSettlements, Take[rtExactEvents, 3]],
+        conflicting = Join[rtSettlements, {"late conflict", "read destination"}]},
+    And @@ Table[With[{s = rtFinish[rtQueuedStart, events]},
+      ListQ[s] && s[[rtLocks]] === {"Old", "Old"} && s[[rtLocator]] === "Active" &&
+        rtStep[s, "retry", "spec"] === $Failed],
+      {events, {published, Join[published, {"conflicting record", "reply"}], conflicting}}]]];
+
+requireTrue["retirement: authenticated terminal outcomes reach both recovery graphs",
+  ListQ[rtFenceStart] && ListQ[rtExactStart] && rtEvidenceQ[rtFenceStart] && rtEvidenceQ[rtExactStart] &&
+    rtFenceStart[[rtRecord]] === "None" && rtExactStart[[rtRecord]] === "Exact" &&
+    rtStep[rtExactStart, "matching record", "spec"] === $Failed];
+
+rtSavedIterationLimit = $IterationLimit;
+$IterationLimit = 200000;
+rtEvidenceGraph = TimeConstrained[rtExplore[rtInitial, rtEvidenceEvents], 180, $TimedOut];
+requireTrue["retirement: enumerate all publication states and enter either recovery graph only with complete evidence",
+  ListQ[rtEvidenceGraph] && With[{states = rtEvidenceGraph[[1]]},
+    Sort[DeleteDuplicates[states[[All, rtEffect]]]] ===
+      Sort[{"Unsent", "Queued", "Fenced", "ExactPublished", "Conflicting"}] &&
+    MemberQ[states, rtFenceStart] && MemberQ[states, rtExactStart] &&
+    AllTrue[states, Function[s, (rtStep[s, "retry", "spec"] =!= $Failed) ===
+      (s[[rtPending]] === None && rtEvidenceQ[s])]]]];
+rtGraphs = TimeConstrained[(rtExplore[#, rtRecoveryEvents] & /@ {rtFenceStart, rtExactStart}), 180, $TimedOut];
+If[ListQ[rtEvidenceGraph] && ListQ[rtGraphs],
+  Print["Retirement graph {states, edges}: ", Map[Length, Prepend[rtGraphs, rtEvidenceGraph], {2}]]];
+requireTrue["retirement: close the finite reachable graphs for both settled outcomes",
+  ListQ[rtGraphs] && AllTrue[rtGraphs, Length[#[[1]]] > 4 && Length[#[[2]]] > Length[#[[1]]] &]];
+
+requireTrue["retirement: every reachable lock return and locator retirement has the exact durable proof and all effects settled",
+  AllTrue[rtGraphs, AllTrue[#[[1]], rtStateSafeQ] &]];
+requireTrue["retirement: every recovery edge preserves successor locks, proof, native records and settled feed evidence",
+  AllTrue[rtGraphs, AllTrue[#[[2]], rtEdgeSafeQ[#[[1]], #[[3]]] &] &]];
+requireTrue["retirement: from every settled state without a foreign or unexplained lock, successful retries reach the fresh plan",
+  rtLiveFromEverySettledStateQ[rtGraphs[[1]], "Owed"] &&
+    rtLiveFromEverySettledStateQ[rtGraphs[[2]], "Accounted"]];
+requireTrue["retirement: both paths reach the fresh plan after losing all four durable write replies",
+  And @@ MapThread[Function[{start, plan}, Module[{trace = rtTrace[start, rtRecoverWithCuts], cuts},
+    If[MemberQ[trace, $Failed], Return[False]];
+    cuts = trace[[{4, 7, 10, 13}]];
+    cuts[[All, rtPending]] === ConstantArray[None, 4] &&
+      cuts[[All, rtProof]] === ConstantArray[rtProofKey[start], 4] &&
+      cuts[[All, rtLocks]] === {{"Old", "Old"}, {"Returned", "Old"},
+        {"Returned", "Returned"}, {"Returned", "Returned"}} &&
+      cuts[[All, rtLocator]] === {"Active", "Active", "Active", "Retired"} &&
+      Last[trace][[rtLocator]] === plan && AllTrue[trace, #[[rtRecord]] === start[[rtRecord]] &]]],
+    {{rtFenceStart, rtExactStart}, {"Owed", "Accounted"}}]];
+
+(* Controls using this helper reach a concrete violation on a history the
+   spec refuses. Locator-first instead changes the result of a valid write. *)
+rtInvalidWitness[events_, rule_, violation_] :=
+  Module[{trace = rtTrace[rtQueuedStart, events, rule]},
+    MemberQ[rtTrace[rtQueuedStart, events], $Failed] && FreeQ[trace, $Failed] && TrueQ[violation[trace]]];
+rtAbsentWitness = Join[rtSettlements, {"read destination"}, rtRecoverReply,
+  {"late exact"}, rtRecoverReply];
+requireTrue["retirement, negative control: trusting the absent read returns a lock after the old request publishes",
+  rtInvalidWitness[rtAbsentWitness, "absence only",
+    Function[trace, With[{s = Last[trace]}, s[[rtEffect]] === "ExactPublished" &&
+      s[[rtRead]] === "Absent" && s[[rtLocks, 1]] === "Returned" && !rtStateSafeQ[s]]]]];
+
+requireTrue["retirement, negative control: a successor pickup terminal leaves the first pickup pending when a lock is returned",
+  rtInvalidWitness[Join[Join @@ Delete[rtPrerequisites, 3], rtFenceEvents, rtRecoverReply, rtRecoverReply],
+    "one pickup", Function[trace, With[{s = Last[trace]}, s[[rtPeers]] === {"Pending", "Terminal"} &&
+      s[[rtLocks, 1]] === "Returned" && !rtStateSafeQ[s]]]]];
+
+requireTrue["retirement, negative control: deleting by name loses either replacement acquired after the exact read",
+  And @@ Table[rtInvalidWitness[
+    Join[rtSettlements, rtFenceEvents, rtRecoverReply, If[lock === 2, rtRecoverReply, {}],
+      {"retry", {"successor A", "successor B"}[[lock]], "store"}],
+    "delete by name", Function[trace,
+      trace[[-2, rtLocks, lock]] === "Successor" && trace[[-1, rtLocks, lock]] === "Returned" &&
+        !rtEdgeSafeQ[trace[[-2]], Last[trace]]]], {lock, 2}]];
+
+requireTrue["retirement, negative control: clearing the locator first leaves no durable proof after a cut",
+  With[{ordinary = rtFinish[rtFenceStart, rtRecoverCut],
+        premature = rtFinish[rtFenceStart, rtRecoverCut, "locator first"]},
+    ordinary[[rtLocator]] === "Active" && ordinary[[rtLocks]] === {"Old", "Old"} &&
+      rtValidProofQ[ordinary] && rtStateSafeQ[ordinary] &&
+      premature[[rtLocator]] === "Retired" && premature[[rtProof]] === None &&
+      premature[[rtPending]] === None && !rtStateSafeQ[premature]]];
+
+requireTrue["retirement, negative control: death of the parent or a different checkout still lets an old child start",
+  And @@ MapThread[
+    rtInvalidWitness[Join[Join @@ Take[rtPrerequisites, 4], rtFenceEvents, {#1}, rtRecoverReply, rtRecoverReply,
+      {"old child starts"}], #2,
+      Function[trace, With[{s = Last[trace]}, trace[[-2, rtSlots]] === {"Held", "Held"} && s[[rtSlots, 2]] === "Running" &&
+        s[[rtLocks, 1]] === "Returned" && !rtStateSafeQ[s]]]] &,
+    {{"process dead", "other checkout"}, {"process death", "fresh checkout"}}]];
+
+requireTrue["retirement, negative control: disposition of one lease under the shared authority cannot settle another",
+  rtInvalidWitness[Join[Join @@ Take[rtPrerequisites, 5], rtFenceEvents,
+    rtRecoverReply, rtRecoverReply], "reuse lease", Function[trace, With[{s = Last[trace]},
+      s[[rtSlots]] === {"Disposed", "Held"} && s[[rtLocks, 1]] === "Returned" && !rtStateSafeQ[s]]]]];
+$IterationLimit = rtSavedIterationLimit;
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},

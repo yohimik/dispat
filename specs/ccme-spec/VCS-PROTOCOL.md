@@ -221,9 +221,13 @@ A successful result is `{"lock":"opaque-lock-token","owner":"run:4bb2","snapshot
 MUST be true and acquisition MUST be one atomic create against the supplied snapshot. A caller may not replace or steal
 a live lock merely because it knows its owner. Locks MUST NOT expire automatically: expiry could admit a second owner
 while the first is still publishing externally. Recovery from an abandoned lock is an explicit, authenticated,
-out-of-band operator action. Lock tokens are credentials and MUST be redacted. Lock creation may be excluded from the
-immutable read view, but the returned snapshot MUST in either case be valid for subsequent reads and writes by this
-lock owner. Otherwise the adapter returns `snapshot-changed` or `lock-conflict`.
+out-of-band operator action. An explicit authenticated recovery operation implementing SPEC.md §§19.4, 28.4 and
+28.6 qualifies for a stopped run in its retained checkout. After durable recovery proof it releases only the
+recorded exact owned lock in each repository by atomic conditional deletion, preserving a replacement lock and
+reconciling uncertain results by exact reads. The checkout locator is retired only after all such returns are
+established. Lock tokens are credentials and MUST be redacted. Lock creation may be excluded from the immutable
+read view, but the returned snapshot MUST in either case be valid for subsequent reads and writes by this lock
+owner. Otherwise the adapter returns `snapshot-changed` or `lock-conflict`.
 
 `createRecord` has `snapshot`, `lock`, `namespace`, `type`, `key`, `revision`, `contentId`, `payload`, and
 `expectedAbsent: true`. `expectedAbsent` MUST be true. The adapter atomically creates one immutable record only when the

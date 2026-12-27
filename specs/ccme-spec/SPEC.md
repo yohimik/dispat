@@ -11867,6 +11867,35 @@ access to the same return identity and signing authority. If those keys were mem
 generation MUST be aborted and fenced, outstanding effects settled, and a new signed generation bootstrapped.
 A new certificate under the old pin is not silently trusted by peers.
 
+Under the same checkout's exclusive recovery gate, an authenticated operator with durable access to the retained
+generation MAY explicitly retire that checkout's active locator. Reopen the protected journal and verify the
+retained run, generation, graph and exact signed stopping epoch and ledger head. The existing signed
+`run-stopping` fence closes new admission. Every accepted peer pickup requires its own exact signed terminal
+or retry settlement or an acknowledged, provably fenced stop. A terminal for a successor settles only that
+pickup. Verify that the old first-node work is quiescent and fence delayed starts even when no lease remains.
+The retained first-node authority MAY use the ordinary signed stop and settlement operations where
+still needed. If a peer requires further action to stop, verify its stop by supported means before retirement.
+
+For every native effect that may have started, verify and retain the evidence under §19.4 against the old run,
+generation, epoch and head, task and accepted claim, destination, package, version, expected artifact and stable
+request identity where one exists. Verified pre-request failure or definitive rejection or cancellation requires
+confirmation that the old request cannot commit, followed by verification of destination state. An exact
+published artifact requires a settled request and verification that its authoritative native record is durable.
+Complete any matching native records through their existing verified create-only recovery before retiring the
+checkout. Resolve a local-only tag in its authoritative checkout. A missing artifact while a request can still
+commit, an opaque or unresolved publication, a conflicting artifact or an incomplete native record prevents
+retirement. For an unresolved native effect, the refusal MUST identify the task, destination and missing evidence.
+
+Before returning any lock or retiring the locator, durably record authenticated disposition of every retained
+first-node physical slot under its original capacity authority. Bind the verified quiescence and fence against
+delayed starts to that exact authority, lease, run, task and attempt, and to its accepted claim or exact signed
+proof that a provisional slot has no accepted claim. Each lease needs its own disposition. Process death,
+elapsed time, a changed generation or a different checkout cannot establish lease finality. A slot whose
+disposition cannot be authenticated stays charged. Store the recovery proof with the retained local generation
+before returning any exclusion (§28.6). Retirement preserves the original feed, journals, signed evidence,
+task outcomes and release records. The retirement record provides local recovery evidence and has no authority
+as a release record or normal run seal.
+
 One task's source and predecessor result carrier objects are exact signed inputs, not mutable ref tips.
 A receiving node verifies their direct-parent membership, manifest, byte count, path safety and declared
 write set before materializing them. Incomplete or conflicting declared outputs fail admission and required
@@ -12113,6 +12142,16 @@ destination. A process stopped without lock cleanup leaves its lock for operator
 VCS-PROTOCOL.md §4. Revoking an unclaimed task fences its coordination ref,
 not an external publication. A changed generation rejects stale choreographer results but is not an
 external-effect fence.
+
+Same-checkout retirement (§28.4) MUST reverify the exact signed head and evidence before mutation. The
+protected durable retirement proof binds the action to the run, retained generation, stopped ledger head, exact
+evidence and complete owned lock set. Return these locks only after that proof is durable, by compare-and-delete
+against each recorded repository, ref and exact prepared lock object. Reconcile a lost or partial update by
+exact reads and reuse the same proof and action identity on retries. Unreadable evidence, an unresolved effect
+or a foreign replacement prevents recovery. Preserve a replacement lock and require equivalent fail-closed
+exclusion before recovering with a lock whose unexpected absence is unresolved. Retire only that checkout's
+locator and do so last, once every lock return is established. A later plan is reconstructed from authoritative
+release records.
 
 ### 28.7 Required example and performance boundary
 
@@ -12676,6 +12715,20 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     a later Result decision for A fails to store. The Result wait stays armed. A replay of a receipt of the
     failed kind that was already durable before the operation that started its wait also leaves the wait armed. If the run stops
     admitting claims before the deadline, the cancellation bound governs the stop without a second failure.
+
+68. Same-checkout retirement (§§28.4 and 28.6): stop a run at its exact signed head with two accepted peer
+    pickups, a provisional local slot, an accepted local slot and two owned repository locks. A terminal for
+    one pickup does not settle the other. An absent destination read while the old request is queued leaves
+    the locator and locks held even if that request later publishes. For the no-effect case, fence the request
+    and then verify the destination. For an exact late publication, establish the settled request and verify its
+    matching authoritative native record. A conflicting publication or record refuses retirement. Both local
+    slots require durable authenticated dispositions for their own leases under the original capacity authority.
+    In both settled cases cut the operation after storing the proof, after returning each exact lock and after
+    retiring the locator, before each acknowledgement. Reopen the same protected generation and retry.
+    Reconcile each durable write by exact identity, finish the operation and derive the fresh plan from native
+    records. The no-effect version is still owed and the exact recorded version is already accounted for.
+    Replacing either lock before its conditional return preserves the replacement and prevents retirement. The
+    old feed, task outcomes and release records are preserved throughout retirement.
 
 ### 28.9 Operational diagnostics
 
