@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -79,6 +80,7 @@ func RecoverFirstNodeBroker(ctx context.Context, opts FirstNodeBrokerOptions) (*
 	clear(broker.memberActivity)
 	broker.replaying = choreographyLivenessReplaying
 	cursor := ChoreographyEventCursor{}
+	var settlements choreographySettlementHistory
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -93,9 +95,20 @@ func RecoverFirstNodeBroker(ctx context.Context, opts FirstNodeBrokerOptions) (*
 			return nil, fmt.Errorf(choreographyReplayPageAdvanceError)
 		}
 		for _, event := range page.Events {
+			repeated, err := settlements.repeat(event)
+			if err != nil {
+				return nil, errors.Join(errChoreographyAtomicUnresolved, err)
+			}
+			if repeated && !broker.sealed {
+				continue
+			}
 			if err := broker.replayEvent(event); err != nil {
 				return nil, err
 			}
+			if broker.fault != nil {
+				return nil, broker.fault
+			}
+			settlements.record(event)
 		}
 		cursor = page.Cursor
 		if page.More {
@@ -108,6 +121,7 @@ func RecoverFirstNodeBroker(ctx context.Context, opts FirstNodeBrokerOptions) (*
 			return nil, err
 		}
 		if head == cursor {
+			broker.fenceSettlementStore(nil)
 			if broker.invalidated && !broker.signedStop {
 				if _, err := opts.Persist.StopClaims(ctx); err != nil {
 					return nil, err
@@ -475,10 +489,9 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 				event.PackageOutcome == choreographyReplayMissingIdentity &&
 				!task.spec.ExecutorOwned {
 				task.pendingPackageSettlement = choreographyReplayPending
-			} else {
-				b.discharge(task)
+				return nil
 			}
-			return nil
+			return b.discharge(task)
 		}
 		if task.spec.LocalAuthority {
 			if event.Kind != ChoreographyTerminal || task.remaining != choreographyReplayNoEdges || task.terminal ||
@@ -498,8 +511,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			if err := b.applyPackageOutcome(event.Package, event.PackageOutcome); err != nil {
 				return err
 			}
-			b.discharge(task)
-			return nil
+			return b.discharge(task)
 		}
 		if task.claim == choreographyReplayMissingIdentity && task.offeredNode != choreographyReplayMissingIdentity && task.result == choreographyReplayMissingIdentity &&
 			event.PriorTaskOID == task.tip && event.ResultReceiptOID == choreographyReplayMissingIdentity &&
@@ -522,8 +534,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			if err := b.applyPackageOutcome(event.Package, event.PackageOutcome); err != nil {
 				return err
 			}
-			b.discharge(task)
-			return nil
+			return b.discharge(task)
 		}
 		if task.claim == choreographyReplayMissingIdentity || task.result == choreographyReplayMissingIdentity || task.terminal ||
 			task.attempt != event.Attempt || task.owner != event.Node ||
@@ -556,10 +567,9 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			!task.spec.ExecutorOwned &&
 			event.ResultReceiptOID != choreographyReplayMissingIdentity {
 			task.pendingPackageSettlement = choreographyReplayPending
-		} else {
-			b.discharge(task)
+			return nil
 		}
-		return nil
+		return b.discharge(task)
 	case ChoreographyTaskPackageSettled:
 		if !task.pendingPackageSettlement || !task.terminal || task.spec.Package == choreographyReplayMissingIdentity ||
 			event.TaskOID != task.tip || event.PriorTaskOID != task.tip ||
@@ -579,8 +589,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			task.preparedBlockedBy = task.spec.Package
 		}
 		task.pendingPackageSettlement = choreographyReplayNotPending
-		b.discharge(task)
-		return nil
+		return b.discharge(task)
 	case ChoreographyNoClaimExpired:
 		policyDigest, err := digestChoreographyAdmissionPolicy(b.joinPolicy)
 		if err != nil {
@@ -607,10 +616,9 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 		task.tip, task.terminal, task.succeeded = event.TaskOID, choreographyReplayTerminal, choreographyReplayFailed
 		if task.spec.Package != choreographyReplayMissingIdentity && task.spec.Kind != string(KindPrepare) {
 			task.pendingNoClaim = choreographyReplayPending
-		} else {
-			b.discharge(task)
+			return nil
 		}
-		return nil
+		return b.discharge(task)
 	case ChoreographyInertCancelled:
 		if !b.stopping || task.spec.Virtual || task.terminal ||
 			hasUnsettledChoreographyPickups(task) ||
@@ -624,10 +632,9 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 		task.tip, task.terminal, task.succeeded = event.TaskOID, choreographyReplayTerminal, choreographyReplayFailed
 		if task.spec.Package != choreographyReplayMissingIdentity && task.spec.Kind != string(KindPrepare) {
 			task.pendingInertCancel = choreographyReplayPending
-		} else {
-			b.discharge(task)
+			return nil
 		}
-		return nil
+		return b.discharge(task)
 	case ChoreographyInertCancelSettled:
 		if !task.pendingInertCancel || !task.terminal || task.spec.Package == choreographyReplayMissingIdentity ||
 			event.TaskOID != task.tip || event.PriorTaskOID != task.tip ||
@@ -643,8 +650,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			return err
 		}
 		task.pendingInertCancel = choreographyReplayNotPending
-		b.discharge(task)
-		return nil
+		return b.discharge(task)
 	case ChoreographyNoClaimPackageSettled:
 		if !task.pendingNoClaim || !task.terminal || task.spec.Package == choreographyReplayMissingIdentity ||
 			event.Attempt != task.attempt ||
@@ -661,8 +667,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			return err
 		}
 		task.pendingNoClaim = choreographyReplayNotPending
-		b.discharge(task)
-		return nil
+		return b.discharge(task)
 	case ChoreographyBlocked:
 		if task.spec.Virtual || task.remaining != choreographyReplayNoEdges || task.terminal ||
 			task.claim != choreographyReplayMissingIdentity ||
@@ -682,8 +687,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 		if err := b.applyPackageOutcome(event.Package, event.PackageOutcome); err != nil {
 			return err
 		}
-		b.discharge(task)
-		return nil
+		return b.discharge(task)
 	default:
 		return fmt.Errorf(choreographyReplayUnsupportedEventErrorFormat, event.Kind)
 	}

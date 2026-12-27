@@ -532,7 +532,25 @@ func (w *Worker) applyCompiledEventPage(run *workerCompiledRun, page Choreograph
 	if err := run.verifyClaimRefreshPage(page); err != nil {
 		return compiledNoSelectionProgress, err
 	}
-	for _, event := range page.Events {
+	var repeats map[int]bool
+	if err := run.frontier.applyEventPage(page, func(index int) {
+		if repeats == nil {
+			repeats = make(map[int]bool)
+		}
+		repeats[index] = true
+	}); err != nil {
+		return compiledNoSelectionProgress, err
+	}
+	events := page.Events
+	if len(repeats) != compiledNoSignedEvents {
+		events = make([]ChoreographyEvent, compiledNoSignedEvents, len(page.Events)-len(repeats))
+		for index, event := range page.Events {
+			if !repeats[index] {
+				events = append(events, event)
+			}
+		}
+	}
+	for _, event := range events {
 		if event.Kind == ChoreographyInitializationComplete && run.membershipEpoch == compiledMissingIdentity {
 			run.membershipEpoch = event.LedgerOID
 		}
@@ -548,18 +566,17 @@ func (w *Worker) applyCompiledEventPage(run *workerCompiledRun, page Choreograph
 			for taskID, parked := range run.parked {
 				if parked.scope == compiledCapacityScopeBudget && parked.resource == event.Budget ||
 					parked.scope == compiledCapacityScopeNode && parked.resource == event.Node {
-					if err := run.frontier.RequeueFenced(taskID); err != nil {
-						return compiledNoSelectionProgress, err
+					if task := run.frontier.tasks[taskID]; task != nil && task.state == frontierPending {
+						if err := run.frontier.RequeueFenced(taskID); err != nil {
+							return compiledNoSelectionProgress, err
+						}
 					}
 					delete(run.parked, taskID)
 				}
 			}
 		}
 	}
-	if err := run.frontier.ApplyEventPage(page); err != nil {
-		return compiledNoSelectionProgress, err
-	}
-	w.notifyClaimedFinality(run.binding, page.Events)
+	w.notifyClaimedFinality(run.binding, events)
 	return len(page.Events) != compiledNoSignedEvents, nil
 }
 

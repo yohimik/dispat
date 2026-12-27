@@ -319,8 +319,10 @@ func (b *FirstNodeBroker) applyPreparationEventsLocked(ctx context.Context) {
 			return
 		}
 		for _, event := range page.Events {
-			preparation.applyingSequence = event.Sequence
-			b.touchPreparationEventLocked(event)
+			if !event.repeatedSettlement {
+				preparation.applyingSequence = event.Sequence
+				b.touchPreparationEventLocked(event)
+			}
 		}
 		preparation.applyingSequence = choreographyPreparationBeforeEvents
 		preparation.cursor = page.Cursor

@@ -73,15 +73,14 @@ func (b *FirstNodeBroker) applyPickupDecision(task *indexedChoreographyTask,
 	}
 	task.terminal, task.succeeded = choreographyBrokerTaskTerminal, d.Succeeded
 	task.resultOutputOID = pickup.resultOutputOID
-	if err := b.applyPackageOutcome(task.spec.Package, d.PackageOutcome); err != nil {
+	if err := b.applyLandedPackageOutcome(choreographyPickupDecisionBrokerMissingIdentity, task, d.PackageOutcome); err != nil {
 		return err
 	}
 	if task.spec.Package != choreographyPickupDecisionBrokerMissingIdentity &&
 		d.PackageOutcome == choreographyPickupDecisionBrokerMissingIdentity &&
 		!task.spec.ExecutorOwned {
 		task.pendingPackageSettlement = choreographyBrokerPackageSettlementPending
-	} else {
-		b.discharge(task)
+		return nil
 	}
-	return nil
+	return b.discharge(task)
 }

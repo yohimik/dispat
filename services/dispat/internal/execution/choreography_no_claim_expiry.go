@@ -239,10 +239,9 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 	b.wakeBudgetWaiters()
 	if task.spec.Package != choreographyNoClaimNoIdentity && task.spec.Kind != string(KindPrepare) {
 		task.pendingNoClaim = choreographyNoClaimSettlementPending
-	} else {
-		b.discharge(task)
+		return nil
 	}
-	return nil
+	return b.discharge(task)
 }
 
 // noteFinalClaimRefusalLocked remembers a node this run refused for good: a
@@ -470,6 +469,9 @@ func (g *GitChoreographyPersist) verifyNoClaimRetryPrefixLocked(event Choreograp
 func (b *FirstNodeBroker) SettleNoClaimFailure(ctx context.Context, taskID, packageOutcome string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.packageSettlementWriteError(ChoreographyNoClaimPackageSettled, taskID); err != nil {
+		return err
+	}
 	task := b.tasks[taskID]
 	if task == nil || !task.terminal ||
 		task.spec.Package == choreographyNoClaimNoIdentity || task.tip == choreographyNoClaimNoIdentity {
@@ -519,12 +521,18 @@ func (b *FirstNodeBroker) SettleNoClaimFailure(ctx context.Context, taskID, pack
 
 func (b *FirstNodeBroker) completeNoClaimPackageSettlement(task *indexedChoreographyTask,
 	packageOutcome string) error {
-	if err := b.applyPackageOutcome(task.spec.Package, packageOutcome); err != nil {
+	if err := b.applyLandedPackageOutcome(ChoreographyNoClaimPackageSettled, task, packageOutcome); err != nil {
 		return err
 	}
 	task.pendingNoClaim = choreographyNoClaimSettlementComplete
-	b.discharge(task)
-	b.wakeBudgetWaiters()
+	if err := b.discharge(task); err != nil {
+		return err
+	}
+	if b.settlementApplyFence.err != nil {
+		b.finishSettlementRepair(ChoreographyNoClaimPackageSettled, task.spec.Task)
+	} else {
+		b.wakeBudgetWaiters()
+	}
 	return nil
 }
 

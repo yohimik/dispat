@@ -32,7 +32,9 @@ func (g *GitChoreographyPersist) indexTaskEventLocked(event ChoreographyEvent) {
 	if g.taskEvents == nil {
 		g.taskEvents = make(map[string][]int)
 		for position, prior := range g.events {
-			g.taskEvents[prior.Task] = append(g.taskEvents[prior.Task], position)
+			if !prior.repeatedSettlement {
+				g.taskEvents[prior.Task] = append(g.taskEvents[prior.Task], position)
+			}
 		}
 	} else {
 		g.taskEvents[event.Task] = append(g.taskEvents[event.Task], len(g.events)-choreographyTaskWaitPreviousEventOffset)
@@ -104,7 +106,9 @@ func (g *GitChoreographyPersist) WaitTaskEvent(ctx context.Context, task string,
 		if g.taskEvents == nil {
 			g.taskEvents = make(map[string][]int)
 			for position, event := range g.events {
-				g.taskEvents[event.Task] = append(g.taskEvents[event.Task], position)
+				if !event.repeatedSettlement {
+					g.taskEvents[event.Task] = append(g.taskEvents[event.Task], position)
+				}
 			}
 		}
 		positions := g.taskEvents[task]
@@ -173,7 +177,9 @@ func (g *GitChoreographyPersist) TaskEventsThrough(ctx context.Context, task str
 	if g.taskEvents == nil {
 		g.taskEvents = make(map[string][]int)
 		for position, event := range g.events {
-			g.taskEvents[event.Task] = append(g.taskEvents[event.Task], position)
+			if !event.repeatedSettlement {
+				g.taskEvents[event.Task] = append(g.taskEvents[event.Task], position)
+			}
 		}
 	}
 	positions := g.taskEvents[task]

@@ -772,26 +772,35 @@ func (b *FirstNodeBroker) applyAcceptedContinuationLocked(entry *choreographyPen
 // answerFoundContinuationLocked settles a continuation whose T2 was already
 // signed when the settlement was asked again, from the durable receipt.
 func (b *FirstNodeBroker) answerFoundContinuationLocked(ctx context.Context, entry *choreographyPendingContinuation) {
+	if answered, err := b.adoptSignedContinuationLocked(ctx, entry); !answered {
+		if err != nil {
+			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: decisionWaitKey{task: entry.proposal.Task, kind: decisionWaitKindContinuation},
+				node: entry.proposal.Node, err: err})
+		}
+		b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
+	}
+}
+
+func (b *FirstNodeBroker) adoptSignedContinuationLocked(ctx context.Context, entry *choreographyPendingContinuation) (bool, error) {
 	if entry == nil || entry.decided {
-		return
+		return true, nil
 	}
 	query, err := FormatClaimReceiptQuery(entry.proposal)
-	if err == nil {
-		if old, found, lookupErr := b.persist.LookupReceipt(ctx, query); lookupErr == nil && found {
-			b.recoverDecisionWait(query, old)
-			if old.Accepted && entry.admitted != nil {
-				b.applyAcceptedContinuationLocked(entry, entry.admitted, old)
-				return
-			}
-			entry.decided, entry.receipt = true, old
-			close(entry.done)
-			return
-		} else if lookupErr != nil {
-			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: decisionWaitKey{task: entry.proposal.Task, kind: decisionWaitKindContinuation},
-				node: entry.proposal.Node, err: lookupErr})
-		}
+	if err != nil {
+		return false, err
 	}
-	b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
+	old, found, err := b.persist.LookupReceipt(ctx, query)
+	if err != nil || !found {
+		return false, err
+	}
+	b.recoverDecisionWait(query, old)
+	if old.Accepted && entry.admitted != nil {
+		b.applyAcceptedContinuationLocked(entry, entry.admitted, old)
+		return true, nil
+	}
+	entry.decided, entry.receipt = true, old
+	close(entry.done)
+	return true, nil
 }
 
 // choreographySettlementPriorityWait bounds how long a Result waits for the

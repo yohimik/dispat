@@ -60,6 +60,9 @@ func (b *FirstNodeBroker) MarkPickupContactLost(ctx context.Context,
 	taskID, pickupID string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	task := b.tasks[taskID]
 	if task == nil || task.terminal || task.spec.ExecutorOwned ||
 		pickupID == choreographyPickupContactNoIdentity {

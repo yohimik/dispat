@@ -62,6 +62,9 @@ type ChoreographyInertCancellation struct {
 func (b *FirstNodeBroker) CancelInertTask(ctx context.Context, taskID string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	task := b.tasks[taskID]
 	if !b.stopping || task == nil || task.spec.Virtual ||
 		task.terminal || task.claim != choreographyInertCancelEmptyIdentity || task.result != choreographyInertCancelEmptyIdentity || task.offeredNode != choreographyInertCancelEmptyIdentity ||
@@ -86,8 +89,8 @@ func (b *FirstNodeBroker) CancelInertTask(ctx context.Context, taskID string) er
 	task.tip, task.terminal, task.succeeded = oid, choreographyInertCancelTerminalState, choreographyInertCancelFailedState
 	if task.spec.Package != choreographyInertCancelEmptyIdentity && task.spec.Kind != string(KindPrepare) {
 		task.pendingInertCancel = choreographyInertCancelPendingState
-	} else {
-		b.discharge(task)
+	} else if err := b.discharge(task); err != nil {
+		return err
 	}
 	b.wakeBudgetWaiters()
 	return nil
@@ -106,6 +109,9 @@ func (b *FirstNodeBroker) IsInertCancelled(taskID string) bool {
 func (b *FirstNodeBroker) SettleInertCancellation(ctx context.Context, taskID, packageOutcome string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.packageSettlementWriteError(ChoreographyInertCancelSettled, taskID); err != nil {
+		return err
+	}
 	task := b.tasks[taskID]
 	if task == nil || !task.pendingInertCancel || !task.terminal || task.spec.Package == choreographyInertCancelEmptyIdentity {
 		return fmt.Errorf(choreographyInertCancelStateError)
@@ -128,11 +134,14 @@ func (b *FirstNodeBroker) SettleInertCancellation(ctx context.Context, taskID, p
 	if err := persist.PersistInertCancelSettlement(ctx, taskID, task.tip, packageOutcome); err != nil {
 		return err
 	}
-	if err := b.applyPackageOutcome(task.spec.Package, packageOutcome); err != nil {
+	if err := b.applyLandedPackageOutcome(ChoreographyInertCancelSettled, task, packageOutcome); err != nil {
 		return err
 	}
 	task.pendingInertCancel = choreographyInertCancelSettledState
-	b.discharge(task)
+	if err := b.discharge(task); err != nil {
+		return err
+	}
+	b.finishSettlementRepair(ChoreographyInertCancelSettled, taskID)
 	return nil
 }
 
@@ -191,7 +200,7 @@ func (g *GitChoreographyPersist) PersistInertCancelSettlement(ctx context.Contex
 		return err
 	}
 	g.mu.Lock()
-	found, settled := choreographyInertCancelMissingState, choreographyInertCancelMissingState
+	found := choreographyInertCancelMissingState
 	prior := g.packageState[spec.Package]
 	var attempt int
 	for _, position := range g.taskEventPositionsLocked(taskID) {
@@ -200,11 +209,15 @@ func (g *GitChoreographyPersist) PersistInertCancelSettlement(ctx context.Contex
 			found, attempt = choreographyInertCancelFoundState, event.Attempt
 		}
 		if event.Kind == ChoreographyInertCancelSettled {
-			settled = choreographyInertCancelFoundState
+			g.mu.Unlock()
+			if found && event.TaskOID == cancelOID && event.Attempt == attempt && event.PackageOutcome == packageOutcome {
+				return nil
+			}
+			return fmt.Errorf(choreographyInertCancelStateError)
 		}
 	}
 	g.mu.Unlock()
-	if !found || settled || !isValidChoreographyInertCancelOutcome(packageOutcome, prior) {
+	if !found || !isValidChoreographyInertCancelOutcome(packageOutcome, prior) {
 		return fmt.Errorf(choreographyInertCancelStateError)
 	}
 	return g.persistAtomic(ctx, choreographyLedgerMutation{Identity: choreographyInertCancelSettlementIdentityPrefix + cancelOID + choreographyInertCancelSettlementIdentitySeparator + packageOutcome,

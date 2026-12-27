@@ -154,6 +154,9 @@ func (b *FirstNodeBroker) DrainNode(ctx context.Context, p ChoreographyDrainProp
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return ChoreographyDrainReceipt{}, err
+	}
 	member := b.members[p.Node]
 	if member.Name == choreographyDrainMissingIdentity || member.First || member.AuthorityID != p.CapacityAuthorityID ||
 		b.memberEpoch[p.Node] != p.MembershipEpochOID {

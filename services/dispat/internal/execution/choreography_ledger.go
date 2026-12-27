@@ -321,6 +321,7 @@ type ChoreographyEvent struct {
 	// from the claim's stale rule exactly the events of that transaction,
 	// and only through this reference.
 	SettlementLedgerOID string `json:"settlementLedgerOid,omitempty"`
+	repeatedSettlement  bool
 }
 
 // ChoreographyEventCursor is the exact ledger commit and sequence a peer has
@@ -586,6 +587,9 @@ func (g *GitChoreographyPersist) sealRefusalLocked(events []ChoreographyEvent, a
 	done := make(map[string]bool, len(g.tasks)+len(g.localTasks))
 	pendingTaskPackages := make(map[string]bool, len(g.tasks))
 	for _, event := range events {
+		if event.repeatedSettlement {
+			continue
+		}
 		key := choreographyLedgerTaskClaimKeyPrefix + event.Task
 		if event.PickupID != choreographyLedgerMissingIdentity {
 			key = choreographyLedgerPickupClaimKeyPrefix + event.PickupID
@@ -671,7 +675,22 @@ func (g *GitChoreographyPersist) AbortedSealOfCompletedRun(ctx context.Context) 
 }
 
 func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {
+	if g.settlementReplayFault != nil {
+		return g.settlementReplayFault
+	}
 	step := findLedgerReadStep(ctx)
+	if g.pending.isSettlement() {
+		// The cached tip can predate a push whose reply was lost.
+		ctx = withJoinReadStep(ctx)
+		if err := g.readLedgerFromRemoteLocked(ctx); err != nil {
+			return g.unresolvedSettlementReadback(err)
+		}
+		if err := g.confirmIndexedPendingSettlementLocked(ctx); err != nil {
+			return err
+		}
+		step.remember(g.ledgerTip)
+		return nil
+	}
 	if step.isCurrent(g.ledgerTip) && g.eventIndex != nil {
 		return nil
 	}
@@ -696,6 +715,9 @@ func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {
 // writer still list the ledger. A write still reads the remote tip before
 // its compare-and-swap and reads its push back.
 func (g *GitChoreographyPersist) syncLedgerForReadLocked(ctx context.Context) error {
+	if g.settlementReplayFault != nil {
+		return g.settlementReplayFault
+	}
 	if g.opts.IsLedgerWriter && g.isLedgerReplayed && g.pending == nil {
 		return nil
 	}
@@ -746,9 +768,6 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 			record.Event.Sequence != record.Sequence || record.Event.Task == choreographyLedgerMissingIdentity || record.Event.TaskOID == choreographyLedgerMissingIdentity {
 			return fmt.Errorf(choreographyLedgerEventInvalidErr)
 		}
-		if record.Event.OutputAdmissionRejected && record.Event.Kind != ChoreographyTaskPackageSettled {
-			return fmt.Errorf(choreographyLedgerEventInvalidErr)
-		}
 		if g.sequence == choreographyLedgerRootSequence {
 			if oid != g.opts.InitializationCompleteOID ||
 				record.Event.Kind != ChoreographyInitializationComplete ||
@@ -788,6 +807,21 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 					record.Event.Kind == ChoreographyPickupSettled) &&
 				parents[choreographyLedgerThirdItemIndex] != record.Event.ResultReceiptOID {
 			return fmt.Errorf(choreographyLedgerEventParentErr)
+		}
+		repeated, err := g.settlements.repeat(*record.Event)
+		if err != nil {
+			g.settlementReplayFault = errors.Join(errChoreographyAtomicUnresolved, err)
+			return g.settlementReplayFault
+		}
+		if repeated {
+			event := *record.Event
+			event.repeatedSettlement = true
+			g.indexPhysicalLedgerEventLocked(event, oid)
+			previous = oid
+			continue
+		}
+		if record.Event.OutputAdmissionRejected && record.Event.Kind != ChoreographyTaskPackageSettled {
+			return fmt.Errorf(choreographyLedgerEventInvalidErr)
 		}
 		if spec, known := g.tasks[record.Event.Task]; known {
 			if choreographyPickupAdmissionEvent(record.Event.Kind) {
@@ -1054,12 +1088,8 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 				return fmt.Errorf(choreographyInvalidExecutionStartError)
 			}
 		}
-		settledEvent := *record.Event
-		settledEvent.LedgerOID = oid
-		g.events = append(g.events, settledEvent)
-		g.eventOIDs = append(g.eventOIDs, oid)
-		g.sequence++
-		g.eventIndex[oid] = g.sequence
+		g.indexPhysicalLedgerEventLocked(*record.Event, oid)
+		g.settlements.record(*record.Event)
 		g.indexTaskEventLocked(*record.Event)
 		if record.Event.Package != choreographyLedgerMissingIdentity && record.Event.PackageOutcome != choreographyLedgerMissingIdentity &&
 			(record.Event.Kind == ChoreographyTerminal || record.Event.Kind == ChoreographyBlocked || record.Event.Kind == ChoreographyNoClaimPackageSettled || record.Event.Kind == ChoreographyInertCancelSettled || record.Event.Kind == ChoreographyTaskPackageSettled) {
@@ -1107,7 +1137,6 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 			g.joinRefused[record.Event.ProposalDigest] = ChoreographyEventCursor{OID: oid, Sequence: g.sequence}
 		}
 		previous = oid
-		g.ledgerTip = oid
 	}
 	if previous != tip {
 		return fmt.Errorf(choreographyLedgerHistoryErr)

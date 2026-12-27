@@ -97,7 +97,7 @@ func newChoreographyClaimDependencies(protocol int) *choreographyClaimDependenci
 // refusal are no dependency: neither changes anything a claim's validation
 // reads.
 func (d *choreographyClaimDependencies) record(event ChoreographyEvent) {
-	if event.Kind == ChoreographyClaimRefused || event.Kind == ChoreographyMemberJoinRefused {
+	if event.repeatedSettlement || event.Kind == ChoreographyClaimRefused || event.Kind == ChoreographyMemberJoinRefused {
 		return
 	}
 	switch event.Task {
@@ -348,7 +348,8 @@ func (g *GitChoreographyPersist) isContinuationBindingValidLocked(claim Choreogr
 // settlement, then preparations only.
 func isChoreographySettlementTransactionPrefix(mutations []choreographyLedgerMutation) bool {
 	if len(mutations) == choreographyLedgerNoItems ||
-		mutations[choreographyLedgerFirstItemIndex].Event.Kind != ChoreographyTaskPackageSettled {
+		mutations[choreographyLedgerFirstItemIndex].Event.Kind != ChoreographyTaskPackageSettled ||
+		mutations[choreographyLedgerFirstItemIndex].Event.repeatedSettlement {
 		return false
 	}
 	for _, mutation := range mutations[choreographyLedgerFirstItemIndex+choreographyLedgerSingleEventCount:] {

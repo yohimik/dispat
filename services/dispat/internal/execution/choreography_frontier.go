@@ -116,6 +116,7 @@ type ChoreographyReadyTask struct {
 // ready queues. Each vertex/edge is touched once per logical finality; it
 // does not rescan the whole graph at every poll or proposal.
 type ChoreographyFrontier struct {
+	settlements   choreographySettlementHistory
 	binding       ChoreographyRunBinding
 	graphRootOID  string
 	initialized   bool
@@ -682,6 +683,10 @@ func (f *ChoreographyFrontier) PeekBlocked() (ChoreographyBlockedTask, bool) {
 // decides whether a now-ready consumer may be claimed or must be blocked.
 // A failed attempt becomes selectable only after an explicit retry-ready event.
 func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error {
+	return f.applyEventPage(page, nil)
+}
+
+func (f *ChoreographyFrontier) applyEventPage(page ChoreographyEventPage, onRepeat func(int)) error {
 	if f.failed {
 		return fmt.Errorf(frontierQuarantinedError)
 	}
@@ -698,6 +703,17 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 		if event.Sequence != f.cursor.Sequence+uint64(index)+frontierFirstEventSequence || event.TaskOID == frontierNoTaskOID {
 			f.failed = frontierQuarantined
 			return fmt.Errorf(frontierEventSequenceGapError)
+		}
+		repeated, err := f.settlements.repeat(event)
+		if err != nil {
+			f.failed = frontierQuarantined
+			return err
+		}
+		if repeated {
+			if onRepeat != nil {
+				onRepeat(index)
+			}
+			continue
 		}
 		if event.OutputAdmissionRejected && event.Kind != ChoreographyTaskPackageSettled {
 			f.failed = frontierQuarantined
@@ -820,11 +836,11 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierUnboundPackageOutcomeError)
 			}
-			if err := f.outcomes.ApplyOutcome(event.Package, event.PackageOutcome); err != nil {
-				f.failed = frontierQuarantined
-				return err
+			if _, settlement := choreographySettlementIdentity(event); !settlement {
+				if err := f.applyEventPackageOutcome(event); err != nil {
+					return err
+				}
 			}
-			f.packageStatus[event.Package] = event.PackageOutcome
 		} else if event.Package != frontierNoPackage && event.Package != task.spec.Package {
 			f.failed = frontierQuarantined
 			return fmt.Errorf(frontierWrongEventPackageError)
@@ -1126,6 +1142,9 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierTaskPackageSettlementError)
 			}
+			if err := f.applyEventPackageOutcome(event); err != nil {
+				return err
+			}
 			task.packageSettled = frontierPackageSettled
 			task.outputAdmissionRejected = event.OutputAdmissionRejected
 			f.packageSettlements[event.LedgerOID] = event.Task
@@ -1182,6 +1201,9 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierNoClaimSettlementError)
 			}
+			if err := f.applyEventPackageOutcome(event); err != nil {
+				return err
+			}
 			task.terminal = event
 			if err := f.releaseChildren(task); err != nil {
 				f.failed = frontierQuarantined
@@ -1216,6 +1238,9 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierInertCancelSettlementError)
 			}
+			if err := f.applyEventPackageOutcome(event); err != nil {
+				return err
+			}
 			task.terminal = event
 			if err := f.releaseChildren(task); err != nil {
 				f.failed = frontierQuarantined
@@ -1225,8 +1250,21 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			f.failed = frontierQuarantined
 			return fmt.Errorf(frontierUnknownEventKindError)
 		}
+		f.settlements.record(event)
 	}
 	f.cursor = page.Cursor
+	return nil
+}
+
+func (f *ChoreographyFrontier) applyEventPackageOutcome(event ChoreographyEvent) error {
+	if event.PackageOutcome == frontierNoPackageOutcome {
+		return nil
+	}
+	if err := f.outcomes.ApplyOutcome(event.Package, event.PackageOutcome); err != nil {
+		f.failed = frontierQuarantined
+		return err
+	}
+	f.packageStatus[event.Package] = event.PackageOutcome
 	return nil
 }
 

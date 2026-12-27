@@ -79,7 +79,9 @@ func (g *GitChoreographyPersist) taskEventPositionsLocked(taskID string) []int {
 	if g.taskEvents == nil {
 		g.taskEvents = make(map[string][]int)
 		for position, event := range g.events {
-			g.taskEvents[event.Task] = append(g.taskEvents[event.Task], position)
+			if !event.repeatedSettlement {
+				g.taskEvents[event.Task] = append(g.taskEvents[event.Task], position)
+			}
 		}
 	}
 	return g.taskEvents[taskID]
@@ -94,6 +96,9 @@ func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement Chor
 	defer preparations.release()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.packageSettlementWriteError(ChoreographyTaskPackageSettled, settlement.TaskID); err != nil {
+		return err
+	}
 	taskID, packageOutcome := settlement.TaskID, settlement.PackageOutcome
 	task := b.tasks[taskID]
 	if task == nil || !task.terminal ||
@@ -116,10 +121,20 @@ func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement Chor
 			settled.OutputAdmissionRejected != settlement.OutputAdmissionRejected {
 			return fmt.Errorf(choreographyTaskPackageSettlementOutcomeMismatch)
 		}
-		b.answerFoundContinuationLocked(ctx, b.captureContinuationLocked(taskID))
 		if task.pendingPackageSettlement {
-			return b.completeTaskPackageSettlement(task, settlement)
+			if err := b.completeTaskPackageSettlement(task, settled); err != nil {
+				return err
+			}
 		}
+		entry := b.captureContinuationLocked(taskID)
+		if b.settlementApplyFence.err != nil {
+			if _, err := b.adoptSignedContinuationLocked(ctx, entry); err != nil {
+				return err
+			}
+			b.finishSettlementRepair(ChoreographyTaskPackageSettled, taskID)
+			return nil
+		}
+		b.answerFoundContinuationLocked(ctx, entry)
 		return nil
 	}
 	if !task.pendingPackageSettlement {
@@ -186,14 +201,16 @@ func (b *FirstNodeBroker) persistTaskPackageSettlement(ctx context.Context,
 func (b *FirstNodeBroker) completeTaskPackageSettlement(task *indexedChoreographyTask,
 	settlement ChoreographyTaskPackageSettlement) error {
 	packageOutcome := settlement.PackageOutcome
-	if err := b.applyPackageOutcome(task.spec.Package, packageOutcome); err != nil {
+	if err := b.applyLandedPackageOutcome(ChoreographyTaskPackageSettled, task, packageOutcome); err != nil {
 		return err
 	}
 	if settlement.OutputAdmissionRejected && task.spec.Kind == string(KindPrepare) {
 		task.preparedBlockedBy = task.spec.Package
 	}
 	task.pendingPackageSettlement = choreographyTaskPackageSettlementComplete
-	b.discharge(task)
+	if err := b.discharge(task); err != nil {
+		return err
+	}
 	b.adoptSettlementPreparationsLocked(task)
 	b.wakeBudgetWaiters()
 	return nil

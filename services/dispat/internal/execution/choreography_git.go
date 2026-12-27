@@ -197,6 +197,11 @@ type GitChoreographyPersist struct {
 	executionStarted     bool
 	admissionDeadlineUTC string
 	replayPasses         int
+
+	settlements           choreographySettlementHistory
+	settlementReplayFault error
+	settlementApplyFault  error
+
 	// isLedgerReplayed is set once the index holds the remote ledger read
 	// from Git; until then even the writer's feed reads list the ledger.
 	isLedgerReplayed bool

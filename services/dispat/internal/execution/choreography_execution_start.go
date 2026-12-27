@@ -95,6 +95,9 @@ func (g *GitChoreographyPersist) PersistExecutionStart(ctx context.Context) (Cho
 func (b *FirstNodeBroker) StartExecution(ctx context.Context) (ChoreographyEventCursor, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return ChoreographyEventCursor{}, err
+	}
 	if b.executionStarted {
 		return b.persist.LedgerHead(ctx)
 	}

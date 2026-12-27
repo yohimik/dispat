@@ -235,6 +235,7 @@ type choreographyAcceptedBindingResult struct {
 // cursor is advanced after every verified page, so preparing independent
 // ready tasks does not rescan the graph or all task refs.
 type ChoreographyBindingCache struct {
+	settlements     choreographySettlementHistory
 	mu              sync.Mutex
 	opts            ChoreographyBindingCacheOptions
 	cursor          ChoreographyEventCursor
@@ -306,8 +307,15 @@ func (c *ChoreographyBindingCache) sync(ctx context.Context) error {
 				event.Sequence != c.cursor.Sequence+choreographyBindingFirstEventOffset {
 				return fmt.Errorf(choreographyBindingSkippedEpochError)
 			}
-			if err := c.apply(ctx, event); err != nil {
+			repeated, err := c.settlements.repeat(event)
+			if err != nil {
 				return err
+			}
+			if !repeated {
+				if err := c.apply(ctx, event); err != nil {
+					return err
+				}
+				c.settlements.record(event)
 			}
 			c.cursor = ChoreographyEventCursor{OID: event.LedgerOID, Sequence: event.Sequence}
 		}

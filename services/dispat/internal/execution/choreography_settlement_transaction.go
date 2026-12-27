@@ -258,6 +258,10 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 		return none
 	}
 	b.mu.Lock()
+	if b.settlementApplyFence.err != nil {
+		b.mu.Unlock()
+		return none
+	}
 	requests, pending := b.collectSettlementReadiesLocked(ctx, settlement)
 	entry := b.captureContinuationLocked(settlement.TaskID)
 	b.mu.Unlock()

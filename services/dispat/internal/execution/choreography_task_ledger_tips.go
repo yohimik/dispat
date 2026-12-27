@@ -61,6 +61,7 @@ func (m *GitMailbox) readChoreographyTaskLedgerTips(ctx context.Context,
 			tips[task.Task] = task.ReservationOID
 		}
 	}
+	var settlements choreographySettlementHistory
 	for index := choreographyTaskLedgerFirstEventIndex; index < len(history); index++ {
 		oid := history[index]
 		parents, err := m.plumbing.CommitParents(ctx, oid)
@@ -118,10 +119,18 @@ func (m *GitMailbox) readChoreographyTaskLedgerTips(ctx context.Context,
 		if !taskKnown {
 			continue
 		}
+		repeated, err := settlements.repeat(*event)
+		if err != nil {
+			return nil, err
+		}
+		if repeated {
+			continue
+		}
 		next, err := choreographySignedTaskTipTransition(prior, *event)
 		if err != nil {
 			return nil, err
 		}
+		settlements.record(*event)
 		tips[event.Task] = next
 	}
 	return tips, nil

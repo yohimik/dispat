@@ -244,6 +244,9 @@ func (b *FirstNodeBroker) InvalidatePreparedInput(ctx context.Context,
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	return b.invalidatePreparedInputLocked(ctx, request)
 }
 
@@ -295,6 +298,9 @@ func (b *FirstNodeBroker) InvalidatePackagePreparedInput(ctx context.Context,
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	if b.stopping {
 		return fmt.Errorf(invalidInputAlreadyStoppingError)
 	}

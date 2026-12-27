@@ -38,7 +38,7 @@ const (
 )
 
 // choreographyAtomicPush is the ledger transaction whose push this process
-// started and has not indexed yet: one signed event, or several consecutive
+// started and has not confirmed yet: one signed event, or several consecutive
 // ones (§28.4), each commit with the previous one as its ledger parent. It
 // stays pending until one listing proves all of its refs at their new OIDs,
 // or a refusal proves all of them at their prior OIDs.
@@ -50,6 +50,14 @@ type choreographyAtomicPush struct {
 
 func (p *choreographyAtomicPush) newLedger() string {
 	return p.newLedgers[len(p.newLedgers)-choreographyLedgerLastTaskEventOffset]
+}
+
+func (p *choreographyAtomicPush) isSettlement() bool {
+	if p == nil || len(p.mutations) == choreographyLedgerNoItems {
+		return false
+	}
+	_, isSettlement := choreographySettlementIdentity(p.mutations[choreographyLedgerFirstItemIndex].Event)
+	return isSettlement
 }
 
 func (p *choreographyAtomicPush) findMutation(identity string) (choreographyLedgerMutation, bool) {
@@ -204,8 +212,8 @@ func (g *GitChoreographyPersist) persistAtomic(ctx context.Context, mutation cho
 // one atomic push leases every ref the events move on its exact prior OID.
 // Readers replay the events exactly as if they had been written one by one;
 // no ledger head ever names an inner commit, so no reader sees part of it.
-// A retry after an unresolved push must name the same events; it pushes the
-// same commits again.
+// A retry after an unresolved push must name the same events. It reuses the
+// same commits if the settlement still needs to be pushed.
 func (g *GitChoreographyPersist) persistChain(ctx context.Context, mutations []choreographyLedgerMutation) error {
 	if len(mutations) == choreographyLedgerNoItems {
 		return fmt.Errorf(choreographyLedgerTransactionEmptyError)
@@ -216,6 +224,12 @@ func (g *GitChoreographyPersist) persistChain(ctx context.Context, mutations []c
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.settlementReplayFault != nil {
+		return g.settlementReplayFault
+	}
+	if g.settlementApplyFault != nil {
+		return g.settlementApplyFault
+	}
 	if g.pending != nil {
 		if len(g.pending.mutations) != len(mutations) {
 			return fmt.Errorf(choreographyLedgerPendingCASErr)
@@ -225,6 +239,14 @@ func (g *GitChoreographyPersist) persistChain(ctx context.Context, mutations []c
 		}
 		if !reflect.DeepEqual(g.pending.mutations, mutations) {
 			return fmt.Errorf(choreographyLedgerPendingCASErr)
+		}
+		if g.pending.isSettlement() {
+			if err := g.syncLedgerLocked(ctx); err != nil {
+				return err
+			}
+			if g.pending == nil {
+				return nil
+			}
 		}
 	}
 	if g.pending == nil {
@@ -246,13 +268,7 @@ func (g *GitChoreographyPersist) persistChain(ctx context.Context, mutations []c
 	if indexErr != nil {
 		return indexErr
 	}
-	if g.opts.OnRefAdvance != nil {
-		for _, ref := range refs {
-			g.opts.OnRefAdvance(ctx, ChoreographyRefAdvance{Branch: ref.Branch,
-				OldOID: ref.ExpectedOld, NewOID: ref.OID})
-		}
-	}
-	g.pending = nil
+	g.finishLedgerTransactionLocked(ctx, refs)
 	if indexed {
 		return nil
 	}
@@ -434,6 +450,14 @@ func (g *GitChoreographyPersist) commitLedgerEvent(ctx context.Context,
 	return g.opts.Mailbox.commitMessage(ctx, choreographyLedgerKind, document, parents, nil)
 }
 
+func ledgerTransactionBranches(refs []gitx.BranchAdvance) []string {
+	branches := make([]string, choreographyLedgerNoItems, len(refs))
+	for _, ref := range refs {
+		branches = append(branches, ref.Branch)
+	}
+	return branches
+}
+
 // pushLedgerTransactionLocked pushes every ref of the transaction in one
 // leased atomic push. A push that reports every ref applied landed: git
 // reports a ref applied only once the remote holds this exact object there,
@@ -441,14 +465,11 @@ func (g *GitChoreographyPersist) commitLedgerEvent(ctx context.Context,
 // one exact listing of all the refs (§28.4). Only a refusal that left every
 // ref at its prior OID proves nothing landed; a lost reply keeps the
 // transaction pending even then, because the push may still land, and its
-// retry pushes the same commits again.
+// retry reuses the same commits.
 func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context,
 	pending *choreographyAtomicPush, refs []gitx.BranchAdvance) error {
 	mailbox := g.opts.Mailbox
-	branches := make([]string, choreographyLedgerNoItems, len(refs))
-	for _, ref := range refs {
-		branches = append(branches, ref.Branch)
-	}
+	branches := ledgerTransactionBranches(refs)
 	for refusal := choreographyLedgerRefusalStartAttempt; ; refusal++ {
 		pushErr := mailbox.remote.PushAtomicAdvances(ctx, mailbox.endpoint, refs)
 		if pushErr == nil {
@@ -475,16 +496,53 @@ func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context
 	}
 }
 
+// confirmIndexedPendingSettlementLocked runs after reading the signed ledger.
+// Only its complete matching transaction and one exact listing of all its refs
+// prove the pending write landed.
+func (g *GitChoreographyPersist) confirmIndexedPendingSettlementLocked(ctx context.Context) error {
+	pending := g.pending
+	indexed, err := g.isPendingIndexedLocked(pending)
+	if err != nil {
+		return g.unresolvedSettlementReadback(err)
+	}
+	if !indexed {
+		return nil
+	}
+	refs, err := pending.refAdvances(g.opts.Ledger.Branch)
+	if err != nil {
+		return g.unresolvedSettlementReadback(err)
+	}
+	// Replay can read the ledger and task refs separately. Confirmation needs
+	// one fresh listing that sees every ref together.
+	tips, err := g.opts.Mailbox.readRemoteTips(withJoinReadStep(ctx), ledgerTransactionBranches(refs))
+	if classifyLedgerTransactionTips(refs, tips, err) != choreographyLedgerTransactionLanded {
+		return g.unresolvedSettlementReadback(err)
+	}
+	g.finishLedgerTransactionLocked(ctx, refs)
+	return nil
+}
+
+func (g *GitChoreographyPersist) unresolvedSettlementReadback(err error) error {
+	return fmt.Errorf(choreographyLedgerCASUnresolvedFormat,
+		g.pending.branchesOfKind(false), g.opts.Ledger.Branch,
+		errors.Join(errChoreographyAtomicUnresolved, err))
+}
+
+func (g *GitChoreographyPersist) finishLedgerTransactionLocked(ctx context.Context, refs []gitx.BranchAdvance) {
+	if g.opts.OnRefAdvance != nil {
+		for _, ref := range refs {
+			g.opts.OnRefAdvance(ctx, ChoreographyRefAdvance{Branch: ref.Branch,
+				OldOID: ref.ExpectedOld, NewOID: ref.OID})
+		}
+	}
+	g.pending = nil
+}
+
 // indexSettledEventLocked appends one event this process read back from the
 // remote to the index, exactly as a replay of the ledger would.
 func (g *GitChoreographyPersist) indexSettledEventLocked(event ChoreographyEvent, oid string) {
-	g.ledgerTip = oid
-	g.sequence++
-	settledEvent := event
-	settledEvent.LedgerOID = oid
-	g.events = append(g.events, settledEvent)
-	g.eventOIDs = append(g.eventOIDs, oid)
-	g.eventIndex[oid] = g.sequence
+	g.indexPhysicalLedgerEventLocked(event, oid)
+	g.settlements.record(event)
 	g.indexTaskEventLocked(event)
 	if event.Package != choreographyLedgerMissingIdentity && event.PackageOutcome != choreographyLedgerMissingIdentity &&
 		(event.Kind == ChoreographyTerminal || event.Kind == ChoreographyBlocked || event.Kind == ChoreographyNoClaimPackageSettled || event.Kind == ChoreographyInertCancelSettled || event.Kind == ChoreographyTaskPackageSettled) {
@@ -580,4 +638,14 @@ func (g *GitChoreographyPersist) pendingTransactionOf(identity string) (int, boo
 		return choreographyLedgerNoItems, false
 	}
 	return len(g.pending.mutations), true
+}
+
+// A retained repeat has a physical ledger position without a new task event.
+func (g *GitChoreographyPersist) indexPhysicalLedgerEventLocked(event ChoreographyEvent, oid string) {
+	g.ledgerTip = oid
+	g.sequence++
+	event.LedgerOID = oid
+	g.events = append(g.events, event)
+	g.eventOIDs = append(g.eventOIDs, oid)
+	g.eventIndex[oid] = g.sequence
 }

@@ -402,6 +402,9 @@ func (b *FirstNodeBroker) CancelClaim(ctx context.Context,
 	c ChoreographyCancellation) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return choreographyBrokerAbsentState, err
+	}
 	task := b.tasks[c.Task]
 	if c.ChoreographyRunBinding == b.binding && task != nil && task.terminal &&
 		c.Branch == task.spec.Branch {
@@ -512,8 +515,9 @@ type FirstNodeBroker struct {
 	// refusedDecisions are the node claims whose decision write the store
 	// refused, with the time of the first refusal; a refusal that comes a
 	// span after the first ends the run.
-	refusedDecisions refusedClaimDecisions
-	persist          ChoreographyPersistable
+	refusedDecisions     refusedClaimDecisions
+	persist              ChoreographyPersistable
+	settlementApplyFence choreographySettlementApplyFence
 	// preparation is the ahead preparer's state, while RunReadyPreparation
 	// runs.
 	preparation *choreographyReadyPreparation
@@ -683,16 +687,15 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 	}
 	for _, task := range b.tasks {
 		if task.spec.Virtual && task.remaining == choreographyBrokerNoClaimableEdges {
-			b.completeVirtual(task)
+			if err := b.completeVirtual(task); err != nil {
+				return nil, err
+			}
 		}
-	}
-	if b.fault != nil {
-		return nil, b.fault
 	}
 	return b, nil
 }
 
-func (b *FirstNodeBroker) completeVirtual(first *indexedChoreographyTask) {
+func (b *FirstNodeBroker) completeVirtual(first *indexedChoreographyTask) error {
 	queue := []*indexedChoreographyTask{first}
 	for len(queue) > choreographyBrokerNoQueueEntries {
 		task := queue[choreographyBrokerFirstQueueIndex]
@@ -708,15 +711,13 @@ func (b *FirstNodeBroker) completeVirtual(first *indexedChoreographyTask) {
 		} else if task.spec.Kind != string(KindPrepare) && task.spec.Package != choreographyBrokerAbsentState && b.outcomePolicy != nil {
 			skip, _, err := b.outcomePolicy.ShouldSkip(task.spec.Package)
 			if err != nil {
-				b.fault = err
-				return
+				return err
 			}
 			if skip || b.packageDead(task.spec.Package) {
 				task.terminal = choreographyBrokerTaskTerminal
 				if b.packageState[task.spec.Package] == choreographyBrokerAbsentState {
 					if err := b.applyPackageOutcome(task.spec.Package, choreographyBrokerOutcomeSkipped); err != nil {
-						b.fault = err
-						return
+						return err
 					}
 				}
 			} else {
@@ -738,6 +739,7 @@ func (b *FirstNodeBroker) completeVirtual(first *indexedChoreographyTask) {
 			}
 		}
 	}
+	return nil
 }
 
 // AcceptClaim is the same path for a remote choreographer and for first-node
@@ -1319,6 +1321,9 @@ func (b *FirstNodeBroker) MarkFrameReady(ctx context.Context, taskID, preparedIn
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	task := b.tasks[taskID]
 	if task == nil || task.terminal || task.remaining != choreographyBrokerNoClaimableEdges || task.claim != choreographyBrokerAbsentState ||
 		task.spec.Virtual || task.spec.TemplateDigest == choreographyBrokerAbsentState {
@@ -1373,6 +1378,9 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	b.awaitEarlierSettlements(ctx, p)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return ChoreographyReceipt{}, err
+	}
 	if p.ChoreographyRunBinding != b.binding {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerResultBelongsToAnotherPinnedRunError)
 	}
@@ -1498,6 +1506,9 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckProposal) (ChoreographyReceipt, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return ChoreographyReceipt{}, err
+	}
 	if p.ChoreographyRunBinding != b.binding || p.Task == choreographyBrokerAbsentState || p.Attempt < choreographyBrokerFirstAttempt || p.ProposalID == choreographyBrokerAbsentState ||
 		p.Node == choreographyBrokerAbsentState || p.Branch == choreographyBrokerAbsentState || p.CancelOID == choreographyBrokerAbsentState || p.AssignmentOID == choreographyBrokerAbsentState {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerInvalidCancellationAcknowledgementError)
@@ -1573,6 +1584,9 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 	ctx = withLedgerReadStep(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	task := b.tasks[d.Task]
 	if task != nil {
 		for _, pickup := range task.pickups {
@@ -1612,16 +1626,15 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 		return nil
 	}
 	task.terminal, task.succeeded = choreographyBrokerTaskTerminal, d.Succeeded
-	if err := b.applyPackageOutcome(task.spec.Package, d.PackageOutcome); err != nil {
+	if err := b.applyLandedPackageOutcome(choreographyBrokerAbsentState, task, d.PackageOutcome); err != nil {
 		return err
 	}
 	if task.spec.Package != choreographyBrokerAbsentState && d.PackageOutcome == choreographyBrokerAbsentState &&
 		!task.spec.ExecutorOwned {
 		task.pendingPackageSettlement = choreographyBrokerPackageSettlementPending
-	} else {
-		b.discharge(task)
+		return nil
 	}
-	return nil
+	return b.discharge(task)
 }
 
 // AcceptLocalOutcome admits a first-node-only effect after native
@@ -1630,6 +1643,9 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 func (b *FirstNodeBroker) AcceptLocalOutcome(ctx context.Context, outcome ChoreographyLocalOutcome) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	task := b.tasks[outcome.Task]
 	if outcome.ChoreographyRunBinding != b.binding || outcome.Task == choreographyBrokerAbsentState || outcome.Node == choreographyBrokerAbsentState ||
 		outcome.EffectDigest == choreographyBrokerAbsentState || task == nil || !task.spec.LocalAuthority ||
@@ -1650,10 +1666,12 @@ func (b *FirstNodeBroker) AcceptLocalOutcome(ctx context.Context, outcome Choreo
 	task.terminal, task.succeeded, task.tip = choreographyBrokerTaskTerminal, outcome.Succeeded, decisionOID
 	task.claim = choreographyBrokerAbsentState
 	b.releaseChoreographyBudgetLocked(task, outcome.Node)
-	if err := b.applyPackageOutcome(task.spec.Package, outcome.PackageOutcome); err != nil {
+	if err := b.applyLandedPackageOutcome(choreographyBrokerAbsentState, task, outcome.PackageOutcome); err != nil {
 		return err
 	}
-	b.discharge(task)
+	if err := b.discharge(task); err != nil {
+		return err
+	}
 	b.wakeBudgetWaiters()
 	return nil
 }
@@ -1685,7 +1703,7 @@ func (b *FirstNodeBroker) validatePackageOutcome(pkg, outcome string) error {
 	return b.outcomePolicy.ValidateOutcome(pkg, outcome)
 }
 
-func (b *FirstNodeBroker) discharge(task *indexedChoreographyTask) {
+func (b *FirstNodeBroker) discharge(task *indexedChoreographyTask) error {
 	for _, child := range task.children {
 		next := b.tasks[child]
 		blocker := task.preparedBlockedBy
@@ -1699,9 +1717,12 @@ func (b *FirstNodeBroker) discharge(task *indexedChoreographyTask) {
 		}
 		b.dischargeEdgeLocked(next)
 		if next.spec.Virtual && next.remaining == choreographyBrokerNoClaimableEdges {
-			b.completeVirtual(next)
+			if err := b.completeVirtual(next); err != nil {
+				return b.latchSettlementApplyFailure(choreographyBrokerAbsentState, task.spec.Task, err)
+			}
 		}
 	}
+	return nil
 }
 
 // AcceptBlocked persists the shared evaluator's no-claim conclusion before
@@ -1710,6 +1731,9 @@ func (b *FirstNodeBroker) AcceptBlocked(ctx context.Context,
 	outcome ChoreographyBlockedOutcome) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return err
+	}
 	task := b.tasks[outcome.Task]
 	if outcome.ChoreographyRunBinding != b.binding || task == nil || task.spec.Virtual ||
 		task.spec.Package != outcome.Package || task.remaining != choreographyBrokerNoClaimableEdges || task.terminal ||
@@ -1775,10 +1799,12 @@ func (b *FirstNodeBroker) AcceptBlocked(ctx context.Context,
 	}
 	task.terminal = choreographyBrokerTaskTerminal
 	task.tip = blockedOID
-	if err := b.applyPackageOutcome(outcome.Package, outcome.PackageOutcome); err != nil {
+	if err := b.applyLandedPackageOutcome(choreographyBrokerAbsentState, task, outcome.PackageOutcome); err != nil {
 		return err
 	}
-	b.discharge(task)
+	if err := b.discharge(task); err != nil {
+		return err
+	}
 	b.wakeBudgetWaiters()
 	return nil
 }
@@ -1805,6 +1831,9 @@ func (b *FirstNodeBroker) LookupReceipt(ctx context.Context, q ChoreographyRecei
 func (b *FirstNodeBroker) StopClaims(ctx context.Context) (ChoreographyEventCursor, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.settlementApplyFence.err; err != nil {
+		return ChoreographyEventCursor{}, err
+	}
 	cursor, err := b.persist.StopClaims(ctx)
 	if err != nil {
 		return ChoreographyEventCursor{}, err
