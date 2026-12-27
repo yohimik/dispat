@@ -5484,7 +5484,7 @@ ronReachable[initial_, step_, rank_, final_] := Module[
       successors = Table[step[state], {state, frontier}];
       If[Length[successors] =!= Length[frontier] || !AllTrue[successors, ListQ], False,
         Do[With[{children = successors[[i]], state = frontier[[i]], height = rank[frontier[[i]]]},
-          If[children === {} && !final[state], sinksFinal = False];
+          If[children === {} && !TrueQ[final[state]], sinksFinal = False];
           If[children =!= {} && !AllTrue[children, rank[#] > height &], edgesAdvance = False]],
           {i, Length[frontier]}];
         frontier = Complement[Union @@ successors, seen];
