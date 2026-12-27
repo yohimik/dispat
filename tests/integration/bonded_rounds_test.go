@@ -155,17 +155,13 @@ func TestBondedSeedsRescheduleAndLapseThroughTheCaseStepsAndTheClientDuty(t *tes
 	rig.chain.Call(nil, "fake_rewind", bondedSeedSeconds)
 	process := rig.repo.StartCommandEnv(rig.env, "marketplace", "duty")
 	defer func() { process.Signal(os.Interrupt); process.WaitFor(10 * time.Second) }()
-	isLapsed := func() bool {
+	if !assert.Eventually(t, func() bool {
 		var current struct{ Phase int }
 		rig.chain.Call(&current, "fake_case", duty)
-		return current.Phase == bondedPhaseFinal
-	}
-	if !assert.Eventually(t, isLapsed, 20*time.Second, 200*time.Millisecond, "the client's duty lapses the seed nobody drew") {
-		process.Signal(os.Interrupt)
-		process.WaitFor(10 * time.Second)
+		return current.Phase == bondedPhaseFinal && strings.Contains(dutyOutput(process), `"step":"lapse"`)
+	}, 20*time.Second, 200*time.Millisecond, "the client's duty lapses the seed nobody drew and logs the step") {
 		t.Fatal(dutyOutput(process))
 	}
-	require.Contains(t, dutyOutput(process), `"step":"lapse"`)
 }
 
 func TestBondedLapsedAppealKeepsTheFirstRulingAndLosesItsBond(t *testing.T) {
