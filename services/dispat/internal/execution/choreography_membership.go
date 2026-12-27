@@ -7,13 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 )
 
 const choreographyMemberKind MessageKind = "choreography-member"
 const choreographyMembershipTaskID = "__membership__"
 const choreographyJoinRefusalStale = "stale-membership-epoch"
-const choreographyJoinRefusalDeadline = "admission-deadline-expired"
 const choreographyJoinRefusalAlreadyAdmitted = "identity-already-admitted"
 const choreographyJoinRefusalStopping = "run-stopping"
 const choreographyJoinRefusalIdentity = "invalid-node-identity"
@@ -67,8 +65,6 @@ func (g *GitChoreographyPersist) PersistJoin(ctx context.Context,
 	}
 	g.mu.Lock()
 	stopping := g.stopping || g.sealed
-	deadlineUTC := g.admissionDeadlineUTC
-	started := g.executionStarted
 	alreadyAdmitted := choreographyJoinMemberNotFound
 	for _, event := range g.events {
 		if event.Kind == ChoreographyMemberJoined && event.Node == proposal.Node {
@@ -76,13 +72,6 @@ func (g *GitChoreographyPersist) PersistJoin(ctx context.Context,
 		}
 	}
 	g.mu.Unlock()
-	var deadline time.Time
-	if started {
-		deadline, err = time.Parse(choreographyAdmissionTimeFormat, deadlineUTC)
-		if err != nil {
-			return ChoreographyJoinReceipt{}, fmt.Errorf(choreographyInvalidExecutionStartError)
-		}
-	}
 	if stopping {
 		return g.refuseJoin(choreographyJoinRefusal{Proposal: proposal,
 			Digest: query.RequestDigest, Cursor: head, Reason: choreographyJoinRefusalStopping}), nil
@@ -94,10 +83,6 @@ func (g *GitChoreographyPersist) PersistJoin(ctx context.Context,
 	if head.OID != proposal.ExpectedLedgerOID {
 		return g.refuseJoin(choreographyJoinRefusal{Proposal: proposal,
 			Digest: query.RequestDigest, Cursor: head, Reason: choreographyJoinRefusalStale}), nil
-	}
-	if started && time.Now().After(deadline) {
-		return g.refuseJoin(choreographyJoinRefusal{Proposal: proposal,
-			Digest: query.RequestDigest, Cursor: head, Reason: choreographyJoinRefusalDeadline}), nil
 	}
 	root, err := g.opts.Mailbox.readRemoteTip(ctx, FormatChoreographyGraphRootBranch(proposal.Run))
 	if err != nil || root != g.opts.GraphRootOID {
