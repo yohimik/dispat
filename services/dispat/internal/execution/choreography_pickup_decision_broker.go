@@ -64,7 +64,7 @@ func (b *FirstNodeBroker) applyPickupDecision(task *indexedChoreographyTask,
 			choreographyPickupDecisionBrokerMissingIdentity
 	}
 	if d.Retry {
-		task.attempt++
+		b.reopenForSignedRetryLocked(task)
 		task.resultOutputOID = choreographyNoAcceptedResultOutputOID
 		task.offeredNode = choreographyPickupDecisionBrokerMissingIdentity
 		task.frameReady, task.preparedInputOID = choreographyBrokerTaskFrameUnready,

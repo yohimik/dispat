@@ -1261,7 +1261,7 @@ func (g *GitChoreographyPersist) lookupReceiptOnce(ctx context.Context, q Choreo
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
 	}
 	foundRoot := choreographyGitCanonicalRootUnseen
-	candidateOID := choreographyGitAbsentState
+	candidateOID, noClaimTip := choreographyGitAbsentState, choreographyGitAbsentState
 	expectedFound := choreographyGitExpectedTipUnseen
 	var expectedKind MessageKind
 	for steps := choreographyGitHistoryStartStep; oid != choreographyGitAbsentState && steps < spec.EffectiveMaxAttempts()*choreographyGitHistoryStepsPerAttempt+choreographyGitHistoryFixedSteps; steps++ {
@@ -1330,6 +1330,8 @@ func (g *GitChoreographyPersist) lookupReceiptOnce(ctx context.Context, q Choreo
 				}
 				candidateOID = oid
 			}
+		} else if carried.kind == choreographyNoClaimKind && steps == choreographyGitHistoryStartStep {
+			noClaimTip = oid
 		} else if carried.kind != MessageReservation && carried.kind != choreographyDecisionKind &&
 			carried.kind != MessageAssignment && carried.kind != MessageCancel && carried.kind != MessageResult {
 			return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitTaskRefCarriesUnexpectedStateNamedErrorFormat, carried.kind)
@@ -1356,6 +1358,10 @@ func (g *GitChoreographyPersist) lookupReceiptOnce(ctx context.Context, q Choreo
 	defer g.mu.Unlock()
 	if err := g.syncLedgerForReadLocked(ctx); err != nil {
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
+	}
+	if noClaimTip != choreographyGitAbsentState && !g.isSignedNoClaimTipLocked(q.Task, noClaimTip) {
+		return ChoreographyReceipt{}, choreographyGitReceiptMissing,
+			fmt.Errorf(choreographyGitTaskRefCarriesUnexpectedStateNamedErrorFormat, choreographyNoClaimKind)
 	}
 	if accepted, found := g.accepted[q.ProposalDigest]; found {
 		event := g.events[accepted.Sequence-choreographyGitLedgerSequenceOffset]

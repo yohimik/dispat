@@ -212,8 +212,10 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 		indexed := c.choreographyBroker.tasks[taskID]
 		waitingForPredecessor := indexed != nil && indexed.remaining > compiledStageNoPredecessors &&
 			!indexed.terminal && indexed.claim == compiledStageAbsentIdentity
-		canCheckExpiry := indexed != nil && indexed.attempt == compiledStageFirstAttempt &&
-			indexed.offeredNode == compiledStageAbsentIdentity && indexed.queueFence == compiledStageAbsentIdentity
+		canCheckExpiry := admissionClosed && indexed != nil &&
+			(indexed.attempt == compiledStageFirstAttempt || indexed.hasSignedRetryBase()) &&
+			indexed.offeredNode == compiledStageAbsentIdentity && indexed.queueFence == compiledStageAbsentIdentity &&
+			!hasUnsettledChoreographyPickups(indexed)
 		preparedBlocked := indexed != nil && indexed.remaining == compiledStageNoPredecessors &&
 			indexed.preparedBlockedBy != compiledStageAbsentIdentity && !indexed.terminal &&
 			indexed.claim == compiledStageAbsentIdentity
@@ -267,7 +269,7 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 			err = context.Canceled
 			timedOut = isCompiledTaskWaitExpired(activeCtx, deadline)
 		} else {
-			if admissionClosed && canCheckExpiry && !waitingForPredecessor && claimOID == compiledStageAbsentIdentity && activeCtx.Err() == nil {
+			if canCheckExpiry && !waitingForPredecessor && claimOID == compiledStageAbsentIdentity && activeCtx.Err() == nil {
 				if expireErr := c.choreographyBroker.ExpireUnclaimed(activeCtx, taskID); expireErr != nil {
 					if !resumeAfterExpiryRefusal(expireErr) {
 						return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, expireErr
@@ -636,7 +638,8 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 				compiledStageAbsentIdentity, compiledStageAbsentIdentity
 			claimedAttempt = compiledStageNoAttempt
 			claimedPickupID = compiledStageAbsentIdentity
-			deadline = time.Time{}
+			admissionClosed = compiledStageAdmissionWindowOpen
+			deadline = admissionDeadline
 			continue
 		case ChoreographyPickupContactLost:
 			if claimedPickupID == event.PickupID && claimOID == event.ClaimOID {

@@ -58,6 +58,22 @@ func (b *FirstNodeBroker) releaseChoreographyBudgetLocked(task *indexedChoreogra
 	b.budgetReleasedAt = b.choreographyNow()
 }
 
+// Only a signed RetryReady can open a fresh no-claim window for a later
+// attempt. A contact-loss transition keeps the unresolved pickup charged.
+func (b *FirstNodeBroker) reopenForSignedRetryLocked(task *indexedChoreographyTask) {
+	task.attempt++
+	task.retryReadyOID = task.tip
+	if !b.replaying {
+		task.readyAt = b.choreographyNow()
+	}
+}
+
+func (task *indexedChoreographyTask) hasSignedRetryBase() bool {
+	return task.attempt > choreographyNoClaimFirstAttempt &&
+		task.attempt <= task.spec.EffectiveMaxAttempts() &&
+		task.retryReadyOID != choreographyNoClaimNoIdentity && task.tip == task.retryReadyOID
+}
+
 func (b *FirstNodeBroker) waitingExpiryNodesLocked(task *indexedChoreographyTask,
 	now time.Time) ([]string, time.Time) {
 	window := time.Duration(b.joinPolicy.AdmissionDurationSeconds) * time.Second

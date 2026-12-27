@@ -361,6 +361,7 @@ type indexedChoreographyTask struct {
 	preparedInputOID         string
 	warnedWaitingForNode     bool
 	readyAt                  time.Time
+	retryReadyOID            string
 	pickups                  map[string]*indexedChoreographyPickup
 	// sharePreviousClaim is the number of the claim the owner held before
 	// this task's: a continuation's share counts from it.
@@ -1604,7 +1605,7 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 	task.claim, task.cancel, task.result, task.owner = choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState
 	task.tip = decisionOID
 	if d.Retry {
-		task.attempt++
+		b.reopenForSignedRetryLocked(task)
 		task.resultOutputOID = choreographyNoAcceptedResultOutputOID
 		task.offeredNode = choreographyBrokerAbsentState
 		task.frameReady, task.preparedInputOID = choreographyBrokerTaskFrameUnready, choreographyBrokerAbsentState

@@ -49,6 +49,7 @@ const (
 	choreographyNoClaimParentReason                               = "no-claim commit does not have the signed reservation as its sole parent"
 	choreographyNoClaimKindReason                                 = "no-claim commit has another message kind"
 	choreographyNoClaimAttemptIdentityReason                      = "attempt differs from the first signed attempt"
+	choreographyNoClaimRetryBaseError                             = "execution: no-claim retry lacks an exact settled signed retry-ready tip"
 	choreographyNoClaimMissingPlacementReason                     = "missing placement differs from the signed task"
 	choreographyNoClaimDocumentReason                             = "signed no-claim document differs from the ledger event"
 	choreographyNoClaimPolicyError                                = "execution: no-claim expiry differs from fixed admission policy"
@@ -185,10 +186,11 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimBrokerPhase, taskID, choreographyNoClaimOfferedReason)
 	case task.queueFence != choreographyNoClaimNoIdentity:
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimBrokerPhase, taskID, choreographyNoClaimQueueReason)
-	case task.attempt != choreographyNoClaimFirstAttempt:
-		return formatChoreographyNoClaimRefusal(choreographyNoClaimBrokerPhase, taskID,
-			choreographyNoClaimAttemptReason)
-	case task.tip != task.spec.ReservationOID:
+	case hasUnsettledChoreographyPickups(task):
+		return formatChoreographyNoClaimRefusal(choreographyNoClaimBrokerPhase, taskID, choreographyNoClaimClaimedReason)
+	case task.attempt != choreographyNoClaimFirstAttempt && !task.hasSignedRetryBase():
+		return formatChoreographyNoClaimRefusal(choreographyNoClaimBrokerPhase, taskID, choreographyNoClaimAttemptReason)
+	case task.attempt == choreographyNoClaimFirstAttempt && task.tip != task.spec.ReservationOID:
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimBrokerPhase, taskID, choreographyNoClaimTipReason)
 	case task.preparedBlockedBy != choreographyNoClaimNoIdentity:
 		if task.spec.Package == choreographyNoClaimNoIdentity {
@@ -276,7 +278,8 @@ func (g *GitChoreographyPersist) PersistNoClaim(ctx context.Context,
 	if err := g.opts.VerifyFirst(ctx); err != nil {
 		return choreographyNoClaimNoIdentity, err
 	}
-	if _, err := g.LedgerHead(ctx); err != nil {
+	head, err := g.LedgerHead(ctx)
+	if err != nil {
 		return choreographyNoClaimNoIdentity, err
 	}
 	g.mu.Lock()
@@ -296,9 +299,10 @@ func (g *GitChoreographyPersist) PersistNoClaim(ctx context.Context,
 		return choreographyNoClaimNoIdentity, formatChoreographyNoClaimRefusal(choreographyNoClaimPersistPhase, outcome.Task, choreographyNoClaimRootReason)
 	case outcome.Branch != spec.Branch:
 		return choreographyNoClaimNoIdentity, formatChoreographyNoClaimRefusal(choreographyNoClaimPersistPhase, outcome.Task, choreographyNoClaimBranchReason)
-	case outcome.ExpectedOID != spec.ReservationOID:
+	case outcome.Attempt == choreographyNoClaimFirstAttempt && outcome.ExpectedOID != spec.ReservationOID:
 		return choreographyNoClaimNoIdentity, formatChoreographyNoClaimRefusal(choreographyNoClaimPersistPhase, outcome.Task, choreographyNoClaimExpectedReason)
-	case outcome.Attempt != choreographyNoClaimFirstAttempt:
+	case outcome.Attempt < choreographyNoClaimFirstAttempt || outcome.Attempt > spec.EffectiveMaxAttempts() ||
+		outcome.Attempt > choreographyNoClaimFirstAttempt && outcome.ExpectedOID == spec.ReservationOID:
 		return choreographyNoClaimNoIdentity, formatChoreographyNoClaimRefusal(choreographyNoClaimPersistPhase, outcome.Task, choreographyNoClaimAttemptIdentityReason)
 	case outcome.Package != spec.Package:
 		return choreographyNoClaimNoIdentity, formatChoreographyNoClaimRefusal(choreographyNoClaimPersistPhase, outcome.Task, choreographyNoClaimPackageReason)
@@ -322,6 +326,19 @@ func (g *GitChoreographyPersist) PersistNoClaim(ctx context.Context,
 	}
 	sum := sha256.Sum256(document)
 	identity := hex.EncodeToString(sum[:])
+	event := ChoreographyEvent{Kind: ChoreographyNoClaimExpired,
+		Task: outcome.Task, Attempt: outcome.Attempt,
+		PriorTaskOID: outcome.ExpectedOID, GraphRootOID: outcome.GraphRootOID,
+		Package: outcome.Package, BlockedBy: choreographyNoClaimCause(spec.Placement),
+		MissingPlacement: outcome.MissingPlacement, AdmissionDeadlineUTC: outcome.AdmissionDeadlineUTC,
+		AdmissionPolicyDigest: outcome.AdmissionPolicyDigest}
+	expectedHead := choreographyNoClaimNoIdentity
+	if outcome.Attempt > choreographyNoClaimFirstAttempt {
+		expectedHead, err = g.noClaimRetryLedgerHead(event, identity, head)
+		if err != nil {
+			return choreographyNoClaimNoIdentity, err
+		}
+	}
 	oid := g.pendingTaskOID(identity)
 	if oid == choreographyNoClaimNoIdentity {
 		oid, err = g.opts.Mailbox.commitMessage(ctx, choreographyNoClaimKind,
@@ -330,16 +347,10 @@ func (g *GitChoreographyPersist) PersistNoClaim(ctx context.Context,
 			return choreographyNoClaimNoIdentity, err
 		}
 	}
+	event.TaskOID = oid
 	if err := g.persistAtomic(ctx, choreographyLedgerMutation{Identity: identity,
-		TaskBranch: spec.Branch, OldTaskOID: outcome.ExpectedOID, NewTaskOID: oid,
-		Event: ChoreographyEvent{Kind: ChoreographyNoClaimExpired,
-			Task: outcome.Task, Attempt: outcome.Attempt, TaskOID: oid,
-			PriorTaskOID: outcome.ExpectedOID, GraphRootOID: outcome.GraphRootOID,
-			Package:               outcome.Package,
-			BlockedBy:             choreographyNoClaimCause(spec.Placement),
-			MissingPlacement:      outcome.MissingPlacement,
-			AdmissionDeadlineUTC:  outcome.AdmissionDeadlineUTC,
-			AdmissionPolicyDigest: outcome.AdmissionPolicyDigest},
+		ExpectedLedgerOID: expectedHead,
+		TaskBranch:        spec.Branch, OldTaskOID: outcome.ExpectedOID, NewTaskOID: oid, Event: event,
 	}); err != nil {
 		return choreographyNoClaimNoIdentity, err
 	}
@@ -358,18 +369,23 @@ func (g *GitChoreographyPersist) verifyNoClaimEvent(ctx context.Context,
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimVerifyPhase, event.Task, choreographyNoClaimAuthorityReason)
 	case event.GraphRootOID != g.opts.GraphRootOID:
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimVerifyPhase, event.Task, choreographyNoClaimRootReason)
-	case event.PriorTaskOID != spec.ReservationOID:
+	case event.Attempt == choreographyNoClaimFirstAttempt && event.PriorTaskOID != spec.ReservationOID:
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimVerifyPhase, event.Task, choreographyNoClaimPriorReason)
 	case event.MissingPlacement != string(spec.Placement):
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimVerifyPhase, event.Task, choreographyNoClaimMissingPlacementReason)
 	case event.BlockedBy != choreographyNoClaimCause(spec.Placement):
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimVerifyPhase, event.Task, choreographyNoClaimDocumentReason)
 	}
+	if event.Attempt != choreographyNoClaimFirstAttempt {
+		if err := g.verifyNoClaimRetryPrefixLocked(event); err != nil {
+			return err
+		}
+	}
 	parents, err := g.opts.Mailbox.plumbing.CommitParents(ctx, event.TaskOID)
 	if err != nil {
 		return err
 	}
-	if len(parents) != choreographyNoClaimParentCount || parents[choreographyNoClaimFirstParentIndex] != spec.ReservationOID {
+	if len(parents) != choreographyNoClaimParentCount || parents[choreographyNoClaimFirstParentIndex] != event.PriorTaskOID {
 		return formatChoreographyNoClaimRefusal(choreographyNoClaimVerifyPhase, event.Task, choreographyNoClaimParentReason)
 	}
 	tree, err := g.opts.Mailbox.readTree(ctx, event.TaskOID)
@@ -394,7 +410,7 @@ func (g *GitChoreographyPersist) verifyNoClaimEvent(ctx context.Context,
 	}
 	if outcome.ChoreographyRunBinding != g.opts.Binding ||
 		outcome.GraphRootOID != g.opts.GraphRootOID || outcome.Task != event.Task ||
-		outcome.Branch != spec.Branch || outcome.ExpectedOID != spec.ReservationOID ||
+		outcome.Branch != spec.Branch || outcome.ExpectedOID != event.PriorTaskOID ||
 		outcome.Attempt != event.Attempt || outcome.Package != event.Package ||
 		outcome.MissingPlacement != event.MissingPlacement ||
 		outcome.AdmissionDeadlineUTC != event.AdmissionDeadlineUTC ||
@@ -403,6 +419,49 @@ func (g *GitChoreographyPersist) verifyNoClaimEvent(ctx context.Context,
 		return fmt.Errorf(choreographyNoClaimPolicyError)
 	}
 	return nil
+}
+
+func (g *GitChoreographyPersist) noClaimRetryLedgerHead(event ChoreographyEvent,
+	identity string, head ChoreographyEventCursor) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pending != nil {
+		pending, single := g.pending.singleMutation()
+		if single && pending.Identity == identity && pending.Event.Kind == ChoreographyNoClaimExpired {
+			return pending.ExpectedLedgerOID, nil
+		}
+		return choreographyNoClaimNoIdentity, fmt.Errorf(choreographyLedgerPendingCASErr)
+	}
+	if g.stopping || g.sealed || g.ledgerTip != head.OID || g.sequence != head.Sequence {
+		return choreographyNoClaimNoIdentity, fmt.Errorf(choreographyNoClaimRetryBaseError)
+	}
+	if err := g.verifyNoClaimRetryPrefixLocked(event); err != nil {
+		return choreographyNoClaimNoIdentity, err
+	}
+	return head.OID, nil
+}
+
+// verifyNoClaimRetryPrefixLocked checks facts from the authenticated ledger
+// before the candidate. A later settle cannot retroactively make it inert.
+func (g *GitChoreographyPersist) verifyNoClaimRetryPrefixLocked(event ChoreographyEvent) error {
+	spec := g.tasks[event.Task]
+	if event.Attempt <= choreographyNoClaimFirstAttempt || event.Attempt > spec.EffectiveMaxAttempts() ||
+		event.PriorTaskOID == choreographyNoClaimNoIdentity || event.PriorTaskOID == spec.ReservationOID {
+		return fmt.Errorf(choreographyNoClaimRetryBaseError)
+	}
+	for _, position := range g.taskEventPositionsLocked(event.Task) {
+		prior := g.events[position]
+		if prior.Kind != ChoreographyRetryReady || prior.TaskOID != event.PriorTaskOID ||
+			prior.Attempt != event.Attempt-choreographyNoClaimFirstAttempt {
+			continue
+		}
+		if g.verifyInertPrefixLocked(ChoreographyInertCancellation{Task: event.Task,
+			ExpectedOID: event.PriorTaskOID, Attempt: event.Attempt}, g.sequence) == nil {
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf(choreographyNoClaimRetryBaseError)
 }
 
 // SettleNoClaimFailure is called after the release executor has drained all
@@ -465,6 +524,7 @@ func (b *FirstNodeBroker) completeNoClaimPackageSettlement(task *indexedChoreogr
 	}
 	task.pendingNoClaim = choreographyNoClaimSettlementComplete
 	b.discharge(task)
+	b.wakeBudgetWaiters()
 	return nil
 }
 
@@ -482,6 +542,16 @@ func (g *GitChoreographyPersist) LookupNoClaimPackageSettlement(ctx context.Cont
 		}
 	}
 	return choreographyNoClaimNoIdentity, choreographyNoClaimSettlementMissing, nil
+}
+
+func (g *GitChoreographyPersist) isSignedNoClaimTipLocked(taskID, oid string) bool {
+	for _, position := range g.taskEventPositionsLocked(taskID) {
+		event := g.events[position]
+		if event.Kind == ChoreographyNoClaimExpired && event.TaskOID == oid {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *FirstNodeBroker) IsNoClaimExpired(taskID string) bool {
@@ -509,11 +579,12 @@ func (g *GitChoreographyPersist) PersistNoClaimPackageSettlement(ctx context.Con
 	}
 	g.mu.Lock()
 	found, settled := choreographyNoClaimEventMissing, choreographyNoClaimSettlementMissing
+	var attempt int
 	priorPackage := g.packageState[spec.Package]
 	for _, position := range g.taskEventPositionsLocked(taskID) {
 		event := g.events[position]
 		if event.Kind == ChoreographyNoClaimExpired && event.TaskOID == noClaimOID {
-			found = choreographyNoClaimEventFound
+			found, attempt = choreographyNoClaimEventFound, event.Attempt
 		}
 		if event.Kind == ChoreographyNoClaimPackageSettled {
 			settled = choreographyNoClaimSettlementFound
@@ -544,7 +615,7 @@ func (g *GitChoreographyPersist) PersistNoClaimPackageSettlement(ctx context.Con
 		Identity:          choreographyNoClaimPackageSettlementPrefix + noClaimOID + choreographyNoClaimPackageSettlementSeparator + packageOutcome,
 		ExpectedLedgerOID: head.OID, NewTaskOID: noClaimOID,
 		Event: ChoreographyEvent{Kind: ChoreographyNoClaimPackageSettled,
-			Task: taskID, Attempt: choreographyNoClaimFirstAttempt, TaskOID: noClaimOID, PriorTaskOID: noClaimOID,
+			Task: taskID, Attempt: attempt, TaskOID: noClaimOID, PriorTaskOID: noClaimOID,
 			GraphRootOID: g.opts.GraphRootOID, Package: spec.Package,
 			PackageOutcome: packageOutcome, BlockedBy: choreographyNoClaimCause(spec.Placement)},
 	}); err != nil {
@@ -563,14 +634,14 @@ func (g *GitChoreographyPersist) verifyNoClaimPackageSettlementEvent(ctx context
 	if spec.Task == choreographyNoClaimNoIdentity || spec.Package == choreographyNoClaimNoIdentity || event.Package != spec.Package ||
 		(event.PackageOutcome != choreographyNoClaimPackageFailed && event.PackageOutcome != choreographyNoClaimNoIdentity) ||
 		event.BlockedBy != choreographyNoClaimCause(spec.Placement) ||
-		event.GraphRootOID != g.opts.GraphRootOID || event.TaskOID == choreographyNoClaimNoIdentity || event.Attempt != choreographyNoClaimFirstAttempt ||
+		event.GraphRootOID != g.opts.GraphRootOID || event.TaskOID == choreographyNoClaimNoIdentity ||
 		event.PriorTaskOID != event.TaskOID {
 		return fmt.Errorf(choreographyNoClaimStateError)
 	}
 	found, settled := choreographyNoClaimEventMissing, choreographyNoClaimSettlementMissing
 	for _, position := range g.taskEventPositionsLocked(event.Task) {
 		previous := g.events[position]
-		if previous.Kind == ChoreographyNoClaimExpired && previous.TaskOID == event.TaskOID {
+		if previous.Kind == ChoreographyNoClaimExpired && previous.TaskOID == event.TaskOID && previous.Attempt == event.Attempt {
 			found = choreographyNoClaimEventFound
 		}
 		if previous.Kind == ChoreographyNoClaimPackageSettled {

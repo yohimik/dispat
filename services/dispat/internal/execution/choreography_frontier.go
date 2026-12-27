@@ -59,9 +59,10 @@ type choreographyFrontierTask struct {
 	preparedInputOID        string
 	// The signed task tip and offered Assignment bind an unclaimed queue
 	// retry to the exact offer; a newer ledger epoch alone is insufficient.
-	tipOID      string
-	offeredOID  string
-	offeredNode string
+	tipOID        string
+	retryReadyOID string
+	offeredOID    string
+	offeredNode   string
 	// A prepared-provider edge carries required build input. Its failure
 	// blocks this task independently of release-package cause policy.
 	failedPrepared  string
@@ -1018,7 +1019,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				}
 				pickup.settled = frontierPickupSettlementRecorded
 				task.currentPickupID = frontierNoProposalID
-				task.tipOID = event.TaskOID
+				task.tipOID, task.retryReadyOID = event.TaskOID, event.TaskOID
 				task.attempt++
 				f.releasePickupWeight(task, pickup)
 				task.state = frontierReady
@@ -1040,7 +1041,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierClaimedRetryResultError)
 			}
-			task.tipOID = event.TaskOID
+			task.tipOID, task.retryReadyOID = event.TaskOID, event.TaskOID
 			task.offeredOID, task.offeredNode = frontierNoOfferOID, frontierNoNode
 			task.attempt++
 			f.releaseClaimedWeight(task)
@@ -1147,6 +1148,12 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				return err
 			}
 		case ChoreographyNoClaimExpired:
+			if task.attempt > choreographyNoClaimFirstAttempt &&
+				(event.Attempt != task.attempt || task.retryReadyOID != task.tipOID || task.retryReadyOID == frontierNoTaskOID ||
+					(task.state != frontierReady && task.state != frontierPending) || hasUnsettledFrontierPickups(task)) {
+				f.failed = frontierQuarantined
+				return fmt.Errorf(frontierNoClaimWithoutCauseError)
+			}
 			if f.graphRootOID == frontierNoGraphRootOID || event.GraphRootOID != f.graphRootOID ||
 				task.state == frontierBusy || task.state == frontierTerminal ||
 				event.PriorTaskOID != task.tipOID || event.Node != frontierNoNode ||
@@ -1167,6 +1174,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 		case ChoreographyNoClaimPackageSettled:
 			if f.graphRootOID == frontierNoGraphRootOID || event.GraphRootOID != f.graphRootOID ||
 				task.state != frontierTerminal || task.terminal.Kind != ChoreographyNoClaimExpired ||
+				task.attempt > choreographyNoClaimFirstAttempt && event.Attempt != task.terminal.Attempt ||
 				event.PriorTaskOID != task.tipOID || event.TaskOID != task.tipOID ||
 				(event.PackageOutcome != frontierPackageOutcomeFailed &&
 					(event.PackageOutcome != frontierNoPackageOutcome || f.packageStatus[task.spec.Package] != frontierPackageOutcomeFailed)) ||

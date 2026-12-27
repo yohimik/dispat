@@ -460,7 +460,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 					choreographyReplayMissingIdentity, choreographyReplayMissingIdentity
 			}
 			if event.Kind == ChoreographyRetryReady {
-				task.attempt++
+				b.reopenForSignedRetryLocked(task)
 				task.resultOutputOID = choreographyNoAcceptedResultOutputOID
 				task.frameReady, task.preparedInputOID = choreographyReplayFrameNotReady,
 					choreographyReplayMissingIdentity
@@ -514,7 +514,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			}
 			task.tip, task.offeredNode, task.queueFence, task.queueOffered = event.TaskOID, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity
 			if event.Kind == ChoreographyRetryReady {
-				task.attempt++
+				b.reopenForSignedRetryLocked(task)
 				task.frameReady, task.preparedInputOID = choreographyReplayFrameNotReady, choreographyReplayMissingIdentity
 				return nil
 			}
@@ -543,7 +543,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 		task.claim, task.cancel, task.result, task.owner, task.offeredNode = choreographyReplayMissingIdentity, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity
 		task.tip = event.TaskOID
 		if event.Kind == ChoreographyRetryReady {
-			task.attempt++
+			b.reopenForSignedRetryLocked(task)
 			task.resultOutputOID = choreographyNoAcceptedResultOutputOID
 			task.frameReady, task.preparedInputOID = choreographyReplayFrameNotReady, choreographyReplayMissingIdentity
 			return nil
@@ -590,8 +590,9 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			task.spec.LocalAuthority ||
 			task.remaining != choreographyReplayNoEdges || task.terminal || task.claim != choreographyReplayMissingIdentity ||
 			task.offeredNode != choreographyReplayMissingIdentity || task.result != choreographyReplayMissingIdentity ||
-			task.attempt != choreographyReplayFirstAttempt ||
-			task.tip != task.spec.ReservationOID || event.PriorTaskOID != task.tip ||
+			task.queueFence != choreographyReplayMissingIdentity || hasUnsettledChoreographyPickups(task) ||
+			(task.attempt != choreographyReplayFirstAttempt || task.tip != task.spec.ReservationOID) && !task.hasSignedRetryBase() ||
+			event.Attempt != task.attempt || event.PriorTaskOID != task.tip ||
 			event.GraphRootOID != b.graphRootOID || event.Node != choreographyReplayMissingIdentity ||
 			event.Package != task.spec.Package || event.Succeeded ||
 			event.BlockedBy != choreographyNoClaimCause(task.spec.Placement) ||
@@ -646,7 +647,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 		return nil
 	case ChoreographyNoClaimPackageSettled:
 		if !task.pendingNoClaim || !task.terminal || task.spec.Package == choreographyReplayMissingIdentity ||
-			event.Attempt != choreographyReplayFirstAttempt ||
+			event.Attempt != task.attempt ||
 			event.TaskOID != task.tip || event.PriorTaskOID != task.tip ||
 			event.GraphRootOID != b.graphRootOID || event.Package != task.spec.Package ||
 			(event.PackageOutcome != choreographyReplayOutcomeFailed && event.PackageOutcome != choreographyReplayMissingIdentity) ||
