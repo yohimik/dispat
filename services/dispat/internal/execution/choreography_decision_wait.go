@@ -76,9 +76,9 @@ func isUndecidedDecisionStop(err error) bool {
 }
 
 // isRunEndingDecisionStop reports whether err is either stop of a run that
-// could not store a decision: a store that refused one twice, or no decision
-// stored within the bound. A proposal answered with it is not one its node
-// settles by submitting again.
+// could not store a decision: refusals of one Claim through the 30-second
+// span, or no decision stored within the bound. The node stops resubmitting
+// a proposal answered with either stop.
 func isRunEndingDecisionStop(err error) bool {
 	return isUnstoredClaimDecisionStop(err) || isUndecidedDecisionStop(err)
 }
@@ -501,9 +501,9 @@ func (b *FirstNodeBroker) disarmDecisionWaits() {
 }
 
 // expireDecisionWait is the timer of the oldest wait. Once that wait has
-// lasted the bound, the run ends as it does when the store refuses a claim's
-// decision twice (stopOnUnwrittenClaimDecisionLocked), unless it already has
-// a fault or stopped admitting claims: one stop, one error.
+// lasted the bound, the run ends as it does when the store refuses a Claim
+// through the 30-second span. A run with a fault or closed admission keeps
+// its existing stop.
 func (b *FirstNodeBroker) expireDecisionWait(generation uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
