@@ -2523,3 +2523,10 @@ three-run check counts a pass only when all runs complete and, at full depth, th
 Python mirror. The expected count comes from the source's check calls. A source read or count failure exits non-zero.
 No mathematical claim changed. Focused checks in Mathics 10.0.1 passed, including controls for the abandoned statements
 and the unreadable source. Wolfram was outside the verification scope.
+
+## 2026-12-27: A negative control for the shared bottleneck bound
+
+The shared bottleneck check in `verify-math.wls` (block 17) keeps its two sign certificates and exact grid. It now also
+checks an overlapping schedule in which elapsed time bounds the work divided by rate and the span separately, while
+their sum exceeds elapsed time. The claim is unchanged. The check passed in Mathics 10.0.1, and replacing the maximum
+with the sum failed. Wolfram was outside the verification scope.

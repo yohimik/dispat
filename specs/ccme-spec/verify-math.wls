@@ -402,7 +402,10 @@ requireTrue[horizontalSharedBoundLabel,
       {{Q -> R (l + u), L -> l, T -> l + u + a}, {l, u, a}, {R}}},
     isCertifiedNonnegativeInCase[T - Max[Q/R, L], #] &] &&
     AllTrue[Tuples[{certificateFreeGrid, certificateGrid, certificatePositiveGrid, certificateGrid}],
-      !(#[[1]] >= #[[2]]/#[[3]] && #[[1]] >= #[[4]]) || #[[1]] >= Max[#[[2]]/#[[3]], #[[4]]] &]];
+      !(#[[1]] >= #[[2]]/#[[3]] && #[[1]] >= #[[4]]) || #[[1]] >= Max[#[[2]]/#[[3]], #[[4]]] &] &&
+    (* Negative control: positive work and span can overlap, so their sum can exceed elapsed time. *)
+    With[{work = 3, rate = 2, span = 2, elapsed = 2},
+      elapsed >= work/rate && elapsed >= span && elapsed < work/rate + span]];
 (* The system has no solution: every start that meets the three precedence
    constraints is taskStartA = e0 plus each predecessor's duration and delay
    plus a slack e1, e2 or e3 >= 0, and then the completion time less the
