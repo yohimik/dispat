@@ -1,5 +1,173 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.14 (2026-12-27)
+
+### Fixes
+
+- cite the two-machine scheduling limit in the hero ([8383cf1](https://github.com/yohimik/dispat/commit/8383cf1d759b384f38e476946e27f23058e2396c)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Explain why even two identical machines can make the fastest
+  nonpreemptive schedule hard to find. Link to the result for
+  independent jobs from the scheduling slide.
+
+- honor existing focus and hover when the carousel loads ([e8d8e28](https://github.com/yohimik/dispat/commit/e8d8e289b9d943ce0e517d7df1631ac4cf966480)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Capture focus, hover and the motion preference when the carousel
+  hydrates. Wait for those conditions before starting automatic rotation.
+
+- add the release review carousel to the home hero ([ec25d5f](https://github.com/yohimik/dispat/commit/ec25d5f67b5953ef19e25b8ffec07c8739226a01)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Show release recovery and reproducible input token counts alongside
+  the scheduling objective. Keep the panel height steady across slides
+  and support navigation by keyboard, touch and timed rotation.
+
+- document cleanup of docker tasks after a crash ([c7629af](https://github.com/yohimik/dispat/commit/c7629af88c46bb5f317217d3feaa9c16cf542ee5)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Describe the owner labels and when a later dispat process can remove
+  containers and temporary environment files left by a dead owner.
+
+- say that a task nobody claimed holds no slot ([ac6ef94](https://github.com/yohimik/dispat/commit/ac6ef940b941c5f52e0fb2923136417dd2469960)) (by yohimik, GPT-6, Claude Fable 5.2)
+  The page said an unclaimed compute task could be withdrawn and made
+  ready again, and that proof an unclaimed offer could no longer be
+  claimed frees a slot. Both described the explicit offer, which no
+  release runs any more: a node reserves its slot when it claims a task,
+  so an unclaimed task holds none, and a claimed task's slot is freed by
+  its result or an acknowledged cancellation.
+
+- describe stage placement as the signed task graph runs it ([1e53158](https://github.com/yohimik/dispat/commit/1e53158c6ca9259ab8dd48fb303a6bb3fdc51f4f)) (by yohimik, GPT-6, Claude Fable 5.2)
+  The architecture page said the executor asks the coordinator whether to run a
+  stage frame here or place it on another node, and that a sweep task asks the
+  coordinator to place it. The distributed execution page said the node that
+  built a package is asked first for its test, that a test frame kept on the
+  orchestrator installs nothing, that an older worker leaves a task unclaimed
+  until it is placed again, and that nodes on different releases always refuse
+  each other. Every stage frame and sweep task is a task of the signed graph that
+  a node of the run claims, the first node's own pickup installs outputs into the
+  checkout it materializes, and only a node that reads another bootstrap protocol
+  or compiles another task graph refuses the run before any task runs.
+
+- use choreographer for execution roles in the guides ([2fb441e](https://github.com/yohimik/dispat/commit/2fb441e23f356db5cb125249a091a82bccf28360)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Use choreographer for nodes that serve delegated work and orchestrator
+  for the node that starts the run. Use execution node when either role
+  can act. Explain publication, placement, admission and return-channel
+  requirements. Preserve existing links and executable examples.
+
+- document how to use the marketplace for free ([0d62c0d](https://github.com/yohimik/dispat/commit/0d62c0d4d80e80e9cf0e5f258a3e228fa41ed5bd)) (by yohimik, Claude Opus 5.5)
+  The marketplace overview now says how a project and pinned miners work for
+  free: the configuration of each side, that no wallet, RPC endpoint or
+  balance is needed, the shapes free work takes, what happens to a silent
+  miner, what a miner that also serves paid projects still reads, which
+  versions a free quorum needs, how a miner opts in or out, and what free
+  work gives up compared with bonded jobs. The mining configuration page says
+  that an unclaimed free quorum can fall back to local work.
+
+- say how a clone of a linked fleet composes and correct the fleet pages ([691fe95](https://github.com/yohimik/dispat/commit/691fe95dfa6567618bc56eaf309c09f06b11ee7f)) (by yohimik, Claude Opus 5.5)
+  The fleet pages now tell a fresh clone to run `dispat compute --init`, and the
+  CI checkout section is built around that command instead of the action's
+  `submodules` input, which leaves nested links empty and pins back-links before
+  their link commits. Status and release say what a stale linked checkout does.
+
+  Also corrected: a tag-only control fleet keeps its tags local, the next run
+  reads only tags reachable from each pin, the recoveries for a refused source or
+  control push, a command started inside an imported source, per-package release
+  commits, `$GITHUB_REPOSITORY` for sources and peers, the per-peer lock bypass,
+  W331 and E332 in the diagnostics, run hooks in a fleet, and twenty ecosystems.
+
+- say when a sweep with remote workers opens its return listener ([b5744bf](https://github.com/yohimik/dispat/commit/b5744bf4ecc661b1f885b8be40130ec6d33143d7)) (by yohimik, Claude Opus 5.5)
+  The run page said the listener opens while the plan is computed. That is
+  usual, not certain: in one traced run it started 1.8 ms after the plan
+  was fixed, and a plan that fails or an interrupt can now keep it from
+  opening at all. The page now says what is guaranteed: once the run
+  identity is durable and before anything signed is written.
+
+- say how a node's cache repairs a loose object file it finds cut ([610bbd5](https://github.com/yohimik/dispat/commit/610bbd5b3dc67dd2d2b1f39d83fc42483318f601)) (by yohimik, Claude Opus 5.5)
+  The choreographer page now says that a node writes a cut loose object of
+  its cache again when it writes the fetch itself, and that a fetch git
+  writes runs as for any repository. When git fails naming such a file,
+  the node removes it and runs the fetch again with fetch.unpackLimit=1
+  and --refetch, while each run names a file, at most 8 times. It says
+  how later fetches refetch until what a failed one removed is back, and
+  when they stop. A third open case is named: a damaged blob that a small
+  fetch git writes brings again, which git does not read. The execution
+  page says the same in short.
+
+- say what the coverage figures leave out in the docs ([43757af](https://github.com/yohimik/dispat/commit/43757afb080518c773e822a84ffaee17059aca4a)) (by yohimik, Claude Opus 5.5)
+  The coverage page, CONTRIBUTING and the integration suite's README now
+  say that the figures leave out the generated contract bindings, the
+  fake chain node and the tools module, and why. The test plan row for
+  the fake node's instrumentation no longer says its packages stay in the
+  integration denominator. The site reads the report's new excluded list
+  and names each group with its statement count under the totals; a
+  report from before the list renders as it did.
+
+- describe reading C of the distributed build comparison ([3a6ec56](https://github.com/yohimik/dispat/commit/3a6ec56701075516f8c6c39a66d9b4bc07455e6f)) (by yohimik, Claude Opus 5.5)
+
+- take each tool's figure from its fastest split or one-machine run ([e21c500](https://github.com/yohimik/dispat/commit/e21c500233a54df62aa4f1d8837f0ed7d827fbc4)) (by yohimik, Claude Opus 5.5)
+
+- read evidence repetitions and empty deliveries in mode records ([485cadb](https://github.com/yohimik/dispat/commit/485cadb65ab7979c20db4b61aa9c14ad7ea3e6f1)) (by yohimik, Claude Opus 5.5)
+
+- show how each mode row got its source and outputs ([e56cc57](https://github.com/yohimik/dispat/commit/e56cc5774bfb112e9032193fd76fbec1328562cf)) (by yohimik, Claude Opus 5.5)
+
+- name Go 1.27 and macOS 13 as the minimums in the docs ([c761f55](https://github.com/yohimik/dispat/commit/c761f55d93a815ebc416c169ce9cf2003aa1689a)) (by yohimik, Claude Opus 5.5)
+  Installing from Go source needs Go 1.27 or later now that the dispat
+  module declares it, and the macOS binaries built with Go 1.27 need macOS 13
+  Ventura or later. The getting-started page says both, and the config
+  module's page names Go 1.27 as its minimum, as its README does.
+
+- write the kit config page against kit v1.0.0-rc.2 ([27f6256](https://github.com/yohimik/dispat/commit/27f62562ca2e5fdd929799d7ac752d13be83a368)) (by yohimik, Claude Opus 5.5)
+  The Go config page's examples are now written against kit
+  v1.0.0-rc.2, the version dispat builds with. Its "Moving to kit" table
+  gives PrepareEdits its rc.2 shape, adds the error types that are now
+  built with New constructors and read through methods, and the list of
+  behaviour changes says that a refused `$ref` arrives as a typed error
+  a program can word itself.
+
+- run the gate scope of the mode campaign in the candidate lanes ([2d0dc1c](https://github.com/yohimik/dispat/commit/2d0dc1c2d128895ec263250d9ca8e15664e6b429)) (by yohimik, Claude Opus 5.5)
+
+- name the default compute topology chain in the docs ([48817cd](https://github.com/yohimik/dispat/commit/48817cdd84004ff1e768e623951636cb548fc8a9)) (by yohimik, Claude Opus 5.5)
+  The compute reference, the choreographed fleet page and CONTRIBUTING now
+  use `--topology chain`, and the compute reference says the old spelling
+  fails with a pointer. CONTRIBUTING also stops describing the joining of
+  groups at their centres, a rule the chain topology replaced.
+
+- mark hybrid and interpretation as experimental in the docs ([f1c2c4c](https://github.com/yohimik/dispat/commit/f1c2c4ce3ff9a7fae814acdef3669744e1401ba6)) (by yohimik, Claude Opus 5.5)
+  The 1.11 line puts its work into compilation. A shared admonition now
+  says on every page where a reader chooses or configures a distribution
+  mode that hybrid and interpretation are experimental, that compilation
+  is the default and the supported mode, what experimental means there,
+  and what to do. The mode list and the mode table label both modes, the
+  table recommends compilation for every workload, and the choreographer
+  page, the experiments page and the home page carousel say it in one
+  sentence.
+
+- compare distributed builds like for like in the docs ([a7a562c](https://github.com/yohimik/dispat/commit/a7a562c7fd0d891a45df0224934a4ec81d4c57e2)) (by yohimik, Claude Opus 5.5)
+  The published comparison counted an npm start for every task of Nx,
+  Lerna and Turborepo and none for dispat. The pages now say which rows
+  ran which command line, give the 3ea54315 figures in both readings,
+  npm run build for every tool and each tool's cheapest start, and state
+  that dispat finished after Turborepo in every shared cell in both.
+
+- run every mode cell tool through the same command line and its cheapest start ([270f9ef](https://github.com/yohimik/dispat/commit/270f9ef41a84aa62b7a7bcd9f8e2a47315ef2462)) (by yohimik, Claude Opus 5.5)
+  The mode cells ran dispat's holds through sh -c and every other tool's
+  through npm run build, so the comparison counted npm's start against the
+  others only. Each row now records the runner that started its tasks:
+  dispat also runs npm run build in the shared cells, Turborepo also runs
+  through bun, and Nx through nx:run-commands without npm. The report and
+  the docs table say per row what each task runs as, and the plan digest
+  check compares digests within one runner.
+
+- point the docs at kit's config library ([be8c7eb](https://github.com/yohimik/dispat/commit/be8c7eb95e5bb19f647d6ef7ad49b335eba29eec)) (by yohimik, Claude Opus 5.5)
+  The Go package pages, the API overview, the configuration overview,
+  the architecture's module map, the README and the contributing guide
+  name github.com/yohimik/kit/pkg/config as the loader dispat reads its
+  configuration with, and describe pkg/config as deprecated. The config
+  page's examples use kit's shapes, and its "Moving to kit" section
+  lists every changed shape, EnvBinding and watch.Options included, and
+  the behaviour changes a program meets.
+
+### Authors
+
+- yohimik
+- GPT-6
+- Claude Fable 5.2
+
+
 ## packages/docs/v1.11.0-rc.13 (2026-12-25)
 
 ### Fixes
