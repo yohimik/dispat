@@ -3727,18 +3727,32 @@ claimSuccessors[config_, state_, rule_] := Module[
         successor[[claimStatus]]]],
     {successor, out}];
   out];
-(* Breadth first to the depth; each new state is expanded once. *)
-claimExplore[config_, rule_, depth_] := Module[{seen, frontier, next},
-  seen = {};
+(* Bound expansion chunks separately, retaining the breadth-first level
+   barrier. Merge all successors before comparing with the visited set, so
+   expansion order and the first rejection witness are unchanged. *)
+claimExpansionBatchSize = 64;
+claimExpansionLimitSeconds = 170;
+claimExplorationTag = "claimExploration";
+claimExpandBatch[config_, rule_, states_] := CheckAbort[Check[TimeConstrained[Catch[
+  {claimPassResult, Flatten[Table[claimSuccessors[config, state, rule], {state, states}], 1]},
+  claimViolationTag], claimExpansionLimitSeconds, $TimedOut], $Failed], $Aborted];
+claimAdvanceLayer[seen_, next_] := Module[{frontier}, CheckAbort[Check[TimeConstrained[
+  frontier = Complement[next, seen];
+  {frontier, Union[seen, frontier]}, claimExpansionLimitSeconds, $TimedOut], $Failed], $Aborted]];
+claimExplore[config_, rule_, depth_] := Module[{seen = {}, frontier, next, expanded, layer}, Catch[
   frontier = {claimInitial[config]};
   Do[
-    next = Flatten[Table[claimSuccessors[config, state, rule], {state, frontier}], 1];
-    frontier = Complement[DeleteDuplicates[next], seen];
-    seen = Union[seen, frontier],
-    {depth}];
-  Length[seen]];
-claimRun[config_, rule_, depth_] := Check[TimeConstrained[Catch[
-  {claimPassResult, claimExplore[config, rule, depth]}, claimViolationTag], 170, $TimedOut], $Failed];
+    next = Flatten[Table[
+      expanded = claimExpandBatch[config, rule, states];
+      If[!MatchQ[expanded, {claimPassResult, _List}], Throw[expanded, claimExplorationTag]];
+      Last[expanded],
+      {states, finiteBatches[frontier, claimExpansionBatchSize]}], 1];
+    layer = claimAdvanceLayer[seen, next];
+    If[!MatchQ[layer, {_List, _List}], Throw[layer, claimExplorationTag]];
+    {frontier, seen} = layer,
+    {level, depth}];
+  {claimPassResult, Length[seen]}, claimExplorationTag]];
+claimRun[config_, rule_, depth_] := CheckAbort[Check[claimExplore[config, rule, depth], $Failed], $Aborted];
 (* Scripted schedules: the cases of vector 56, with the outcome the text
    requires at each decision. Every answer comes from the rule. *)
 claimAct[config_, state_, action_, rule_] := Module[{next, head, index, result},
@@ -3939,9 +3953,8 @@ claimSchedulePaths[rule_, failures_] := Module[{paths},
    can lower; budget 2: node capacity binds from the first decision. Counted
    by the Python mirror for the true rule, with the states expanded (all but
    the last level) in brackets: B 34,394 (8,209), A 90,053 (19,589), C 38,482
-   (6,542). At 1 to 3 ms per expanded state the largest run, A, takes 20 to
-   59 s against its own bound of 170 s; a broken variant stops at its first
-   rejecting run, and B, the smallest, runs first. *)
+   (6,542). A broken variant stops at its first rejecting configuration,
+   trying B first. *)
 claimChecks = {{"B", claimConfigB, 6 - claimDepthReduction}, {"A", claimConfigA, 6 - claimDepthReduction},
   {"C", claimConfigC, 5 - claimDepthReduction}};
 (* The first configuration whose search rejects rule, as {label, result}, or
@@ -3953,8 +3966,8 @@ claimSearchRejection[rule_] := Catch[
       If[!ListQ[result] || First[result] =!= claimPassResult, Throw[{check[[1]], result}, claimSearchTag]]],
     {check, claimChecks}];
   None, claimSearchTag];
-(* Results are computed in statements that print nothing and reported in
-   later ones. *)
+(* Compute results in statements that print nothing. In Mathics a Print
+   in the same statement can make Check return its failure value. *)
 claimScheduleResult = claimScheduleFailures[claimNewRule];
 requireTrue["claim admission: every schedule of vector 56 has the outcomes the text requires", If[claimScheduleResult === {}, True, {claimScheduleResult}]];
 claimReaderFailures = Select[claimReaderCases, claimReaderVerdict[#[[2]], #[[3]], #[[4]]] =!= #[[5]] &];

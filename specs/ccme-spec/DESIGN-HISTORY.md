@@ -2549,3 +2549,11 @@ in bounded batches, because Mathics can crash when `AllTrue` calls the nested lo
 two-package and 512 three-package cases passed in Mathics 10.0.1. The no-take-back variant failed both enumerations
 and the controls for ordering and take-back still passed. No claim changed. Wolfram was outside the verification
 scope.
+
+## 2026-12-27: Bounded batches in the claim admission search
+
+The claim admission search in `verify-math.wls` gives each consecutive batch of 64 states and each depth's
+visited-set update a 170-second bound. Mathics timed out when the bound covered a whole configuration.
+Each depth still expands the same ordered frontier, so the first rejection witness and the state and outcome
+counts are preserved. The six-level B search and focused witness and evaluator-failure checks passed in Mathics
+10.0.1. No claim changed. The checks have yet to run in Wolfram.
