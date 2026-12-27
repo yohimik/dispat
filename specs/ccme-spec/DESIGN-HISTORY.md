@@ -2566,3 +2566,12 @@ check confirms the same ordered partition and counts of 1,130, 525, 944, 500 and
 missing, malformed or unfinished batch fails its original assertion. The timeline lists are local to each
 enumeration. The checks establish the same claims and retain the existing controls and final count. All six
 focused folder checks passed in Mathics 10.0.1. Wolfram execution is pending.
+
+## 2026-12-27: Claim search scratch values in Mathics
+
+The claim admission enumeration in `verify-math.wls` releases scratch state when a call completes or unwinds.
+The successor builder still uses fresh names for its mutable lists, with their values scoped to the call.
+The search releases each raw successor layer after its visited-set update. Focused Mathics 10.0.1 probes
+matched the original ordered states, outcome counts and first rejection witnesses. Failure controls verified
+that aborts, timeouts and evaluator messages propagate. No claim changed. The focused checks passed in
+Mathics 10.0.1. Wolfram and the full-depth replay are pending.

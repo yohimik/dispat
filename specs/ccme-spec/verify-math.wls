@@ -3435,10 +3435,9 @@ claimReachedExpected = {3428, 1958, 12865, 6854, 9811, 103, 1008, 1240, 15998, 4
 (* Properties switched off, to show a second rejection path. *)
 claimAblated = {};
 claimReached = ConstantArray[0, Length[claimReachedNames]];
-claimCount[name_] := Module[{index},
-  index = Position[claimReachedNames, name][[1, 1]];
+claimCount[name_] := With[{index = Position[claimReachedNames, name][[1, 1]]},
   claimReached[[index]] = claimReached[[index]] + 1];
-claimInitial[config_] := Module[{tasks = Length[config[[1]]], nodes = Length[config[[3]]]},
+claimInitial[config_] := With[{tasks = Length[config[[1]]], nodes = Length[config[[3]]]},
   {Table[If[config[[1, task]] === {}, claimReady, claimWaiting], {task, tasks}],
    ConstantArray[0, tasks], ConstantArray[False, tasks], ConstantArray[0, nodes],
    ConstantArray[False, nodes], config[[5]], False, {}, {}, -1, ConstantArray[0, 5]}];
@@ -3451,15 +3450,12 @@ claimWithinCapacity[config_, state_] := claimBudgetUsed[state] <= config[[4]] &&
 claimInflightCount[state_] := Count[state[[claimProposals]], {_, _, _, _, _, _, claimInflight}];
 claimOutstanding[state_, node_] := claimNodeUsed[state, node] +
   Count[state[[claimProposals]], {_, node, _, _, _, _, claimInflight}];
-claimAppend[state_, event_] := Module[{next},
-  next = state;
-  next[[claimLedger]] = Append[state[[claimLedger]], event];
-  next];
+(* Construct new states without changing the state the caller still reads. *)
+claimAppend[state_, event_] := ReplacePart[state,
+  claimLedger -> Append[state[[claimLedger]], event]];
 (* The first node signs task's preparation: a ledger event naming the task. *)
-claimPrepareEvent[state_, task_] := Module[{next},
-  next = state;
-  next[[claimPrepared, task]] = True;
-  claimAppend[next, {claimPrepareKind, task, 0, 0}]];
+claimPrepareEvent[state_, task_] := claimAppend[
+  ReplacePart[state, {claimPrepared, task} -> True], {claimPrepareKind, task, 0, 0}];
 (* The canonical dependencies of the text. *)
 claimIsDependency[event_, task_, node_] :=
   (event[[2]] == task && event[[1]] =!= claimRefuseKind) ||
@@ -3475,86 +3471,87 @@ claimRuleNames[event_, task_, node_, rule_] := Which[
     !MemberQ[{"no-node-dependency", "node-mark-only-dropped"}, rule],
   event[[1]] === claimStopKind, !MemberQ[{"no-run-dependency", "stop-not-run-dependency"}, rule],
   True, False];
-(* Positions bound + 1 to the head; a restart that does not rebuild the
+(* Scope scratch values to calls so Mathics releases them on return or unwind.
+   Positions bound + 1 to the head; a restart that does not rebuild the
    marks sees only the events after it, or none of the membership events
    before it. *)
-claimRuleDependency[state_, task_, node_, bound_, rule_] := Module[
-  {first = bound + 1, ledger, restart = state[[claimRestart]]},
-  ledger = state[[claimLedger]];
-  If[rule === "restart-forgets-marks" && restart >= 0, first = Max[first, restart + 1]];
-  AnyTrue[Range[first, Length[ledger]],
-    claimRuleNames[ledger[[#]], task, node, rule] &&
-      !(rule === "restart-forgets-node-marks" && ledger[[#, 1]] === claimMemberKind && # <= restart) &]];
+claimRuleDependency[state_, task_, node_, bound_, rule_] := Block[
+  {dependencyFirst = bound + 1, dependencyLedger, dependencyRestart = state[[claimRestart]]},
+  dependencyLedger = state[[claimLedger]];
+  If[rule === "restart-forgets-marks" && dependencyRestart >= 0, dependencyFirst = Max[dependencyFirst, dependencyRestart + 1]];
+  AnyTrue[Range[dependencyFirst, Length[dependencyLedger]],
+    claimRuleNames[dependencyLedger[[#]], task, node, rule] &&
+      !(rule === "restart-forgets-node-marks" && dependencyLedger[[#, 1]] === claimMemberKind && # <= dependencyRestart) &]];
 (* The identity lookup: proposal index's written refusal or its claim in the
    ledger, answered again, or None. A restart that does not rebuild the index
    sees only the refusals written after it; the other variants look only
    among refusals, or match by task and node. *)
-claimLookup[state_, proposal_, index_, rule_] := Module[{ledger, restart, byTaskAndNode, refused, claimed},
-  ledger = state[[claimLedger]];
-  restart = state[[claimRestart]];
-  byTaskAndNode = rule === "lookup-by-task-and-node";
-  refused = AnyTrue[
-    Range[If[rule === "restart-forgets-refusals" && restart >= 0, restart + 1, 1], Length[ledger]],
-    ledger[[#, 1]] === claimRefuseKind && If[byTaskAndNode,
-      ledger[[#, 2]] == proposal[[1]] && ledger[[#, 3]] == proposal[[2]], ledger[[#, 4]] == index] &];
-  claimed = rule =!= "lookup-refusals-only" && AnyTrue[
-    Range[If[rule === "restart-forgets-claims" && restart >= 0, restart + 1, 1], Length[ledger]],
-    ledger[[#, 1]] === claimClaimKind && If[byTaskAndNode,
-      ledger[[#, 2]] == proposal[[1]] && ledger[[#, 3]] == proposal[[2]], ledger[[#, 4]] == index] &];
-  Which[refused, {claimWritten, claimAgainEffect}, claimed, {claimAdmit, claimAgainEffect}, True, None]];
+claimLookup[state_, proposal_, index_, rule_] := Block[{lookupLedger, lookupRestart, lookupByTaskAndNode, lookupRefused, lookupClaimed},
+  lookupLedger = state[[claimLedger]];
+  lookupRestart = state[[claimRestart]];
+  lookupByTaskAndNode = rule === "lookup-by-task-and-node";
+  lookupRefused = AnyTrue[
+    Range[If[rule === "restart-forgets-refusals" && lookupRestart >= 0, lookupRestart + 1, 1], Length[lookupLedger]],
+    lookupLedger[[#, 1]] === claimRefuseKind && If[lookupByTaskAndNode,
+      lookupLedger[[#, 2]] == proposal[[1]] && lookupLedger[[#, 3]] == proposal[[2]], lookupLedger[[#, 4]] == index] &];
+  lookupClaimed = rule =!= "lookup-refusals-only" && AnyTrue[
+    Range[If[rule === "restart-forgets-claims" && lookupRestart >= 0, lookupRestart + 1, 1], Length[lookupLedger]],
+    lookupLedger[[#, 1]] === claimClaimKind && If[lookupByTaskAndNode,
+      lookupLedger[[#, 2]] == proposal[[1]] && lookupLedger[[#, 3]] == proposal[[2]], lookupLedger[[#, 4]] == index] &];
+  Which[lookupRefused, {claimWritten, claimAgainEffect}, lookupClaimed, {claimAdmit, claimAgainEffect}, True, None]];
 (* The answer to proposal index; index 0 is a proposal with no identity of
    its own, the refreshed probe. *)
-claimDecide[config_, state_, proposal_, index_, rule_] := Module[
-  {task = proposal[[1]], node = proposal[[2]], bound = proposal[[3]], head, depends, later,
-   written, status, found},
-  head = Length[state[[claimLedger]]];
+claimDecide[config_, state_, proposal_, index_, rule_] := Block[
+  {decisionTask = proposal[[1]], decisionNode = proposal[[2]], decisionBound = proposal[[3]], decisionHead, decisionDepends, decisionLater,
+   decisionWritten, decisionStatus, decisionFound},
+  decisionHead = Length[state[[claimLedger]]];
   Catch[
     If[index > 0 && rule =!= "lookup-after-stale",
-      found = claimLookup[state, proposal, index, rule];
-      If[found =!= None, Throw[found, claimDecisionTag]]];
+      decisionFound = claimLookup[state, proposal, index, rule];
+      If[decisionFound =!= None, Throw[decisionFound, claimDecisionTag]]];
     If[rule === claimOldRule,
-      If[bound != head, Throw[{claimStale, claimNone}, claimDecisionTag]],
-      If[bound < 0 || bound > head,
+      If[decisionBound != decisionHead, Throw[{claimStale, claimNone}, claimDecisionTag]],
+      If[decisionBound < 0 || decisionBound > decisionHead,
         If[rule =!= "accept-foreign-position", Throw[{claimStale, claimNone}, claimDecisionTag]],
-        depends = claimRuleDependency[state, task, node, bound, rule];
-        If[rule === "inverted-dependencies", depends = bound != head && !depends];
-        If[rule === "restart-floor" && 0 <= bound < state[[claimRestart]], depends = True];
-        If[depends, Throw[{claimStale, claimNone}, claimDecisionTag]]]];
+        decisionDepends = claimRuleDependency[state, decisionTask, decisionNode, decisionBound, rule];
+        If[rule === "inverted-dependencies", decisionDepends = decisionBound != decisionHead && !decisionDepends];
+        If[rule === "restart-floor" && 0 <= decisionBound < state[[claimRestart]], decisionDepends = True];
+        If[decisionDepends, Throw[{claimStale, claimNone}, claimDecisionTag]]]];
     If[index > 0 && rule === "lookup-after-stale",
-      found = claimLookup[state, proposal, index, rule];
-      If[found =!= None, Throw[found, claimDecisionTag]]];
-    later = bound != head;
-    If[later && rule === "decline-earlier", Throw[{claimWritten, "decline"}, claimDecisionTag]];
-    written = If[later && rule === "derived-capacity-refusal" ||
-        !later && rule === "head-refusal-unwritten", claimStale, claimWritten];
+      decisionFound = claimLookup[state, proposal, index, rule];
+      If[decisionFound =!= None, Throw[decisionFound, claimDecisionTag]]];
+    decisionLater = decisionBound != decisionHead;
+    If[decisionLater && rule === "decline-earlier", Throw[{claimWritten, "decline"}, claimDecisionTag]];
+    decisionWritten = If[decisionLater && rule === "derived-capacity-refusal" ||
+        !decisionLater && rule === "head-refusal-unwritten", claimStale, claimWritten];
     If[rule =!= "no-node-dependency" &&
-        (state[[claimDraining, node]] || state[[claimEpoch, node]] != proposal[[5]]),
+        (state[[claimDraining, decisionNode]] || state[[claimEpoch, decisionNode]] != proposal[[5]]),
       Throw[{claimError, claimNone}, claimDecisionTag]];
-    status = state[[claimStatus, task]];
-    If[status == claimWaiting, Throw[{written, "not ready"}, claimDecisionTag]];
+    decisionStatus = state[[claimStatus, decisionTask]];
+    If[decisionStatus == claimWaiting, Throw[{decisionWritten, "not ready"}, claimDecisionTag]];
     If[rule =!= "no-run-dependency" && state[[claimStopping]],
-      Throw[{written, "stopping"}, claimDecisionTag]];
+      Throw[{decisionWritten, "stopping"}, claimDecisionTag]];
     If[rule =!= "no-task-dependency" &&
-        (status == claimTerminal || status >= 1 || state[[claimTip, task]] != proposal[[4]]),
-      Throw[{written, "busy"}, claimDecisionTag]];
+        (decisionStatus == claimTerminal || decisionStatus >= 1 || state[[claimTip, decisionTask]] != proposal[[4]]),
+      Throw[{decisionWritten, "busy"}, claimDecisionTag]];
     If[rule =!= "no-capacity",
-      If[claimBudgetUsed[state] + 1 > config[[4]], Throw[{written, claimBudgetEffect}, claimDecisionTag]];
-      If[rule =!= "no-node-capacity" && claimNodeUsed[state, node] + 1 > state[[claimCapacity, node]],
-        Throw[{written, claimNodeCapacityEffect}, claimDecisionTag]]];
-    If[config[[2, task]],
-      If[!state[[claimPrepared, task]], Throw[{claimStale, claimPrepareEffect}, claimDecisionTag]];
-      If[proposal[[6]] =!= state[[claimPrepared, task]], Throw[{claimError, claimNone}, claimDecisionTag]]];
+      If[claimBudgetUsed[state] + 1 > config[[4]], Throw[{decisionWritten, claimBudgetEffect}, claimDecisionTag]];
+      If[rule =!= "no-node-capacity" && claimNodeUsed[state, decisionNode] + 1 > state[[claimCapacity, decisionNode]],
+        Throw[{decisionWritten, claimNodeCapacityEffect}, claimDecisionTag]]];
+    If[config[[2, decisionTask]],
+      If[!state[[claimPrepared, decisionTask]], Throw[{claimStale, claimPrepareEffect}, claimDecisionTag]];
+      If[proposal[[6]] =!= state[[claimPrepared, decisionTask]], Throw[{claimError, claimNone}, claimDecisionTag]]];
     {claimAdmit, claimNone},
     claimDecisionTag]];
 claimFail[message_, proposal_] := If[!MemberQ[claimAblated, message],
   Throw[{message, proposal}, claimViolationTag]];
 (* The node's feed rule: its own refusal event, or the first dependency event
    after its bound position when that is not its own claim. *)
-claimSettledRefused[state_, index_, proposal_] := Module[{first},
+claimSettledRefused[state_, index_, proposal_] := Block[{firstDependency},
   If[AnyTrue[state[[claimLedger]], #[[1]] === claimRefuseKind && #[[4]] == index &], True,
     If[proposal[[3]] < 0, False,
-      first = claimCanonicalDependency[state, proposal[[1]], proposal[[2]], proposal[[3]]];
-      first =!= {} && !(first[[1, 1]] === claimClaimKind && first[[1, 4]] == index)]]];
+      firstDependency = claimCanonicalDependency[state, proposal[[1]], proposal[[2]], proposal[[3]]];
+      firstDependency =!= {} && !(firstDependency[[1, 1]] === claimClaimKind && firstDependency[[1, 4]] == index)]]];
 (* A reader accepts each claim: no earlier claim or refusal of its task binds
    its proposal ID (ids[[k]] for proposal k) with another proposal, its bound
    position is one before it, no earlier refusal event binds its proposal,
@@ -3562,197 +3559,202 @@ claimSettledRefused[state_, index_, proposal_] := Module[{first},
    claim (none when the claim follows it directly, Range then being empty). *)
 claimCheckReader[state_, ids_] := Do[
   If[state[[claimLedger, position, 1]] === claimClaimKind,
-    Module[{proposal},
-      proposal = state[[claimProposals, state[[claimLedger, position, 4]]]];
+    Block[{readerProposal},
+      readerProposal = state[[claimProposals, state[[claimLedger, position, 4]]]];
       If[AnyTrue[Range[1, position - 1],
           MemberQ[{claimClaimKind, claimRefuseKind}, state[[claimLedger, #, 1]]] &&
             state[[claimLedger, #, 2]] == state[[claimLedger, position, 2]] &&
             state[[claimLedger, #, 4]] != state[[claimLedger, position, 4]] &&
             ids[[state[[claimLedger, #, 4]]]] == ids[[state[[claimLedger, position, 4]]]] &],
         claimFail["a reader rejects a claim under a proposal ID an earlier claim or refusal of its task binds",
-          proposal]];
-      If[!(0 <= proposal[[3]] < position),
-        claimFail["a reader rejects an admitted claim: its bound position is not one before it", proposal]];
+          readerProposal]];
+      If[!(0 <= readerProposal[[3]] < position),
+        claimFail["a reader rejects an admitted claim: its bound position is not one before it", readerProposal]];
       If[AnyTrue[Range[1, position - 1], state[[claimLedger, #, 1]] === claimRefuseKind &&
           state[[claimLedger, #, 4]] == state[[claimLedger, position, 4]] &],
-        claimFail["a reader rejects a claim of a proposal an earlier refusal event binds", proposal]];
-      If[AnyTrue[Range[Max[proposal[[3]] + 1, 1], position - 1],
-          claimIsDependency[state[[claimLedger, #]], proposal[[1]], proposal[[2]]] &],
-        claimFail["a reader rejects an admitted claim", proposal]]]],
+        claimFail["a reader rejects a claim of a proposal an earlier refusal event binds", readerProposal]];
+      If[AnyTrue[Range[Max[readerProposal[[3]] + 1, 1], position - 1],
+          claimIsDependency[state[[claimLedger, #]], readerProposal[[1]], readerProposal[[2]]] &],
+        claimFail["a reader rejects an admitted claim", readerProposal]]]],
   {position, Length[state[[claimLedger]]]}];
 (* The next state after deciding proposal index, or Null for an admitted one
    the rule answers with its receipt again and for a written refusal the rule
    gives again. *)
-claimHandle[config_, state_, index_, rule_] := Module[
-  {proposal, task, node, bound, head, outcome, effect, isPosition, dependency, fresh, next},
-  proposal = state[[claimProposals, index]];
-  task = proposal[[1]]; node = proposal[[2]]; bound = proposal[[3]];
-  head = Length[state[[claimLedger]]];
+claimHandle[config_, state_, index_, rule_] := Block[
+  {handledProposal, handledTask, handledNode, handledBound, handledHead, handledOutcome, handledEffect, handledIsPosition, handledDependency, handledFresh, handledNext},
+  handledProposal = state[[claimProposals, index]];
+  handledTask = handledProposal[[1]]; handledNode = handledProposal[[2]]; handledBound = handledProposal[[3]];
+  handledHead = Length[state[[claimLedger]]];
   Catch[
-    {outcome, effect} = claimDecide[config, state, proposal, index, rule];
-    If[proposal[[7]] == claimAccepted,
-      If[{outcome, effect} === {claimAdmit, claimAgainEffect},
+    {handledOutcome, handledEffect} = claimDecide[config, state, handledProposal, index, rule];
+    If[handledProposal[[7]] == claimAccepted,
+      If[{handledOutcome, handledEffect} === {claimAdmit, claimAgainEffect},
         claimCount["admitted again"];
         Throw[Null, claimHandleTag]];
-      claimFail["an admitted proposal delivered again got another answer", proposal]];
-    If[proposal[[7]] == claimWrittenState,
-      If[{outcome, effect} === {claimWritten, claimAgainEffect},
+      claimFail["an admitted proposal delivered again got another answer", handledProposal]];
+    If[handledProposal[[7]] == claimWrittenState,
+      If[{handledOutcome, handledEffect} === {claimWritten, claimAgainEffect},
         claimCount["written again"];
         Throw[Null, claimHandleTag]];
-      claimFail["a proposal refused in writing got another answer when delivered again", proposal]];
-    If[effect === claimAgainEffect, claimFail["a proposal got the answer given to another proposal", proposal]];
+      claimFail["a proposal refused in writing got another answer when delivered again", handledProposal]];
+    If[handledEffect === claimAgainEffect, claimFail["a proposal got the answer given to another proposal", handledProposal]];
     (* A preparation the first node signs at its decision is written before
        its answer, so the properties read the ledger with it. *)
-    next = If[effect === claimPrepareEffect, claimPrepareEvent[state, task], state];
-    isPosition = 0 <= bound <= head;
-    dependency = If[isPosition, claimCanonicalDependency[next, task, node, bound], {}];
-    If[(!isPosition || dependency =!= {}) && outcome =!= claimStale,
-      claimFail["a proposal the text says MUST be refused as stale was not", proposal]];
-    If[isPosition && dependency === {} && outcome === claimStale,
-      claimFail["a proposal no dependency event follows was declined without a written refusal", proposal]];
-    If[isPosition && dependency === {} && outcome =!= claimAdmit && rule =!= claimOldRule &&
-        First[claimDecide[config, state, {task, node, head, state[[claimTip, task]], state[[claimEpoch, node]],
-          state[[claimPrepared, task]]}, 0, claimOldRule]] === claimAdmit,
-      claimFail["a proposal no dependency event follows was not admitted though it passes validation", proposal]];
-    If[outcome === claimError, claimFail["an honest proposal got no signed answer", proposal]];
-    If[bound == head && rule =!= claimOldRule &&
-        claimDecide[config, state, proposal, index, claimOldRule] =!= {outcome, effect},
-      claimFail["decision at the bound head differs from the old rule", proposal]];
+    handledNext = If[handledEffect === claimPrepareEffect, claimPrepareEvent[state, handledTask], state];
+    handledIsPosition = 0 <= handledBound <= handledHead;
+    handledDependency = If[handledIsPosition, claimCanonicalDependency[handledNext, handledTask, handledNode, handledBound], {}];
+    If[(!handledIsPosition || handledDependency =!= {}) && handledOutcome =!= claimStale,
+      claimFail["a proposal the text says MUST be refused as stale was not", handledProposal]];
+    If[handledIsPosition && handledDependency === {} && handledOutcome === claimStale,
+      claimFail["a proposal no dependency event follows was declined without a written refusal", handledProposal]];
+    If[handledIsPosition && handledDependency === {} && handledOutcome =!= claimAdmit && rule =!= claimOldRule &&
+        First[claimDecide[config, state, {handledTask, handledNode, handledHead, state[[claimTip, handledTask]], state[[claimEpoch, handledNode]],
+          state[[claimPrepared, handledTask]]}, 0, claimOldRule]] === claimAdmit,
+      claimFail["a proposal no dependency event follows was not admitted though it passes validation", handledProposal]];
+    If[handledOutcome === claimError, claimFail["an honest proposal got no signed answer", handledProposal]];
+    If[handledBound == handledHead && rule =!= claimOldRule &&
+        claimDecide[config, state, handledProposal, index, claimOldRule] =!= {handledOutcome, handledEffect},
+      claimFail["decision at the bound head differs from the old rule", handledProposal]];
     Which[
-      outcome === claimAdmit,
-        If[proposal[[7]] != claimInflight, claimFail["a refused proposal was later admitted", proposal]];
-        fresh = {state[[claimTip, task]], state[[claimEpoch, node]], state[[claimPrepared, task]]};
-        If[fresh =!= proposal[[{4, 5, 6}]], claimFail["binding differs from a refresh at the head", proposal]];
-        If[First[claimDecide[config, state, Join[{task, node, head}, fresh], 0, claimOldRule]] =!= claimAdmit,
-          claimFail["a refreshed proposal would be refused", proposal]];
-        If[state[[claimStatus, task]] != claimReady, claimFail["second claim of a task", proposal]];
-        If[state[[claimStopping]] || state[[claimDraining, node]],
-          claimFail["claim after stopping or by a draining node", proposal]];
-        If[claimNodeUsed[state, node] + 1 > state[[claimCapacity, node]],
-          claimFail["node capacity exceeded", proposal]];
-        If[claimBudgetUsed[state] + 1 > config[[4]], claimFail["run budget exceeded", proposal]];
-        If[bound != head, claimCount["later-head admission"]];
-        If[config[[1, task]] =!= {}, claimCount["successor admitted"]];
-        next[[claimStatus, task]] = node;
-        next[[claimTip, task]] = next[[claimTip, task]] + 1;
-        next = claimAppend[next, {claimClaimKind, task, node, index}];
-        next[[claimProposals, index, 7]] = claimAccepted;
-        claimCheckReader[next, Range[Length[next[[claimProposals]]]]],
-      outcome === claimWritten,
-        If[claimDecide[config, state, {task, node, head, state[[claimTip, task]], state[[claimEpoch, node]],
-            state[[claimPrepared, task]]}, 0, claimOldRule] =!= {claimWritten, effect},
-          claimFail["a written refusal names no reason that validation on the current state gives", proposal]];
+      handledOutcome === claimAdmit,
+        If[handledProposal[[7]] != claimInflight, claimFail["a refused proposal was later admitted", handledProposal]];
+        handledFresh = {state[[claimTip, handledTask]], state[[claimEpoch, handledNode]], state[[claimPrepared, handledTask]]};
+        If[handledFresh =!= handledProposal[[{4, 5, 6}]], claimFail["binding differs from a refresh at the head", handledProposal]];
+        If[First[claimDecide[config, state, Join[{handledTask, handledNode, handledHead}, handledFresh], 0, claimOldRule]] =!= claimAdmit,
+          claimFail["a refreshed proposal would be refused", handledProposal]];
+        If[state[[claimStatus, handledTask]] != claimReady, claimFail["second claim of a task", handledProposal]];
+        If[state[[claimStopping]] || state[[claimDraining, handledNode]],
+          claimFail["claim after stopping or by a draining node", handledProposal]];
+        If[claimNodeUsed[state, handledNode] + 1 > state[[claimCapacity, handledNode]],
+          claimFail["node capacity exceeded", handledProposal]];
+        If[claimBudgetUsed[state] + 1 > config[[4]], claimFail["run budget exceeded", handledProposal]];
+        If[handledBound != handledHead, claimCount["later-head admission"]];
+        If[config[[1, handledTask]] =!= {}, claimCount["successor admitted"]];
+        handledNext = ReplacePart[handledNext, {{claimStatus, handledTask} -> handledNode,
+          {claimTip, handledTask} -> handledNext[[claimTip, handledTask]] + 1}];
+        handledNext = claimAppend[handledNext, {claimClaimKind, handledTask, handledNode, index}];
+        handledNext = ReplacePart[handledNext, {claimProposals, index, 7} -> claimAccepted];
+        claimCheckReader[handledNext, Range[Length[handledNext[[claimProposals]]]]],
+      handledOutcome === claimWritten,
+        If[claimDecide[config, state, {handledTask, handledNode, handledHead, state[[claimTip, handledTask]], state[[claimEpoch, handledNode]],
+            state[[claimPrepared, handledTask]]}, 0, claimOldRule] =!= {claimWritten, handledEffect},
+          claimFail["a written refusal names no reason that validation on the current state gives", handledProposal]];
         If[AnyTrue[state[[claimLedger]], #[[1]] === claimRefuseKind && #[[4]] == index &],
-          claimFail["a proposal was refused in writing twice", proposal]];
-        If[effect === claimBudgetEffect, claimCount["written budget"]];
-        If[effect === claimNodeCapacityEffect, claimCount["written node capacity"]];
-        If[rule =!= "refusal-not-an-event", next = claimAppend[next, {claimRefuseKind, task, node, index}]];
-        next[[claimProposals, index, 7]] = claimWrittenState;
-        If[!AnyTrue[next[[claimLedger]], #[[1]] === claimRefuseKind && #[[4]] == index &],
-          claimFail["a written refusal is no ledger event", proposal]],
+          claimFail["a proposal was refused in writing twice", handledProposal]];
+        If[handledEffect === claimBudgetEffect, claimCount["written budget"]];
+        If[handledEffect === claimNodeCapacityEffect, claimCount["written node capacity"]];
+        If[rule =!= "refusal-not-an-event", handledNext = claimAppend[handledNext, {claimRefuseKind, handledTask, handledNode, index}]];
+        handledNext = ReplacePart[handledNext, {claimProposals, index, 7} -> claimWrittenState];
+        If[!AnyTrue[handledNext[[claimLedger]], #[[1]] === claimRefuseKind && #[[4]] == index &],
+          claimFail["a written refusal is no ledger event", handledProposal]],
       True,
         Which[
-          effect === claimPrepareEffect, claimCount["stale preparation"],
-          !isPosition, claimCount["stale position"],
-          dependency =!= {},
-            claimCount[Which[dependency[[1, 1]] === claimMemberKind, "stale membership",
-              dependency[[1, 1]] === claimStopKind, "stale run", True, "stale task"]]];
-        next[[claimProposals, index, 7]] = claimDerived];
+          handledEffect === claimPrepareEffect, claimCount["stale preparation"],
+          !handledIsPosition, claimCount["stale position"],
+          handledDependency =!= {},
+            claimCount[Which[handledDependency[[1, 1]] === claimMemberKind, "stale membership",
+              handledDependency[[1, 1]] === claimStopKind, "stale run", True, "stale task"]]];
+        handledNext = ReplacePart[handledNext, {claimProposals, index, 7} -> claimDerived]];
     Do[
-      If[next[[claimProposals, other, 7]] == claimAccepted &&
-          claimSettledRefused[next, other, next[[claimProposals, other]]],
+      If[handledNext[[claimProposals, other, 7]] == claimAccepted &&
+          claimSettledRefused[handledNext, other, handledNext[[claimProposals, other]]],
         claimFail["the node's feed rule settles an admitted proposal as refused",
-          next[[claimProposals, other]]]],
-      {other, Length[next[[claimProposals]]]}];
-    next,
+          handledNext[[claimProposals, other]]]],
+      {other, Length[handledNext[[claimProposals]]]}];
+    handledNext,
     claimHandleTag]];
 (* A capacity decrease of node by one, a membership event, never below the
    claims the node holds (section 28.4). *)
 claimDecreaseAllowed[state_, node_] := state[[claimCapacity, node]] > 1 &&
   state[[claimCapacity, node]] - 1 >= claimNodeUsed[state, node];
-claimDecrease[state_, node_] := Module[{next},
-  next = state;
-  next[[claimCapacity, node]] = next[[claimCapacity, node]] - 1;
-  next[[claimEpoch, node]] = next[[claimEpoch, node]] + 1;
-  claimAppend[next, {claimMemberKind, 0, node, 0}]];
+claimDecrease[state_, node_] := claimAppend[ReplacePart[state,
+  {{claimCapacity, node} -> state[[claimCapacity, node]] - 1,
+   {claimEpoch, node} -> state[[claimEpoch, node]] + 1}], {claimMemberKind, 0, node, 0}];
+(* Mathics needs fresh names for the mutable successor lists. Pass those
+   exact names through a held helper so Block restores their definitions. *)
+SetAttributes[claimSuccessorScratch, HoldAll];
+claimSuccessorScratch[locals_List, body_] := Block[locals, body];
 claimSuccessors[config_, state_, rule_] := Module[
-  {out, next, result, head = Length[state[[claimLedger]]],
-   tasks = Length[config[[1]]], nodes = Length[config[[3]]]},
-  out = {};
-  Do[
-    If[!state[[claimDraining, node]] && !state[[claimStopping]],
-      Do[
-        If[state[[claimStatus, task]] == claimReady && claimInflightCount[state] < claimMaximumInflight &&
-            claimOutstanding[state, node] < config[[3, node]] &&
-            !MemberQ[state[[claimProposals]], {task, node, _, _, _, _, claimInflight}],
-          next = state;
-          next[[claimProposals]] = Append[state[[claimProposals]],
-            {task, node, head, state[[claimTip, task]], state[[claimEpoch, node]],
-             state[[claimPrepared, task]], claimInflight}];
-          AppendTo[out, next]],
-        {task, tasks}]],
-    {node, nodes}];
-  If[state[[claimUsed, claimUsedForeign]] < 1 && claimInflightCount[state] < claimMaximumInflight,
-    next = state;
-    next[[claimProposals]] = Append[state[[claimProposals]],
-      {1, 1, -1, state[[claimTip, 1]], state[[claimEpoch, 1]], state[[claimPrepared, 1]], claimInflight}];
-    next[[claimUsed, claimUsedForeign]] = 1;
-    AppendTo[out, next]];
-  Do[
-    result = claimHandle[config, state, index, rule];
-    If[result =!= Null, AppendTo[out, result]],
-    {index, Length[state[[claimProposals]]]}];
-  Do[
-    If[config[[2, task]] && state[[claimStatus, task]] == claimReady && !state[[claimPrepared, task]],
-      AppendTo[out, claimPrepareEvent[state, task]]];
-    If[1 <= state[[claimStatus, task]] < claimTerminal,
-      next = state;
-      next[[claimStatus, task]] = claimTerminal;
-      next[[claimTip, task]] = next[[claimTip, task]] + 1;
-      next = claimAppend[next, {claimTerminalKind, task, 0, 0}];
-      Do[
-        If[next[[claimStatus, child]] == claimWaiting &&
-            AllTrue[config[[1, child]], next[[claimStatus, #]] == claimTerminal &],
-          next[[claimStatus, child]] = claimReady],
-        {child, tasks}];
-      AppendTo[out, next]],
-    {task, tasks}];
-  Do[
-    If[state[[claimUsed, claimUsedEpoch]] < 1,
-      next = state;
-      next[[claimEpoch, node]] = next[[claimEpoch, node]] + 1;
-      next[[claimUsed, claimUsedEpoch]] = 1;
-      AppendTo[out, claimAppend[next, {claimMemberKind, 0, node, 0}]]];
-    If[state[[claimUsed, claimUsedCapacity]] < 1 && claimDecreaseAllowed[state, node],
-      next = claimDecrease[state, node];
-      next[[claimUsed, claimUsedCapacity]] = 1;
-      AppendTo[out, next]];
-    If[!state[[claimDraining, node]],
-      next = state;
-      next[[claimDraining, node]] = True;
-      AppendTo[out, claimAppend[next, {claimMemberKind, 0, node, 0}]]],
-    {node, nodes}];
-  If[!state[[claimStopping]],
-    next = state;
-    next[[claimStopping]] = True;
-    AppendTo[out, claimAppend[next, {claimStopKind, 0, 0, 0}]]];
-  If[state[[claimUsed, claimUsedOther]] < 1,
-    next = state;
-    next[[claimUsed, claimUsedOther]] = 1;
-    AppendTo[out, claimAppend[next, {claimOtherKind, 0, 0, 0}]]];
-  If[state[[claimUsed, claimUsedRestart]] < 1 &&
-      AnyTrue[state[[claimProposals]], #[[7]] != claimInflight &],
-    next = state;
-    next[[claimUsed, claimUsedRestart]] = 1;
-    next[[claimRestart]] = head;
-    claimCount["restart"];
-    AppendTo[out, next]];
-  Do[
-    If[!claimWithinCapacity[config, successor],
-      claimFail["a state holds more claims than a node's admitted capacity or the run budget",
-        successor[[claimStatus]]]],
-    {successor, out}];
-  out];
+  {claimSuccessorStates, claimSuccessorNext, claimSuccessorDecision, claimSuccessorHead,
+   claimSuccessorTasks, claimSuccessorNodes},
+  claimSuccessorScratch[
+    {claimSuccessorStates, claimSuccessorNext, claimSuccessorDecision, claimSuccessorHead = Length[state[[claimLedger]]],
+     claimSuccessorTasks = Length[config[[1]]], claimSuccessorNodes = Length[config[[3]]]},
+    claimSuccessorStates = {};
+    Do[
+      If[!state[[claimDraining, node]] && !state[[claimStopping]],
+        Do[
+          If[state[[claimStatus, task]] == claimReady && claimInflightCount[state] < claimMaximumInflight &&
+              claimOutstanding[state, node] < config[[3, node]] &&
+              !MemberQ[state[[claimProposals]], {task, node, _, _, _, _, claimInflight}],
+            claimSuccessorNext = state;
+            claimSuccessorNext[[claimProposals]] = Append[state[[claimProposals]],
+              {task, node, claimSuccessorHead, state[[claimTip, task]], state[[claimEpoch, node]],
+               state[[claimPrepared, task]], claimInflight}];
+            AppendTo[claimSuccessorStates, claimSuccessorNext]],
+          {task, claimSuccessorTasks}]],
+      {node, claimSuccessorNodes}];
+    If[state[[claimUsed, claimUsedForeign]] < 1 && claimInflightCount[state] < claimMaximumInflight,
+      claimSuccessorNext = state;
+      claimSuccessorNext[[claimProposals]] = Append[state[[claimProposals]],
+        {1, 1, -1, state[[claimTip, 1]], state[[claimEpoch, 1]], state[[claimPrepared, 1]], claimInflight}];
+      claimSuccessorNext[[claimUsed, claimUsedForeign]] = 1;
+      AppendTo[claimSuccessorStates, claimSuccessorNext]];
+    Do[
+      claimSuccessorDecision = claimHandle[config, state, index, rule];
+      If[claimSuccessorDecision =!= Null, AppendTo[claimSuccessorStates, claimSuccessorDecision]],
+      {index, Length[state[[claimProposals]]]}];
+    Do[
+      If[config[[2, task]] && state[[claimStatus, task]] == claimReady && !state[[claimPrepared, task]],
+        AppendTo[claimSuccessorStates, claimPrepareEvent[state, task]]];
+      If[1 <= state[[claimStatus, task]] < claimTerminal,
+        claimSuccessorNext = state;
+        claimSuccessorNext[[claimStatus, task]] = claimTerminal;
+        claimSuccessorNext[[claimTip, task]] = claimSuccessorNext[[claimTip, task]] + 1;
+        claimSuccessorNext = claimAppend[claimSuccessorNext, {claimTerminalKind, task, 0, 0}];
+        Do[
+          If[claimSuccessorNext[[claimStatus, child]] == claimWaiting &&
+              AllTrue[config[[1, child]], claimSuccessorNext[[claimStatus, #]] == claimTerminal &],
+            claimSuccessorNext[[claimStatus, child]] = claimReady],
+          {child, claimSuccessorTasks}];
+        AppendTo[claimSuccessorStates, claimSuccessorNext]],
+      {task, claimSuccessorTasks}];
+    Do[
+      If[state[[claimUsed, claimUsedEpoch]] < 1,
+        claimSuccessorNext = state;
+        claimSuccessorNext[[claimEpoch, node]] = claimSuccessorNext[[claimEpoch, node]] + 1;
+        claimSuccessorNext[[claimUsed, claimUsedEpoch]] = 1;
+        AppendTo[claimSuccessorStates, claimAppend[claimSuccessorNext, {claimMemberKind, 0, node, 0}]]];
+      If[state[[claimUsed, claimUsedCapacity]] < 1 && claimDecreaseAllowed[state, node],
+        claimSuccessorNext = claimDecrease[state, node];
+        claimSuccessorNext[[claimUsed, claimUsedCapacity]] = 1;
+        AppendTo[claimSuccessorStates, claimSuccessorNext]];
+      If[!state[[claimDraining, node]],
+        claimSuccessorNext = state;
+        claimSuccessorNext[[claimDraining, node]] = True;
+        AppendTo[claimSuccessorStates, claimAppend[claimSuccessorNext, {claimMemberKind, 0, node, 0}]]],
+      {node, claimSuccessorNodes}];
+    If[!state[[claimStopping]],
+      claimSuccessorNext = state;
+      claimSuccessorNext[[claimStopping]] = True;
+      AppendTo[claimSuccessorStates, claimAppend[claimSuccessorNext, {claimStopKind, 0, 0, 0}]]];
+    If[state[[claimUsed, claimUsedOther]] < 1,
+      claimSuccessorNext = state;
+      claimSuccessorNext[[claimUsed, claimUsedOther]] = 1;
+      AppendTo[claimSuccessorStates, claimAppend[claimSuccessorNext, {claimOtherKind, 0, 0, 0}]]];
+    If[state[[claimUsed, claimUsedRestart]] < 1 &&
+        AnyTrue[state[[claimProposals]], #[[7]] != claimInflight &],
+      claimSuccessorNext = state;
+      claimSuccessorNext[[claimUsed, claimUsedRestart]] = 1;
+      claimSuccessorNext[[claimRestart]] = claimSuccessorHead;
+      claimCount["restart"];
+      AppendTo[claimSuccessorStates, claimSuccessorNext]];
+    Do[
+      If[!claimWithinCapacity[config, successor],
+        claimFail["a state holds more claims than a node's admitted capacity or the run budget",
+          successor[[claimStatus]]]],
+      {successor, claimSuccessorStates}];
+    claimSuccessorStates]];
 (* Bound expansion chunks separately, retaining the breadth-first level
    barrier. Merge all successors before comparing with the visited set, so
    expansion order and the first rejection witness are unchanged. *)
@@ -3762,22 +3764,26 @@ claimExplorationTag = "claimExploration";
 claimExpandBatch[config_, rule_, states_] := CheckAbort[Check[TimeConstrained[Catch[
   {claimPassResult, Flatten[Table[claimSuccessors[config, state, rule], {state, states}], 1]},
   claimViolationTag], claimExpansionLimitSeconds, $TimedOut], $Failed], $Aborted];
-claimAdvanceLayer[seen_, next_] := Module[{frontier}, CheckAbort[Check[TimeConstrained[
-  frontier = Complement[next, seen];
-  {frontier, Union[seen, frontier]}, claimExpansionLimitSeconds, $TimedOut], $Failed], $Aborted]];
-claimExplore[config_, rule_, depth_] := Module[{seen = {}, frontier, next, expanded, layer}, Catch[
-  frontier = {claimInitial[config]};
-  Do[
-    next = Flatten[Table[
-      expanded = claimExpandBatch[config, rule, states];
-      If[!MatchQ[expanded, {claimPassResult, _List}], Throw[expanded, claimExplorationTag]];
-      Last[expanded],
-      {states, finiteBatches[frontier, claimExpansionBatchSize]}], 1];
-    layer = claimAdvanceLayer[seen, next];
-    If[!MatchQ[layer, {_List, _List}], Throw[layer, claimExplorationTag]];
-    {frontier, seen} = layer,
-    {level, depth}];
-  {claimPassResult, Length[seen]}, claimExplorationTag]];
+claimAdvanceLayer[seen_, next_] := Block[{advanceFrontier}, CheckAbort[Check[TimeConstrained[
+  advanceFrontier = Complement[next, seen];
+  {advanceFrontier, Union[seen, advanceFrontier]}, claimExpansionLimitSeconds, $TimedOut], $Failed], $Aborted]];
+claimExplore[config_, rule_, depth_] := Block[
+  {claimVisited = {}, claimFrontier, claimNext, claimExpanded, claimLayer}, Catch[
+    claimFrontier = {claimInitial[config]};
+    Do[
+      claimNext = Flatten[Table[
+        claimExpanded = claimExpandBatch[config, rule, states];
+        If[!MatchQ[claimExpanded, {claimPassResult, _List}], Throw[claimExpanded, claimExplorationTag]];
+        Last[claimExpanded],
+        {states, finiteBatches[claimFrontier, claimExpansionBatchSize]}], 1];
+      claimExpanded =.;
+      claimLayer = claimAdvanceLayer[claimVisited, claimNext];
+      claimNext =.;
+      If[!MatchQ[claimLayer, {_List, _List}], Throw[claimLayer, claimExplorationTag]];
+      {claimFrontier, claimVisited} = claimLayer;
+      claimLayer =.,
+      {level, depth}];
+    {claimPassResult, Length[claimVisited]}, claimExplorationTag]];
 claimRun[config_, rule_, depth_] := CheckAbort[Check[claimExplore[config, rule, depth], $Failed], $Aborted];
 (* Scripted schedules: the cases of vector 56, with the outcome the text
    requires at each decision. Every answer comes from the rule. *)
