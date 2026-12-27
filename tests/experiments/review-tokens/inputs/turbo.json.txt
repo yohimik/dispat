@@ -1,0 +1,8 @@
+{
+  "tasks": {
+    "unit": {},
+    "integration": {},
+    "lint": {},
+    "build": {}
+  }
+}

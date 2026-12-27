@@ -1,0 +1,17 @@
+{
+  "targetDefaults": {
+    "build": {
+      "dependsOn": ["unit", "integration", "lint"]
+    }
+  },
+  "release": {
+    "projectsRelationship": "independent",
+    "version": {
+      "conventionalCommits": true
+    },
+    "git": {
+      "commit": true,
+      "tag": true
+    }
+  }
+}

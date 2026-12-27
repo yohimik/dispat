@@ -1,0 +1,14 @@
+- run: |
+    files=$(git diff --name-only HEAD^ HEAD -- 'packages/*/package.json')
+    pending=()
+    for file in $files; do
+      name=$(jq -er .name "$file")
+      version=$(jq -er .version "$file")
+      versions=$(npm view "$name" versions --json)
+      if ! jq -e --arg v "$version" 'index($v)' <<< "$versions"; then
+        pending+=("--scope=$name")
+      fi
+    done
+    (( ${#pending[@]} )) || exit 0
+    npx lerna run build "${pending[@]}" --concurrency=6
+    npx lerna publish from-package --yes

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+const FIRST_SLIDE_INDEX = 0;
+const SLIDE_INDEX_STEP = 1;
+
+export const INITIAL_CAROUSEL_STATE: CarouselState = {
+  index: FIRST_SLIDE_INDEX,
+  announcedIndex: null,
+  isPaused: false,
+  isHovered: false,
+  hasFocus: false,
+  isMotionReduced: true,
+  isReady: false,
+};
+
+interface CarouselState {
+  index: number;
+  announcedIndex: number | null;
+  isPaused: boolean;
+  isHovered: boolean;
+  hasFocus: boolean;
+  isMotionReduced: boolean;
+  isReady: boolean;
+}
+
+export type CarouselAction =
+  | {type: 'next' | 'previous' | 'advance'; count: number}
+  | {type: 'select'; index: number}
+  | {type: 'motion' | 'hover' | 'focus'; matches: boolean}
+  | {type: 'togglePause'};
+
+interface CarouselReducerOptions {
+  state: CarouselState;
+  action: CarouselAction;
+}
+
+interface RotationOptions {
+  state: CarouselState;
+}
+
+export function isRotationActive(options: RotationOptions): boolean {
+  const {state} = options;
+  return state.isReady && !state.isMotionReduced && !state.isPaused && !state.isHovered && !state.hasFocus;
+}
+
+export function reduceCarousel(options: CarouselReducerOptions): CarouselState {
+  const {state, action} = options;
+  switch (action.type) {
+    case 'motion':
+      return {...state, isReady: true, isMotionReduced: action.matches};
+    case 'hover':
+      return {...state, isHovered: action.matches};
+    case 'focus':
+      return {...state, hasFocus: action.matches};
+    case 'togglePause':
+      return {...state, isPaused: !state.isPaused};
+    case 'select':
+      if (action.index === state.index) return state;
+      return {...state, index: action.index, announcedIndex: action.index};
+    case 'next':
+    case 'previous':
+    case 'advance': {
+      if (action.type === 'advance' && !isRotationActive({state})) return state;
+      const step = action.type === 'previous' ? -SLIDE_INDEX_STEP : SLIDE_INDEX_STEP;
+      const index = (state.index + step + action.count) % action.count;
+      return {...state, index, announcedIndex: action.type === 'advance' ? null : index};
+    }
+  }
+}

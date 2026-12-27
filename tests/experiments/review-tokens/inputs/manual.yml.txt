@@ -1,0 +1,41 @@
+- run: |
+    git diff --name-only "$BASE" HEAD -- packages/ |
+      cut -d/ -f2 | sort -u > "$RUNNER_TEMP/changed"
+    while read -r pkg; do
+      cd "packages/$pkg"
+      next=$(npm version patch --no-git-tag-version --workspaces=false)
+      next=${next#v}
+      versions=$(npm view "$pkg" versions --json)
+      if ! jq -e --arg v "$next" 'index($v)' <<< "$versions" >/dev/null; then
+        echo "$pkg"
+      fi
+      cd ../..
+    done < "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/pending"
+- run: |
+    jobs=()
+    while read -r pkg; do
+      for check in unit integration lint; do
+        npm run "$check" -w "$pkg" &
+        jobs+=("$!")
+      done
+    done < "$RUNNER_TEMP/pending"
+    for job in "${jobs[@]}"; do
+      wait "$job"
+    done
+- run: |
+    while read -r pkg; do
+      npm run build -w "$pkg"
+    done < "$RUNNER_TEMP/pending"
+- run: |
+    while read -r pkg; do
+      cd "packages/$pkg"
+      next=$(jq -r .version package.json)
+      if grep -Fxq "$pkg" "$RUNNER_TEMP/pending"; then
+        npm publish
+      fi
+      git add package.json
+      git commit -m "release $pkg@$next"
+      git tag -a "$pkg@$next" -m "$pkg@$next"
+      cd ../..
+    done < "$RUNNER_TEMP/changed"
+    git push --follow-tags origin main

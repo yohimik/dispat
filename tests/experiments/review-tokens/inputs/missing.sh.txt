@@ -1,0 +1,10 @@
+set -eo pipefail
+files=$(git diff --name-only HEAD^ HEAD -- 'packages/*/package.json')
+for file in $files; do
+  name=$(jq -er .name "$file")
+  version=$(jq -er .version "$file")
+  versions=$(npm view "$name" versions --json)
+  if ! jq -e --arg v "$version" 'index($v)' <<< "$versions" >/dev/null; then
+    echo "$name"
+  fi
+done

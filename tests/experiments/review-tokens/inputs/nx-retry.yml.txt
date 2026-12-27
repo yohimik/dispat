@@ -1,0 +1,15 @@
+- run: |
+    files=$(git diff --name-only HEAD^ HEAD -- 'packages/*/package.json')
+    pending=()
+    for file in $files; do
+      name=$(jq -er .name "$file")
+      version=$(jq -er .version "$file")
+      versions=$(npm view "$name" versions --json)
+      if ! jq -e --arg v "$version" 'index($v)' <<< "$versions"; then
+        pending+=("$name")
+      fi
+    done
+    (( ${#pending[@]} )) || exit 0
+    projects=$(IFS=,; echo "${pending[*]}")
+    npx nx run-many -t build --projects="$projects" --parallel=6
+    npx nx release publish --projects="$projects"

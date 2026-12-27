@@ -68,6 +68,37 @@ publishing in it.
 
 The injected fault must actually occur. If it does not, the harness fails the cell and does not publish its row.
 
+## Release review input tokens
+
+A separate text count compares six ways to release the same two independent npm packages, `api` and `cli`,
+from 1.0.0 to 1.0.1 in a six-package workspace. Each needs unit tests, integration tests, and lint before
+its build. The retry starts on a fresh runner after a confirmed rejection of `cli`'s upload. Only `cli`
+needs to be checked, built, and published on that retry.
+
+Each row describes one example for that scenario. Count the release steps, project settings, and any separate
+retry files once per row. Manual CI/CD and dispat reuse their workflow on retry. Both Changesets examples
+include the same registry-check helper, counted once in each row.
+
+| Workflow | Release steps | Settings | Separate retry files | Total input tokens | Fewer with dispat |
+|---|---:|---:|---:|---:|---:|
+| Changesets with Bash | 242 | 54 | 103 | 399 | 65% |
+| Manual CI/CD | 369 | 0 | 0 | 369 | 62% |
+| Turborepo + Changesets | 164 | 83 | 103 | 350 | 60% |
+| Nx | 52 | 82 | 161 | 295 | 53% |
+| Lerna | 51 | 41 | 148 | 240 | 42% |
+| dispat | 7 | 132 | 0 | 139 | — |
+
+The counter used `js-tiktoken` 1.0.21 with the `o200k_base` encoding. It encoded each exact UTF-8 file
+separately, including its final newline, and added the token counts. The percentage is the difference
+between a workflow's total and dispat's 139 tokens, divided by that workflow's total and rounded to the
+nearest percent. The count was calculated once per example, with zero model calls. Shared setup,
+release inputs, file names, diff markers, prompts, other context, and model replies are outside the count.
+Formatting and workflow choices affect the result.
+
+The [exact inputs and counting script](https://github.com/yohimik/dispat/tree/main/tests/experiments/review-tokens)
+let you reproduce every row. The [recovery guide](../reference/releasing/recovery.md) explains what to check
+if a real upload's outcome is uncertain.
+
 ## By experiment
 
 <ExperimentsTable />

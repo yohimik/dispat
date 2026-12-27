@@ -1,0 +1,3 @@
+- run: npx lerna run build --since="$BASE" --concurrency=6
+- run: npx lerna version --conventional-commits --yes
+- run: npx lerna publish from-git --yes

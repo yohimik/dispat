@@ -1,0 +1,4 @@
+- run: npx nx affected -t build --base="$BASE" --parallel=6
+- run: npx nx release --skip-publish
+- run: git push --follow-tags origin main
+- run: npx nx release publish

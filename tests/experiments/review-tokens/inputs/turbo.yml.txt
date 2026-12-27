@@ -1,0 +1,19 @@
+- run: |
+    filters=("--filter=...[$BASE]")
+    if [[ "$RETRY" == true ]]; then
+      pending=$(bash missing.sh)
+      filters=()
+      for pkg in $pending; do filters+=("--filter=$pkg"); done
+      (( ${#filters[@]} )) || exit 0
+    fi
+    npx turbo run unit integration lint "${filters[@]}" --concurrency=6
+    npx turbo run build "${filters[@]}"
+- run: |
+    if [[ "$RETRY" != true ]]; then
+      npx changeset version
+      git commit -am "version packages"
+      git push origin main
+    fi
+- run: npx changeset publish
+- run: git push --follow-tags origin main
+  if: always()

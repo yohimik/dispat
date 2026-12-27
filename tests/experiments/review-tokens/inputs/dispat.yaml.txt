@@ -1,0 +1,28 @@
+concurrency: 6
+scripts:
+  unit: npm run unit
+  integration: npm run integration
+  lint: npm run lint
+  build: npm run build
+  publish: npm publish
+spaces:
+  libs:
+    path: packages
+    flow:
+      unit:
+        script: unit
+        before: build
+        parallel: [integration, lint]
+      integration:
+        script: integration
+        before: build
+      lint:
+        script: lint
+        before: build
+      build: build
+      publish: publish
+autoVersion:
+  enabled: true
+commit:
+  enabled: true
+  push: true

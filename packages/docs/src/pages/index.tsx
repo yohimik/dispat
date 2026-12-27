@@ -3,7 +3,7 @@ import {usePluginData} from '@docusaurus/useGlobalData';
 import {README_PLUGIN} from '@site/plugins/readme/name';
 import type {Argument, ReadmeData} from '@site/plugins/readme/types';
 import {DemoCarousel} from '@site/src/components/DemoCarousel';
-import {DispatTheorem} from '@site/src/components/DispatTheorem';
+import {HeroCarousel, HeroCarouselProvider, HERO_SLIDE_COUNT} from '@site/src/components/DispatTheorem';
 import {DownloadCounter} from '@site/src/components/DownloadCounter';
 import {Inlines} from '@site/src/components/Inline';
 import {DESCRIPTION, PAGE_TITLE, TAGLINE_NOTE} from '@site/src/site-metadata';
@@ -94,7 +94,9 @@ function Hero(): React.ReactElement {
             </div>
             <p className={styles.heroNote}>{TAGLINE_NOTE}</p>
           </div>
-          <DispatTheorem />
+          <HeroCarouselProvider slideCount={HERO_SLIDE_COUNT}>
+            <HeroCarousel />
+          </HeroCarouselProvider>
         </div>
         <div className={styles.heroFootnote}>
           <span>A Go binary. Your shell commands. Your Git history.</span>

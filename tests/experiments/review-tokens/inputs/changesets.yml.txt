@@ -1,0 +1,31 @@
+- run: |
+    if [[ "$RETRY" == true ]]; then
+      bash missing.sh > "$RUNNER_TEMP/changed"
+    else
+      git diff --name-only "$BASE" HEAD -- packages/ |
+        cut -d/ -f2 | sort -u > "$RUNNER_TEMP/changed"
+    fi
+- run: |
+    jobs=()
+    while read -r pkg; do
+      for check in unit integration lint; do
+        npm run "$check" -w "$pkg" &
+        jobs+=("$!")
+      done
+    done < "$RUNNER_TEMP/changed"
+    for job in "${jobs[@]}"; do
+      wait "$job"
+    done
+- run: |
+    while read -r pkg; do
+      npm run build -w "$pkg"
+    done < "$RUNNER_TEMP/changed"
+- run: |
+    if [[ "$RETRY" != true ]]; then
+      npx changeset version
+      git commit -am "version packages"
+      git push origin main
+    fi
+- run: npx changeset publish
+- run: git push --follow-tags origin main
+  if: always()
