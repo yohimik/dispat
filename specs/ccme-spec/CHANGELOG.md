@@ -1,5 +1,264 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.17 (2026-12-28)
+
+### Fixes
+
+- permit retiring a reconciled stopped checkout ([af16985](https://github.com/yohimik/dispat/commit/af169859012e84b6ccf685cfa145d464f7a28c89)) (by yohimik, GPT-6)
+  A stopped release can retain its locator and locks after the operator
+  settles its effects. Require proof for the complete old generation,
+  return each exact owned lock, and retire the locator last.
+
+  Check both native outcomes across interrupted writes and recovery
+  retries, including independent pickup and capacity lease dispositions.
+
+- bound the stall of a decision the first node cannot store ([ed2647a](https://github.com/yohimik/dispat/commit/ed2647aaa8c749df33d729d4aeec6eb97f4bd7c1)) (by yohimik, GPT-6)
+  A first node that cannot store a decision can keep the run waiting after
+  the requester has stopped sending. Bound that wait from the first
+  failed store for the task and decision kind while the run admits claims.
+
+  Vector 67 and the Mathics checks distinguish a fresh matching store
+  from a reply, an older receipt and a store of another decision kind.
+  They cover retries, overlapping deadlines, silence and stopping
+  admission.
+
+- require a true run-on sink predicate ([e6a8370](https://github.com/yohimik/dispat/commit/e6a83700624e0f2f01740bd9885e4e20dd740e73)) (by yohimik, GPT-6)
+  Treat an undecided sink predicate as a failure to prove finality.
+  Checking only for false could leave an undecided sink marked final.
+
+- qualify run-on termination ([b1429ea](https://github.com/yohimik/dispat/commit/b1429eaca714641b590e33e1d4396eb20b816f28)) (by yohimik, GPT-6)
+  State the progress assumptions for eventual run-on termination next
+  to the claim. Document the finite model's independent fault bounds
+  and the repeated-loss control without placing a restart limit on
+  the protocol.
+
+- batch the run-on model checks ([de1ba7c](https://github.com/yohimik/dispat/commit/de1ba7c327039125b8535c5e772e8a4238f4ecf6)) (by yohimik, GPT-6)
+  The run-on check suite exceeded its aggregate 180-second target.
+  Guard each breadth-first level and each consecutive safety and timing
+  batch with the original 180-second ceiling. Check the ordered partition
+  and retain all 35 assertions and their negative controls.
+
+- permit run-on claims for same-node successors ([a856805](https://github.com/yohimik/dispat/commit/a856805d72451fd11192c64863d296f7cd2b17d5)) (by yohimik, GPT-6)
+  A compiled node waits for acceptance of its predecessor's Result even
+  when it can start a dependent command safely. Add the signed run-on
+  claim, enabled by default through execution.runOn.
+
+  The pending ref carries the provisional binding. The first node requires
+  the exact predecessor Result and any required output admission before
+  accepting the successor. A void records cancellation evidence only from
+  an existing pending ref.
+
+  Vector 66 covers the dependent peer, cancellation and restart. The
+  model checks finite interleavings with the stated fault bound, the
+  disabled setting and the capture deadline for the full hand-off saving.
+
+- bound silent-node eligibility and correct vector 41 ([e23dced](https://github.com/yohimik/dispat/commit/e23dced819ea8f04f7d8614d3541f5c59f333244)) (by yohimik, GPT-6)
+  A silent admitted node could keep a ready task queued indefinitely.
+  Count one admission window from the latest of first admission, first-node
+  start, task readiness, signed run-budget release and durable Claim,
+  Result or acknowledgement activity. Exact replays, refusals and later
+  membership revisions leave the bound and the run budget unchanged.
+
+  Vector 41 uses all five anchors and checks a claim after late admission.
+  Expiry writes the ordinary no-claim terminal. The design history and
+  model cover the restart condition and show how renewal on nonprogress
+  would keep a task queued.
+
+- read a repeated settlement of a task once ([ababb92](https://github.com/yohimik/dispat/commit/ababb92e3241186afb8656f7e83a97ec845bea89)) (by yohimik, Claude Opus 5.5)
+  Section 28.4 did not say whether a ledger may hold two settlement
+  records of one task, or how a reader replays one. A first node whose
+  settlement write landed while applying it to memory failed could write
+  it again, and a reader applying both settled the outcome twice.
+
+  An implementation must keep at most one pickup settlement per pickup
+  and one package-outcome settlement per outcome to settle: before it
+  retries a settlement whose write may have landed, the first node reads
+  the ledger and applies the record it finds. A reader treats a second
+  settlement identical but for sequence, parent and record identity as
+  already applied, releasing no capacity and discharging no edge again,
+  and refuses one that differs under io-integrity, stopping its replay
+  there; a first node then latches the fault and decides nothing more.
+  Vector 65 and a model are new.
+
+- refuse unfetchable fleet records before publication ([20a7c80](https://github.com/yohimik/dispat/commit/20a7c80416d911d7b23e0301eec1fa076e06eb27)) (by yohimik, Claude Opus 5.5)
+  A control repository that pushes checkpoints over a source that keeps
+  its release records local, or a parent that pushes a fleet link to a
+  peer revision the peer never pushes, published the package and then
+  failed with E335. Both are known from the settings and the plan.
+
+  An implementation must check, once the plan is known and before any
+  hook, build or publish command, every checkpoint and fleet link the run
+  would push, and refuse with the new polyrepository-scoped E340, nothing
+  published, tagged or pushed and its locks given back, where the source
+  pushes neither its commit nor its tags, or the peer does not push its
+  branch or names no branch to verify against. One refusal names, for
+  each problem, the repository, the setting to change, the repository
+  that would push the pointer and the package. E335 keeps its meaning of
+  a failure after publication. Vectors 30 and 35 and a model are new.
+
+- leave a node continuing its own chain out of the share ([2bc8798](https://github.com/yohimik/dispat/commit/2bc879897e3689da3a62338e1836474bc1edf652)) (by yohimik, Claude Opus 5.5)
+  The share of section 28.3 counted a node without room whenever a claim
+  was admitted to it after the choosing node's claim before its last. A
+  node that runs a chain through continuations is admitted such a claim
+  with every task, so it kept the head of the order in every share while
+  each of its continuations named the next task of its chain. In the
+  measured chains cell the other node therefore ran short builds first
+  and the 4-build chain late.
+
+  A node is now also held up whose latest admitted claim is of a package
+  task of the claim's attempt, without its package settlement at the
+  tip, whose settlement would make ready exactly one claimable task the
+  node may run, where the larger of its remaining charge and that task's
+  weight leaves no room for the first task. The consequences name the
+  new case and the one refusal a feed behind a settlement that carries
+  no continuation can cost. Vector 61 keeps its cases and gains one that
+  tells the two rules apart.
+
+  The design history records the cause, how the rule narrows the
+  2026-12-21 exception, and the simulation over the mode cells and 300
+  generated graphs. The model's share block gains a continuing flag over
+  its static configurations, and a new block plays the six cells under
+  both rules: the old rule reproduces the measured chains order, the new
+  one ends 106 ms sooner and changes no other cell.
+
+- allow the inert task refs while preflight is pending ([b97a1ca](https://github.com/yohimik/dispat/commit/b97a1cabac8996f92e3135eeaa3dc9d1f9a8f076)) (by yohimik, Claude Opus 5.5)
+  Section 28.4 had the first node create the inert task branches before the
+  first package frame, which dispat read as after preflight. The branches and
+  the fixed-size dispatch and index refs carry no frame and need nothing the
+  probe replies carry, so section 28.2 now lets the first node create them
+  while preflight is pending, and keeps the signed roster, the graph root, the
+  initialization-complete event and every participation notice after a passed
+  preflight.
+
+  Section 28.4 says that a run refused before its ledger exists has accepted
+  no claim: once every push of its inert refs has ended, the first node
+  deletes the ones it created at their exact OIDs and reports any whose push
+  may still land. A create of the ledger and the graph root that the mailbox
+  refused counts as no ledger only once an exact read shows both absent; an
+  ambiguous one keeps the refs for exact recovery. Vector 64 states the
+  refused preflight, the refused ledger create and the passed preflight, with
+  two nodes, as the tests run them.
+
+  The optional WolframScript checks gain an enumeration of one start with two
+  nodes, run as a separate block in Mathics3 10.0.1. The order before the rule,
+  modelled as dispat ran it, and the order with it hold every property, eight
+  broken orders are rejected, and the one crash state the rule adds leaves an
+  inert admission, from which the next run starts. The check and the design
+  history name what it does not model, the next run among them.
+
+- let a busy node hold one claim ahead of its running task ([e104442](https://github.com/yohimik/dispat/commit/e104442aea4aeb0c728dcf8b25098aa60e794827)) (by yohimik, Claude Opus 5.5)
+  In compilation a node whose capacity is all held by running commands may
+  propose one claim more, decided and persisted as any claim, and start its
+  command as soon as the running command ends. Its lease intent takes over
+  the running attempt's lease weight before that command ends; the ledger
+  counts the claim apart until the next release of another claim of the
+  node carries it, so charges stay within capacity and the run budget is
+  checked as for any claim. The bootstrap signs it in a field earlier
+  readers ignore. Vector 63 and a model block with controls are new.
+
+- make mathics verification limits configurable ([bf77cc4](https://github.com/yohimik/dispat/commit/bf77cc41e6d9c206796391fafc80d0cd0e93cbbe)) (by yohimik, GPT-6)
+  Read DISPAT_MATHICS_TIMEOUT_SECONDS as a positive decimal integer.
+  Preserve the existing limits when the override is absent and report a
+  width enumeration timeout as $TimedOut.
+
+- release claim search scratch bindings ([2406514](https://github.com/yohimik/dispat/commit/2406514b2804414add6f51eece663851e38a8e2e)) (by yohimik, GPT-6)
+  Mathics retains assigned Module values after the claim search releases
+  its working data. Scope the scratch values to each call and release the
+  raw successor layer as soon as the visited-set update consumes it.
+  The search still expands the same states in the same order.
+
+- bound trusted folder writer timeline batches ([66802ef](https://github.com/yohimik/dispat/commit/66802ef6ca235d90174a15ea0931233e8e90911b)) (by yohimik, GPT-6)
+  Check the ordered partition and evaluate each batch under the existing
+  180-second ceiling. Keep the generated timelines local to each check and
+  report incomplete batches through the existing counted assertions.
+
+- partition the claim admission search by frontier ([359ef5c](https://github.com/yohimik/dispat/commit/359ef5cc7c2a5a6bcee94d840a07e6a878f0267d)) (by yohimik, GPT-6)
+  Bound consecutive batches and each visited-set update separately. Keep the
+  breadth-first expansion order, counts, and first rejection witness. Report
+  search results after evaluation so Mathics Check receives no progress output.
+
+- evaluate devdependency cycle cases individually ([cc98069](https://github.com/yohimik/dispat/commit/cc98069d058737ec57aaa91756c1a8f0fcc2aef0)) (by yohimik, GPT-6)
+  Evaluate the two- and three-package cases explicitly in timed batches.
+  Keep the counterexample when a case fails.
+
+- partition the long finite mathematical checks ([3824179](https://github.com/yohimik/dispat/commit/38241797d44d7d847d3f73ad6f9a2ee73fc55ac9)) (by yohimik, GPT-6)
+  Time each partition independently. Share identical release settlements
+  and reject impossible owner schedules before placing their records.
+
+- check overlap in the shared bottleneck bound ([ea27810](https://github.com/yohimik/dispat/commit/ea27810a4b15b9d741e57a389c6b7d82b3b22acf)) (by yohimik, GPT-6)
+  Add an overlapping schedule that meets each lower bound and refutes
+  the sum of the two bounds as an alternative to their maximum.
+
+- count only completed mathematical checks ([621e824](https://github.com/yohimik/dispat/commit/621e824fede5c1d13f975761638c5a3a8727080a)) (by yohimik, GPT-6)
+  Count each assertion through the same guard, including the full-depth
+  claim admission comparison. Fail when the source count is unavailable.
+
+- decide the symbolic checks by sign certificates ([35ca10b](https://github.com/yohimik/dispat/commit/35ca10b84c0bbf42611ec4196097d3337d3e4f04)) (by yohimik, Claude Opus 5.5)
+  Twelve checks used FullSimplify with assumptions or Reduce, which Mathics
+  cannot decide. Each now proves the same claim for every real value in its
+  domain by cases over nonnegative parameters, decided with Together and
+  Expand, with an exact grid of the claim as written beside it.
+
+- count the mathematical checks and raise Mathics's limit ([9662f9d](https://github.com/yohimik/dispat/commit/9662f9dc50c11b66a93b6cafee93a5192b9dded7)) (by yohimik, Claude Opus 5.5)
+  Mathics abandons a whole statement past $IterationLimit, which it counts
+  per statement over every read of a non-literal variable, and prints
+  nothing else, so a check could neither pass nor fail. The limit is now
+  raised at the top of verify-math.wls. Every pass is counted, a failure is
+  reported and the run goes on, and the run ends green only when the passes
+  equal the checks counted in the file's own text.
+
+- report a roster member no fleet link reaches as W334 ([89859a2](https://github.com/yohimik/dispat/commit/89859a28668b3625a3f6a7ebf1931d76b4bf4f46)) (by yohimik, Claude Opus 5.5)
+  A linked composition walks the fleet links from the entry, and a roster
+  member no link reaches from there took no part in the run without a
+  word: a release started on the unlinked side of a one-sided link could
+  release a provider and never reach its consumer. Section 27.11 now lists
+  a third recoverable finding, W334: a roster member that some composed
+  repository names and that no fleet link from the entry reaches, unless
+  it is excluded through repositoryOverrides or a link finding already
+  names it. It is reported once per member and the run continues. The
+  section 16 registry has the row, conformance vector 34 covers the
+  one-sided link from both ends, and a dated design-history entry records
+  the change.
+
+  verify-math.wls models fleets as link graphs and checks the unreached
+  set on five fleets (star, chain, one-sided link, excluded peer, a peer
+  two rosters name, and a peer a link finding names) and on all 64
+  two-sided link graphs over four repositories with full rosters: the 38
+  connected ones report none from any entry, the 26 others report some
+  from every entry. Both checks pass in Mathics as a separate block.
+
+- accept a bare ssh account in a fleet link URL ([93d7edc](https://github.com/yohimik/dispat/commit/93d7edcbb963913024cfea56a9bb849173564be9)) (by yohimik, Claude Opus 5.5)
+  Section 27.11 refused every fleet link URL carrying user information,
+  because .gitmodules is committed and pushed. That also refused
+  ssh://git@host/path and git@host:path, the usual ssh remotes, whose user
+  part names the account that logs in and holds no secret.
+
+  The rule now refuses what could be a credential: any password, any user
+  part of an http or https URL or of another scheme but ssh, a value that
+  states a scheme but cannot be parsed, and an scp-form value with a
+  password. A bare ssh account, a value with no user information and a
+  local path are accepted, and the refusal does not repeat the password.
+  Conformance vector 24 states both halves.
+
+  verify-math.wls models the rule as a predicate over the whole table of
+  34 URL shapes, checks it against the twelve cases the implementation
+  pins, and shows the earlier reading refuses the bare account.
+
+- name the default link topology chain ([b931db7](https://github.com/yohimik/dispat/commit/b931db738ff244fd278d281718f9c45f2660ebcf)) (by yohimik, Claude Opus 5.5)
+  Section 27.11 and its conformance vectors called the default topology of
+  compute "minimal". The shape it requires is a chain, a spanning path over
+  the known fleet; "minimal" named a property that star shares as well, so
+  it did not say which shape a fleet gets. The topology is now `chain`,
+  and a dated design-history entry records the rename. What the topology
+  requires is unchanged.
+
+### Authors
+
+- yohimik
+- GPT-6
+- Claude Opus 5.5
+
+
 ## specs/ccme-spec/v3.1.0-rc.16 (2026-12-22)
 
 ### Fixes
