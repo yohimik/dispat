@@ -34,4 +34,4 @@
 
   Preview with `dispat status`; it publishes nothing.{{ if ne .Platform "discord" }}
 
-  #golang #opensource #devtools #releaseengineering #cli #monorepo #polyrepo #devops #cicd #automation #distributedbuilds #releasemanagement #buildtools #orchestration #sagapattern #distributedsystems #platformengineering #smartcontracts{{ end }}
+  #dispat #ReleaseCandidate #GoLang #OpenSource #DevTools #CLI #CICD #DevOps #Monorepo #Polyrepo #ReleaseEngineering #Automation #BuildTools #DistributedBuilds #Docker #Buildx #npm #Nx #Lerna #Changesets #Benchmarks #SmartContracts #Sonic #SagaPattern #Git{{ end }}

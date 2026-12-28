@@ -32,4 +32,4 @@
 
   One plan. A memory of progress. A way forward.{{ if ne .Platform "discord" }}
 
-  #dispat #OpenSource #DevTools #ReleaseEngineering #Monorepo #Polyrepo #CICD #DistributedSystems #SagaPattern #Automation{{ end }}
+  #dispat #OpenSource #GoLang #DevTools #CLI #DevOps #CICD #ReleaseEngineering #ReleaseManagement #Automation #Monorepo #Polyrepo #DistributedSystems #SagaPattern #FaultTolerance #Resilience #SoftwareReliability #PlatformEngineering #BuildTools #Orchestration #TaskScheduling #Git #ContinuousDelivery #DeveloperExperience #SoftwareEngineering{{ end }}
