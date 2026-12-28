@@ -108,3 +108,79 @@ func TestRestartResolvesAnOlderCommitmentOpening(t *testing.T) {
 		})
 	}
 }
+
+func TestClosedJobDiscardsAmbiguousUncommittedOpenings(t *testing.T) {
+	s := newStuckSigner(t)
+	s.node.CheckNonces()
+	client, _ := fakeWallet(t, s.node, os.Getenv(stuckDirectEnv), "REVEAL_CLIENT")
+	miner := s.machine(stuckFaultyEnv, sonictest.Wei(1))
+	ctx := t.Context()
+	spec := pinnedSpec(sonictest.Wei(10), 2, 2, 0, 1)
+	run := WithBudget(ctx, common.Hash(spec.Run).Hex(), sonictest.Wei(50))
+	opened, _, err := client.OpenJob(run, spec)
+	require.NoError(t, err)
+	id := common.HexToHash(opened)
+
+	for _, salt := range []string{"0x41", "0x42"} {
+		_, err := miner.CommitResult(ctx, Result{JobID: id, Digest: common.HexToHash("0x40"), Salt: common.HexToHash(salt)})
+		require.ErrorIs(t, err, ErrRejectedEstimate)
+	}
+	path, err := miner.recordPath(id, revealRecordSuffix)
+	require.NoError(t, err)
+	pending, err := miner.PendingReveals(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	require.FileExists(t, path, "open jobs retain unresolved openings")
+
+	_, err = client.Cancel(run, id)
+	require.NoError(t, err)
+	s.faults.Fail(ethCall, 1)
+	pending, err = miner.PendingReveals(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	require.True(t, s.faults.IsFired())
+	require.FileExists(t, path, "an unavailable job status cannot authorize cleanup")
+
+	s.faults.Fail(sendRawMethod, 0)
+	_, err = miner.DepositStake(ctx, sonictest.Wei(2))
+	require.ErrorContains(t, err, "unresolved")
+	pending, err = miner.PendingReveals(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	require.FileExists(t, path, "pending signed bytes defer cleanup")
+	_, err = miner.DepositStake(ctx, sonictest.Wei(2))
+	require.NoError(t, err)
+
+	pending, err = miner.PendingReveals(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	require.NoFileExists(t, path, "cancelled jobs with no commitment or pending bytes can be discarded")
+}
+
+func TestSilencedJobPreservesItsMatchingChallengeOpening(t *testing.T) {
+	m := newBondedMarket(t)
+	m.silence()
+	ctx := t.Context()
+	winner := Result{JobID: m.id, Digest: m.honest, Salt: common.HexToHash("0x5b")}
+	other := Result{JobID: m.id, Digest: m.paid, Salt: common.HexToHash("0x41")}
+	require.NoError(t, m.other.rememberReveal(ctx, other))
+
+	pending, err := m.other.PendingReveals(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []Result{winner}, pending)
+	job, err := m.other.Job(ctx, common.Hash(m.id).Hex())
+	require.NoError(t, err)
+	require.NotEqual(t, job.Result, pending[0].Digest, "the newer opening would incorrectly waive this challenge")
+
+	require.NoError(t, m.juror.rememberReveal(ctx, winner))
+	require.NoError(t, m.juror.rememberReveal(ctx, other))
+	pending, err = m.juror.PendingReveals(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pending, "a silenced job without this signer's commitment cannot select an opening")
+	path, err := m.juror.recordPath(m.id, revealRecordSuffix)
+	require.NoError(t, err)
+	require.FileExists(t, path, "silence cannot authorize cleanup")
+
+	_, err = m.other.Challenge(ctx, m.id)
+	require.NoError(t, err)
+}

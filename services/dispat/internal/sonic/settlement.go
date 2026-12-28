@@ -161,7 +161,8 @@ func (c *Client) rememberReveal(ctx context.Context, result Result) error {
 }
 
 // PendingReveals returns one opening per job. If more than one opening was
-// journaled, only a match for the on-chain commitment can be used.
+// journaled, only a match for the on-chain commitment can be used. It also
+// clears uncommitted histories for terminal jobs once no signed bytes remain.
 func (c *Client) PendingReveals(ctx context.Context) ([]Result, error) {
 	var records []jobRevealRecord
 	var readErr error
@@ -205,8 +206,11 @@ func (c *Client) resolveReveal(ctx context.Context, entry jobRevealRecord) (Resu
 		return Result{}, false, err
 	}
 	assignment, err := c.Assignment(ctx, entry.id, miner.Hex())
-	if err != nil || assignment.Commitment == ([32]byte{}) {
+	if err != nil {
 		return Result{}, false, err
+	}
+	if assignment.Commitment == ([32]byte{}) {
+		return Result{}, false, c.forgetClosedReveal(ctx, miner, entry.id)
 	}
 	latest := entry.record.result(entry.id)
 	if c.resultCommitment(latest, miner) == assignment.Commitment {
@@ -219,6 +223,30 @@ func (c *Client) resolveReveal(ctx context.Context, entry jobRevealRecord) (Resu
 		}
 	}
 	return Result{}, false, errors.New(revealWinnerUnknown)
+}
+
+// A missing commitment cannot select an opening, but only a terminal job
+// can discard it. A silenced job may still need the opening for a challenge.
+func (c *Client) forgetClosedReveal(ctx context.Context, miner common.Address, id [32]byte) error {
+	job, err := c.Job(ctx, common.Hash(id).Hex())
+	if err != nil {
+		return err
+	}
+	switch job.Status {
+	case "accepted", "cancelled", "expired":
+		unlock, err := c.lockRevealPreparation(ctx, miner)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		pending, err := c.hasPendingTransaction(miner)
+		if err != nil || pending {
+			return err
+		}
+		return c.ForgetReveal(ctx, id)
+	default:
+		return nil
+	}
 }
 
 // lockRevealPreparation coordinates startup cleanup with the interval between
@@ -252,11 +280,8 @@ func (c *Client) ForgetUncommittedReveal(ctx context.Context, id [32]byte) error
 	}
 	defer unlock()
 
-	pending, err := c.journalPath(miner.Hex() + ".pending")
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(pending); !errors.Is(err, os.ErrNotExist) {
+	pending, err := c.hasPendingTransaction(miner)
+	if err != nil || pending {
 		return err
 	}
 	assignment, err := c.Assignment(ctx, id, miner.Hex())
@@ -264,6 +289,18 @@ func (c *Client) ForgetUncommittedReveal(ctx context.Context, id [32]byte) error
 		return err
 	}
 	return c.ForgetReveal(ctx, id)
+}
+
+func (c *Client) hasPendingTransaction(miner common.Address) (bool, error) {
+	path, err := c.journalPath(miner.Hex() + ".pending")
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (c *Client) ForgetReveal(ctx context.Context, id [32]byte) error {
