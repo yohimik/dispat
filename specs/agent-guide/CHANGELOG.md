@@ -1,5 +1,56 @@
 # Changelog
 
+## specs/agent-guide/v1.11.0-rc.12 (2026-12-28)
+
+### Fixes
+
+- tell agents to use dispat run, for, if and exec instead of helpers ([a45918a](https://github.com/yohimik/dispat/commit/a45918a76c5b28170096d1cd523e55c207218f3d)) (by yohimik, Claude Fable 5.2)
+  Agents working from the guide kept writing TypeScript and JavaScript
+  helpers for work dispat does itself: discovering the packages, finding
+  the changed ones, looping over them, and checking an environment
+  variable or a file. Such a helper has to rediscover the packages, the
+  release window and the configuration ladder, and drifts from them.
+
+  The guide now has a working rule against adding a separate tool, helper
+  or CI action for that plumbing, and a section with a table from each
+  need to the command that covers it: dispat for with a package, space,
+  group, changed or unchanged source, dispat run and dispat exec for
+  declared scripts, dispat if for environment, file and change
+  conditions, dispat status --require-release and for --require-items
+  for an empty result. The advice to move a long script into the
+  project's own language now says that it covers the project's own work
+  only, not that plumbing.
+
+- use choreographer for execution roles in the guides ([2fb441e](https://github.com/yohimik/dispat/commit/2fb441e23f356db5cb125249a091a82bccf28360)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Use choreographer for nodes that serve delegated work and orchestrator
+  for the node that starts the run. Use execution node when either role
+  can act. Explain publication, placement, admission and return-channel
+  requirements. Preserve existing links and executable examples.
+
+- name W334 among the fleet warnings in the agent guide ([e278800](https://github.com/yohimik/dispat/commit/e278800e06c131a31ecf17f62a7b65b4cde9af09)) (by yohimik, Claude Opus 5.5)
+  The agent guide listed W332 and W333 as the fleet warnings that do not
+  stop a run and that dispat compute repairs. W334, a roster member no
+  link from the entry reaches, belongs to the same group, so the guide
+  now names it too.
+
+- tell agents how a clone of a linked fleet composes ([62715f6](https://github.com/yohimik/dispat/commit/62715f651114341af7a094c98f6212c614d385f6)) (by yohimik, Claude Opus 5.5)
+  The agent guide now says that `dispat compute --init` initializes every link
+  of a fresh clone at the branch tip a release compares, that the E330 remedy
+  names it too, and that a stale linked checkout makes `status` print no plan
+  and exit 1 after reading the remotes of the peers that push.
+
+- name the default compute topology chain in the agent guide ([0c64f19](https://github.com/yohimik/dispat/commit/0c64f1992ca1c91c868f9d559927257d222f14b3)) (by yohimik, Claude Opus 5.5)
+  The guide now says `dispat compute --topology chain` is the default, how
+  it joins the fleet, and that the release-candidate spelling `minimal` is
+  refused with a pointer to `chain`.
+
+### Authors
+
+- yohimik
+- Claude Fable 5.2
+- GPT-6
+
+
 ## specs/agent-guide/v1.11.0-rc.11 (2026-12-21)
 
 ### Fixes
