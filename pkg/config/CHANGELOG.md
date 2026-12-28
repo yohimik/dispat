@@ -1,5 +1,29 @@
 # Changelog
 
+## pkg/config/v1.1.0-rc.1 (2026-12-28)
+
+### Fixes
+
+- require Go 1.27 ([4305912](https://github.com/yohimik/dispat/commit/4305912296c2c0be15a5bc8ff8e6e6b52e57c39a)) (by yohimik, Claude Opus 5.5)
+  The module moves with the rest of the repository to the current Go
+  release. Its go directive goes from 1.25.0 to 1.27, so a program that imports
+  it now needs Go 1.27 or later, and the README says so.
+
+- mark the module deprecated in favour of kit's config ([073596b](https://github.com/yohimik/dispat/commit/073596b15d28b1b310c5a1036cb56d3a6f7f4a9f)) (by yohimik, Claude Opus 5.5)
+  github.com/yohimik/kit/pkg/config continues this package, and dispat
+  reads its own configuration with it. The module directive, the package
+  docs of config and watch, and the README now say so. Go tooling shows
+  the notice once a stable version of the module carries it: go get and
+  go list -m -u read it from the version @latest resolves to, which
+  prefers a release over a prerelease. The module keeps building and
+  keeps its tests.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## pkg/config/v1.1.0-rc.0 (2026-10-25)
 
 ### Features
