@@ -1268,15 +1268,18 @@ kind, including when a Git object write was refused. The warning
 names the `task`, the `decisionKind`, the `worker`, the `store` and the cause in `error`. Further failures for that
 task and kind are logged at debug and leave the original deadline in place.
 
-A newly durable decision of the same kind for the same task ends the wait and the orchestrator logs the recovery
-once at info level with `a decision on the task was stored; its wait ends`. A retry or another node can produce that
-decision, including a recorded refusal. Looking up the exact receipt can confirm a new store that returned an error.
-A reply based on an earlier decision leaves the wait in place.
+A newly durable decision can resolve a failure for the same task and kind. A retry or another node can produce that
+decision, including a recorded refusal. Looking up the exact receipt can confirm that a write reported as failed
+actually stored the decision. A reply based on a decision already durable before the failure leaves the wait in place.
 
-When no matching decision is stored within
-[`execution.timeouts.decision`](./configuration/execution.md#timeouts) of the first failure, ten minutes by default,
-the run stops at that moment. It does not wait for another attempt, so it also stops when the worker gave up, as a
-worker does once its report window has passed. The orchestrator logs
+A delayed receipt can resolve an earlier failure while a later failure for the same task and kind is still pending.
+The later failure keeps its own first timestamp. When a receipt resolves only part of the wait, the orchestrator logs
+`a stored decision resolved part of the wait` at debug. When the last pending failure clears, it logs
+`a decision on the task was stored; its wait ends` once at info.
+
+The run stops when a failure has remained unresolved for [`execution.timeouts.decision`](./configuration/execution.md#timeouts)
+since its first occurrence, ten minutes by default. It stops at that deadline even if the worker has given up and
+no further attempt arrives. The orchestrator logs
 `no decision on a task could be stored within execution.timeouts.decision; the run stops` once at error, with the
 `task`, the `decisionKind`, the `worker`, the `store`, the time `waited` and the last cause in `error`. The run's error
 starts with `execution: no decision on task`. The release exits `1` and starts no new task, as after a refused write, and only one
@@ -1656,21 +1659,21 @@ command execution, and `timeouts.admission` bounds entry of preauthorized late w
 
 ## Diagnostics
 
-The distributed diagnostic codes carry an outcome category. Look for `category` in the release error or refusal
-log to distinguish configuration, authority, integrity, publication, cleanup and native record or lock problems.
+The distributed profile classifies diagnostic codes by outcome. The release error or refusal can log the class in
+`category` beside the code. A local release can also report `E228` when a publication outcome is uncertain.
 
 | Code   | Category                    | Means                                                                            |
 |--------|-----------------------------|----------------------------------------------------------------------------------|
 | `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a nonpositive capacity, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement the run's coordination protocol (5), or a node whose own plan of an interpretation run differs from the signed graph |
 | `E226` | `execution-authority`       | work refused because of who asked: a release or a distributed sweep initiated on a worker or under a task's authority, a `--choreographer` link stated there, a claim that is not authentically this run's, or a write the task's authority does not extend to |
-| `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes. A conflicting repeat settlement for the same pickup also receives `E227`. For a prerequisite failure, its consumers are blocked. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
+| `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes. An identical repeat of a signed settlement is idempotent. A conflicting repeat for the same pickup, inert cancellation or package settlement receives `E227`. For a prerequisite failure, its consumers are blocked. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
 | `E228` | `publication-unknown`       | a publication may still be in flight, with no verified destination outcome. Follow [publication recovery](./reference/releasing/recovery.md#when-the-destination-already-holds-the-version) before retrying. |
 | `E234` | `io-integrity`              | with `overlapPublications`, a build input of a published package changed while its publish command ran beside another, or afterwards while that one still ran; the package is published and recorded, and the run fails |
 | `E229` | `transport-cleanup`         | transport state the run could not leave in a safe place: an attempt that had to be fenced, or owned refs whose survival leaves an effect unresolved |
 | `W244` | `transport-cleanup`         | the harmless half of the same subject: refs a completed run could not safely delete, writes a build made outside what it declared, and folders and files a node could not clean up, such as a task checkout. A run that is otherwise clean still exits `0`; inspect a retained ref before deleting it |
 
-Existing record and lock diagnostics keep their codes and use the `native-recording-or-lock` category:
-`E220`, `E221`, `E222` and `E335` for tags or records, and `E336` for locks.
+The `native-recording-or-lock` class covers `E220`, `E221`, `E222` and `E335` for tags or records,
+and `E336` for locks. Some native lock log lines carry only the code.
 
 A hook or script that fails on a worker is the package's own failure, as it is on one machine: the package fails at
 its stage with no distributed code, and the message names the node and the command's exit status, such as
