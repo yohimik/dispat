@@ -5,6 +5,7 @@ package sonic
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"math/big"
@@ -14,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind/v2"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -29,6 +29,7 @@ const (
 	invalidAmountError                = "Sonic payment must be a positive uint256 amount in wei"
 	uncertainTransactionError         = "Sonic transaction %s is unresolved. Retry the identical operation to reconcile the signed transaction"
 	pendingTransactionError           = "a different pending Sonic transaction for this signer must be reconciled first"
+	unsentTransactionMessage          = "The node did not take the signed Sonic transaction; it stays journaled"
 	pendingJournalError               = "Sonic journal contains an invalid signed transaction"
 	revertedTransactionError          = "Sonic transaction %s reverted"
 	earlierTransactionSettledMessage  = "Set aside a mined Sonic transaction of an earlier operation for its retry"
@@ -36,7 +37,6 @@ const (
 	settledRecordEvictedMessage       = "Dropped the oldest settled Sonic transaction: the settled records are full"
 	settledRecordExpiredMessage       = "Dropped an expired settled Sonic transaction"
 	settledAnswerMessage              = "Operation answered by its earlier mined Sonic transaction; nothing was sent"
-	unreadReceiptMessage              = "The receipt of an earlier operation's Sonic transaction could not be read"
 	settledRecordWriteErrorFormat     = "Sonic journal cannot set aside the mined transaction %s: %w"
 	settledRecordReadErrorFormat      = "Sonic journal cannot read its settled transactions: %w"
 	// settledRecordMarker separates the pending journal's name from a settled record's transaction hash.
@@ -120,76 +120,89 @@ func (c *Client) send(ctx context.Context, p payment) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	pending, err := os.ReadFile(path)
-	if err == nil {
-		tx := new(types.Transaction)
-		if tx.UnmarshalBinary(pending) != nil || tx.ChainId().Cmp(c.chainID) != 0 {
-			return "", errors.New(pendingJournalError)
-		}
-		owner, err := types.Sender(types.LatestSignerForChainID(c.chainID), tx)
-		if err != nil || owner != sender {
-			return "", errors.New(pendingJournalError)
-		}
-		if tx.To() != nil && *tx.To() == p.to && tx.Value().Cmp(p.value) == 0 && bytes.Equal(tx.Data(), p.input) {
-			return c.reconcile(ctx, path, tx)
-		}
-		// An expiry may already be visible in getJob after a lost response.
-		// Consume its mined receipt only when this refund targets the same job.
-		// Never rebroadcast a different pending operation.
-		if !c.refundsExpiry(p, tx) {
-			if settled, err = c.setEarlierAside(ctx, path, tx, settled); err != nil {
-				return tx.Hash().Hex(), err
-			}
-		} else {
-			receipt, err := c.rpc.TransactionReceipt(ctx, tx.Hash())
-			if err != nil {
-				return tx.Hash().Hex(), fmt.Errorf(uncertainTransactionError, tx.Hash().Hex())
-			}
-			if _, err = finishReceipt(path, tx.Hash(), receipt); err != nil {
-				return tx.Hash().Hex(), err
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	record, err := findSettled(settled, p)
+	record, err := c.loadPending(path, sender)
 	if err != nil {
 		return "", err
 	}
+	var over *pendingRecord
 	if record != nil {
-		return c.answerFromSettled(ctx, *record)
+		outcome := c.recoverPending(ctx, record, sender, key, p, settled)
+		if outcome.isFinal {
+			return outcome.hash, outcome.err
+		}
+		settled, over = outcome.settled, outcome.supersede
 	}
-	opts := bind.NewKeyedTransactor(key, c.chainID)
+	found, err := findSettled(settled, p)
+	if err != nil {
+		return "", err
+	}
+	if found != nil {
+		return c.answerFromSettled(ctx, *found)
+	}
+	return c.signAndSend(ctx, signing{path: path, key: key, p: p, over: over, settled: settled})
+}
+
+// signing is one operation to sign and send; over, when set, is a pending record the node no longer holds, whose
+// nonce the operation takes so that at most one of them is ever mined.
+type signing struct {
+	path    string
+	key     *ecdsa.PrivateKey
+	p       payment
+	over    *pendingRecord
+	settled []settledRecord
+}
+
+func (c *Client) signAndSend(ctx context.Context, s signing) (string, error) {
+	opts := bind.NewKeyedTransactor(s.key, c.chainID)
 	opts.Context = ctx
 	opts.NoSend = true
-	opts.Value = p.value
-	contract := c.jobs.Instance(c.rpc, p.to)
-	if p.to == c.escrow {
-		contract = c.rewards.Instance(c.rpc, p.to)
+	opts.Value = s.p.value
+	var replaced *types.Transaction
+	if s.over != nil {
+		replaced = s.over.current.tx
+		opts.Nonce = new(big.Int).SetUint64(s.over.nonce())
 	}
-	tx, err := contract.RawTransact(opts, p.input)
+	contract := c.jobs.Instance(c.rpc, s.p.to)
+	if s.p.to == c.escrow {
+		contract = c.rewards.Instance(c.rpc, s.p.to)
+	}
+	tx, err := contract.RawTransact(opts, s.p.input)
 	if err != nil {
 		return "", fmt.Errorf(rejectedEstimateFormat, ErrRejectedEstimate, endpointCause(err))
 	}
-	ceiling := new(big.Int).Mul(tx.GasFeeCap(), new(big.Int).SetUint64(tx.Gas()))
+	ceiling := gasCeiling(tx)
 	if ceiling.Cmp(c.cfg.MaximumGasWei) > 0 {
 		return "", errors.New(gasCapError)
 	}
-	if err = c.reserve(ctx, path, expenditure{Gas: ceiling, Reward: tx.Value(), LastTransaction: tx.Hash()}); err != nil {
+	if err = c.reserve(ctx, s.path, expenditure{Gas: ceiling, Reward: tx.Value(), LastTransaction: tx.Hash()}, replaced); err != nil {
 		return "", err
 	}
-	raw, err := tx.MarshalBinary()
-	if err != nil {
-		return "", err
-	}
-	if err = fsx.WriteFileAtomic(path, raw, 0600); err != nil {
-		return "", err
-	}
-	if err = syncJournal(path); err != nil {
-		return "", err
+	record := s.over
+	if record != nil {
+		if err = c.journalOver(record, tx); err != nil {
+			return "", err
+		}
+		c.cfg.Log.Warn().Str("transaction", replaced.Hash().Hex()).Str("replacement", tx.Hash().Hex()).Uint64("nonce", tx.Nonce()).Msg(supersededRecordMessage)
+	} else {
+		raw, err := tx.MarshalBinary()
+		if err != nil {
+			return "", err
+		}
+		if err = fsx.WriteFileAtomic(s.path, raw, 0600); err != nil {
+			return "", err
+		}
+		if err = syncJournal(s.path); err != nil {
+			return "", err
+		}
+		record = &pendingRecord{path: s.path, current: journaledTransaction{s.path, tx}}
 	}
 	c.cfg.Log.Info().Str("transaction", tx.Hash().Hex()).Str("gasLimitWei", ceiling.String()).Msg("Submitting signed Sonic transaction")
-	return c.broadcast(ctx, path, tx)
+	if err := c.rpc.SendTransaction(ctx, tx); err != nil {
+		c.cfg.Log.Debug().AnErr("cause", endpointCause(err)).Str("transaction", tx.Hash().Hex()).Msg(unsentTransactionMessage)
+		return tx.Hash().Hex(), unresolvedError(tx)
+	}
+	outcome := c.awaitPending(ctx, record, s.p, s.settled)
+	return outcome.hash, outcome.err
 }
 
 // settledRecord is a mined transaction of an earlier operation, set aside beside the pending journal.
@@ -229,52 +242,6 @@ func (c *Client) collectSettled(path string) ([]settledRecord, error) {
 	}
 	slices.SortFunc(records, func(a, b settledRecord) int { return a.modified.Compare(b.modified) })
 	return records, nil
-}
-
-// setEarlierAside moves the journaled transaction of another operation out of the way once the chain mined it: a
-// process killed after it broadcast that transaction left it journaled, and the operation that owns it may never be
-// retried, as a juror restarted after its commit goes on to reveal. A successful one is kept as a settled record,
-// so a retry of its own operation within the retention answers with its hash rather than sending it again; a
-// reverted one protects nothing and is dropped. One that is not mined may still be, so it blocks every other
-// operation, as it always did.
-func (c *Client) setEarlierAside(ctx context.Context, path string, tx *types.Transaction, settled []settledRecord) ([]settledRecord, error) {
-	hash := tx.Hash()
-	receipt, err := c.rpc.TransactionReceipt(ctx, hash)
-	if err != nil {
-		c.cfg.Log.Debug().Err(err).Str("transaction", hash.Hex()).Msg(unreadReceiptMessage)
-		return settled, errors.New(pendingTransactionError)
-	}
-	if !isMinedReceipt(hash, receipt) {
-		return settled, errors.New(pendingTransactionError)
-	}
-	if receipt.Status != types.ReceiptStatusSuccessful {
-		if err := removeJournal(path); err != nil {
-			return settled, fmt.Errorf(settledRecordWriteErrorFormat, hash.Hex(), err)
-		}
-		c.cfg.Log.Warn().Str("transaction", hash.Hex()).Msg(earlierTransactionRevertedMessage)
-		return settled, nil
-	}
-	if len(settled) >= maximumSettledRecordCount {
-		oldest := settled[0]
-		if err := removeJournal(oldest.path); err != nil {
-			return settled, fmt.Errorf(settledRecordWriteErrorFormat, hash.Hex(), err)
-		}
-		c.cfg.Log.Warn().Str("transaction", strings.TrimPrefix(filepath.Base(oldest.path), filepath.Base(path)+settledRecordMarker)).
-			Msg(settledRecordEvictedMessage)
-		settled = settled[1:]
-	}
-	record := settledRecord{path: path + settledRecordMarker + hash.Hex()}
-	if info, err := os.Stat(path); err == nil {
-		record.modified = info.ModTime()
-	}
-	if err := os.Rename(path, record.path); err != nil {
-		return settled, fmt.Errorf(settledRecordWriteErrorFormat, hash.Hex(), err)
-	}
-	if err := syncJournal(path); err != nil {
-		return settled, fmt.Errorf(settledRecordWriteErrorFormat, hash.Hex(), err)
-	}
-	c.cfg.Log.Info().Str("transaction", hash.Hex()).Msg(earlierTransactionSettledMessage)
-	return append(settled, record), nil
 }
 
 // findSettled finds the settled record of this very operation, if there is one.
@@ -333,63 +300,6 @@ func removeJournal(path string) error {
 		return err
 	}
 	return syncJournal(path)
-}
-
-func (c *Client) refundsExpiry(p payment, tx *types.Transaction) bool {
-	const methodSelectorSize = 4
-	if p.to != c.escrow || tx.To() == nil || *tx.To() != c.market || tx.Value().Sign() != 0 || len(p.input) != methodSelectorSize+common.HashLength {
-		return false
-	}
-	id := common.BytesToHash(p.input[methodSelectorSize:])
-	return bytes.Equal(p.input, c.rewards.PackRefund(id)) && bytes.Equal(tx.Data(), c.jobs.PackExpire(id))
-}
-
-func (c *Client) reconcile(ctx context.Context, path string, tx *types.Transaction) (string, error) {
-	hash := tx.Hash()
-	receipt, err := c.rpc.TransactionReceipt(ctx, hash)
-	if err == nil {
-		return finishReceipt(path, hash, receipt)
-	}
-	if !errors.Is(err, ethereum.NotFound) {
-		return hash.Hex(), fmt.Errorf(uncertainTransactionError, hash.Hex())
-	}
-	_, _, err = c.rpc.TransactionByHash(ctx, hash)
-	if errors.Is(err, ethereum.NotFound) {
-		// Re-broadcast only the identical signed transaction with its original nonce.
-		return c.broadcast(ctx, path, tx)
-	}
-	if err != nil {
-		return hash.Hex(), fmt.Errorf(uncertainTransactionError, hash.Hex())
-	}
-	return c.waitReceipt(ctx, path, hash)
-}
-
-func (c *Client) broadcast(ctx context.Context, path string, tx *types.Transaction) (string, error) {
-	if err := c.rpc.SendTransaction(ctx, tx); err != nil {
-		return tx.Hash().Hex(), fmt.Errorf(uncertainTransactionError, tx.Hash().Hex())
-	}
-	return c.waitReceipt(ctx, path, tx.Hash())
-}
-
-func (c *Client) waitReceipt(ctx context.Context, path string, hash common.Hash) (string, error) {
-	receipt, err := bind.WaitMined(ctx, c.rpc, hash)
-	if err != nil {
-		return hash.Hex(), fmt.Errorf(uncertainTransactionError, hash.Hex())
-	}
-	return finishReceipt(path, hash, receipt)
-}
-
-func finishReceipt(path string, hash common.Hash, receipt *types.Receipt) (string, error) {
-	if !isMinedReceipt(hash, receipt) {
-		return hash.Hex(), fmt.Errorf(uncertainTransactionError, hash.Hex())
-	}
-	if err := removeJournal(path); err != nil {
-		return hash.Hex(), err
-	}
-	if receipt.Status != types.ReceiptStatusSuccessful {
-		return hash.Hex(), fmt.Errorf(revertedTransactionError, hash.Hex())
-	}
-	return hash.Hex(), nil
 }
 
 func syncJournal(path string) error {

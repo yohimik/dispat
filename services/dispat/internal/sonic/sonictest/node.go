@@ -107,6 +107,8 @@ type Node struct {
 	history pastState
 	// requests counts the HTTP requests of clients, the tests' own fake_ calls left out.
 	requests clientRequests
+	// mempool holds the nonce and price rules a test turns on.
+	mempool mempool
 }
 
 // Sent is one applied transaction.
@@ -123,7 +125,7 @@ func New() *Node { return NewOnChain(ChainID) }
 func NewOnChain(chainID uint64) *Node {
 	n := &Node{chainID: chainID, contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
 		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, reservations: newReservationBook(), vault: newVault(), reputation: newReputation(),
-		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}, reads: map[string]int{}, controls: newSettlementControls()}
+		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}, reads: map[string]int{}, controls: newSettlementControls(), mempool: newMempool()}
 	for block := range n.head + 1 {
 		n.times[block] = n.now() - (n.head - block)
 	}
@@ -464,7 +466,11 @@ func (s *ethService) ChainId() hexutil.Uint64 { return hexutil.Uint64(s.n.chainI
 
 func (s *ethService) BlockNumber() hexutil.Uint64 { return hexutil.Uint64(s.n.Head()) }
 
-func (s *ethService) GasPrice() *hexutil.Big { return (*hexutil.Big)(big.NewInt(gasPriceWei)) }
+func (s *ethService) GasPrice() *hexutil.Big {
+	s.n.mu.Lock()
+	defer s.n.mu.Unlock()
+	return (*hexutil.Big)(s.n.suggestedPrice())
+}
 
 func (s *ethService) GetCode(address common.Address, tag string) (hexutil.Bytes, error) {
 	s.n.mu.Lock()
@@ -475,9 +481,14 @@ func (s *ethService) GetCode(address common.Address, tag string) (hexutil.Bytes,
 	return s.n.codeAt([]byte{1}, tag)
 }
 
-func (s *ethService) GetTransactionCount(account common.Address, _ string) hexutil.Uint64 {
+// GetTransactionCount answers the pending count, mempool included, for the pending tag, and the confirmed nonce for
+// any other.
+func (s *ethService) GetTransactionCount(account common.Address, tag string) hexutil.Uint64 {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
+	if tag != pendingBlockTag {
+		return hexutil.Uint64(s.n.mempool.mined[account])
+	}
 	return hexutil.Uint64(s.n.nonces[account])
 }
 
@@ -523,6 +534,10 @@ func (s *ethService) SendRawTransaction(raw hexutil.Bytes) (common.Hash, error) 
 	if err := tx.UnmarshalBinary(raw); err != nil {
 		return common.Hash{}, err
 	}
+	return s.sendTransaction(tx)
+}
+
+func (s *ethService) sendTransaction(tx *types.Transaction) (common.Hash, error) {
 	from, err := types.Sender(types.LatestSignerForChainID(new(big.Int).SetUint64(s.n.chainID)), tx)
 	if err != nil || tx.To() == nil {
 		return common.Hash{}, errors.New("invalid sender")

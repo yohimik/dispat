@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
@@ -41,7 +42,10 @@ func WithBudget(ctx context.Context, scope string, rewardWei *big.Int) context.C
 
 // reserve is called inside the signer's cross-process lock. Charge the worst
 // case before broadcasting, retaining that ceiling after ambiguous failures.
-func (c *Client) reserve(ctx context.Context, path string, charge expenditure) error {
+// A transaction that replaces another at its nonce, of which at most one is
+// mined, is charged instead of the replaced one when that was the scope's last
+// charge, so the scope counts the nonce once.
+func (c *Client) reserve(ctx context.Context, path string, charge expenditure, replaced *types.Transaction) error {
 	limit, ok := ctx.Value(spendingKey{}).(spendingLimit)
 	if !ok {
 		return nil
@@ -59,6 +63,10 @@ func (c *Client) reserve(ctx context.Context, path string, charge expenditure) e
 		}
 		if total.LastTransaction == charge.LastTransaction {
 			return nil
+		}
+		if replaced != nil && total.LastTransaction == replaced.Hash() {
+			total.Gas = maxBig(new(big.Int).Sub(total.Gas, gasCeiling(replaced)), new(big.Int))
+			total.Reward = maxBig(new(big.Int).Sub(total.Reward, replaced.Value()), new(big.Int))
 		}
 		charge.Gas = new(big.Int).Add(charge.Gas, total.Gas)
 		charge.Reward = new(big.Int).Add(charge.Reward, total.Reward)

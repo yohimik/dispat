@@ -460,9 +460,10 @@ unknown`, and moves up to the creation block as soon as an endpoint answers.
 - For a bonded job, `dispat marketplace case status <jobId>` or `dispat miner case status <jobId>` shows the job, its
   challenge window, its case and the step that is due. See [the miner command](../cli/miner.md) and
   [the marketplace command](../cli/marketplace.md).
-- Preserve the transaction journal and signed refs after an interrupted submission. Reconcile the
-  transaction hash and job state before retrying. Financial expiry cannot establish that a process
-  has stopped. Confirm container cleanup before reusing its capacity.
+- Preserve the transaction journal and signed refs after an interrupted submission. The client settles a
+  journaled transaction by itself, as [Recover a stuck transaction](#recover-a-stuck-transaction) describes.
+  Financial expiry cannot establish that a process has stopped. Confirm container cleanup before reusing its
+  capacity.
 
 To credit unused escrow after cancellation or expiry, use `dispat marketplace refund <jobId>` with
 the sponsor's credentials. Review the network, account and gas allowance first. The command can submit
@@ -470,3 +471,44 @@ a transaction. `dispat marketplace fund <jobId> "10 S"` likewise spends funds. S
 Linux and macOS support signing. Windows builds support reads, and TinyGo builds omit Sonic access.
 A TinyGo build also refuses to serve as a miner or to install a job's artifacts: TinyGo's `os` has
 no `Root` to keep the storage scan and the artifact writes inside the workspace.
+
+### Recover a stuck transaction
+
+The client writes each signed transaction to the journal, `<chainId>-<signer>.pending` in the journal folder, before
+it sends it. The next operation of that signer reads the chain and settles the journaled transaction first. It
+never sends an operation twice and never signs past a transaction that may still be mined.
+
+What the client recovers by itself:
+
+- **Mined.** The operation that sent it is answered with its hash. A retry of an earlier operation whose
+  transaction was mined is answered the same way for 24 hours.
+- **Its nonce was used by another transaction**, for example by the same key on a second machine. The client drops
+  it and logs `Dropped a journaled Sonic transaction: another transaction used its nonce` at warning level with the
+  nonce and the hash. The operation that signed it ends with `Sonic transaction can never be mined: another
+  transaction used its nonce. Read the chain and decide again`. The client does not send it again: run the
+  operation again only if the chain still needs it, and the retry signs a new transaction.
+- **The node no longer holds it.** A retry of the same operation sends the same signed bytes again. Another
+  operation is signed at the same nonce instead and logged at warning level with `Signed this operation at the
+  nonce of a journaled Sonic transaction the node no longer holds`. Only one of the two can be mined. A miner's
+  commitment that lands this way is the one whose salt the journal holds.
+- **It is priced below what the node mines now.** The client replaces it at the same nonce, at the price the node
+  suggests and at least a tenth above the old one, and logs `Replaced an under-priced Sonic transaction at the same
+  nonce` at warning level with both hashes. The replacement stays within the gas limit, `maximumGasPerAttempt` or
+  `maximumGasPerRun`, and within the run's or the job's budget. The budget counts the transaction once. The earlier
+  copy stays journaled beside the record, as `.pending.replaced-<hash>`, until one of them is mined.
+
+What needs you:
+
+- `An under-priced Sonic transaction cannot be outbid within the gas limits; it waits`: the gas limit or the budget
+  leaves no room for a valid replacement. Wait for the price to fall, or raise the limit and run again.
+- `Sonic transaction <hash> is unresolved`: the endpoint did not answer, or the transaction is still waiting to be
+  mined. The journal is kept. Check the endpoint and retry the operation.
+- `a different pending Sonic transaction for this signer must be reconciled first: <hash>`: another operation's
+  transaction may still be mined. Nothing was signed. It clears once that transaction is mined, replaced or dropped.
+- `Sonic journal contains an invalid signed transaction`: the file holds a transaction of another chain or signer.
+  Stop every process that signs with this key, move the `.pending` file and its `.pending.replaced-*` files out of
+  the folder, and keep them until you have checked each hash on the chain. A replaced file left without its
+  `.pending` file is removed with a warning on the next operation.
+
+One key on two machines works, but each nonce one machine loses to the other ends that machine's operation with the
+error above. Use one machine per key.

@@ -88,7 +88,12 @@ func (n *sonicNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "eth_estimateGas":
 		result = "0xc350"
 	case "eth_getTransactionCount":
-		result = hexutil.EncodeUint64(uint64(n.submissions.Load()))
+		// The pending count holds every submission; a dropped one never used its nonce on chain.
+		count := uint64(n.submissions.Load())
+		if string(request.Params[1]) != `"pending"` && n.dropped.Load() && count > 0 {
+			count--
+		}
+		result = hexutil.EncodeUint64(count)
 	case "eth_sendRawTransaction":
 		var wire hexutil.Bytes
 		if err := json.Unmarshal(request.Params[0], &wire); err != nil {
@@ -567,10 +572,9 @@ func TestJournalCancellationMalformedReceiptsAndPaths(t *testing.T) {
 	path, err := c.journalPath("local")
 	require.NoError(t, err)
 	require.True(t, filepath.IsAbs(path))
-	_, err = finishReceipt(path, jobHash, nil)
-	require.ErrorContains(t, err, "unresolved")
-	_, err = finishReceipt(path, jobHash, &types.Receipt{TxHash: jobHash, BlockHash: jobHash, BlockNumber: big.NewInt(1)})
-	require.ErrorIs(t, err, os.ErrNotExist)
+	require.False(t, isMinedReceipt(jobHash, nil))
+	require.False(t, isMinedReceipt(jobHash, &types.Receipt{TxHash: jobHash, BlockNumber: big.NewInt(1)}), "a receipt without its block")
+	require.True(t, isMinedReceipt(jobHash, &types.Receipt{TxHash: jobHash, BlockHash: jobHash, BlockNumber: big.NewInt(1)}))
 	require.Error(t, syncJournal(filepath.Join(path, "missing", "test")))
 	file, err := os.Create(path)
 	require.NoError(t, err)

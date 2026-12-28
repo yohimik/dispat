@@ -5,6 +5,7 @@ package sonic
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"math/big"
 	"os"
@@ -26,6 +27,13 @@ func pendingFile(t *testing.T, client *Client) string {
 	path, err := client.journalPath(address.Hex() + ".pending")
 	require.NoError(t, err)
 	return path
+}
+
+func mustSigner(t *testing.T, c *Client) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := c.signer()
+	require.NoError(t, err)
+	return key
 }
 
 func TestAmbiguousPaymentChecksMempoolBeforeRebroadcast(t *testing.T) {
@@ -82,20 +90,25 @@ func TestCancelledReceiptWaitPreservesSignedIntent(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	path := pendingFile(t, c)
-	hash, err := c.waitReceipt(ctx, path, common.HexToHash(original))
-	require.ErrorContains(t, err, "unresolved")
-	require.Equal(t, original, hash)
+	record, err := c.loadPending(path, crypto.PubkeyToAddress(mustSigner(t, c).PublicKey))
+	require.NoError(t, err)
+	outcome := c.awaitPending(ctx, record, payment{c.market, c.jobs.PackCancel(jobHash), new(big.Int)}, nil)
+	require.ErrorContains(t, outcome.err, "unresolved")
+	require.Equal(t, original, outcome.hash)
 	require.FileExists(t, path)
 	_, err = c.Cancel(ctx, jobHash)
 	require.ErrorIs(t, err, context.Canceled)
-	hash, err = c.Cancel(t.Context(), jobHash)
+	hash, err := c.Cancel(t.Context(), jobHash)
 	require.NoError(t, err)
 	require.Equal(t, original, hash)
 	require.NoFileExists(t, path)
 	require.Equal(t, int32(1), node.submissions.Load())
 }
 
-func TestRefundRequiresMinedSuccessfulExpiry(t *testing.T) {
+// TestARefundWaitsBehindAnUnminedExpiry: a refund is refused while the expiry it needs may still be mined, with no
+// hash of its own and the expiry's named in the error; once the expiry is seen reverted it is dropped with a warning
+// and the refund is signed, for the chain to judge.
+func TestARefundWaitsBehindAnUnminedExpiry(t *testing.T) {
 	c, node := setupClient(t)
 	ctx := t.Context()
 	node.ambiguous.Store(true)
@@ -103,14 +116,17 @@ func TestRefundRequiresMinedSuccessfulExpiry(t *testing.T) {
 	require.ErrorContains(t, err, "unresolved")
 	node.missingReceipt.Store(true)
 	hash, err := c.Refund(ctx, jobHash.Hex())
-	require.ErrorContains(t, err, "unresolved")
-	require.Equal(t, expiry, hash)
+	require.ErrorIs(t, err, ErrPendingTransaction)
+	require.ErrorContains(t, err, expiry)
+	require.Empty(t, hash, "nothing was signed for the refund")
 	node.failed.Store(true)
+	log := logTo(c)
 	hash, err = c.Refund(ctx, jobHash.Hex())
 	require.ErrorContains(t, err, "reverted")
-	require.Equal(t, expiry, hash)
+	require.NotEqual(t, expiry, hash)
+	require.Contains(t, log.String(), earlierTransactionRevertedMessage)
 	require.NoFileExists(t, pendingFile(t, c))
-	require.Equal(t, int32(1), node.submissions.Load())
+	require.Equal(t, int32(2), node.submissions.Load())
 }
 
 func TestPendingJournalBindsSignerAndRejectsUnreadableState(t *testing.T) {
@@ -147,8 +163,8 @@ func TestBudgetRetryAndCorruptionDoNotAuthorizeNewSpend(t *testing.T) {
 	ctx := WithBudget(t.Context(), "run", big.NewInt(32))
 	path := pendingFile(t, c)
 	charge := expenditure{Gas: big.NewInt(500000), Reward: big.NewInt(32), LastTransaction: jobHash}
-	require.NoError(t, c.reserve(ctx, path, charge))
-	require.NoError(t, c.reserve(ctx, path, charge))
+	require.NoError(t, c.reserve(ctx, path, charge, nil))
+	require.NoError(t, c.reserve(ctx, path, charge, nil))
 	files, err := filepath.Glob(path + ".*.budget")
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -247,8 +263,9 @@ func TestAMinedEarlierTransactionIsSetAsideForItsRetry(t *testing.T) {
 			node.missingReceipt.Store(!tc.isMined)
 			expired, err := c.Expire(t.Context(), jobHash)
 			if !tc.isMined {
-				require.ErrorContains(t, err, pendingTransactionError)
-				require.Equal(t, cancelled, expired)
+				require.ErrorIs(t, err, ErrPendingTransaction)
+				require.ErrorContains(t, err, cancelled, "the error names the earlier transaction")
+				require.Empty(t, expired, "and no hash answers an operation that signed nothing")
 				require.FileExists(t, path)
 				require.Equal(t, int32(1), node.submissions.Load(), "no transaction of another nonce")
 				return

@@ -261,9 +261,23 @@ func (n *Node) submit(tx *types.Transaction, c call) (common.Hash, error) {
 		delete(n.controls.rejecting, key)
 		return common.Hash{}, errors.New(InsufficientFundsMessage)
 	}
+	isWaiting, isReplacing, err := n.admitTransaction(tx, c.from)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	// A transaction that replaces one waiting in the mempool takes its nonce, which the pending count holds.
+	count := func() {
+		if !isReplacing {
+			n.nonces[c.from]++
+		}
+	}
 	record := Transaction{Hash: tx.Hash(), From: c.from, Method: key.method, Jobs: jobsOf(c)}
+	if isWaiting {
+		count()
+		return record.Hash, nil
+	}
 	if n.controls.holdingTransactions[key] {
-		n.nonces[c.from]++
+		count()
 		n.txs[record.Hash] = tx
 		n.controls.held = append(n.controls.held, heldTransaction{tx: tx, call: c, record: record})
 		return record.Hash, nil
@@ -271,7 +285,7 @@ func (n *Node) submit(tx *types.Transaction, c call) (common.Hash, error) {
 	if _, err := n.mine(tx, c, record); err != nil {
 		return common.Hash{}, err
 	}
-	n.nonces[c.from]++
+	count()
 	return record.Hash, nil
 }
 
@@ -290,6 +304,7 @@ func (n *Node) mine(tx *types.Transaction, c call, record Transaction) (Transact
 		n.openBlock()
 	}
 	n.txs[record.Hash] = tx
+	n.confirm(c.from, tx)
 	record.Block = n.head
 	n.controls.mined = append(n.controls.mined, record)
 	block := new(big.Int).SetUint64(n.head)
