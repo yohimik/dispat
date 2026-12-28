@@ -803,40 +803,60 @@ func (w *Worker) inspectMailbox(ctx context.Context) (bool, error) {
 		}
 		w.watchRecoveredLeases()
 	}
-	heads, err := w.observeMailbox(ctx)
-	if err != nil {
-		return false, err
+	heads, observationErr := w.observeMailbox(ctx)
+	var mailboxErrs []error
+	isPartial := observationErr != nil
+	if isPartial {
+		if len(heads) == 0 || ctx.Err() != nil {
+			return false, observationErr
+		}
+		mailboxErrs = append(mailboxErrs, observationErr)
+		// A later fetch can fail after the probe objects are here. A full
+		// inventory is needed to act on tasks, but a probe can be answered
+		// independently. Keep the unhandled heads visible to the next poll.
+		probes := heads[:0]
+		for _, head := range heads {
+			if ResolveBranchKindHint(head.Name) == KindProbe {
+				probes = append(probes, head)
+			} else {
+				w.Mailbox.Reconsider(head.Name)
+			}
+		}
+		heads = probes
 	}
 	isProgress := false
-	var slotErrs []error
 	for _, head := range heads {
 		var answered bool
+		var err error
 		isSlot := strings.HasPrefix(head.Name, FormatSlotPrefix(w.Node))
 		if isSlot {
 			answered, err = w.handleSlot(ctx, head)
 		} else {
-			answered, err = w.handle(ctx, head)
+			answered, err = w.handleObservedHead(ctx, head, isPartial)
 		}
 		isProgress = isProgress || answered
 		if err != nil && (isSlot || isUnansweredProbe(err)) && ctx.Err() == nil {
 			// One run's notice or probe that cannot be served must not keep
 			// this node from the notices and probes of other runs; its error
 			// is still reported.
-			slotErrs = append(slotErrs, err)
+			mailboxErrs = append(mailboxErrs, err)
 			continue
 		}
 		if err != nil {
-			return isProgress, errors.Join(append(slotErrs, err)...)
+			return isProgress, errors.Join(append(mailboxErrs, err)...)
 		}
 		if w.refusal != nil {
 			// The rest of the mailbox belongs to the process that owns the
 			// state folder now.
-			return isProgress, nil
+			return isProgress, observationErr
 		}
+	}
+	if isPartial {
+		return isProgress, errors.Join(mailboxErrs...)
 	}
 	compiledProgress, compiledErr := w.pollCompiledRuns(ctx)
 	isProgress = isProgress || compiledProgress
-	return isProgress, errors.Join(append(slotErrs, compiledErr)...)
+	return isProgress, errors.Join(append(mailboxErrs, compiledErr)...)
 }
 
 // errPollExpired is a poll that reached its own deadline before the mailbox
@@ -1094,6 +1114,10 @@ func (w *Worker) warnUnlessStopping(ctx context.Context) *zerolog.Event {
 // reason and never the contents, because a rejected message is exactly the
 // input nobody has authenticated.
 func (w *Worker) handle(ctx context.Context, head gitx.RemoteHead) (bool, error) {
+	return w.handleObservedHead(ctx, head, false)
+}
+
+func (w *Worker) handleObservedHead(ctx context.Context, head gitx.RemoteHead, isProbeOnly bool) (bool, error) {
 	w.Log.Trace().Str("branch", head.Name).Str("commit", head.OID).
 		Msg("coordination branch inspected")
 	if !IsBranchCarryingWork(head.Name) {
@@ -1117,6 +1141,10 @@ func (w *Worker) handle(ctx context.Context, head gitx.RemoteHead) (bool, error)
 		w.Mailbox.Reconsider(head.Name)
 		return false, err
 	}
+	if isProbeOnly && tip.Kind != MessageAssignment {
+		w.Mailbox.Reconsider(head.Name)
+		return false, nil
+	}
 	if tip.Kind == MessageCancel {
 		// A withdrawal is the one message of another party this node acts on
 		// outside a task's own wait: the work it names is running in a
@@ -1135,6 +1163,10 @@ func (w *Worker) handle(ctx context.Context, head gitx.RemoteHead) (bool, error)
 	var assignment Assignment
 	if err := json.Unmarshal(document, &assignment); err != nil {
 		w.reportRejection(tip, ReasonUnreadable)
+		return false, nil
+	}
+	if isProbeOnly && assignment.Kind != KindProbe {
+		w.Mailbox.Reconsider(head.Name)
 		return false, nil
 	}
 	if reason := w.checkAssignment(assignment, tip); reason != "" {
