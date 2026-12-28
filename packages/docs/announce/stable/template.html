@@ -8,33 +8,12 @@
 */ -}}
 {{- $accent := randChoice "#8fc3a5" "#6fae8a" "#a7d4ba" -}}
 {{- $tint := randChoice "#dce9e1" "#cfe4d8" "#e6f0ea" -}}
+{{- $art := randChoice "laugh" "fine" "green" "doge" "hydra" "chill" "bosses" -}}
 <!doctype html>
 <html>
 <head>
 <style>
-  /* The release card dispat posts about a stable release of itself.
-
-     rc/template.html, the candidate's card, is a panel of near-black under a
-     faint lattice, with the section labels set as spaced capitals. This one is
-     the same card seen as print: a deep pine wash with the light in one corner,
-     a thin frame ruled around the page, and the labels set as filled tags.
-
-     A stable release's announcement is written by a person, exactly as a
-     candidate's is, and is the same words in two places: the caption in
-     notes.yaml beside this file, and this card. The first line of the notes is
-     the cover's lede, the links to this release sit on the cover above the
-     install commands, and the rest of the notes fill the pages that follow.
-     Nothing generated is printed. The only thing the card takes from the
-     release is {{ .new_version }}. Edit the words here and in notes.yaml
-     together.
-
-     Everything that carries meaning is shared with rc/template.html letter for
-     letter: the page box and its margins, the running header and footer, the
-     string that feeds the small badge, the cover height that pins the links
-     and install block and pushes the notes onto page two, and the rule that a
-     paragraph moves to the next page whole. Those are not decoration: a
-     release has to paginate the same way whichever face it is wearing. What
-     differs here is only what it looks like. */
+  /* The cover headline comes from notes.yaml. Keep it to two lines. */
   @font-face { font-family: "Poppins"; font-weight: 400; src: url("fonts/poppins/Poppins-Regular.ttf") }
   @font-face { font-family: "Poppins"; font-weight: 700; src: url("fonts/poppins/Poppins-Bold.ttf") }
   @font-face { font-family: "Space Mono"; font-weight: 400; src: url("fonts/space-mono/SpaceMono-Regular.ttf") }
@@ -75,10 +54,10 @@
     }
   }
 
-  /* The cover carries its own badge, so it needs neither the small one nor
-     the page counter, exactly as on rc/template.html. */
+  /* The cover includes its own version and domain. */
   {{ if not .nocover }}@page :first {
     @top-left { content: none }
+    @bottom-left { content: none }
     @bottom-right { content: none }
   }{{ end }}
   /* Without the cover (the Instagram passes, where the cover goes out as the
@@ -118,59 +97,78 @@
     color: {{ $tint }};
   }
 
-  /* Exactly one page of content, to the pixel: 1080 less the page margins
-     (56 + 78) and the body padding (40 + 40). This is what pins the install
-     block to the bottom edge and pushes the notes onto page two. */
-  .cover {
-    position: relative;
-    height: 866px;
-    break-after: page;
+  /* The page margins and body padding inset the notes by 104px and 96px.
+     Extend only the poster into that space so the art reaches both edges. */
+  .cover { position: relative; height: 866px; break-after: page }
+  .poster {
+    position: absolute; top: -96px; left: -104px;
+    width: 1080px; height: 1080px;
+    background: #101713; color: #fff9e9;
   }
-
-  /* The mark and the wordmark, as on the other card and from the same inlined
-     geometry. The wordmark is lighter here, because the panel behind it is. */
-  .mark { display: inline-block; vertical-align: middle }
-  .wordmark {
-    display: inline-block; vertical-align: middle;
-    margin-left: 20px;
-    font-size: 46px; font-weight: 700; letter-spacing: -1px;
-    color: {{ $tint }};
+  .masthead { position: relative; padding: 0 52px; height: 116px; line-height: 112px }
+  .mark, .wordmark { display: inline-block; vertical-align: middle }
+  .wordmark { margin-left: 16px; font-size: 52px; font-weight: 700; letter-spacing: -2px }
+  .channel {
+    position: absolute; top: 31px; right: 52px;
+    padding: 0 21px;
+    font: 700 27px/54px "Space Mono", monospace;
+    letter-spacing: 2px; text-transform: uppercase; color: #101713;
   }
-
-  .prompt {
-    margin-top: 30px;
-    font-family: "Space Mono", monospace;
-    font-size: 22px; color: {{ $accent }};
-    letter-spacing: 3px;
+  .rc .channel { background: #ffcd42 }
+  .stable .channel { background: #8eebbb }
+  .art { display: block; width: 1080px; height: 630px; object-fit: cover }
+  .quip {
+    position: absolute; left: 47px; top: 673px;
+    transform: rotate(-3deg);
+    background: #fff9e9; color: #101713; border: 6px solid #101713;
+    padding: 5px 22px; font-size: 40px; font-weight: 700; line-height: 1.35;
   }
-
-
-  /* The version badge, ruled rather than filled: the other card stamps it,
-     this one frames it. */
+  .restart { top: 282px; font-size: 46px; transform: rotate(-6deg) }
+  .laugh {
+    top: 390px; left: 87px; font-size: 73px; transform: rotate(4deg);
+    color: #fff9e9; background: #101713;
+  }
+  .such { top: 180px; transform: rotate(-8deg); background: #ffdd42 }
+  .very { top: 319px; left: 91px; transform: rotate(6deg) }
+  .wow { top: 572px; left: auto; right: 51px; transform: rotate(-9deg); background: #ff9fca }
+  /* The half-full bar is part of the Chill Guy joke. */
+  .meter {
+    position: absolute; top: 584px; left: 51px; width: 505px;
+    background: #fff9e9; padding: 5px; border: 6px solid #101713;
+  }
+  .meter div { width: 50%; height: 24px; background: #14ac66 }
+  /* These positions refer to the 1080 x 630 illustration under the masthead. */
+  .name {
+    position: absolute; top: 377px; transform: translateX(-50%);
+    font: 700 34px/1.35 "Poppins", sans-serif;
+    background: #101713; color: #fff9e9; padding: 2px 14px;
+    border: 3px solid #fff9e9;
+  }
+  .hero { background: #8eebbb; color: #101713; border-color: #101713; font-size: 42px }
+  .rider { left: 18%; top: 672px }
+  .hydra { left: 67%; top: 672px; font-size: 42px }
+  .nx { left: 15% }
+  .lerna { left: 37% }
+  .changesets { left: 62% }
+  .turbo { left: 86% }
+  .solo { left: 48%; top: 680px }
   .badge {
-    display: inline-block; margin: 12px 0 0 0;
-    background: none; color: {{ $accent }};
-    border: 4px solid {{ $accent }};
-    font-family: "Space Mono", monospace;
-    font-size: 60px; font-weight: 700;
-    padding: 0 20px;
+    margin: 27px 52px 10px; letter-spacing: -4px;
+    font: 700 90px/108px "Space Mono", monospace;
+    {{ if gt (len (printf "%s" .new_version)) 14 }}font-size: 64px;{{ end }}
   }
-
+  .rc .badge { color: #ffcd42 }
+  .stable .badge { color: #8eebbb }
+  /* Leave room for two lines above the page's bottom margin. */
   .lede {
-    margin-top: 30px; font-size: 30px; line-height: 1.45; color: {{ $tint }};
-    max-width: 860px;
-    /* A rule down the left rather than the other card's plain paragraph. */
-    border-left: 4px solid {{ $accent }};
-    padding-left: 22px;
+    position: absolute; top: 888px; left: 52px; right: 52px;
+    font-size: 40px; line-height: 1.25; font-weight: 700;
+  }
+  .domain {
+    position: absolute; top: 820px; right: 52px;
+    font: 700 27px "Space Mono", monospace; color: #b7cfc1;
   }
 
-  /* The notes, as written: one paragraph each, in the order the caption
-     prints them. A paragraph moves to the next page whole rather than
-     splitting across two pictures. Filled tags rather than spaced capitals for
-     the heading: the one place the two cards read most differently at a
-     glance. */
-  /* Padding rather than a margin: a margin at the top of a page is dropped at
-     the break, and the tag would touch the ruled frame. */
   .notes { padding-top: 24px }
   .notes h2 {
     display: inline-block;
@@ -188,11 +186,6 @@
     border-left: 3px solid {{ $accent }}; padding-left: 16px;
   }
 
-  /* Pinned to the bottom of the cover. */
-  .install {
-    position: absolute; left: 0; right: 0; bottom: 0;
-    border-top: 1px solid rgba(220,233,225,.28); padding-top: 24px;
-  }
   .install h2 {
     display: inline-block;
     font-size: 21px; font-weight: 700; margin: 0 0 14px 0;
@@ -200,46 +193,56 @@
     background: {{ $accent }}; color: #101713;
     padding: 3px 14px;
   }
+  .install { break-before: page; padding-top: 40px }
   .install .cmd {
     font-family: "Space Mono", monospace;
-    font-size: 19px; line-height: 1.45; color: #e2eee7; margin-bottom: 10px;
-    /* The pinned curl one-liner is about a hundred characters, which is wider
-       than the card. It wraps rather than ellipsising: an install command with
-       its end cut off is worse than no install command. */
-    overflow: hidden; overflow-wrap: break-word;
-    max-lines: 2; continue: discard; block-ellipsis: auto;
+    font-size: 22px; line-height: 1.4; color: #e2eee7;
+    margin-bottom: 18px; overflow-wrap: anywhere;
+    break-inside: avoid;
   }
-  .install .cmd + .cmd { margin-top: 2px }
   .install .cmd span { color: {{ $accent }} }
-  /* The links to this release, printed where a reader can copy them: a
-     picture cannot be clicked. They share the install block's type and sit
-     above it, so the cover ends with where this release is and how to get it.
-     An address breaks anywhere rather than escaping the card. */
-  .install .link { overflow-wrap: anywhere }
-  .install .cmd + h2 { margin-top: 22px }
+  .install .link span { display: block; font-weight: 700 }
+  .install .cmd + h2 { margin-top: 28px }
 </style>
 </head>
 <body>
   {{ if not .nocover }}<div class="cover">
-    <svg class="mark" viewBox="0 0 9 9" width="76" height="76" xmlns="http://www.w3.org/2000/svg">
-      <path fill="{{ $accent }}" fill-rule="evenodd" d="M0 0h6v6H0Z M1 1v4h4V1Z"/>
-      <path fill="{{ $tint }}" d="M3 3h6v6H3Z"/>
-    </svg><span class="wordmark">dispat</span>
-
-    <div class="prompt">$ dispat release</div>
-    <div class="badge">v{{ .new_version }}</div>
-
-    <div class="lede">Worker nodes. One release, builds on several machines.</div>
-
-    <div class="install">
-      <h2>LINKS</h2>
-      <div class="cmd link"><span>Release notes</span> https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}</div>
-      <div class="cmd link"><span>Worker nodes guide</span> https://dispat.dev/distributed-execution/</div>
-      <div class="cmd link"><span>Linked repositories guide</span> https://dispat.dev/choreographed-repositories/</div>
-      <div class="cmd link"><span>Get started</span> https://dispat.dev/</div>
-      <h2>INSTALL</h2>
-      <div class="cmd"><span>$</span> curl -fsSL https://raw.githubusercontent.com/yohimik/dispat/v{{ .new_version }}/install.sh | DISPAT_VERSION={{ .new_version }} sh</div>
-      <div class="cmd"><span>$</span> dispat self-update --release {{ .new_version }}</div>
+    <div class="poster stable">
+      <div class="masthead">
+        <svg class="mark" viewBox="0 0 9 9" width="48" height="48" xmlns="http://www.w3.org/2000/svg">
+          <path fill="#8fc3a5" fill-rule="evenodd" d="M0 0h6v6H0Z M1 1v4h4V1Z"/>
+          <path fill="#fff9e9" d="M3 3h6v6H3Z"/>
+        </svg><span class="wordmark">dispat</span>
+        <span class="channel">Stable release</span>
+      </div>
+      <img class="art" src="covers/{{ $art }}.jpg" alt="">
+      {{ if eq $art "laugh" }}
+      <div class="quip restart">START OVER?</div>
+      <div class="quip laugh">LOL, NO.</div>
+      {{ else if eq $art "fine" }}
+      <div class="quip">THIS IS FINE.</div>
+      {{ else if eq $art "doge" }}
+      <div class="quip such">such code</div>
+      <div class="quip very">very deploy</div>
+      <div class="quip wow">wow</div>
+      {{ else if eq $art "green" }}
+      <div class="quip">GREEN ON THE FIRST TRY?!</div>
+      {{ else if eq $art "hydra" }}
+      <span class="name hero rider">dispat</span>
+      <span class="name hydra">Lerna</span>
+      {{ else if eq $art "bosses" }}
+      <span class="name nx">Nx</span>
+      <span class="name lerna">Lerna</span>
+      <span class="name changesets">Changesets</span>
+      <span class="name turbo">Turborepo</span>
+      <span class="name hero solo">dispat</span>
+      {{ else if eq $art "chill" }}
+      <div class="meter"><div></div></div>
+      <div class="quip">HALFWAY SHIPPED. STILL CHILL.</div>
+      {{ end }}
+      <span class="domain">dispat.dev</span>
+      <div class="badge">v{{ .new_version }}</div>
+      <div class="lede">Every completed step<br>should count.</div>
     </div>
   </div>{{ end }}
 
@@ -254,6 +257,17 @@
     <p>If a library ships and an app using it fails, nothing is repeated: the next run finishes what is left. An app with changes of its own ships anyway and picks the library up later, also when it sat out the run where the library shipped.</p>
     <p>Next generation CI/CD framework. Mathematical planning. Saga recovery.</p>
     <p>Preview with `dispat status`; it publishes nothing.</p>
+  </div>
+
+  <div class="install">
+    <h2>LINKS</h2>
+    <div class="cmd link"><span>Release notes</span> https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}</div>
+    <div class="cmd link"><span>Worker nodes guide</span> https://dispat.dev/distributed-execution/</div>
+    <div class="cmd link"><span>Linked repositories guide</span> https://dispat.dev/choreographed-repositories/</div>
+    <div class="cmd link"><span>Get started</span> https://dispat.dev/</div>
+    <h2>INSTALL</h2>
+    <div class="cmd"><span>$</span> curl -fsSL https://raw.githubusercontent.com/yohimik/dispat/v{{ .new_version }}/install.sh | DISPAT_VERSION={{ .new_version }} sh</div>
+    <div class="cmd"><span>$</span> dispat self-update --release {{ .new_version }}</div>
   </div>
 </body>
 </html>
