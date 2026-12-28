@@ -621,6 +621,9 @@ func (market *marketplace) resumeReveal(ctx context.Context, wallet string, resu
 		// The duty loop may still challenge the disclosers' digest with this record.
 		return nil
 	}
+	if job.Status == jobStatusOpen && sonic.AssignmentPhase(assignment.Phase) == sonic.PhaseExecuting {
+		return market.client.ForgetUncommittedReveal(ctx, result.JobID)
+	}
 	if job.Status != jobStatusOpen || sonic.AssignmentPhase(assignment.Phase) != sonic.PhaseCommitted {
 		return market.client.ForgetReveal(ctx, result.JobID)
 	}

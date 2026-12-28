@@ -8,19 +8,22 @@ import (
 	"errors"
 	"math/big"
 	"os"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
 const (
-	revealRecordSuffix  = ".reveal"
-	openedRecordSuffix  = ".opened"
-	bondedRecordSuffix  = ".bonded"
-	invalidBondedRecord = "Sonic bonded job record is invalid"
-	recordSeparator     = "-"
-	recordFileMode      = 0600
-	invalidRevealRecord = "Sonic reveal record does not hold a nonzero digest and salt"
+	revealRecordSuffix          = ".reveal"
+	revealPreparationLockSuffix = ".reveal-preparation.lock"
+	openedRecordSuffix          = ".opened"
+	bondedRecordSuffix          = ".bonded"
+	invalidBondedRecord         = "Sonic bonded job record is invalid"
+	recordSeparator             = "-"
+	recordFileMode              = 0600
+	invalidRevealRecord         = "Sonic reveal record does not hold a nonzero digest and salt"
+	revealWinnerUnknown         = "Sonic journal has no opening for the on-chain commitment"
 )
 
 // AssignmentPhase follows DispatVerification.Phase.
@@ -36,8 +39,26 @@ const (
 	PhaseFailed
 )
 
-type revealRecord struct {
+type revealOpening struct {
 	Digest, Salt common.Hash
+}
+
+type revealRecord struct {
+	revealOpening
+	Earlier []revealOpening `json:",omitempty"`
+}
+
+type jobRevealRecord struct {
+	id     [32]byte
+	record revealRecord
+}
+
+func (opening revealOpening) valid() bool {
+	return opening.Digest != (common.Hash{}) && opening.Salt != (common.Hash{})
+}
+
+func (opening revealOpening) result(id [32]byte) Result {
+	return Result{JobID: id, Digest: opening.Digest, Salt: opening.Salt}
 }
 
 // Address returns the configured signer's wallet address.
@@ -105,25 +126,144 @@ func (c *Client) readJobRecords(ctx context.Context, suffix string, read func(id
 	})
 }
 
-// PendingReveals returns the commitments this signer made and has not yet disclosed.
-func (c *Client) PendingReveals(ctx context.Context) ([]Result, error) {
-	results := []Result{}
-	err := c.readJobRecords(ctx, revealRecordSuffix, func(id [32]byte, path string) error {
-		data, err := os.ReadFile(path)
+func readRevealRecord(path string) (revealRecord, error) {
+	var record revealRecord
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return record, err
+	}
+	if json.Unmarshal(data, &record) != nil || !record.revealOpening.valid() ||
+		slices.ContainsFunc(record.Earlier, func(opening revealOpening) bool { return !opening.valid() }) {
+		return revealRecord{}, errors.New(invalidRevealRecord)
+	}
+	return record, nil
+}
+
+func (c *Client) rememberReveal(ctx context.Context, result Result) error {
+	wanted := revealOpening{Digest: result.Digest, Salt: result.Salt}
+	return c.writeSignerJournal(ctx, func(journal signerJournal) error {
+		path := journal.recordPath(result.JobID, revealRecordSuffix)
+		record, err := readRevealRecord(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return writeRecord(path, revealRecord{revealOpening: wanted})
+		}
 		if err != nil {
 			return err
 		}
-		var record revealRecord
-		if json.Unmarshal(data, &record) != nil || record.Digest == (common.Hash{}) || record.Salt == (common.Hash{}) {
-			return errors.New(invalidRevealRecord)
+		if record.revealOpening == wanted || slices.Contains(record.Earlier, wanted) {
+			return nil
 		}
-		results = append(results, Result{JobID: id, Digest: record.Digest, Salt: record.Salt})
+		// A refused or interrupted retry can leave the earlier commitment live.
+		record.Earlier = append(record.Earlier, record.revealOpening)
+		record.revealOpening = wanted
+		return writeRecord(path, record)
+	})
+}
+
+// PendingReveals returns one opening per job. If more than one opening was
+// journaled, only a match for the on-chain commitment can be used.
+func (c *Client) PendingReveals(ctx context.Context) ([]Result, error) {
+	var records []jobRevealRecord
+	var readErr error
+	err := c.readJobRecords(ctx, revealRecordSuffix, func(id [32]byte, path string) error {
+		record, err := readRevealRecord(path)
+		if err != nil {
+			c.cfg.Log.Warn().Err(err).Str("job", common.Hash(id).Hex()).Msg("Sonic journaled opening could not be read")
+			readErr = errors.Join(readErr, err)
+			return nil
+		}
+		records = append(records, jobRevealRecord{id: id, record: record})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	if len(records) == 0 && readErr != nil {
+		return nil, readErr
+	}
+	results := []Result{}
+	for _, entry := range records {
+		if len(entry.record.Earlier) == 0 {
+			results = append(results, entry.record.result(entry.id))
+			continue
+		}
+		result, found, err := c.resolveReveal(ctx, entry)
+		if err != nil {
+			c.cfg.Log.Warn().Err(err).Str("job", common.Hash(entry.id).Hex()).Msg("Sonic journaled opening could not be resolved")
+			continue
+		}
+		if found {
+			results = append(results, result)
+		}
+	}
 	return results, nil
+}
+
+func (c *Client) resolveReveal(ctx context.Context, entry jobRevealRecord) (Result, bool, error) {
+	miner, err := c.wallet("")
+	if err != nil {
+		return Result{}, false, err
+	}
+	assignment, err := c.Assignment(ctx, entry.id, miner.Hex())
+	if err != nil || assignment.Commitment == ([32]byte{}) {
+		return Result{}, false, err
+	}
+	latest := entry.record.result(entry.id)
+	if c.resultCommitment(latest, miner) == assignment.Commitment {
+		return latest, true, nil
+	}
+	for _, earlier := range entry.record.Earlier {
+		result := earlier.result(entry.id)
+		if c.resultCommitment(result, miner) == assignment.Commitment {
+			return result, true, nil
+		}
+	}
+	return Result{}, false, errors.New(revealWinnerUnknown)
+}
+
+// lockRevealPreparation coordinates startup cleanup with the interval between
+// writing an opening and journaling its signed transaction.
+func (c *Client) lockRevealPreparation(ctx context.Context, miner common.Address) (func(), error) {
+	path, err := c.journalPath(miner.Hex() + revealPreparationLockSuffix)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := fsx.OpenLockFile(path, recordFileMode)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockJournal(ctx, lock); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { lock.Close() }, nil
+}
+
+// ForgetUncommittedReveal removes an opening from failed preparation when
+// the signer has no pending transaction and the assignment is still executing.
+func (c *Client) ForgetUncommittedReveal(ctx context.Context, id [32]byte) error {
+	miner, err := c.wallet("")
+	if err != nil {
+		return err
+	}
+	unlock, err := c.lockRevealPreparation(ctx, miner)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	pending, err := c.journalPath(miner.Hex() + ".pending")
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(pending); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	assignment, err := c.Assignment(ctx, id, miner.Hex())
+	if err != nil || AssignmentPhase(assignment.Phase) != PhaseExecuting {
+		return err
+	}
+	return c.ForgetReveal(ctx, id)
 }
 
 func (c *Client) ForgetReveal(ctx context.Context, id [32]byte) error {

@@ -85,12 +85,21 @@ func (c *Client) CommitResult(ctx context.Context, result Result) (string, error
 	if err != nil {
 		return "", err
 	}
-	input := c.jobs.PackComputeCommitment(result.JobID, miner, result.Digest, result.Salt)
-	digest := crypto.Keccak256Hash(common.BigToHash(c.chainID).Bytes(), common.BytesToHash(c.market.Bytes()).Bytes(), input[4:])
-	if err := c.writeJobRecord(ctx, result.JobID, revealRecordSuffix, revealRecord{Digest: result.Digest, Salt: result.Salt}); err != nil {
+	unlock, err := c.lockRevealPreparation(ctx, miner)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	digest := c.resultCommitment(result, miner)
+	if err := c.rememberReveal(ctx, result); err != nil {
 		return "", err
 	}
 	return c.submit(ctx, c.jobs.PackCommitResult(result.JobID, digest))
+}
+
+func (c *Client) resultCommitment(result Result, miner common.Address) common.Hash {
+	input := c.jobs.PackComputeCommitment(result.JobID, miner, result.Digest, result.Salt)
+	return crypto.Keccak256Hash(common.BigToHash(c.chainID).Bytes(), common.BytesToHash(c.market.Bytes()).Bytes(), input[4:])
 }
 
 func (c *Client) Seal(ctx context.Context, id [32]byte) (string, error) {
