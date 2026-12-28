@@ -140,7 +140,7 @@ test('hydration starts rotation only after existing focus, hover and reduced mot
   }
 });
 
-test('the server shows the entire release recovery slide and disables controls until hydration', () => {
+test('the server shows the entire release recovery slide with its controls in the markup', () => {
   const markup = renderToStaticMarkup(createElement(
     HeroCarouselProvider, {slideCount: HERO_SLIDE_COUNT}, createElement(HeroCarousel),
   ));
