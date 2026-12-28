@@ -124,8 +124,12 @@ including the run.
 
 Confirm that the named run has stopped. A lock that names a run is cleared in the order
 [a lock a distributed run retained](#a-lock-a-distributed-run-retained) gives, because its orchestrator may have
-completed a publication whose record is still pending. Any other lock is cleared by deleting the tag and releasing
-again:
+completed a publication whose record is still pending. Before clearing a fleet lock, check the publication
+destination for the exact package and version. A hard stop can leave a version at the destination before a receipt
+reaches the source remote. See
+[when a record does not reach its remote](../../choreographed-repositories.md#when-a-record-does-not-reach-its-remote).
+
+For other locks, delete the tag and release again:
 
 ```sh
 git push origin --delete dispat-release-lock

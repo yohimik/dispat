@@ -279,11 +279,13 @@ as each of its packages publishes. Its release push atomically writes the tags a
 branch when release commits are enabled. A refused push leaves the receipt on the remote. If the receipt itself
 cannot be written, the run reports `E335`, writes no record for that package and blocks its consumers.
 
-A refused tag-only push leaves the source at the control gitlink, so the same checkout can retry its prepared tag
-without publishing the version again. If a refused branch push left the source ahead of the control gitlink, a run
-from that checkout stops with `E330`. A fresh clone of the control repository with every submodule at its pin can
-adopt either receipt and finish the record without publishing again, as in [CI checkout](#ci-checkout). It logs `W246`
-when it records the version at the receipt's commit.
+With verification enabled and the authoritative receipt visible, the same checkout can retry a refused tag-only
+push and finish its prepared tag without publishing the version again. If a refused branch push left the source
+ahead of the control gitlink, a run from that checkout stops with `E330`. A fresh clone of the control repository
+with every submodule at its pin can use the visible receipt to finish the record, as in [CI checkout](#ci-checkout).
+It logs `W246` when it records the version at the receipt's commit. See
+[when a record does not reach its remote](./choreographed-repositories.md#when-a-record-does-not-reach-its-remote)
+for the retry conditions and the checks before clearing a stranded lock.
 
 After interruption, dispat still records successful publications within its recording timeout. Source and control
 commit/push hooks respect the interruption: running hooks are cancelled and later hooks are skipped while native
@@ -305,8 +307,9 @@ the pin agrees.
 
 These steps cover a failed checkpoint commit only. Two other failures after publication need a different repair:
 
-- **The source push was refused (`E335`).** Every rerun stops with `E330`, even after the remote accepts pushes again.
-  Push the recorded source commit and its tag yourself, for example
+- **The source branch push was refused (`E335`).** If the refused push left the source ahead of the control gitlink,
+  a rerun in that checkout stops with `E330` even after the remote accepts pushes again. Push the recorded source
+  commit and its tag yourself, for example
   `git -C <source> push origin HEAD:<branch> <tag>`, then commit the control gitlink to that revision.
 - **The control push was refused (`E335`).** The checkpoint commit exists locally and only its push is missing. Make
   the control remote accept the push, then rerun in the same checkout: the run pushes the waiting commits. A rerun

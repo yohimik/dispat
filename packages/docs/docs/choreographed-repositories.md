@@ -462,7 +462,8 @@ as each of its packages publishes and before any consumer runs. Its release push
 removes the receipt, including the branch when release commits are enabled. A refused push leaves the receipt on the
 remote. A tag-only peer keeps its branch at the same commit.
 
-The next run publishes nothing for a version a receipt holds:
+With `commit.verify` enabled and the authoritative publication receipt or release tag visible, a retry uses that
+record to avoid publishing the same version again. When a receipt is visible:
 
 - **In the same checkout**, it pushes the prepared tag once the remote accepts it, along with any release commit.
   While the remote still refuses, the run fails again without publishing.
@@ -472,6 +473,19 @@ The next run publishes nothing for a version a receipt holds:
 If the receipt itself cannot be written, the run reports `E335`, writes no record for that package and blocks its
 consumers. A checkout whose link points before a commit the peer already records, by a tag or by a receipt, is
 refused with `E335` naming the package and version. Bring the link to that commit and run again.
+
+These recovery cases can lead to another publication:
+
+- A stale checkout with `commit.verify: false` can miss the release tag after the receipt was settled and publish the
+  same version again. Keep verification enabled and refresh the fleet checkout with `dispat compute --init` before retrying.
+- A hard stop after the destination accepts a version but before the receipt reaches the source remote can leave no
+  visible record. If someone then clears the dead owner's locks, a destination that accepts the same version twice
+  can accept another publication. Before clearing the locks, confirm the owner has stopped and check the destination
+  for the exact package and version. Resolve any uncertainty about that publication before retrying.
+- If published branch history is rewritten outside dispat and the retry can see neither the earlier release tag
+  nor its receipt, it can attempt the version again even with verification enabled. A destination that permits
+  republishing can accept the second attempt. Recover the authoritative release record and check the destination
+  for the exact package and version before retrying.
 
 ## Diagnostics
 

@@ -715,10 +715,10 @@ The tags therefore cannot reach the remote the moment each package publishes. Wi
 takes their place: a ref `refs/dispat/receipts/<tag>` recording the planned head, any exported tag target, the package,
 the version and the `INTEGRITY` the package exported, pushed right after each publish. Finalize atomically pushes the
 branch and release tags while deleting the receipts; aliases are pushed separately after the required records land.
-Finalize also runs when a package fails, when the run is interrupted and when the task graph stops early. A run whose
-process is killed before finalize leaves the receipt, and the next run publishes nothing for that package and
-finishes its record after verifying a matching artefact identity. If no identity was exported, it records at the
-receipt's original commit and replans. See [A run stopped between a publication and its record](../reference/releasing/recovery.md#a-run-stopped-between-a-publication-and-its-record).
+Finalize also runs when a package fails, when the run is interrupted and when the task graph stops early. If a run
+is killed after its receipt reaches the remote, a retry with verification enabled and that receipt visible can
+finish the record without publishing again after verifying a matching artefact identity. If no identity was
+exported, the retry records at the receipt's original commit and replans. See [A run stopped between a publication and its record](../reference/releasing/recovery.md#a-run-stopped-between-a-publication-and-its-record).
 No tag listing reads the namespace, so a receipt is never a release record.
 
 Each repository of a [control repository](../control-repository.md#repository-commit-policy) or of
