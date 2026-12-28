@@ -1274,8 +1274,16 @@ actually stored the decision. A reply based on a decision already durable before
 
 A delayed receipt can resolve an earlier failure while a later failure for the same task and kind is still pending.
 The later failure keeps its own first timestamp. When a receipt resolves only part of the wait, the orchestrator logs
-`a stored decision resolved part of the wait` at debug. When the last pending failure clears, it logs
+`a stored decision resolved part of the wait` at debug. When a receipt resolves the last pending failure, it logs
 `a decision on the task was stored; its wait ends` once at info.
+
+A signed dependency event for the task can also resolve a claim or continuation claim wait. The orchestrator must
+verify that the event became durable after the failure opened the wait and makes that exact proposal stale. For
+example, a later signed no-claim terminal can establish the stale refusal for a waiting claim. If the orchestrator
+cannot establish the order of the write and the failure, the failure keeps its deadline. When the dependency resolves
+only part of the wait, the orchestrator logs `a signed task dependency made a waiting proposal stale` at debug.
+When it resolves the last pending failure, the orchestrator logs
+`a signed task dependency made the proposal stale and ended its wait` once at info.
 
 The run stops when a failure has remained unresolved for [`execution.timeouts.decision`](./configuration/execution.md#timeouts)
 since its first occurrence, ten minutes by default. It stops at that deadline even if the worker has given up and
