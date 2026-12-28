@@ -548,7 +548,9 @@ func TestRPCFailuresLeaveAuthorizationAndCursorIntact(t *testing.T) {
 	}
 	node.reject.Store("eth_estimateGas")
 	_, err := c.Cancel(ctx, jobHash)
-	require.ErrorContains(t, err, "estimation")
+	require.ErrorIs(t, err, ErrEndpointUnavailable, "a gateway failure is no refusal by the contract")
+	require.NotErrorIs(t, err, ErrRejectedEstimate)
+	require.NotContains(t, err.Error(), "RPC secret")
 	require.Zero(t, node.submissions.Load())
 	node.reject.Store("eth_getTransactionReceipt")
 	node.ambiguous.Store(true)

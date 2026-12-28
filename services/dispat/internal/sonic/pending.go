@@ -40,6 +40,7 @@ const (
 	// droppedTransactionFormat names the dropped transaction and its nonce.
 	droppedTransactionFormat = "%w: transaction %s at nonce %d"
 	droppedTransactionError  = "Sonic transaction can never be mined: another transaction used its nonce. Read the chain and decide again"
+	endpointUnavailableError = "Sonic transaction not signed: the endpoint gave no answer while it was prepared"
 	pendingRecordReadError   = "Sonic journal cannot read its replaced transactions: %w"
 	pendingCheckMessage      = "Checked the pending Sonic transaction"
 	pendingDecisionMessage   = "Decided on the pending Sonic transaction"
@@ -59,6 +60,10 @@ var ErrPendingTransaction = errors.New(pendingTransactionError)
 // ErrTransactionDropped is this operation's journaled transaction that can never be mined, because another
 // transaction used its nonce: the operation was not done by it and the client does not send it again by itself.
 var ErrTransactionDropped = errors.New(droppedTransactionError)
+
+// ErrEndpointUnavailable is a transaction that could not be prepared because the endpoint gave no answer: nothing
+// was signed. A refusal by the node or the contract is ErrRejectedEstimate.
+var ErrEndpointUnavailable = errors.New(endpointUnavailableError)
 
 // journaledTransaction is one signed transaction of the pending journal and the file that holds it.
 type journaledTransaction struct {
@@ -226,7 +231,7 @@ func (c *Client) classify(ctx context.Context, record *pendingRecord, sender com
 	log := c.cfg.Log
 	confirmed, err := c.rpc.NonceAt(ctx, sender, nil)
 	if err != nil {
-		log.Trace().Msg(pendingCheckMessage)
+		log.Trace().AnErr("cause", endpointCause(err)).Msg(pendingCheckMessage)
 		return pendingState{class: pendingUnknown}
 	}
 	log.Trace().Uint64("confirmedNonce", confirmed).Uint64("nonce", record.nonce()).Msg(pendingCheckMessage)
@@ -234,7 +239,7 @@ func (c *Client) classify(ctx context.Context, record *pendingRecord, sender com
 	for _, j := range record.all() {
 		hash := j.tx.Hash()
 		receipt, err := c.rpc.TransactionReceipt(ctx, hash)
-		log.Trace().Str("transaction", hash.Hex()).Bool("receipt", err == nil).Msg(pendingCheckMessage)
+		log.Trace().Str("transaction", hash.Hex()).Bool("receipt", err == nil).AnErr("cause", causeOf(err)).Msg(pendingCheckMessage)
 		switch {
 		case err == nil && isMinedReceipt(hash, receipt):
 			state.class, state.mined, state.receipt = pendingMined, j, receipt
@@ -248,7 +253,7 @@ func (c *Client) classify(ctx context.Context, record *pendingRecord, sender com
 	for _, j := range record.all() {
 		hash := j.tx.Hash()
 		_, _, err := c.rpc.TransactionByHash(ctx, hash)
-		log.Trace().Str("transaction", hash.Hex()).Bool("known", err == nil).Msg(pendingCheckMessage)
+		log.Trace().Str("transaction", hash.Hex()).Bool("known", err == nil).AnErr("cause", causeOf(err)).Msg(pendingCheckMessage)
 		if err != nil && !errors.Is(err, ethereum.NotFound) {
 			state.class = pendingUnknown
 			return state
@@ -281,6 +286,14 @@ func trueKeys(set map[common.Hash]bool) []common.Hash {
 	return keys
 }
 
+// causeOf is an error as a log line may carry it: a node's answer, or that it gave none.
+func causeOf(err error) error {
+	if err == nil || errors.Is(err, ethereum.NotFound) {
+		return err
+	}
+	return endpointCause(err)
+}
+
 // fees are a transaction's fee cap and tip; a legacy transaction's gas price is both.
 type fees struct{ feeCap, tip *big.Int }
 
@@ -309,7 +322,7 @@ func (c *Client) marketFees(ctx context.Context, tx *types.Transaction) (fees, e
 func (c *Client) isUnderPriced(ctx context.Context, tx *types.Transaction) bool {
 	market, err := c.marketFees(ctx, tx)
 	if err != nil {
-		c.cfg.Log.Trace().Msg(pendingCheckMessage)
+		c.cfg.Log.Trace().AnErr("cause", endpointCause(err)).Msg(pendingCheckMessage)
 		return false
 	}
 	isUnder := tx.GasFeeCap().Cmp(market.feeCap) < 0
@@ -430,7 +443,7 @@ func (c *Client) awaitPending(ctx context.Context, record *pendingRecord, p paym
 		for _, j := range record.all() {
 			hash := j.tx.Hash()
 			receipt, err := c.rpc.TransactionReceipt(ctx, hash)
-			c.cfg.Log.Trace().Str("transaction", hash.Hex()).Bool("receipt", err == nil).Msg(pendingCheckMessage)
+			c.cfg.Log.Trace().Str("transaction", hash.Hex()).Bool("receipt", err == nil).AnErr("cause", causeOf(err)).Msg(pendingCheckMessage)
 			if err == nil && isMinedReceipt(hash, receipt) {
 				outcome := c.settleMined(record, pendingState{class: pendingMined, mined: j, receipt: receipt}, p, settled)
 				if !outcome.isFinal {

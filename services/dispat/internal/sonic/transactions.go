@@ -19,6 +19,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
@@ -168,7 +169,7 @@ func (c *Client) signAndSend(ctx context.Context, s signing) (string, error) {
 	}
 	tx, err := contract.RawTransact(opts, s.p.input)
 	if err != nil {
-		return "", fmt.Errorf(rejectedEstimateFormat, ErrRejectedEstimate, endpointCause(err))
+		return "", preparationError(err)
 	}
 	ceiling := gasCeiling(tx)
 	if ceiling.Cmp(c.cfg.MaximumGasWei) > 0 {
@@ -203,6 +204,19 @@ func (c *Client) signAndSend(ctx context.Context, s signing) (string, error) {
 	}
 	outcome := c.awaitPending(ctx, record, s.p, s.settled)
 	return outcome.hash, outcome.err
+}
+
+// preparationError tells a refusal by the node or the contract, ErrRejectedEstimate, from an endpoint that gave no
+// answer, ErrEndpointUnavailable: nothing was signed either way.
+func preparationError(err error) error {
+	var answer rpc.Error
+	if errors.As(err, &answer) {
+		return fmt.Errorf(rejectedEstimateFormat, ErrRejectedEstimate, err)
+	}
+	if errors.Is(err, bind.ErrNoCode) {
+		return fmt.Errorf(rejectedEstimateFormat, ErrRejectedEstimate, bind.ErrNoCode)
+	}
+	return ErrEndpointUnavailable
 }
 
 // settledRecord is a mined transaction of an earlier operation, set aside beside the pending journal.

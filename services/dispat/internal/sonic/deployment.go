@@ -199,7 +199,12 @@ func (c *Client) code(ctx context.Context, address common.Address) ([]byte, erro
 	defer cancel()
 	code, err := c.rpc.CodeAt(ctx, address, nil)
 	if err != nil {
-		return nil, fmt.Errorf(codeReadErrorFormat, address.Hex(), err)
+		// A transport failure's text can name the endpoint; a cancelled check says only that it was cancelled.
+		cause := endpointCause(err)
+		if ctx.Err() != nil {
+			cause = ctx.Err()
+		}
+		return nil, fmt.Errorf(codeReadErrorFormat, address.Hex(), cause)
 	}
 	return code, nil
 }

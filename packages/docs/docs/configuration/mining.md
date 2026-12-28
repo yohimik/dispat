@@ -456,7 +456,8 @@ unknown`, and moves up to the creation block as soon as an endpoint answers.
 - A Sonic read or transaction the node refused ends with the node's answer, such as the contract's revert reason,
   for example `Sonic transaction rejected during estimation. Check funding and contract state: ` followed by it. A
   failure to reach the endpoint is reported without its text, which can carry the endpoint's address and
-  credentials.
+  credentials. A transaction the endpoint gave no answer for while it was prepared ends with `Sonic transaction not
+  signed: the endpoint gave no answer while it was prepared`; nothing was signed.
 - For a bonded job, `dispat marketplace case status <jobId>` or `dispat miner case status <jobId>` shows the job, its
   challenge window, its case and the step that is due. See [the miner command](../cli/miner.md) and
   [the marketplace command](../cli/marketplace.md).

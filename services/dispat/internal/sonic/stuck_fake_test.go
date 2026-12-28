@@ -369,6 +369,28 @@ func TestReplacedFilesLeftWithoutTheirJournalAreRemoved(t *testing.T) {
 	require.Empty(t, journal(t, c))
 }
 
+// TestATransportFailureIsNoRefusal pins C-F4 and C-F6: an endpoint that gives no answer while a transaction is
+// prepared is ErrEndpointUnavailable, not a refusal by the contract, and neither it nor the code read quotes the
+// endpoint's address.
+func TestATransportFailureIsNoRefusal(t *testing.T) {
+	s := newStuckSigner(t)
+	server, err := s.node.Serve()
+	require.NoError(t, err)
+	const secret = "PROBE-SECRET-API-KEY"
+	t.Setenv("STUCK_RPC_SECRET", server.URL+"/v1/"+secret)
+	c := s.machine("STUCK_RPC_SECRET", sonictest.Wei(1))
+	_, err = c.StakeStatus(t.Context(), "")
+	require.NoError(t, err, "the stake contracts are read while the endpoint answers")
+	server.Close()
+	_, err = c.DepositStake(t.Context(), sonictest.Wei(1))
+	require.ErrorIs(t, err, ErrEndpointUnavailable)
+	require.NotErrorIs(t, err, ErrRejectedEstimate)
+	require.NotContains(t, err.Error(), secret)
+	_, err = c.VerifyDeployment(t.Context())
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), secret)
+}
+
 // TestReplacementFeesBumpWithinTheCeiling pins the price arithmetic for legacy and dynamic-fee transactions.
 func TestReplacementFeesBumpWithinTheCeiling(t *testing.T) {
 	legacy := fees{big.NewInt(100), big.NewInt(100)}
