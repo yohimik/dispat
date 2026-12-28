@@ -249,14 +249,30 @@ func executionRunOn(dst **bool) setter {
 	}
 }
 
-// Look at the parsed tree before settings expansion can discard an explicit null.
-func refuseNullExecutionRunOn(raw map[string]any) error {
-	value, present := lookupFold(raw, executionRunOnFieldPath)
-	nested, nestedPresent := lookupFold(rawEntries(raw, executionConfigFieldKey), executionRunOnFieldKey)
-	if (present && value == nil) || (nestedPresent && nested == nil) {
-		return WithDiagnostic(DiagnosticExecution, fmt.Errorf(executionRunOnTypeError))
+// Validate each authored spelling before settings expansion can discard empty
+// objects or merge a dotted key with a nested one.
+func validateRawExecutionRunOn(raw map[string]any) error {
+	for key, value := range raw {
+		if isMalformedRunOnEntry(key, executionRunOnFieldPath, value) {
+			return WithDiagnostic(DiagnosticExecution, fmt.Errorf(executionRunOnTypeError))
+		}
+		if strings.EqualFold(key, executionConfigFieldKey) {
+			entries, _ := value.(map[string]any)
+			for nested, value := range entries {
+				if isMalformedRunOnEntry(nested, executionRunOnFieldKey, value) {
+					return WithDiagnostic(DiagnosticExecution, fmt.Errorf(executionRunOnTypeError))
+				}
+			}
+		}
 	}
 	return nil
+}
+
+func isMalformedRunOnEntry(key, field string, value any) bool {
+	name := lib.Fold(key)
+	field = lib.Fold(field)
+	_, isBoolean := value.(bool)
+	return name == field && !isBoolean || strings.HasPrefix(name, field+".")
 }
 
 // executionWorkerFields is one entry of `execution.choreographers`. It is a list of

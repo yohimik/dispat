@@ -510,7 +510,7 @@ func load(found ResolvedFile, flags *pflag.FlagSet, cliImports bool) (*File, err
 	if err := refuseRemovedExecutionKeys(t.Root); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	if err := refuseNullExecutionRunOn(t.Root); err != nil {
+	if err := validateRawExecutionRunOn(t.Root); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 

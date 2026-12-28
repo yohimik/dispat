@@ -366,7 +366,7 @@ func (w *linkWalk) enter(node *linkNode, peer, path string) (*linkNode, error) {
 			configPath, config.Repository, node.identity, peer))
 	}
 	if config.Execution != nil && config.Execution.RunOn != nil {
-		return nil, WithDiagnostic(DiagnosticExecution, fmt.Errorf(linkedRunOnErrorFormat, peer))
+		return nil, w.refuse(DiagnosticExecution, node.identity, peer, fmt.Errorf(linkedRunOnErrorFormat, peer))
 	}
 	next := &linkNode{
 		identity: config.Repository, root: root, configPath: configPath, config: config,
