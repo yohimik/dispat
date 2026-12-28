@@ -1,5 +1,1277 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.20 (2026-12-28)
+
+### Fixes
+
+- answer fetched probes after a later mailbox read fails ([bf1ade4](https://github.com/yohimik/dispat/commit/bf1ade4f9886ae0ae03c1604d67d05d45cc2bc6b)) (by yohimik, GPT-6 (Codex))
+  Keep serving verified probes when a slot or active-task fetch reports an
+  error after probe objects arrived. Defer task work to a complete poll
+  and retain the read error. An inert slot written during preflight must
+  not suppress the reply required to create the signed ledger.
+
+- retire a stopped checkout after verified reconciliation ([37debd9](https://github.com/yohimik/dispat/commit/37debd91acf0ecb8cca2e8cedd4c629bfaa02c76)) (by yohimik, GPT-6)
+  A failed seal can leave a settled release holding the checkout and its
+  locks. Let the operator authenticate the signed stop, verify every
+  pickup and publication, and settle retained capacity under its original
+  authority.
+
+  Persist the proof before returning any exact lock. Record each return
+  atomically so a retry can distinguish a lost reply from a missing lock.
+  Retire the locator last and preserve the original feed and records.
+
+- refuse unfetchable fleet records before effects ([1715064](https://github.com/yohimik/dispat/commit/1715064e81dbd547280bb7938d08efd220ed9b8e)) (by yohimik, GPT-6)
+  Report E340 when a pushed checkpoint or fleet link would name a record
+  that cannot be fetched. Verify the fleet plan under its locks before
+  hooks, task commands or receipt recovery can write release records.
+
+- settle receipts for tag-only fleet records ([42d79e1](https://github.com/yohimik/dispat/commit/42d79e17c65868d8d11d8afe8399d9b705df6828)) (by yohimik, GPT-6)
+  Keep a publication receipt when a fleet source publishes with branch
+  commits disabled. Settle the prepared tag and the exact receipt in one
+  branchless push, and recover the same version from a fresh clone.
+
+- make the control-repository example release from a CI checkout ([2365b22](https://github.com/yohimik/dispat/commit/2365b2243d2d491860494a4539813ef3c27d65ee)) (by yohimik, Claude Opus 5.5)
+  The example control file on the control-repository page and in
+  dispat.example.control.yaml gave the sources that inherit the control's
+  commit policy no branch to push on, so a CI checkout, where every source
+  is detached, was refused with E337. The control's commit policy now
+  names branch: main.
+
+  The fleet pages now say what a release does: record settings and the
+  branch guard are checked for the whole fleet before the first package
+  publishes, tag-only sources push their tags, commit hooks run per
+  repository around the records they name, and a refused fleet lock lists
+  every repository whose remote holds one.
+
+- run a fleet's commit hooks around the records they name ([3dff801](https://github.com/yohimik/dispat/commit/3dff801d273e3e1d9ba6cfc2adad64364cb06d6c)) (by yohimik, Claude Opus 5.5)
+  In a fleet, postCommit ran before the source's release tag existed, and
+  a control repository ran its commit hooks for a checkpoint it never
+  attempted because no source release moved a gitlink. postCommit now
+  runs once the repository's tag is written, as in a single repository,
+  and a checkpoint that is not needed runs no hooks. When beforeCommit
+  runs, the checkpoint is read again after it, since a hook may move a
+  source.
+
+- name every stranded fleet lock in one refusal ([8d24425](https://github.com/yohimik/dispat/commit/8d2442539701ecc9f9af7a1848d17105565f6aac)) (by yohimik, Claude Opus 5.5)
+  A fleet run refused by a lock named only the first repository in lock
+  order, without the tag, the remote or the remedy a single repository's
+  refusal carries, and wrote two error lines. A fleet stranded by a
+  killed run took one failed run per repository to clear.
+
+  After a refused acquisition the run gives back what it took, reads the
+  lock of every repository it did not reach without taking any, and
+  refuses in one E336 line listing every repository whose remote holds
+  the lock, with the remotes, the tag and the remedy.
+
+- push the release tags of a fleet's tag-only repositories ([6fcee0c](https://github.com/yohimik/dispat/commit/6fcee0cf86d0aba613c30f5b57eb81f20d4700d8)) (by yohimik, Claude Opus 5.5)
+  A fleet repository with release commits disabled and push on wrote its
+  release tag and left it local, exiting 0, so another checkout never saw
+  the release. It now pushes the tag to its own remote, as a single
+  repository with the same settings does, and a failed push is E335. The
+  push hooks still bracket only the push of a release commit.
+
+- refuse a fleet whose record settings cannot carry out its plan ([031330b](https://github.com/yohimik/dispat/commit/031330b8e9e6e2b76b1b263142b180f8b6ddaf58)) (by yohimik, Claude Opus 5.5)
+  A fleet release found a record setting it could not carry out at the
+  package that first needed it, after the packages before it had
+  published: a detached source that pushes without commit.branch (E337),
+  a route repository with commits disabled (E333), a pushed checkpoint or
+  fleet link naming a revision its remote would never hold.
+
+  Once the plan is known, and before any hook, build or publication, one
+  preflight now checks every repository's settings against everything the
+  plan will record and refuses in one error line naming each repository
+  and the setting to change. The release locks are given back. The checks
+  made while recording stay behind it. The branch guard joins it: a
+  detached fleet checkout is judged by the commit.branch it releases to.
+
+- publish each fleet version once ([b2f3fe8](https://github.com/yohimik/dispat/commit/b2f3fe8bb274466a34f5c8332a4c272fe37cfc39)) (by yohimik, Claude Opus 5.5)
+  A fleet tagged its packages only when the release record landed, and wrote
+  no publication receipt. A refused branch push left the version published
+  with no record, and the next run, in that checkout or a fresh clone,
+  published it again.
+
+  Each repository that commits and pushes now gets the single-repository
+  receipt as soon as its package publishes. The release push lands branch and
+  tags and deletes the receipt in one atomic update. A run that finds a
+  receipt settles it the way a single repository does: it pushes the record
+  it prepared, or records the receipt's commit and logs W246, and publishes
+  nothing. A refused receipt is E335 and blocks consumers. A checkout behind a
+  version its repository already records, by a tag or a receipt, is refused
+  with E335 before anything publishes.
+
+- hold one ready claim ahead of a running task ([69f8982](https://github.com/yohimik/dispat/commit/69f8982ec342787fc719e123030c10977064f8fe)) (by yohimik, GPT-6)
+  Count the extra claim against the run budget and preserve its exact
+  local charge until the running task releases its weight. Preserve the
+  ordinary claim refusal, signed settlement and admission wake paths.
+
+- push the inert task refs while the probe replies are awaited ([291f182](https://github.com/yohimik/dispat/commit/291f1824ece5452df11ff22819faae0d786eac75)) (by yohimik, Claude Opus 5.5)
+  The first node starts writing the local reservation roots after every
+  probe offer completes or fails. It can push the inert task refs and the
+  authorized nodes' empty slot roots while replies are pending. Once
+  preflight passes, graph initialization checks the pushed refs against
+  the fixed graph and join policy before publishing the signed roster,
+  ledger and graph roots, initialization-complete event and notices
+  (CCME 28.2, vector 64).
+
+  Splitting the inert refs from the ledger and graph roots adds up to one
+  push, depending on how the refs fill the batches. When the early push
+  never starts, graph initialization batches all refs together as before.
+
+  The first node records owned refs before sending each batch. A stop
+  prevents later batches from starting and lets the in-flight batch finish
+  within its own bound. Cleanup after a refused preflight deletes the
+  owned refs at their exact OIDs and reports those it cannot settle or
+  that may still land with W244. After a refused ledger create, it deletes
+  the inert refs only if an exact read finds both the ledger and the graph
+  root absent. An ambiguous create or an inconclusive read retains the
+  refs for recovery.
+
+- remove the probe of a first node killed in the probe round ([4381fe3](https://github.com/yohimik/dispat/commit/4381fe3d2709e338fb6622009f802ea64903fb5d)) (by yohimik, Claude Opus 5.5)
+  A first node killed while its probe reply was awaited left the probe
+  branch in the mailbox. The worker answers its probes in the order of
+  their names, so the next run could wait out its preflight and be refused
+  with E225 and a message about protocol 5.
+
+  The next run now deletes those probes when it can prove the earlier run
+  is over: its journal holds that run as inert, the OS gate it holds
+  proves that process is gone, and each probe is deleted only after its
+  signed assignment authenticates as that run's probe for that bootstrap,
+  at its exact OID. Age decides nothing. It reads every probe of the run's
+  nodes in batches, fetches no other node's probe, leaves no fetched ref
+  behind when a fetch fails, and does this before it gives back the dead
+  run's release lock, so a run that takes the lock next never meets them.
+
+  Where the engine cannot prove this, the refusal keeps its usual
+  explanation and adds the unanswered probes of another run for that node,
+  matched by their exact name and leaving out this run's own branches,
+  and says to delete them where no first node of that run still runs.
+
+- answer the next probe after one whose reply was not taken ([53a8d4b](https://github.com/yohimik/dispat/commit/53a8d4b5402e60977a4588f443872edf8c601c84)) (by yohimik, Claude Opus 5.5)
+  A node went through its mailbox in name order and stopped at the first
+  probe whose return failed or whose receipt refused the reply, so one probe
+  it could not answer, as one left by a run that is over, kept every later
+  branch from it on every poll, the probes of live runs included. A notice it
+  could not serve already let it go on. Such a probe now does the same: the
+  node answers the branches after it in the same poll and still reports the
+  failure.
+
+  A close that holds owned refs under a node the run has no mailbox for
+  reported nothing and dereferenced nil. It now reports those refs with W244.
+
+- preserve settlement repair and eligibility wakeups ([85f5ed7](https://github.com/yohimik/dispat/commit/85f5ed7e5c27c22c614b7810fe726ddf78a7d9fe)) (by yohimik, GPT-6)
+  Release local outcome capacity once through the shared budget path,
+  then apply the signed package outcome and check graph discharge.
+  Wake eligibility observers on an ordinary no-claim settlement as well
+  as on repair of a signed settlement.
+
+- apply repeated choreography settlements once ([820b545](https://github.com/yohimik/dispat/commit/820b54572f8b0813e53e9d838317a6808bd1c15e)) (by yohimik, GPT-6)
+  Preserve the signed ledger sequence while excluding exact historical
+  repeats from task effects, including capacity and package application.
+  Refuse differing settlements before replay advances or a worker acts.
+  Keep speculative binding captures outside the signed settlement history.
+
+  Fence writes after incomplete broker application. Recover a pending
+  package settlement from its exact signed record and preserve a separate
+  cold replay boundary when partial graph effects prevent live repair.
+  After a lost push reply, require the complete signed transaction and
+  confirm all its refs before retiring the pending write.
+
+- reject null pinned choreography inputs ([47cf231](https://github.com/yohimik/dispat/commit/47cf23152a595cf94f715a62ee758a5d6d797efa)) (by yohimik, GPT-6)
+  Require selection and options when preparing and reading a bootstrap.
+  Reject explicit JSON null in both paths, including a signed document
+  that reached the reader without going through the writer.
+
+- preserve fatal choreography binding causes ([8f61fc3](https://github.com/yohimik/dispat/commit/8f61fc3686f2de454c71389632b564b078567af1)) (by yohimik, GPT-6)
+  Wrap the resolver error together with the fatal binding sentinel so the
+  returned error and the callback both retain the underlying cause. Keep
+  the signed stopping refusal and any joined stop-write error.
+
+- withhold leases from a failed node slot audit ([d1450b1](https://github.com/yohimik/dispat/commit/d1450b1c01f3cf3111052459977b40512bd5c5cf)) (by yohimik, GPT-6)
+  Return the held leases only after the locked hand-over and summary
+  audit succeeds. Exercise invalid hand-over and mismatched summary
+  records while a real lease remains on disk.
+
+- preserve the canonical mailbox on collision ([718d1b7](https://github.com/yohimik/dispat/commit/718d1b7c4375d04641e1f7dc4f1576e8da5340d6)) (by yohimik, GPT-6)
+  Validate the mailbox entry before setting the canonical endpoint and
+  mailbox. A rejected collision leaves an unbound coordinator unbound and
+  preserves an existing binding.
+
+- bound silent waits after signed retry readiness ([c3bdb90](https://github.com/yohimik/dispat/commit/c3bdb909849e9629a0fce5b70ec68539249c7780)) (by yohimik, GPT-6)
+  Use the exact signed retry-ready tip and next attempt as the inert expiry
+  base. Keep unresolved pickups and offered attempts fenced, and wake
+  observers when no-claim package settlement discharges a predecessor.
+
+- bound unclaimed task waits on silent nodes ([dea5a61](https://github.com/yohimik/dispat/commit/dea5a612623b1c9105cda8ff5651cd92422f9c4b)) (by yohimik, GPT-6)
+  Track the signed run's admission window against first admission, first-node
+  start, readiness, budget release and fresh accepted activity. Retain the
+  protection of unresolved accepted attempts and rearm the local timer after
+  eligibility changes without reopening the task event read.
+
+- warn once when eligible nodes hold task expiry ([5695392](https://github.com/yohimik/dispat/commit/569539259323b675d87c650b1c48e69200525ec3)) (by yohimik, GPT-6)
+  Report the task and every eligible node with its last known activity age
+  when the signed admission deadline cannot expire an unclaimed task.
+  Remember the warning and accepted activity in the first node's memory.
+
+- admit a first join while the run is active ([eee6b1a](https://github.com/yohimik/dispat/commit/eee6b1a99c96e38bd08a24d583a48ab434da47af)) (by yohimik, GPT-6)
+  The signed admission deadline controls unclaimed task expiry. An
+  authorized identity can still join the active run after that deadline.
+  The signed stop and seal continue to refuse first joins.
+
+- use the injected scheduler for refused claims ([f84871e](https://github.com/yohimik/dispat/commit/f84871eea2c1eeeed53ffedb9a682afa8a380621)) (by yohimik, GPT-6)
+  Keep the composition root's scheduler in the refusal tracker. Read the
+  system time only when a caller omitted the scheduler and the store
+  refuses a write. Exercise that fallback with a first refusal.
+
+- retain later failures when a wait partially settles ([7ebceaf](https://github.com/yohimik/dispat/commit/7ebceaf3893d18e1bf0c1edbb659566678681e54)) (by yohimik, GPT-6)
+  A delayed reply could retire an earlier failed store and a failure
+  that followed the recorded decision. Keep failures at their observed
+  ledger positions and remove only those the matching receipt resolves.
+
+  Keep the earliest surviving failure as the timer anchor, including
+  after unrelated ledger advances or more failures at the same position.
+
+- order decision waits by the indexed ledger position ([a422c4d](https://github.com/yohimik/dispat/commit/a422c4d37c5389583306b9cf5da8ea4317108331)) (by yohimik, GPT-6)
+  Record the indexed ledger position when a decision wait opens. A stored
+  receipt can then clear the wait only when its exact decision is newer
+  or the failed operation's own receipt miss proves freshness.
+
+  Check the recorded decision instead of ordering completions by when
+  a storage call started or when it returned its reply.
+
+- preserve receipt freshness across delayed lookups ([05c2057](https://github.com/yohimik/dispat/commit/05c20575e8b88a18b87587980b2c469724fa9e05)) (by yohimik, GPT-6)
+  A continuation could start its receipt lookup before an unrelated wait
+  and register after it, crediting a stale miss to the later deadline.
+  Keep the generation observed before lookup through registration.
+
+  If a fresh Claim or refusal lands while a matching wait is open, keep
+  its exact write evidence even when the call returns an error. Read back
+  the exact receipt before closing the original wait.
+
+- close a decision wait only on a fresh matching store ([31e97ac](https://github.com/yohimik/dispat/commit/31e97ac1fbaaef7d25275954f319520e80c98dcc)) (by yohimik, GPT-6)
+  Old receipts and unrelated decision kinds could erase the deadline of a
+  later failed store. Track failures by task and kind and leave each
+  first-failure deadline in place until a matching store becomes durable.
+
+  Allow a matching receipt to settle an operation that started with a
+  known miss and returned an error. When a Claim refusal reuses an older
+  ledger fence, keep its wait open unless the refusal was recorded.
+  Account for a Claim store before its reply log so a later failure can
+  start its own deadline while that reply is still in flight.
+
+- end the run when a decision stays unstored past its bound ([b4592bb](https://github.com/yohimik/dispat/commit/b4592bbdf1216e90b936014c3705b13d1d925ec8)) (by yohimik, Claude Opus 5.5)
+  A first node whose store or coordination repository kept failing while
+  it decided a node's claim, continuation claim or Result answered every
+  attempt as unsettled. Unless the store refused one claim's write twice,
+  the run neither finished nor failed, and a node that gave up after its
+  report window left nothing to end it.
+
+  The first node now keeps a wait per task from the first failure of a
+  read or write that is part of deciding the proposal. An answer the
+  protocol defines, a request its sender cancelled and a deadline that
+  passed outside a git process open nothing. Any decision stored for the
+  task ends the wait, by whatever path. One timer on the injected clock
+  runs for the oldest wait; at execution.timeouts.decision it sets the
+  run's fault, as the definitive stop does, so the run exits 1 with one
+  error line naming the task, the node, the store and the time waited.
+  The stop fence disarms the waits, and a run with a fault keeps it. A
+  healthy run pays one atomic load per stored decision.
+
+  The broker takes the bound and the clock from execution.timeouts.decision
+  and the composition root. The docs describe the wait, both stops' lock
+  outcomes and the recovery after a sealed stop, which needs the nodes
+  restarted.
+
+- end the run when the store refuses a claim's decision for 30 s ([feadf77](https://github.com/yohimik/dispat/commit/feadf778d0f6c655d27b50fd8607c05ed61012b0)) (by yohimik, Claude Opus 5.5)
+  When the first node's store refused the decision write for a worker's
+  claim, the run never ended: the first node answered the claim as
+  unsettled poll after poll and kept the release lock, and said why at
+  debug only.
+
+  gitx now marks a message write that this process's own object store
+  refused, ObjectStoreRefusalError, with the store and the message's
+  commit: a loose object file or folder that could not be written or
+  synced, or a git unpack-objects that exited by itself with its fatal
+  code saying that it could not write an object. A git ended by a signal,
+  a write that ran out of the process's own file descriptors or memory, a
+  git that could not read its configuration and a write whose context
+  ended are not refusals.
+
+  The first node judges only that failure, and only when it lasts. The
+  write is content-addressed and safe to repeat, so a refusal decides
+  nothing at first: it is warned of once per claim with the store, the
+  message's commit and the span, the claim is answered as unsettled and
+  its node submits it again, at most five seconds later. Repeats are
+  debug lines. A store that takes the write within 30 seconds, as a disk
+  full for a few seconds does, lets the run go on as before. When the
+  node submits the same proposal 30 seconds or more after the first
+  refusal, the store still refuses it and the receipt lookup finds no
+  decision, the run stops with the first node's own claim's "no durable
+  receipt" error, naming the store, the commit and how long the store
+  refused; the stop is one error line. The time comes from the run's
+  clock. Each claim's span starts at its own first refusal, and a receipt
+  found for the claim, by the lookup or by a decision the store took,
+  starts it over. The first node remembers one refused claim per node, for
+  up to 1024 nodes; a full memory makes room only of a claim its node has
+  not submitted for a span, so a claim still submitted is never lost. A
+  node that stops submitting before the span is left to the bound on a
+  decision the first node cannot store.
+
+  Every refusal of a claim counts, as do the ready frame of a prepared
+  input and the stop a failed input binding writes. Every other failure
+  stays unsettled as before and keeps its own error, among them a failed
+  listing of a task branch, the unknown push of a refusal, another
+  proposal's pending transaction, a request that ended and a lookup that
+  fails. The first node's own claim is judged at once, as before. A
+  proposal answered after the stop is warned of as not decided because
+  the run has ended. A build may shorten the span through the linker, for
+  the integration tests.
+
+  The docs say what a stop leaves: the lock and run identity when the
+  store still refuses at the end, shown by the two retention errors, or
+  nothing to recover when it takes writes again. They give the recovery,
+  including pushing the tags a run that does not push left in its
+  checkout, and point a package published without a tag to the recovery
+  page.
+
+- quiet each cause of a node's failed polls on its own ([462a029](https://github.com/yohimik/dispat/commit/462a0294826e2f34fb3ff6d100e1807e270d2c47)) (by yohimik, Claude Opus 5.5)
+  A node logged every failed poll at error, so a cause that lasted, such as
+  a claim the first node leaves unsettled, wrote an error line on each
+  poll, up to four times a second, until the node was stopped.
+
+  The node now logs the first failure of a cause at error and its repeats
+  at debug, and logs the error again once a minute while the cause lasts,
+  with the repeats left out since the last one in suppressedRepeats. It
+  keeps the last eight causes apart, so causes that take turns are each
+  quieted. A poll or a feed wake that succeeds and the node's stop end every
+  cause, and a ninth cause ends the one that failed least recently; one
+  warning then counts the repeats not yet counted. Two failures share a
+  cause when their errors differ in object ids only, so another task, HTTP
+  status, address or number is another cause.
+
+- explain retained distributed publication claims ([0c952a4](https://github.com/yohimik/dispat/commit/0c952a48f24947fffd7bddc25e6fe0653a4edd2c)) (by yohimik, GPT-6, Claude Fable 5.2)
+  When a distributed run has no seal, its next invocation names the
+  unsettled publication claims and explains how to preserve release
+  exclusion until their outcomes are settled. Each accepted pickup is
+  tracked until exact finality, so settling one cannot hide another.
+  An aborted seal is described according to the finality it proves.
+
+  Document the recovery steps and verify that the refusal leaves the exact
+  ledger, lock and run locator in place without repeating any work.
+  Check that a qualifying legacy seal still requires its native record
+  and that a failed task with finality leaves only its own work owed.
+
+- retire a completed run an older dispat sealed as aborted ([0f83ffc](https://github.com/yohimik/dispat/commit/0f83ffcaeffd5278a2935ade095d38312eabd108)) (by yohimik, Claude Opus 5.5)
+  An earlier dispat sealed a completed distributed run as aborted when its
+  first node ran a first-only package task itself, such as a consumer's
+  version step. The seal fix stops new runs from being sealed that way, but
+  a checkout whose first node died before retiring such a run kept
+  refusing every release with "prior release has no normal signed run
+  seal".
+
+  The retirement now reads an aborted seal again with the rule a normal
+  seal follows. When the events the seal closed allow a normal seal (every
+  task reached its terminal, no claim is active and no terminal owes its
+  package settlement), the run is retired as if it were sealed normally,
+  with an info line, and every signed effect is still verified as before.
+  An aborted seal over a run that stopped before its tasks finished is
+  refused as before, and nothing is written to the ledger. The seal and
+  the retirement share one check of those events.
+
+  The distributed execution guide gains the recovery paragraph.
+
+- read the macOS boot session without a subprocess ([93b7d94](https://github.com/yohimik/dispat/commit/93b7d940cecda54c7173b539e18fec62f8ef1156)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Read the Darwin boot session with syscall.Sysctl and preserve the host
+  namespace and unknown-identity fallback. Keep Unix process liveness
+  and the Linux boot and PID namespace reads in their platform paths.
+
+- name the producer of a prepared provider ([9754ca8](https://github.com/yohimik/dispat/commit/9754ca8a9e3665dcd3580ceb783b7dd0fdb19bd6)) (by yohimik, GPT-6, Claude Fable 5.2)
+  The preparation adapter discarded the producer reported by the compiled
+  stage and used the orchestrator's name. Pass the stage's producer through
+  so the prepared summary names the node that took the signed claim. A
+  preparation the orchestrator runs leaves the worker field empty.
+
+- leave worker out of admission lines about the first node ([4b6a885](https://github.com/yohimik/dispat/commit/4b6a885bfbf9604418761e550bc540a5fa08eca4)) (by yohimik, GPT-6, Claude Fable 5.2)
+  The outputs admitted and outputs verified lines named the producing node
+  in worker even when the first node's own pickup produced the set, so the
+  line named its own writer as another machine, against the rule the run
+  summary and the refusal line state: node is the writer, worker is another
+  node or absent. Admission, refusal and interruption lines now name a
+  worker only when it is a node other than this one.
+
+- preserve the outcome of free miner assignments ([bef718a](https://github.com/yohimik/dispat/commit/bef718a4cdd1f20f8b7260bb49327c0b1f47eb18)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Observe active assignments alongside proposals so a timely result is
+  available even when another miner has yet to claim a seat. Keep the
+  exact ref and commit attached to each observation and use it to report
+  how many results arrived.
+
+  Stop a free result push when its assignment expires and preserve
+  cancellation when the run itself stops. Keep the original error
+  classification for incomplete admission. Preserve a confirmed failure
+  when the retry is unclaimed so the task cannot fall back to local work.
+
+- publish no free result after its assignment's deadline ([182d736](https://github.com/yohimik/dispat/commit/182d736747077777f711092a9c049781b854417e)) (by yohimik, Claude Opus 5.5)
+  A miner whose free task ran past its assignment's deadline still published
+  its sealed result. The first node had stopped reading at that deadline and
+  pruned the job, so the outcome ref, up to 24 MiB of ciphertext nobody can
+  open, stayed in the artifacts repository for good. The miner now checks
+  the deadline its command ran under and publishes nothing once it passed.
+
+- say when proposing miners fall below the reputation floor ([a46e917](https://github.com/yohimik/dispat/commit/a46e91782b5cff8e31214dd8ef371d05966b1bf3)) (by yohimik, Claude Opus 5.5)
+  Over Git alone the first node skipped a proposal from a miner below
+  minReputation or the pool's minimumCompletedJobs without a word, and the
+  run ended "no miner claimed the task before the admission deadline"
+  although a miner had proposed. Each skip is now logged at debug with the
+  miner's score and the floor, a warning follows when every proposal was
+  skipped, and the error says that miners proposed below the floor. The
+  task still counts as unclaimed, so a configured local fallback runs.
+
+- name the miner and deadline a free round missed ([4bd51c6](https://github.com/yohimik/dispat/commit/4bd51c6d5f8207770df64bc2a4c8b0abe9db19e4)) (by yohimik, Claude Opus 5.5)
+  A free round over Git alone that lost a miner ended with a bare
+  "context deadline exceeded". The error now names the miner by the start of
+  its key, the assignment and the task, says that the assignment's deadline
+  passed or what was wrong with the result, and counts the results that
+  arrived against the quorum. Admission that fills only part of a quorum
+  says how many of the required miners claimed the task, and results that
+  disagree over Git no longer speak of a disputed settlement.
+
+- run free work for a quorum of pinned miners without a chain ([1bfc769](https://github.com/yohimik/dispat/commit/1bfc7696036ad0f3d9fe104b0235d21848554748)) (by yohimik, Claude Opus 5.5)
+  A project without a sonic block could hand a free task to one pinned miner
+  over Git alone, but a quorum of two or three was refused with "paid, public
+  or replicated tasks require Sonic", and the miner refused such an offer too.
+  Using one meant a Sonic job whose every step is a transaction paid in gas.
+
+  The first node already opens every replica's sealed artifacts and compares
+  the digests it computes itself, and a free job has no payment a commitment
+  would have to protect, so a free quorum of pinned miners now runs over Git.
+  Paid work and work for miners nobody pinned still need Sonic.
+
+  When an admitted miner of such a quorum misses its assignment's deadline,
+  reports a failure or returns a result the first node cannot use, its seat
+  goes to the next pinned miner that proposed, while the offer has a seat
+  left; the miner that left earns nothing. An unclaimed free quorum may fall
+  back to local work, as one miner's task already could.
+
+  The private history of such a round now credits the miners whose results
+  matched, not the first one admitted, which could be the outvoted miner.
+
+  Both sides log a task they take with "free" at info, and say at debug that
+  a Git-only task sends no transaction.
+
+- take the worktree retry lock without a clock ([25a8927](https://github.com/yohimik/dispat/commit/25a8927929b0b37306e5728732f68074c53d8dfb)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A passable worktree removal made a system clock to request one lock
+  attempt. Share the admission lock's nonblocking operation across the
+  waiting and try-once paths so a busy lock leaves the removal free to yield.
+
+- include gc in the worktree wait and lock messages ([05807a8](https://github.com/yohimik/dispat/commit/05807a88d8f205151d421521a5b2f3d01a149b61)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Idle compaction now takes an exclusive turn. Name it when reporting
+  a wait or the loss of cross-process ordering.
+
+- reuse the worktree lock handle between removal tries ([ba7a145](https://github.com/yohimik/dispat/commit/ba7a14562966a1a68e8e99eb8baf3af6ab25cf20)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A busy repository can keep a cleanup polling for nearly a minute.
+  Keep the unlocked file open across tries and transfer ownership only
+  on success. Close it before entering the final blocking wait.
+
+- date the retired removal lock to its first release ([d32db28](https://github.com/yohimik/dispat/commit/d32db28e68458038d1ddfc83eeda74a3c35b0e77)) (by yohimik, GPT-6, Claude Fable 5.2)
+  The lock first appeared in 1.11.0-rc.17. Correct the compatibility
+  note so operators can identify the versions that created it.
+
+- keep waited worktree removals in arrival order ([bde8c3b](https://github.com/yohimik/dispat/commit/bde8c3b0af72cefd11b9684226717a7f25fdb58d)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A replacement attempt, an isolated frame and a preview all wait for
+  cleanup. Letting overlapping fetches pass them can hold each caller
+  until the close window. Only cleanup after a slot return can give way.
+
+- wake the poll when a rejected continuation frees its slot ([3b74c3f](https://github.com/yohimik/dispat/commit/3b74c3f10c74655debe9263bc905ddb95211adff)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A mismatched assignment returns a failure without starting a task.
+  Its slot was released silently, leaving ready work until the next
+  poll timer. Use the same slot release and wake as a finished task.
+
+- run a node's idle garbage collection in the worktree order ([19e3cfe](https://github.com/yohimik/dispat/commit/19e3cfe97c12886682bd40d61a4d4db386f0ee3b)) (by yohimik, Claude Opus 5.5)
+  An idle node compacts its cache with `git gc --prune=now`, outside the
+  order that keeps worktree adds, prunes and removals apart from fetches
+  and from each other. The poll that starts tasks runs it while no task
+  is in flight, but the removal of a discarded checkout made ahead is not
+  counted as one, and the collection walks every worktree's HEAD as a
+  fetch does, so a removal beside it could fail it the way it failed a
+  fetch. The collection now takes the turn a worktree add takes, in the
+  process and on the lock file, so it waits for a removal or fetch that
+  runs and they wait for it. No git process is added.
+
+- remove the retired worktree removal lock file from a node's cache ([b19e866](https://github.com/yohimik/dispat/commit/b19e86619a940c1bee1432d734cd4f580a916d16)) (by yohimik, Claude Opus 5.5)
+  Dispat 1.11.0-rc.17 to rc.19 took a lock file of its own,
+  `dispat-worktree-removal.lock`, in a repository's git folder for every
+  worktree removal. A removal takes the admission lock file alone now,
+  and nothing removed the old file from the repositories those versions
+  used. A node now removes it from its cache when it claims the cache at
+  its start, beside the ref locks an ended process left there: no other
+  process uses the cache (worker.lock), so none can hold a lock on it.
+  Other repositories keep the empty file, since a process of an earlier
+  version may still lock it there, and removing a lock file in use would
+  let the next process lock a new one beside it.
+
+- let fetches pass a worktree removal that only waits ([b31d187](https://github.com/yohimik/dispat/commit/b31d1870e0458e97f2c61633ddb6566f4e2a2376)) (by yohimik, Claude Opus 5.5)
+  A worktree removal that waited for a fetch into its repository kept
+  every fetch and add of the process that arrived after it waiting too,
+  first come first served, until it had run or its one-minute bound
+  refused it. Behind a fetch that ran long or hung, a removal therefore
+  stalled the run for up to a minute, and the next task's checkout with
+  it; while it waited for another process's fetch it held the process's
+  turn and polled the lock file, with the same effect.
+
+  A removal has nothing urgent to do, so it now gives way. Until the last
+  five seconds of its bound every other invocation that arrives passes
+  it, it enters only at a moment nothing else runs or waits in the
+  repository, and while another process holds the lock file it gives its
+  turn back and tries again rather than hold it. In the last five seconds
+  what arrives waits behind it as before, so the removal enters once what
+  ran or waited when that window opened has ended, however busy the
+  fetches keep the repository. Each closing removal can delay a fetch
+  by one close window. Behind a fetch that outlasts the bound, a stream
+  of closing removals can block fetches and adds until it ends, as on
+  main from the first removal.
+  A removal still never runs beside a fetch, an add, a prune or another
+  removal, within the process or, through the exclusive lock file,
+  across processes.
+
+  Between versions: a removal by 1.11.0-rc.19 or earlier takes the
+  admission lock file shared, as a fetch does, or no lock file at all, so
+  it is not ordered against a fetch of this version; that cannot be fixed
+  from this side.
+  Every other pair with this version in it is ordered by the admission
+  lock file. The order holds once every dispat process that uses a
+  repository is this version.
+
+- give a finished task's slot back before removing its checkout ([f35a191](https://github.com/yohimik/dispat/commit/f35a1915b08cee24ea737e88a556dfded47ef1bb)) (by yohimik, Claude Opus 5.5)
+  A task that had no continuation gave its slot back only after its
+  checkout was removed, and that removal now waits for every fetch into
+  the same repository. On a first node that also builds, the picker
+  proposed its next claim only once the removal of the finished task's
+  checkout had waited for the picker's own reread of that task's branch
+  and run; a worker whose next task was not ready when it sent its Result
+  waited the same way. The wait sat between one build's end and the next
+  build's start: up to 13 ms per task with a `file://` mailbox, the rest
+  of a fetch in flight over a network, and up to a minute behind a fetch
+  that hangs.
+
+  The task's goroutine now forgets its claim, gives its slot back and
+  wakes the poll first, and removes the checkout after that, as the
+  continuation path already did. Nothing the next task needs comes from
+  the removal: an attempt's folder carries its attempt and an attempt is
+  taken on once per node, the idle compaction still waits for the
+  removal because the task counts as in flight until it is done, and the
+  node reports itself stopped only after every task's removal ended. The
+  poll is woken once per task, at the slot's release, rather than at the
+  task's end; the idle clock does not depend on that wake. A task that
+  panicked while its command ran keeps its folder for the next start, as
+  before. The next task's fetch can still wait for a removal that has
+  already started, for as long as that removal runs (about 2 ms with a
+  `file://` mailbox), since the two never run together.
+
+- guard Docker cleanup debug logs ([a129687](https://github.com/yohimik/dispat/commit/a129687e0172c6a8f26f9a1f3725e00628865d88)) (by yohimik, GPT-6, Claude Fable 5.2)
+  Check the debug level before computing the listing duration and building
+  the per-container owner fields.
+
+- leave shutdown time in the Docker startup sweep budget ([29da901](https://github.com/yohimik/dispat/commit/29da9012c35609dd5252efdb53e50d13170842e0)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A Docker client that ignores termination consumes its full wait delay.
+  End the sweep context after 24 seconds to reserve five seconds for
+  closing the client pipes and one second for process shutdown overhead.
+
+- preserve the signal cause after Docker task cleanup ([eb3eb13](https://github.com/yohimik/dispat/commit/eb3eb13025989aa4b97feff7684ac7a10c898b46)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A cancellation cause can match context.Canceled while carrying the
+  signal description. Return that cause alongside the context status
+  and the cleanup result.
+
+- list abandoned Docker tasks once per process ([bfdbdca](https://github.com/yohimik/dispat/commit/bfdbdcae5d8aaa7b950487efd64c69f9d335e534)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A task can create a Docker runtime for each of three phases, and a
+  miner creates one for every job. Claim the startup sweep once and let
+  other runtimes proceed while it runs. Record the listing duration
+  and leave time in the cleanup budget for closing the client pipes.
+
+- remove the task container a killed dispat left behind ([a68f50e](https://github.com/yohimik/dispat/commit/a68f50e9a247c290335c23a897d4e0c380e618bd)) (by yohimik, GPT-6, Claude Fable 5.2)
+  A client in its own process group can survive dispat, and --rm only
+  acts when the task ends. Label each image task with its owner and
+  reclaim it by ID on the next validation only if that process is gone
+  in this boot and PID namespace. Keep live or uncertain owners. Recover
+  the same owner's private environment files even after auto-removal.
+
+- say when an inert unit only moved fleet links and how to word it ([64546e9](https://github.com/yohimik/dispat/commit/64546e9bd7428a21a131f3452bcc6016ed510e8b)) (by yohimik, GPT-6, Claude Fable 5.2)
+  An unscoped link update raised W131 without explaining how to avoid
+  the warning. Keep it and show the non-package scope and commit form
+  for a pointer-only change. Leave mixed and scoped changes alone.
+
+- write kit's stringer and error-list fields as kit does ([7c81844](https://github.com/yohimik/dispat/commit/7c81844a39da0e8619574e6d90ac0339c8c42d7a)) (by yohimik, GPT-6, Claude Fable 5.2)
+  The bridge sent stringers and error lists through Interface, including
+  those supplied as Any. The same field could produce different JSON in
+  kit and in the bridge. Use the same typed encoders and compare every
+  field constructor with kit's own output.
+
+- say what a node that cannot read its run does, in the docs ([db90e73](https://github.com/yohimik/dispat/commit/db90e734d236699b71e7fc917162a901e568a791)) (by yohimik, Claude Opus 5.5)
+  The distributed execution page now says what a node admitted to a run
+  does when it cannot read the run's signed graph or ledger: a warning per
+  failed read, a signed drain and an error line after three in a row, and
+  what the run then does without it. It also says which nodes cannot
+  leave: one that cannot read its notice or reach the orchestrator.
+
+- drain a compilation node that can never read the run ledger ([3b51370](https://github.com/yohimik/dispat/commit/3b513700efb5eabe64408ba8ae0ebef1066ae8c9)) (by yohimik, Claude Opus 5.5)
+  A node admitted to a compilation run reads the signed task graph and the
+  signed ledger in one listing and one fetch before it can claim. When
+  that read failed, the node counted the failure and, at the third, went
+  to drain; but the drain first read the ledger root again to check the
+  roster. A node whose failing read was the ledger's own could therefore
+  never drain: it logged "the mailbox could not be served" every five
+  seconds, the first node kept counting it as eligible, the admission
+  expiry was refused for that member, and the release waited with no end.
+  A failure of the roster read that follows the graph read was not counted
+  at all.
+
+  The drain no longer reads the ledger: it proposes this node's own name
+  and capacity authority, and the first node accepts it only for the
+  member it admitted under them at that epoch, as before. A failed roster
+  read is counted like a failed graph read, and the count ends only once
+  both reads succeed. Each failed read below the limit is a warning naming
+  the branches and the attempt, and the next poll reads again from a
+  rebuilt store, as after any failed poll; the drain is one error line. A
+  good read adds one map lookup.
+
+  A node that can never fetch or list the ledger now drains within three
+  polls: with no other node every task fails unclaimed at the admission
+  deadline and the release ends in seconds; with another node the release
+  completes. One failed read, or two in a row, drains no node.
+
+- seal a completed run whose first-only tasks settle themselves ([b290df9](https://github.com/yohimik/dispat/commit/b290df96c1424a51b6ac9af07694fd5a8748dac6)) (by yohimik, Claude Opus 5.5)
+  A distributed release whose first node runs a first-only task of a package
+  itself, such as a consumer's version task or a sign task, signed its run
+  seal as aborted although every package was built and published, in every
+  distribution mode. The normal seal counted that executor-owned terminal as
+  a package outcome still to settle, which the broker, the replays and the
+  frontier never wait for, and the close fell back to an aborted seal
+  without a word. When the first node died before retiring its run locator,
+  every later release from that checkout refused with "prior release has no
+  normal signed run seal" until an operator stepped in.
+
+  The seal now exempts executor-owned terminals as every other reader of the
+  ledger does. A release that stopped on a failed build or sign step is
+  sealed normally too, since every task reached its terminal: the next
+  release from the checkout retires that run, attempts the failed package
+  again and publishes nothing twice.
+
+  The seal checks for an unfinished task first, so an unsettled package is
+  reported only for a run whose every task finished; either refusal names
+  the lowest task name, so one ledger always gives one reason. A refusal
+  for an unfinished task has its own sentinel and is logged at debug level
+  with the aborted seal. Any other refusal leaves a warning that names the
+  reason and what follows from it, since it is only reachable once every
+  task finished. When the aborted seal fails as well, the error keeps both
+  reasons.
+
+- tag the unreached roster peer warning with W334 ([f705e7c](https://github.com/yohimik/dispat/commit/f705e7c53bf3fb3f9f03e58d3e978ca8acd2e87f)) (by yohimik, Claude Opus 5.5)
+  The warning for a roster member no fleet link from the entry reaches
+  now carries code W334, the way the one-sided link and roster gap
+  warnings carry W332 and W333, so tooling can match it by code.
+
+  The plan error reference lists W334 with its recovery, the fleet guide
+  names it in its diagnostics table, and the unit and integration tests
+  assert the code.
+
+- put a fleet link on the branch the stale check compares ([09c209a](https://github.com/yohimik/dispat/commit/09c209a8c30706323c5855f7ef4d774a98aac95b)) (by yohimik, Claude Opus 5.5)
+  `dispat compute --init` followed the branch `git submodule update --remote`
+  picks, the roster's branch or the remote's default, while the stale check
+  compares a detached link with the peer's own `commit.branch` first. A peer
+  releasing from another branch was moved to the default tip and then called
+  stale, with `--init` named as a remedy that could not help. Each link now
+  ends at the tip of the branch the check reads, and a `commit.branch` its
+  remote lacks is refused with both settings named.
+
+  A release refused before its plan now names every stale checkout and every
+  remote it could not ask, instead of the first unreadable remote alone.
+
+- say how a clone composes the fleet after compute --write ([5f5e67a](https://github.com/yohimik/dispat/commit/5f5e67a0cbcebd53dd579d70c5c7e10d53ce79c1)) (by yohimik, Claude Opus 5.5)
+  After the documented linking steps a clone of any peer but the linker
+  composed a smaller fleet with W332, or failed with an unknown provider:
+  each back-link is pinned at the linker's pushed tip, before its link
+  commit, because a pin must be a revision its remote can serve. Pins are
+  advisory in a linked fleet, so no follow-up commit is needed; what the
+  clone needs is its links at their branch tips. `compute --write` now
+  ends by saying that, after every repository is pushed, a clone of any
+  of them composes the whole fleet once `dispat compute --init` has run.
+
+  New integration tests build each case from fresh clones of bare
+  remotes: a star leaf, the peers after the linking steps, the hub before
+  and after a first release, and both ends of a chain of four, with the
+  first release from one end and the second from the other.
+
+- refuse a stale linked fleet checkout before any plan ([9b68a20](https://github.com/yohimik/dispat/commit/9b68a20c84341423a48acc30004cb75d85f51bb3)) (by yohimik, Claude Opus 5.5)
+  After a first fleet release the hub's pin of a consumer predates that
+  consumer's release commit. A CI checkout at the pins then had `status
+  --require-release` exit 0 with a plan for a version already published,
+  and `release` printed the same plan and failed after it with "behind
+  remote branch", naming no command.
+
+  A detached link checkout is now compared with the branch the fleet
+  states for it, its commit.branch or else its roster branch, before the
+  plan, by release and by status alike, for every participant that pushes
+  with commit.verify on. Status prints no plan for a stale checkout: one
+  error names every stale repository and the remedy, and it exits 1, also
+  under --require-release. A remote status cannot read is a warning and
+  the plan is printed, as before. The "behind remote branch" error of a
+  link checkout now says to run `dispat compute --init` in the entry
+  root; the entry's own checkout and a control repository's sources keep
+  their wording.
+
+- initialize a linked fleet from any clone with compute --init ([c120fef](https://github.com/yohimik/dispat/commit/c120fef2783a7f38f2e71100e36e2e1b42337633)) (by yohimik, Claude Opus 5.5)
+  A plain clone of a linked fleet repository, and the documented CI
+  checkout with submodules one level deep, did not compose: a star leaf or
+  a chain end was refused with E330 for a link inside a link, and the
+  remedy worked one link at a time. Pins in a linked fleet are advisory,
+  so even a complete checkout at the pins could compose a smaller fleet.
+
+  `dispat compute --init` now initializes every fleet link the entry
+  reaches, nested ones included, and checks each out at its branch tip,
+  through the same `git submodule update --init --remote` step that
+  `compute --write` uses for `+ init`. It walks a layer at a time and
+  composes the fleet again after each move, so a link's own links are the
+  ones its tip declares. It never enters a back-link, writes no
+  configuration and commits nothing, and running it again changes
+  nothing. It refuses to move a link checkout holding uncommitted changes
+  or commits its remote does not have, fails with the repository named
+  when a remote cannot be fetched, and is refused beside any other
+  compute flag. Outside a linked fleet it says that a control repository
+  uses `git submodule update --init`.
+
+  The E330 refusal for a link that is not initialized keeps the Git
+  command for that link and adds `dispat compute --init` in the entry
+  root. The help of --root and --polyrepo now describes both fleet kinds.
+
+- refuse an offer whose job ID is not written as the chain does ([14dfac0](https://github.com/yohimik/dispat/commit/14dfac01e206f8018473a5327bc66ac2b2c77d58)) (by yohimik, Claude Opus 5.5)
+  A miner digested the offer it read, job ID included, while the chain
+  client reads a job ID in any case and without its 0x prefix, and a
+  juror digests the announced offer under the chain's ID. A client that
+  signed an offer with the ID in upper case made two honest bonded miners
+  commit a digest no honest juror could reach, so a challenge from the
+  client's second wallet convicted both and took their whole locks.
+
+  A miner now refuses such an offer before it connects to the chain, and
+  Inspect refuses it before any read, both naming the value; matchesJob
+  compares the job ID. The refusal is logged at warn by the miner loop.
+  Independently, a result digest and a failure report name the job as the
+  chain does, so a spelling that got past the check could not split the
+  miners from the jury. The source mirror ref and the gas budget scope of
+  claim, commit, reveal and a failure report use the chain's ID too, so
+  one job is one mirror ref and one budget. The chain client still reads
+  any spelling, for IDs typed on the command line.
+
+  A test on the fake chain drives the attack: two miners serve the
+  hostile offer, the client accepts, its second wallet challenges, a
+  miner announces the offer and a lone juror re-executes it. Before this
+  change the jury convicted the miners; now it upholds them and pays
+  them. A second test shows the offer refused before any claim.
+
+- compute a juror's vote commitment without the endpoint ([6c183ec](https://github.com/yohimik/dispat/commit/6c183ec4e2a046eaac41bbabc74e094828ad7884)) (by yohimik, Claude Opus 5.5)
+  CommitVote asked the RPC endpoint for the vote commitment with an
+  eth_call carrying the vote's digest and its journaled salt, then signed
+  whatever came back. The provider learned a sealed vote during the
+  commit window, and a wrong answer made the vote unrevealable, which the
+  jury charges as absence.
+
+  The client now computes DispatJury.voteCommitment itself,
+  keccak256(abi.encode(chainid, jury, jobId, round, juror, digest, salt)),
+  as it already does for a miner's result commitment. The salt leaves the
+  process only with the reveal.
+
+- keep the scan cursors 64 blocks behind the chain's head ([c7f2109](https://github.com/yohimik/dispat/commit/c7f2109d8e964532637c5964efe61e74b9eecbd6)) (by yohimik, Claude Opus 5.5)
+  The juror pool and turnout cursors moved to the head after every scan.
+  An endpoint whose log backend lags its head answers an empty page for
+  the latest blocks, and a reorganisation can replace them; either way
+  the events of those blocks were never read again.
+
+  The scans still read up to the head, but the journal keeps only what
+  lies 64 blocks or more behind it. Events of the latest blocks are kept
+  aside, added to the answer, and read again on the next scan. This is
+  correct under both a lagging provider and a reorganisation up to 64
+  blocks deep, which a check of the last block's hash is not: a lagging
+  log backend serves an empty page for a block whose hash still matches.
+  A steady-state scan still costs one page.
+
+- start the juror pool and turnout scans at the marketplace ([ea2e255](https://github.com/yohimik/dispat/commit/ea2e2551b9a611009daad67af16b780bb516b5c5)) (by yohimik, Claude Opus 5.5)
+  The first juror pool and turnout scans read 256-block pages from block 0
+  and saved their cursor only after the whole range, so on a real chain a
+  deadline, a rate limit or a restart threw every page away and the next
+  scan started at block 0 again.
+
+  Both scans now start at the marketplace's creation block, found by a
+  bisection of its code at past blocks (its stake vault is created and its
+  jury attached in the same transaction), and save their cursor after
+  every page. An endpoint that refuses past state leaves the start
+  unknown: the scan reads from block 0, keeps its pages, and moves up to
+  the creation block once an endpoint answers. A transport failure during
+  the bisection fails the scan instead of guessing.
+
+- open a sweep's return listener while its plan is computed ([59d53f3](https://github.com/yohimik/dispat/commit/59d53f3947b188db69da5d38b47af69461236e50)) (by yohimik, Claude Opus 5.5)
+  A distributed sweep opened its return listener, and its git described the
+  mailbox stores, only after the plan was fixed: 21 to 26 ms from "plan fixed"
+  to the first probe, with 17 git processes on that path. The first node now
+  starts one goroutine when the run identity is made ahead: it reads what the
+  first mailbox writes describe (PrepareRemoteWrites, which writes nothing and
+  judges no URL remote) and opens the listener once the identity is durable.
+  The sweep takes the listener where it opened it before; nothing signed is
+  written earlier, and the listener is still open before signed preflight. A
+  plan that fails, or an interrupt, closes it on the sweep's return. A local
+  run opens none.
+
+  The goroutine logs that the listener started only after a bind that
+  succeeded. A bind that fails is a debug line with the error, the endpoint
+  and the listen address; the sweep reports it once, at error level, when it
+  takes the listener.
+
+  The goroutine's work stops when the sweep stops. It runs on a context that
+  the sweep's close and an interrupt both end: the describing git processes
+  end, and a goroutine that has not bound yet does not bind, also when the
+  stop lands while it waits for the identity. The close still waits for the
+  goroutine and closes what it bound.
+
+  A panic on the goroutine ends in the sweep's error. It is recovered and
+  logged at error level, with its stack at debug level, and the sweep returns
+  through its defers, which close a listener bound before the panic and
+  retire the identity.
+
+  A mailbox path is warned about only when a write reaches it. A path that
+  is no repository when it is described ahead is a debug line and is judged
+  again by the first write, which warns as before; a run whose plan fails
+  says nothing about a mailbox it never used.
+
+  Counters (long compilation, trace): git processes between "plan fixed" and the first mailbox write go from 17 to 4, and that span from 21.1 to 26.0 ms to 13.8 to 15.9 ms. The processes are moved, not removed: from process start to the first mailbox write there are 34 on main and 32 with this change; the rest now run while the plan is computed.
+
+  First build start, paired against the base revision (3 passes x 5
+  repetitions): long compilation 182.3 ms to 173.5 ms, per-pass deltas -8.8,
+  -11.9 and -10.5 ms; wide compilation 208.4 ms to 200.1 ms, deltas -0.3,
+  -8.3 and -13.0 ms. Windows: long 8419.6 to 8410.1 ms, wide 2688.6 to
+  2674.6 ms. No checked cell was worse than its pass-to-pass spread.
+
+- finish a cache repair a fetch left half done ([aa38014](https://github.com/yohimik/dispat/commit/aa380146773875fe0ae31081d3935c515df39af6)) (by yohimik, Claude Opus 5.5)
+  A node's cache that git writes fetches into ran a failed fetch once more
+  after it removed the loose files git named, and removed the files that
+  second run named for the next fetch. That next fetch was a plain one: it
+  told the mailbox it held the commits above the removed objects, so the
+  mailbox left them out, and the fetch answered success and set its ref
+  onto a tip git could not read. Two cut trees below a held commit were
+  enough.
+
+  The objects a fetch removed and did not see come back are now kept on
+  the handle, and later fetches of the cache are refetches until they are
+  readable again, from git 2.36 on. A refetch sends everything the fetched
+  refs reach, so its success holds them whole. An object the fetch removed
+  itself must be back for it to succeed, as before. Without --refetch an
+  object an earlier fetch removed fails each fetch, naming the cache, the
+  object and its file, until it is back.
+
+  A refetch that succeeds without such an object shows that its refs do
+  not need it. One walk of every object the cache's refs reach then tells
+  whether any held ref does. If none does, the object is forgotten with
+  one warning naming it and the refs of the fetch that removed it, and
+  later fetches are plain again: before, an object that never came back
+  made every later fetch a refetch of everything, for the life of the
+  handle, with a debug line only. A later fetch whose tip needs it brings
+  it or fails. While a held ref reaches it, a plain fetch could leave it
+  out under that ref and answer success, so the refetches go on, with one
+  warning. The walk runs only after a refetch, never on a fetch with
+  nothing to repair.
+
+  git names one damaged file per run, so a fetch over several cut files
+  failed once per file. It is now run again while each run names a file it
+  removes, at most 8 times, and one FetchRefs repairs them all: 4 cut
+  files of every kind cost at most 5 git fetches and no failed call. git's
+  words for a loose file whose content does not hash to its name, "hash
+  mismatch", are read too. The id-less "invalid object type" is not: it
+  names no file, and no crash leaves a valid stream of an unknown type.
+  A fetch with nothing to repair still starts the same git fetch as any
+  repository's, and an ended fetch of the cache removes its ref locks as
+  any other's.
+
+- refuse a loose object file with bytes after its stream ([0049347](https://github.com/yohimik/dispat/commit/0049347b99e86a8bf8245fd3e45413183d5546a3)) (by yohimik, Claude Opus 5.5)
+  A loose object file that inflates to its whole object and goes on after
+  the zlib stream counted as holding the object, because the checks read
+  the inflated stream and never the rest of the file. git streams a blob
+  without looking past the stream, but where it reads an object whole, a
+  tree or a commit, and in fsck and index-pack, it refuses such a file as
+  garbage at the end of the loose object. So a write into a repository or
+  a fetch into a checkout could answer nil and set a ref onto an object
+  git cannot read. The checks now also require the file to end where the
+  stream ended, the stricter of git's two rules: such a file is handled
+  as any other that does not hold its object, so the write goes to git
+  and fails as git's does, and a node's cache writes the object again.
+  The whole-commit check of a copy's boundary now reads the file with
+  the same parser as the cache's check, without asking for its size, as
+  before. A read that fails after the stream counts as a read error, not
+  as the end of the file.
+
+- write a cut loose object in a node's cache again ([46e4bbc](https://github.com/yohimik/dispat/commit/46e4bbc11a7e3180f2713aa732637da92ca58656)) (by yohimik, Claude Opus 5.5)
+  A loose object file in a node's own cache that is not the whole object
+  of its name, such as the empty or cut file a power loss after an
+  unsynced copy leaves, made every later fetch of that object fail: the
+  writer left the write to git, and git keeps such a file and fails too.
+  The cache is dispensable and is validated against the whole identity of
+  what it holds, so a regular file there that fails that check is now
+  replaced, in one rename, by the object the fetch read and verified. The
+  warning, with the object's id and what was wrong with the file, is
+  logged once the rename is done. When the rest of the write still goes
+  to git, for an object held in a pack or any other reason, the unheld
+  files are replaced first, and flushed for a synced write, so git then
+  finds them whole. Any other store ends its look at the first file that
+  leaves the write to git.
+
+  A fetch git writes into the cache, for a mailbox named by a URL, a
+  store whose settings or platform leave its objects to git, or a fetch
+  handed to git fetch, runs as it does for any repository. When git fails
+  naming loose files of the cache's own store that do not hold their
+  objects, in any of its phrasings, the files are removed and warned
+  about, and the fetch is run exactly once more, with --refetch from git
+  2.36 on, so objects below the commits the cache holds come again, and
+  with fetch.unpackLimit=1, so git keeps the pack and reads every object
+  it receives that the cache holds, a blob too. An object it removed that
+  is still not readable then fails the fetch with the cache, the object
+  and the file named; files the second run names are removed for the next
+  fetch. At most 8 named objects are repaired per failed fetch, ids of the
+  other hash length are ignored, and the work stops when the context
+  ends. A file is judged through one open handle and removed only while
+  its name still names that file; a whole file, a folder, a link, a file
+  in a linked fan-out folder and a file that could not be read are kept,
+  and the fetch fails as git's does. The mark covers only a store inside
+  the cache's folder, compared as absolute paths, so a relative
+  --state-dir works; a GIT_DIR or GIT_OBJECT_DIRECTORY that names another
+  store is logged at debug and left alone. The worker makes --state-dir
+  absolute once.
+
+  A fetch with nothing to repair starts the same git fetch with the same
+  settings as before, and git unpacks a small one and keeps no pack. So
+  git names a damaged loose file only where it reads it: a commit or tree
+  the fetch brings, or any object of a fetch git keeps as a pack, 100
+  objects or more by default. A damaged blob that a small fetch brings
+  again is not read by git, and the fetch succeeds as before.
+
+  The first node's repository and the mailbox are not node caches and
+  keep failing as git does. Three cases stay open and the docs name them:
+  that blob, a damaged object below a commit the cache already holds that
+  no fetch reads, and an object the node writes itself through git in a
+  store left to git.
+
+- declare a back link at the path the peer roster asks ([9b6bf86](https://github.com/yohimik/dispat/commit/9b6bf8659e672fd9e18133fd62bf95c28675a631)) (by yohimik, Claude Opus 5.5)
+  `dispat compute --write` declared the other half of a new link at
+  `.links/<linker>` inside the peer, whatever path the peer's own roster
+  stated for the linking repository, while the forward half already used
+  its owner's roster path. The back link now uses the peer's roster path:
+  from the composed workspace when the peer is in it, and from the peer's
+  checkout when compute has only just created it. A checkout whose
+  configuration cannot be read keeps the fleet default, as before.
+
+- author a commit in a peer without its fleet links ([be3e1aa](https://github.com/yohimik/dispat/commit/be3e1aac7c8fb1cc6ae245912411555f81cfe55d)) (by yohimik, Claude Opus 5.5)
+  `dispat commit -m` in a plain clone of a linked peer was refused with
+  E330, because every configured command composed the fleet first and the
+  clone's links were never initialized. Authoring a commit checks the
+  message against this repository's own parser settings and runs git
+  commit here, so it now skips composition, the way `diagnostics` does.
+  It also no longer prints the "releasing this repository alone" line
+  under `--polyrepo=false`. The per-package `commit` step and every
+  planning command still compose the fleet and still refuse a link nobody
+  materialized.
+
+- warn about a roster peer no fleet link reaches ([c631537](https://github.com/yohimik/dispat/commit/c631537db1492a010efe76b10f18df8398e797cc)) (by yohimik, Claude Opus 5.5)
+  A run composes only what the fleet links reach from where it started,
+  and a roster peer outside that was left out without a word: `status`
+  and `release` said nothing, and a release started on the unlinked side
+  of a one-sided link released with `^` without reaching its consumer.
+  Every command that composes a linked fleet now warns once per roster
+  peer it left out, naming the peer, the repositories whose roster states
+  it and the entry, and pointing at `dispat compute`. The run still goes
+  ahead. A peer excluded through repositoryOverrides, or one a link
+  finding already names, is not reported twice.
+
+  The warning carries no diagnostic code: SPEC.md lists the fleet
+  findings (W332, W333) in its registry, and a new code would change it.
+
+- accept an ssh account in a fleet link url ([a8b972c](https://github.com/yohimik/dispat/commit/a8b972c79a04ac0f0ceca8a5283cda1212d0d6ab)) (by yohimik, Claude Opus 5.5)
+  A roster URL spelled `ssh://git@host/path`, the form hosted remotes
+  use, was refused because it carries a user part, while the scp form
+  `git@host:path` passed. A bare ssh account names who logs in, not a
+  secret, so both spellings are now accepted, by the rule an execution
+  endpoint already follows. Refused, with the URL redacted: a password, any
+  user part of an `https` URL (where a token is pasted), and a URL with a
+  scheme that cannot be parsed, which used to pass unchecked. The compute
+  and linked-repositories pages said "username and password"; they now
+  state the rule.
+
+- select a space with the default root in a composed workspace ([3234aa8](https://github.com/yohimik/dispat/commit/3234aa88fb2a426cc1b8cbc2215fe7b23d18c229)) (by yohimik, Claude Opus 5.5)
+  `--space` selected nothing in a linked fleet or a control repository
+  unless `--root` was absolute: `dispat status -s <space>` at the entry
+  root exited 1 with "matches no configured space", even for the entry's
+  own space, and so did `release`, `preview`, `run`, `for`, `if` and
+  `compute`. The space folders of a composed workspace are absolute while
+  the default root is `.`, and relating the two failed with the error
+  dropped. Both sides are now made absolute first, and a folder that still
+  cannot be named from the root is reported instead of skipped silently.
+  compute's file names use the same rule, so they no longer fall back to
+  absolute paths under the default root.
+
+  The integration harness passes an absolute `--root` to every call, which
+  hid this. It gains `CommandHere`, which runs from the repository root
+  with no `--root`, and each command family is now covered that way in a
+  fleet and in a single repository.
+
+- keep a dependency on a peer that is not linked yet ([a57935a](https://github.com/yohimik/dispat/commit/a57935a1aa4f55eb847c0bf8828feb42df24f912)) (by yohimik, Claude Opus 5.5)
+  On a fresh fleet, `dispat compute` proposed removing a cross-repository
+  dependency next to the link that would bring its provider, and
+  `--write` deleted it. The provider lives in a roster peer this checkout
+  cannot read yet, so its absence proves nothing. compute now keeps a
+  declared dependency whose provider is missing while any roster peer is
+  not composed, and says so at info level naming the peers. The preview,
+  `--check` and `--write` agree: only the link is proposed. Once every
+  roster peer is composed, a provider nobody holds is proposed for removal
+  as before.
+
+- queue longest-path-first nodes in a heap, not a sorted slice ([ff1275a](https://github.com/yohimik/dispat/commit/ff1275a8394c29f9528340845937232bd57e7385)) (by yohimik, Claude Opus 5.5)
+  A `dispat run` sweep that starts the longest chain first kept each
+  class's ready nodes in a slice in launch order and placed a node by a
+  binary search, then moved the queue's tail to insert it. A node that
+  became ready ahead of many waiting ones moved all of them: on a frontier
+  of 32 000 roots ahead of one chain, every other node a single slot hands
+  out is a chain node that goes to the front. Under the race detector the
+  drain took 127 ms for 8 000 roots, 1.54 s for 32 000 and 6.16 s for
+  64 000.
+
+  The nodes behind the last waiting node that needs more than one slot now
+  wait in a binary heap keyed by path length and by the order they entered
+  it, so equals keep the order they became ready in. When a heavy node is
+  queued, it and every node the heap would hand out before it move, in
+  that order, to the fixed part ahead of the heap, so nothing that becomes
+  ready later overtakes them, as before. Inserting and taking a node cost
+  a logarithm of the heap; neither allocates once the slices have grown.
+  The unordered queue still appends and takes from the front.
+
+  The order nodes are handed out in is the old one: the old queue is kept
+  as a test reference, and 1 000 random graphs with heavy nodes, two
+  classes, budgets up to four and a seeded order of completions hand out
+  the same sequence from both; Drain on one slot matches the reference on
+  1 000 more. A replay of what one-slot Drain asks of the queue on 2 000
+  roots eight times against 16 000 once must take less than three times
+  as long: the heap measures 1.2 to 1.4, the old queue 6.4 to 14.0 and
+  fails it in 100 of 100 runs.
+
+  Under the race detector the drain now takes 78 ms, 397 ms and 827 ms for
+  8 000, 32 000 and 64 000 roots, and
+  BenchmarkDrainLongestPathFirstWideFrontier ordered goes from 1.81 s to
+  438 ms (median of 5). Without it the benchmark is unchanged, interleaved
+  nine runs each: ordered 65 to 64 ms, plain 41.5 to 38.6 ms.
+
+- build with Go 1.27 ([a479b20](https://github.com/yohimik/dispat/commit/a479b20df78b4af492a39be076cd03e6a0c07b75)) (by yohimik, Claude Opus 5.5)
+  The module's go directive and the release Dockerfile's GO_VERSION move from
+  1.26 to 1.27, so the six gc binaries, the smoke and bootstrap stages and the
+  toolchain stage the TinyGo fork runs on all use the newest 1.27 patch. The
+  fork at 0.43.0-net.2 accepts Go 1.27: it builds both tiny binaries and
+  passes its Linux signal regression on it.
+
+  The darwin binaries now need macOS 13 Ventura or later, which is the
+  oldest macOS Go 1.27 supports.
+
+- word a refused $ref from kit's typed refusal ([f1526ec](https://github.com/yohimik/dispat/commit/f1526ecebc7e06726113e76b3053767906eead7f)) (by yohimik, Claude Opus 5.5)
+  kit config rc.2 reports a refused `$ref` value as a RefTargetError with
+  a reason and an index, under the KeyError and RefError frames of every
+  file that led to it. dispat's own wording is now built from that data:
+  the chain is rebuilt frame by frame with the refusal at its end in
+  dispat's sentence, as kit's conditional_test.go recipe shows, instead
+  of finding kit's sentence in the rendered message and replacing its
+  last occurrence. The refusal stays underneath, so errors.Is still finds
+  config.ErrRefTarget and errors.As the key that held the value.
+
+  A new table test pins all twelve sentences in full on Load, including a
+  refusal inside a referenced file; it passes on main and on this commit.
+  The test of the old text matcher goes with the matcher. The masking of
+  object-shaped targets stays, so an object under `$ref` is still refused
+  before kit reads it as a condition.
+
+- move to the kit release candidates of 2026-12-26 ([e1de05f](https://github.com/yohimik/dispat/commit/e1de05f601ee6cfc618552f1ba268680dce2d5d1)) (by yohimik, Claude Opus 5.5)
+  dispat now requires clock, config, graceful and logger at rc.2 and flags
+  at rc.1; pubsub stays at rc.1. These versions build every error and
+  options value through New... constructors and read it through methods,
+  so the three production call sites and the mock clocks in the tests
+  follow: PrepareEdits takes its path and edits in OverrideSettings, an
+  UnknownKeyError names its key through Key(), the `$ref` rewording reads
+  the refusal through KeyError.Unwrap(), and every clock.NewMock takes its
+  start in MockSettings.
+
+  Nothing changes for a user: every test that pins a sentence or a log
+  line passes unchanged.
+
+- remove a worktree only while no fetch runs in its repository ([6f1a15d](https://github.com/yohimik/dispat/commit/6f1a15d07dc6be6c965264f4acd453280ab76383)) (by yohimik, Claude Opus 5.5)
+  A worktree removal took its turn in the repository beside fetches, on
+  the belief that it never disturbed them. It does: `git worktree remove`
+  deletes the worktree's record and then the empty worktrees folder, and a
+  fetch's connectivity check lists every worktree, reads each record's
+  commondir and resolves the path through it. When the record or the
+  folder went away in between, the fetch died with "Invalid path
+  '.git/worktrees'" (or ".../worktrees/<name>", or "failed to read
+  .../commondir"). The first node runs its own tasks in worktrees of its
+  repository and fetches the mailbox's replies into that same repository,
+  so a reply fetched while the checkout of the task that had just finished
+  was removed was lost and the sweep interrupted, as a race run of
+  TestChoreographyCompiledSweepRunsFirstLocalThroughSignedBroker did on
+  main. A worker's cache, which holds its task checkouts and receives its
+  fetches, was exposed the same way, in every distribution mode.
+
+  A removal now takes the turn alone, as an add or a prune does: it waits
+  for the fetches running in the repository, and a fetch waits for it,
+  within the process and, through the exclusive lock of the admission
+  file, across processes. Its wait keeps its bound. The removal's own lock
+  file is gone, since the exclusive admission lock already orders removals
+  among themselves; a removal takes one lock file rather than two. No git
+  process is added. The wait lines name the git command that waited.
+
+- name the default compute topology chain ([12ade04](https://github.com/yohimik/dispat/commit/12ade04536ebd48015c7f02e1edb0deeaccaec42)) (by yohimik, Claude Opus 5.5)
+  `dispat compute --topology` takes `chain` or `star`, and `chain` is the
+  default. The value was renamed from `minimal`, which only the 1.11 release
+  candidates shipped and nothing stores: the topology is read from the flag
+  alone. `--topology minimal` is now refused like any unknown value, with
+  exit 2 and an error that names the new spelling. The topology is checked
+  before the Docker image pins rule, so `compute docker --topology minimal`
+  gets the same pointer. Help text, the chain errors, the peer example and
+  the tests use the new name.
+
+- say in the help that hybrid and interpretation are experimental ([e4a8894](https://github.com/yohimik/dispat/commit/e4a8894873611c91b966e64df704db6342284d95)) (by yohimik, Claude Opus 5.5)
+  The --distribution-mode help listed the three modes side by side. In
+  the 1.11 line compilation is the supported mode and the other two are
+  experimental, as the documentation now says, so the help says it too.
+
+- forget copied closures once the packs of their store change ([ce02914](https://github.com/yohimik/dispat/commit/ce0291431d7b193114e3613b59b15f0c6dd71037)) (by yohimik, Claude Opus 5.5)
+  A copy along a path push or fetch remembered for an hour the commits it
+  had written whole, and a later copy stopped at one while the store could
+  still read it. But `git repack -ad` drops unreachable packed objects at
+  once, whatever their age. Once a run's branches were deleted, a loose
+  child stayed readable while the history below it was gone, and the next
+  copy set a ref on a grandchild whose history the store no longer held.
+  The handle's long-lived object reader made it worse: it still answered
+  for a remembered commit from a pack a collection had deleted, after `git
+  gc --prune=now` from another process, or after a pack that a fetch
+  through the same handle had read was dropped. git gc, the automatic
+  maintenance, git prune and a repack that keeps or loosens unreachable
+  objects left the history whole.
+
+  A remembered commit now counts only while its loose file is there; the
+  reader is not asked. The memo keeps the packs the store held at the last
+  copy, a pack being an index with its data file as git reads it, and the
+  pack folder's modification time, read from the handle that lists it. It
+  is emptied, with a debug line, once the set changes in any way or the
+  time differs. A copy that began before cannot remember into the emptied
+  memo. A store that borrows objects, through objects/info/alternates or
+  through GIT_ALTERNATE_OBJECT_DIRECTORIES in the environment its own git
+  processes receive, gets no memo. Two cases stay outside, as the code and
+  the docs say: a collection that drops objects while a copy is running,
+  and a pack that two collections make and drop between two copies while
+  the store's packs are the same before and after (none, or a pack a ref
+  kept that comes back under the same name) and the folder's time, as this
+  process reads it, has not moved.
+
+  Loose writes, fetches and pushes that unpack their objects, and an
+  automatic maintenance with nothing to do leave the folder's time alone,
+  so a write on a remembered commit still starts one git process and
+  writes three objects, and empties the memo on no copy. Checking the
+  packs costs 2.9 µs with no pack, 8.7 µs with 8 and 48 µs with 64
+  (BenchmarkLocalClosureMemoCheckPacks, median of 6).
+
+- read configuration through kit's config library ([d7a2c34](https://github.com/yohimik/dispat/commit/d7a2c34dbbc97958fac35f5a5c5111183637a8cf)) (by yohimik, Claude Opus 5.5)
+  dispat now reads, resolves and edits its configuration files with
+  github.com/yohimik/kit/pkg/config v1.0.0-rc.0 instead of its own
+  pkg/config module, and binds its overriding flags with kit's
+  pflagbind. The dispat package no longer depends on config; the
+  integration suite, whose public-API tests still import it, now names
+  config itself, and the binaries the suite builds no longer list
+  pkg/config in their coverage scope, so their builds stop warning that
+  the pattern matches no package. The test process still covers
+  pkg/config and still prints that warning for the black-box package,
+  as before.
+
+  A $ref that names no file keeps dispat's wording. kit also reads an
+  object under $ref as a script condition, which dispat does not offer,
+  so such an object is refused as a target that names no file, at the
+  index it sits at, as before. An env key whose upper-cased name starts
+  with DISPAT_ is still refused, dotless i included.
+
+  What a user can meet that reads or behaves differently:
+
+  - A number outside the platform int range is refused as "<key>: wants an integer in the platform int range", in JSON, YAML (9.3e18, .inf) and TOML (1e19), before the key's own ceiling.
+  - An edit whose value is an untyped nil writes null; a typed nil slice still writes [] and a nil map writes {}.
+  - An edit is refused when the file's bytes or mode changed after it was prepared, instead of overwriting the change.
+  - An edit refuses a multi-document YAML file and a document with duplicate or case-colliding keys; loading still accepts both.
+  - A NUL byte in an env name or value is refused when the file loads, at the root and in a space.
+  - Edit resolution refuses a $ref cycle, where it returned a file, and names the whole chain when references nest too deep.
+  - compute --write on a document that is itself a $ref writes a key its referenced file holds into that file, as the refs page documents; it wrote beside the $ref before.
+  - compute --write on a document whose $ref is a list of one file writes a key that file holds into it, as for a single $ref; it wrote beside the $ref before.
+  - compute --write refuses a key merged from several files of a document's own $ref list, as the refs page documents; a key no file or one file holds is still written beside the $ref.
+  - A backup that cannot be written fails with "saving backup: <path> could not be replaced: <cause>".
+
+- let the client settle a Sonic job before its miners do ([c2e5d55](https://github.com/yohimik/dispat/commit/c2e5d5571c6f2aacc35779a8793b7ede8b218ce6)) (by yohimik, Claude Opus 5.5)
+  A miner sent accept as soon as its quorum was acceptable, at the same
+  moment as the job's client, so each job paid once and also carried a
+  reverted acceptance that cost gas.
+
+  The client still settles at once. A miner now waits 30 seconds after it
+  first finds the quorum acceptable, plus 15 seconds for each matching
+  miner that committed before it, and settles only if the job is still
+  open. A miner that cannot read its place waits as the last one, 60
+  seconds, and keeps reading; within 20 seconds of the expiry every miner
+  settles whatever its rank. A miner never settles a quorum its own reveal
+  is not part of: it reads its place again at every poll, and says so once
+  at info when that lasts past the last rank's time. Settling reads no
+  event logs. One failed read of the job no longer ends the wait; the
+  miner reads again until the delivery's deadline.
+
+  A restarted miner's duty loop settles its journaled pinned job by the
+  same rule, counting from its first check after the restart; a job its
+  running delivery settles is left to that delivery. The loop checks every
+  30 seconds, so a restarted miner's later ranks can fall due at the same
+  check. A restarted miner's bonded job gets no fallback accept: its expiry
+  holds the result. The fallback is logged at info, and once it is due the
+  first five distinct failures are warned about once each.
+
+  A test build can shorten the wait with the linker variable
+  mining.settlementFallbackOverride, as it does the duty pauses.
+
+- count a Sonic job the other party settled as paid ([e122b90](https://github.com/yohimik/dispat/commit/e122b9039a50cdfd1474c1b0c65bb618cb1fe3d7)) (by yohimik, Claude Opus 5.5)
+  The client and its miners may all settle a revealed quorum, so two accept
+  transactions could meet in one block: the second reverted, cost gas and
+  was reported as an unconfirmed settlement.
+
+  An acceptance now reads the job first and sends nothing when the job is
+  already accepted with its digest, or held for a bonded job's challenge
+  window. When its transaction fails or reverts it reads the job again, and
+  a job settled with its digest is success, logged at debug as settled by
+  the other party. A job paid with another digest, a job in any other state
+  and a refusal on a job that is still open stay failures as before.
+
+  The client also drops its opened record of a pinned job as soon as it
+  sees the job paid, whoever paid it, instead of keeping it until the next
+  run recovers it.
+
+- give six log fields keys of their own ([d200374](https://github.com/yohimik/dispat/commit/d2003741daf159feea8965b4b37a934388a8932e)) (by yohimik, Claude Opus 5.5)
+  Four debug and trace lines in execution logged the kind of a coordination
+  message under "message", and two plan propagation traces logged the
+  distance from the source package under "level". Each line then carried
+  two keys of one name: a JSON reader that keeps the last one read the kind
+  as the line's text or the distance as its severity, and one that keeps
+  the first lost the field.
+
+  The kind is now "messageKind", on "the attempt moved on", "the attempt
+  ended before it could be withdrawn", "coordination branch advanced" and
+  "assignment inspected". The distance is now "depth", the key the
+  fixed-group traces in the same package already use, on "plan: propagation
+  edge" and "plan: bump propagated".
+
+  A test per line parses it with a duplicate-key check, and a test over
+  the service's source refuses any log field keyed level, time or message.
+
+### Authors
+
+- yohimik
+- GPT-6 (Codex)
+- Claude Opus 5.5
+
+
 ## services/dispat/v1.11.0-rc.19 (2026-12-25)
 
 ### Fixes
