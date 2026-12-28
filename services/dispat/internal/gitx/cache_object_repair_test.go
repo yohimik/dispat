@@ -708,6 +708,19 @@ func randomObjectID(t *testing.T, size int) string {
 	return hex.EncodeToString(raw)
 }
 
+// randomFreeObjectID is an object id of the given byte length that names no
+// object and whose fan-out folder the store does not have yet, so that a
+// case which makes that folder has it to itself.
+func randomFreeObjectID(t *testing.T, objects string, size int) string {
+	t.Helper()
+	for {
+		oid := randomObjectID(t, size)
+		if _, err := os.Lstat(filepath.Join(objects, oid[:2])); errors.Is(err, os.ErrNotExist) {
+			return oid
+		}
+	}
+}
+
 // TestCacheRemovalKeepsWhatItShouldNotTouch: an id of the other hash
 // length, a file behind a linked fan-out folder, and any file once the
 // context has ended are kept.
@@ -718,12 +731,12 @@ func TestCacheRemovalKeepsWhatItShouldNotTouch(t *testing.T) {
 	git.MarkDispensableCache()
 	defer git.CloseObjectReader()
 
-	long := randomObjectID(t, 32)
+	long := randomFreeObjectID(t, objects, 32)
 	writeLooseFile(t, objects, long, []byte("not an object"))
 	assert.Empty(t, git.removeCorruptLooseObjects(t.Context(), nameCorruptObjects(long)))
 	assert.FileExists(t, filepath.Join(objects, long[:2], long[2:]))
 
-	linked := randomObjectID(t, 20)
+	linked := randomFreeObjectID(t, objects, 20)
 	elsewhere := filepath.Join(t.TempDir(), "fan-out")
 	require.NoError(t, os.MkdirAll(elsewhere, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(elsewhere, linked[2:]), []byte("not an object"), 0o444))
@@ -733,7 +746,7 @@ func TestCacheRemovalKeepsWhatItShouldNotTouch(t *testing.T) {
 	assert.Contains(t, log.String(), cacheCorruptObjectFolderText)
 
 	// A file name that is a link is judged as a link, never as its target.
-	pointed := randomObjectID(t, 20)
+	pointed := randomFreeObjectID(t, objects, 20)
 	target := filepath.Join(t.TempDir(), "cut")
 	require.NoError(t, os.WriteFile(target, []byte("not an object"), 0o444))
 	require.NoError(t, os.MkdirAll(filepath.Join(objects, pointed[:2]), 0o755))
@@ -742,7 +755,7 @@ func TestCacheRemovalKeepsWhatItShouldNotTouch(t *testing.T) {
 	assert.FileExists(t, target)
 	assert.Contains(t, log.String(), cacheCorruptObjectNoFileText)
 
-	ended := randomObjectID(t, 20)
+	ended := randomFreeObjectID(t, objects, 20)
 	writeLooseFile(t, objects, ended, []byte("not an object"))
 	store, isOwn := git.describeCacheStore(t.Context())
 	require.True(t, isOwn)
