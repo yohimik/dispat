@@ -211,6 +211,7 @@ type GitChoreographyPersist struct {
 	readingAhead             map[choreographyResultReadAheadIdentity]bool
 	dependencies             *choreographyClaimDependencies
 	decisionDependencyBroker *FirstNodeBroker
+	retiredDecisionPushes    *retiredDecisionPushes
 	// branchTasks names the task of each canonical task branch; it is built
 	// once, at the first receipt lookup that asks.
 	branchTasks map[string]string
@@ -709,14 +710,14 @@ func (g *GitChoreographyPersist) persistRefusalDecision(ctx context.Context,
 }
 
 // Keep the signed frontier and unresolved push stable while recording a failure.
-func (g *GitChoreographyPersist) withDecisionLedgerSnapshot(record func(uint64, *decisionDependencyPush)) {
+func (g *GitChoreographyPersist) withDecisionLedgerSnapshot(record func(decisionLedgerSnapshot)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var uncertain *decisionDependencyPush
+	frontier := decisionLedgerSnapshot{sequence: g.sequence, retiredPushes: g.retiredDecisionPushes}
 	if g.pending != nil {
-		uncertain = g.pending.uncertainDecisionPush
+		frontier.uncertainPush = g.pending.uncertainDecisionPush
 	}
-	record(g.sequence, uncertain)
+	record(frontier)
 }
 
 func (g *GitChoreographyPersist) decisionReceiptSequence(receipt ChoreographyReceipt) uint64 {

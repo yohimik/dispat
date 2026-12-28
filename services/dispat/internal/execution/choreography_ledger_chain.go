@@ -281,6 +281,7 @@ func (g *GitChoreographyPersist) persistChain(ctx context.Context, mutations []c
 		g.indexSettledEventLocked(mutation.Event, pending.newLedgers[i])
 	}
 	findLedgerReadStep(ctx).remember(g.ledgerTip)
+	g.pruneRetiredDecisionPushesLocked()
 	g.resolveDecisionDependenciesLocked()
 	g.logLedgerTransaction(pending)
 	return nil
@@ -488,12 +489,13 @@ func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context
 			return nil
 		}
 		if outcome == choreographyLedgerTransactionNotLanded {
-			g.observeUnlandedDecisionPushLocked(pending)
+			g.observeDecisionHeadLocked(pending.oldLedger)
 		}
 		if errors.Is(pushErr, gitx.ErrRemoteRefused) && outcome == choreographyLedgerTransactionNotLanded {
 			if refusal < choreographyAtomicRefusalRetryCount && ctx.Err() == nil {
 				continue
 			}
+			g.rememberRetiredDecisionPushLocked(pending.uncertainDecisionPush)
 			g.pending = nil
 			return fmt.Errorf(choreographyAtomicRefusedErrorFormat,
 				pending.branchesOfKind(false), pending.branchesOfKind(true), g.opts.Ledger.Branch,
@@ -501,6 +503,7 @@ func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context
 		}
 		if pending.uncertainDecisionPush == nil {
 			pending.uncertainDecisionPush = &decisionDependencyPush{
+				oldLedger:     pending.oldLedger,
 				firstSequence: pending.mutations[choreographyLedgerFirstItemIndex].Event.Sequence,
 				ledgerOIDs:    pending.newLedgers,
 			}

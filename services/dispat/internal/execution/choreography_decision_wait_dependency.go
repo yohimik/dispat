@@ -3,9 +3,12 @@
 
 package execution
 
+import "slices"
+
 // decisionDependencyPush names the immutable records of a transaction that
 // may have landed before a failure, even though its reply was unresolved.
 type decisionDependencyPush struct {
+	oldLedger     string
 	firstSequence uint64
 	ledgerOIDs    []string
 }
@@ -18,14 +21,73 @@ func (p *decisionDependencyPush) includes(event ChoreographyEvent) bool {
 	return offset < uint64(len(p.ledgerOIDs)) && event.LedgerOID == p.ledgerOIDs[offset]
 }
 
-// An authoritative observation of the exact old tip proves this push had
-// not landed by the waits already recorded. Later waits still need their
-// own evidence because the outstanding push may land after this read.
-func (g *GitChoreographyPersist) observeUnlandedDecisionPushLocked(pending *choreographyAtomicPush) {
+type decisionLedgerSnapshot struct {
+	sequence      uint64
+	uncertainPush *decisionDependencyPush
+	retiredPushes *retiredDecisionPushes
+}
+
+// Keep exact identities for a bounded set of receives at this leased
+// frontier. Beyond it, retain the possible sequence range instead of
+// mistaking an untracked receive for evidence of a fresh write.
+const decisionDependencyRetainedPushLimit = 8
+
+type retiredDecisionPushes struct {
+	oldLedger     string
+	firstSequence uint64
+	overflowEnd   uint64
+	exact         [decisionDependencyRetainedPushLimit]*decisionDependencyPush
+	count         int
+}
+
+func (p *retiredDecisionPushes) includes(event ChoreographyEvent) bool {
+	return p != nil && (event.Sequence >= p.firstSequence && event.Sequence <= p.overflowEnd ||
+		slices.ContainsFunc(p.exact[:p.count], func(push *decisionDependencyPush) bool {
+			return push.includes(event)
+		}))
+}
+
+// A definitive refusal clears the pending mutation, but it only decides
+// that receive. An earlier receive may still win the same exact lease.
+func (g *GitChoreographyPersist) rememberRetiredDecisionPushLocked(push *decisionDependencyPush) {
+	if push == nil || push.oldLedger != g.ledgerTip {
+		return
+	}
+	updated := retiredDecisionPushes{oldLedger: push.oldLedger, firstSequence: push.firstSequence}
+	if prior := g.retiredDecisionPushes; prior != nil && prior.oldLedger == push.oldLedger {
+		updated = *prior
+	}
+	if slices.ContainsFunc(updated.exact[:updated.count], func(prior *decisionDependencyPush) bool {
+		return slices.Equal(prior.ledgerOIDs, push.ledgerOIDs)
+	}) {
+		return
+	}
+	if updated.count < len(updated.exact) {
+		updated.exact[updated.count] = push
+		updated.count++
+	} else {
+		end := push.firstSequence + uint64(len(push.ledgerOIDs)-choreographyLedgerLastTaskEventOffset)
+		updated.overflowEnd = max(updated.overflowEnd, end)
+	}
+	// Waits may already point at the previous snapshot.
+	g.retiredDecisionPushes = &updated
+}
+
+// Release the old lease's ordering evidence only after a complete confirmed
+// advance. A failed replay can index a prefix of an older atomic receive.
+// Waits recorded before the rest is authenticated still need that evidence.
+func (g *GitChoreographyPersist) pruneRetiredDecisionPushesLocked() {
+	if g.retiredDecisionPushes != nil && g.retiredDecisionPushes.oldLedger != g.ledgerTip {
+		g.retiredDecisionPushes = nil
+	}
+}
+
+// An authoritative observation of the exact old head proves receives
+// leased on it had yet to land for the already-recorded waits.
+func (g *GitChoreographyPersist) observeDecisionHeadLocked(oldLedger string) {
 	b := g.decisionDependencyBroker
-	uncertain := pending.uncertainDecisionPush
-	if b == nil || uncertain == nil || g.ledgerTip != pending.oldLedger ||
-		b.decisionWaits.open.Load() == decisionWaitNoneOpen {
+	if b == nil || g.ledgerTip != oldLedger || b.decisionWaits.open.Load() == decisionWaitNoneOpen ||
+		g.retiredDecisionPushes == nil && (g.pending == nil || g.pending.uncertainDecisionPush == nil) {
 		return
 	}
 	waits := &b.decisionWaits
@@ -33,8 +95,12 @@ func (g *GitChoreographyPersist) observeUnlandedDecisionPushLocked(pending *chor
 	defer waits.mu.Unlock()
 	for _, records := range waits.byDecision {
 		for i := range records {
-			if records[i].uncertainPush == uncertain {
-				records[i].uncertainPush = nil
+			wait := &records[i]
+			if wait.uncertainPush != nil && wait.uncertainPush.oldLedger == oldLedger {
+				wait.uncertainPush = nil
+			}
+			if wait.retiredPushes != nil && wait.retiredPushes.oldLedger == oldLedger {
+				wait.retiredPushes = nil
 			}
 		}
 	}
@@ -110,7 +176,7 @@ func (g *GitChoreographyPersist) provesDecisionDependencyLocked(key decisionWait
 			}
 		}
 		return event.Task == key.task && isClaimDependencyEvent(event) &&
-			event.Sequence > wait.ledgerSequence && !wait.uncertainPush.includes(event)
+			event.Sequence > wait.ledgerSequence && !wait.uncertainPush.includes(event) && !wait.retiredPushes.includes(event)
 	}
 	return false
 }

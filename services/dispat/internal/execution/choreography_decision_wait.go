@@ -117,6 +117,7 @@ type decisionFailure struct {
 	lookupGeneration     uint64
 	ledgerSequence       uint64
 	uncertainPush        *decisionDependencyPush
+	retiredPushes        *retiredDecisionPushes
 }
 
 // isDecisionStoreFailure reports whether a failure while deciding a proposal
@@ -201,6 +202,7 @@ type decisionWait struct {
 	proposalDigest     string
 	claimQuery         ChoreographyReceiptQuery
 	uncertainPush      *decisionDependencyPush
+	retiredPushes      *retiredDecisionPushes
 	missLedgerSequence uint64
 	isMissInWait       bool
 	lastFailure        uint64
@@ -230,7 +232,7 @@ func (w *decisionWaits) isKeptLocked() bool {
 }
 
 type decisionLedgerView interface {
-	withDecisionLedgerSnapshot(func(uint64, *decisionDependencyPush))
+	withDecisionLedgerSnapshot(func(decisionLedgerSnapshot))
 	decisionReceiptSequence(ChoreographyReceipt) uint64
 }
 
@@ -318,7 +320,7 @@ func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool)
 		waits = append(waits, decisionWait{
 			since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst),
 			ledgerSequence: failure.ledgerSequence, proposalDigest: failure.absentProposalDigest, claimQuery: failure.claimQuery,
-			uncertainPush: failure.uncertainPush, missLedgerSequence: missLedgerSequence,
+			uncertainPush: failure.uncertainPush, retiredPushes: failure.retiredPushes, missLedgerSequence: missLedgerSequence,
 		})
 		w.byDecision[failure.key] = waits
 	}
@@ -445,8 +447,9 @@ func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 	var wait decisionWait
 	var isOpened, isKept bool
 	if ledger, ok := b.persist.(decisionLedgerView); ok {
-		ledger.withDecisionLedgerSnapshot(func(sequence uint64, uncertain *decisionDependencyPush) {
-			failure.ledgerSequence, failure.uncertainPush = sequence, uncertain
+		ledger.withDecisionLedgerSnapshot(func(frontier decisionLedgerSnapshot) {
+			failure.ledgerSequence = frontier.sequence
+			failure.uncertainPush, failure.retiredPushes = frontier.uncertainPush, frontier.retiredPushes
 			wait, isOpened, isKept = b.decisionWaits.fail(failure)
 		})
 	} else {

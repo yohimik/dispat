@@ -734,10 +734,10 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 	if tip == choreographyLedgerMissingIdentity {
 		return fmt.Errorf(choreographyLedgerRefAbsentErr)
 	}
-	if g.pending != nil && tip == g.pending.oldLedger {
-		g.observeUnlandedDecisionPushLocked(g.pending)
-	}
 	if tip == g.ledgerTip && g.eventIndex != nil {
+		if g.retiredDecisionPushes != nil || g.pending != nil && tip == g.pending.oldLedger {
+			g.observeDecisionHeadLocked(tip)
+		}
 		g.isLedgerReplayed = true
 		return nil
 	}
@@ -1148,6 +1148,7 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 	if len(oids) > choreographyLedgerNoItems {
 		g.replayPasses++
 	}
+	g.pruneRetiredDecisionPushesLocked()
 	if !g.pending.isSettlement() {
 		g.resolveDecisionDependenciesLocked()
 	}
