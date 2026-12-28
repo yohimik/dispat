@@ -43,10 +43,11 @@ const (
 // stays pending until one listing proves all of its refs at their new OIDs,
 // or a refusal proves all of them at their prior OIDs.
 type choreographyAtomicPush struct {
-	mutations  []choreographyLedgerMutation
-	oldLedger  string
-	newLedgers []string
-	reconciled bool
+	mutations             []choreographyLedgerMutation
+	oldLedger             string
+	newLedgers            []string
+	reconciled            bool
+	uncertainDecisionPush *decisionDependencyPush
 }
 
 func (p *choreographyAtomicPush) newLedger() string {
@@ -486,6 +487,9 @@ func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context
 			pending.reconciled = true
 			return nil
 		}
+		if outcome == choreographyLedgerTransactionNotLanded {
+			g.observeUnlandedDecisionPushLocked(pending)
+		}
 		if errors.Is(pushErr, gitx.ErrRemoteRefused) && outcome == choreographyLedgerTransactionNotLanded {
 			if refusal < choreographyAtomicRefusalRetryCount && ctx.Err() == nil {
 				continue
@@ -494,6 +498,12 @@ func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context
 			return fmt.Errorf(choreographyAtomicRefusedErrorFormat,
 				pending.branchesOfKind(false), pending.branchesOfKind(true), g.opts.Ledger.Branch,
 				errors.Join(errChoreographyAtomicRefused, pushErr))
+		}
+		if pending.uncertainDecisionPush == nil {
+			pending.uncertainDecisionPush = &decisionDependencyPush{
+				firstSequence: pending.mutations[choreographyLedgerFirstItemIndex].Event.Sequence,
+				ledgerOIDs:    pending.newLedgers,
+			}
 		}
 		return fmt.Errorf(choreographyLedgerCASUnresolvedFormat,
 			pending.branchesOfKind(false), g.opts.Ledger.Branch,

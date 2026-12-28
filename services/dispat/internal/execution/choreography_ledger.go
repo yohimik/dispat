@@ -734,6 +734,9 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 	if tip == choreographyLedgerMissingIdentity {
 		return fmt.Errorf(choreographyLedgerRefAbsentErr)
 	}
+	if g.pending != nil && tip == g.pending.oldLedger {
+		g.observeUnlandedDecisionPushLocked(g.pending)
+	}
 	if tip == g.ledgerTip && g.eventIndex != nil {
 		g.isLedgerReplayed = true
 		return nil

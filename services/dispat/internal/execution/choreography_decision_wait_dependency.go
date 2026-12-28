@@ -3,6 +3,43 @@
 
 package execution
 
+// decisionDependencyPush names the immutable records of a transaction that
+// may have landed before a failure, even though its reply was unresolved.
+type decisionDependencyPush struct {
+	firstSequence uint64
+	ledgerOIDs    []string
+}
+
+func (p *decisionDependencyPush) includes(event ChoreographyEvent) bool {
+	if p == nil || event.Sequence < p.firstSequence {
+		return false
+	}
+	offset := event.Sequence - p.firstSequence
+	return offset < uint64(len(p.ledgerOIDs)) && event.LedgerOID == p.ledgerOIDs[offset]
+}
+
+// An authoritative observation of the exact old tip proves this push had
+// not landed by the waits already recorded. Later waits still need their
+// own evidence because the outstanding push may land after this read.
+func (g *GitChoreographyPersist) observeUnlandedDecisionPushLocked(pending *choreographyAtomicPush) {
+	b := g.decisionDependencyBroker
+	uncertain := pending.uncertainDecisionPush
+	if b == nil || uncertain == nil || g.ledgerTip != pending.oldLedger ||
+		b.decisionWaits.open.Load() == decisionWaitNoneOpen {
+		return
+	}
+	waits := &b.decisionWaits
+	waits.mu.Lock()
+	defer waits.mu.Unlock()
+	for _, records := range waits.byDecision {
+		for i := range records {
+			if records[i].uncertainPush == uncertain {
+				records[i].uncertainPush = nil
+			}
+		}
+	}
+}
+
 func (g *GitChoreographyPersist) bindDecisionDependencyWaits(b *FirstNodeBroker) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -72,7 +109,8 @@ func (g *GitChoreographyPersist) provesDecisionDependencyLocked(key decisionWait
 				continue
 			}
 		}
-		return event.Task == key.task && isClaimDependencyEvent(event) && event.Sequence > wait.ledgerSequence
+		return event.Task == key.task && isClaimDependencyEvent(event) &&
+			event.Sequence > wait.ledgerSequence && !wait.uncertainPush.includes(event)
 	}
 	return false
 }

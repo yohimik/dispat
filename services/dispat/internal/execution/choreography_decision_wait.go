@@ -116,6 +116,7 @@ type decisionFailure struct {
 	claimQuery           ChoreographyReceiptQuery
 	lookupGeneration     uint64
 	ledgerSequence       uint64
+	uncertainPush        *decisionDependencyPush
 }
 
 // isDecisionStoreFailure reports whether a failure while deciding a proposal
@@ -199,6 +200,7 @@ type decisionWait struct {
 	ledgerSequence     uint64
 	proposalDigest     string
 	claimQuery         ChoreographyReceiptQuery
+	uncertainPush      *decisionDependencyPush
 	missLedgerSequence uint64
 	isMissInWait       bool
 	lastFailure        uint64
@@ -228,7 +230,7 @@ func (w *decisionWaits) isKeptLocked() bool {
 }
 
 type decisionLedgerView interface {
-	withDecisionLedgerSequence(func(uint64))
+	withDecisionLedgerSnapshot(func(uint64, *decisionDependencyPush))
 	decisionReceiptSequence(ChoreographyReceipt) uint64
 }
 
@@ -316,7 +318,7 @@ func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool)
 		waits = append(waits, decisionWait{
 			since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst),
 			ledgerSequence: failure.ledgerSequence, proposalDigest: failure.absentProposalDigest, claimQuery: failure.claimQuery,
-			missLedgerSequence: missLedgerSequence,
+			uncertainPush: failure.uncertainPush, missLedgerSequence: missLedgerSequence,
 		})
 		w.byDecision[failure.key] = waits
 	}
@@ -443,8 +445,8 @@ func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 	var wait decisionWait
 	var isOpened, isKept bool
 	if ledger, ok := b.persist.(decisionLedgerView); ok {
-		ledger.withDecisionLedgerSequence(func(sequence uint64) {
-			failure.ledgerSequence = sequence
+		ledger.withDecisionLedgerSnapshot(func(sequence uint64, uncertain *decisionDependencyPush) {
+			failure.ledgerSequence, failure.uncertainPush = sequence, uncertain
 			wait, isOpened, isKept = b.decisionWaits.fail(failure)
 		})
 	} else {

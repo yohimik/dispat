@@ -708,11 +708,15 @@ func (g *GitChoreographyPersist) persistRefusalDecision(ctx context.Context,
 		CapacityScope: scope, Budget: spec.Budget}, wroteRefusal && !alreadyRefused, nil
 }
 
-// Keep the frontier stable while the broker records the failed store.
-func (g *GitChoreographyPersist) withDecisionLedgerSequence(record func(uint64)) {
+// Keep the signed frontier and unresolved push stable while recording a failure.
+func (g *GitChoreographyPersist) withDecisionLedgerSnapshot(record func(uint64, *decisionDependencyPush)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	record(g.sequence)
+	var uncertain *decisionDependencyPush
+	if g.pending != nil {
+		uncertain = g.pending.uncertainDecisionPush
+	}
+	record(g.sequence, uncertain)
 }
 
 func (g *GitChoreographyPersist) decisionReceiptSequence(receipt ChoreographyReceipt) uint64 {
