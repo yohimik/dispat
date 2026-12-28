@@ -201,6 +201,18 @@ scripts:
     holds test:race integration 'target export-integration-race '
     holds test:checks docs '--for pkg:docs'
     holds test-report docs measured-export
+    holds experiment-records docs 'experiment-records/cli.mjs docs'
+    holds prepare-experiment-records experiments 'lib/release-records.sh prepare'
+    holds release-experiment-records experiments 'lib/release-records.sh release'
+    holds mode-experiment-records experiments 'lib/release-records.sh modes'
+    holds build-experiment-records experiments 'lib/release-records.sh builds'
+    holds seal-experiment-records experiments 'lib/release-records.sh seal'
+    holds publish-experiment-records experiments 'lib/release-records.sh publish'
+    holds verify-experiment-records experiments 'lib/release-records.sh verify'
+    absent experiments docs
+    absent mode-experiments docs
+    absent build-experiments docs
+    group experiments ''
     holds test:checks cli '--for pkg:cli'
     holds test:checks dispat-alpine '--for cwd --fallback'
     absent test:integration ccme
@@ -338,6 +350,7 @@ initials:
   ccme-spec: 1.0.0
   agent-guide: 0.0.0
   cli: 0.0.0
+  experiments: 0.0.0
 
 # Standalone paths are registered here; their behavior lives in each folder's
 # dispat.yaml.

@@ -14,8 +14,23 @@ changesets and Turborepo they are recorded either way, so a row that reads "3/5"
 failure of the run.
 
 The measured results are published with the documentation site at
-[dispat.dev/internals/experiments/](https://dispat.dev/internals/experiments/), rerun by every release against the
-image that release just published.
+[dispat.dev/internals/experiments/](https://dispat.dev/internals/experiments/), from the experiments release selected by the documentation plan.
+
+## Release records
+
+The `experiments` package publishes `tests/experiments/v{version}` after the planned Alpine image is available.
+It writes a manifest and three archives for the release, mode and build campaigns. Shared input changes, including
+a new Alpine image, measure all three. Other input changes can carry forward an unaffected campaign's exact bytes.
+The manifest names its original measuring release. Docs verifies and installs all three before generating its report.
+
+Use `fix(experiments)^` when a harness change should also release docs. Use `fix(dispat-alpine)^` for an Alpine
+change, or `fix(dispat)+2` when a service change publishes a new image. A docs-only change reuses the already published
+release. The first records release uses `Release-As: 0.1.0-rc.1`.
+
+A retry on the same runner can use the completed sealed bundle. A released set of assets with identical bytes needs
+no upload. When only some assets reached GitHub, reconcile the original release with the identical sealed files and
+verify the complete set before retrying docs. If the record tag already exists, use the scoped
+`dispat github --since all` repair with the original version, tag and asset exports.
 
 ## What runs
 

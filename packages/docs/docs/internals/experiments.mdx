@@ -1,3 +1,6 @@
+import {usePluginData} from '@docusaurus/useGlobalData';
+import {useDocsVersion} from '@docusaurus/plugin-content-docs/client';
+import {TEST_REPORT_PLUGIN} from '@site/plugins/test-report/name';
 import {
   ExperimentsPlanTable,
   ExperimentsLLVMTable,
@@ -18,6 +21,22 @@ what remains after a partial publication and what each tool does on retry. The s
 [test results](./test-results.mdx), and [benchmarks](./benchmarks.mdx) pages describe the automated suite.
 
 <ReportStamp />
+
+export const ExperimentRecordSource = () => {
+  const version = useDocsVersion().version;
+  const release = usePluginData(TEST_REPORT_PLUGIN).experimentReleases?.[version];
+  if (!release) return null;
+  const labels = {release: 'Release experiments', modes: 'Mode experiments', builds: 'Build experiments'};
+  const carried = Object.entries(release.measuredIn).filter(([, version]) => version !== release.version);
+  return <>
+    <p>Experiments release <code>{release.version}</code>, measured on <code>yohimik/dispat-alpine:{release.alpineVersion}</code> (<code>{release.imageId}</code>).</p>
+    {carried.length > 0 && <ul>
+      {carried.map(([campaign, version]) => <li key={campaign}>{labels[campaign]} carried forward from <code>{version}</code>.</li>)}
+    </ul>}
+  </>;
+};
+
+<ExperimentRecordSource />
 
 <ExperimentsSummary />
 
@@ -386,7 +405,7 @@ EXPERIMENTS_BUILD_WORKLOAD=llvm EXPERIMENTS_BUILD_PROFILE=smoke EXPERIMENTS_BUIL
 `EXPERIMENTS_MODES_REPETITIONS` repetitions per mode, three by default. `EXPERIMENTS_MODES_SCOPE=gate` runs a smaller
 campaign: every dispat cell, every cell that records `unsupported`, and Nx, Lerna and Turborepo in `wide` and `chain`
 only. The candidate lanes of the tests and release workflows run that scope, because each has 45 minutes. The
-documentation release runs the full campaign it publishes. Once its image is built, one cell runs again
+experiments release runs the full campaign when its inputs change. Once its image is built, one cell runs again
 with `MODE_CELL=chain TOOL=dispat dispat exec mode-cell --for pkg:experiments --in pkg:experiments`.
 `build-experiments` runs the [LLVM cells](#llvm-distributed-build) at the `smoke` profile the release runs, once each
 or `EXPERIMENTS_BUILD_REPETITIONS` times. The records land in the folder `EXPERIMENTS_ARTIFACTS` names, mounted at
@@ -398,12 +417,13 @@ leaves its timing records, `timing.jsonl`, its figures, `timing.json`, and the p
 fixture, the observer and the fault proxy are documented in
 [`tests/experiments/README.md`](https://github.com/yohimik/dispat/blob/main/tests/experiments/README.md).
 
-The release workflow carries forward a completed campaign when the published native image and harness are identical.
-The docs package's `experiment` stage checks the image id, exact cell list, every verdict and observation stream, and
-every dispat verdict before reuse. A new binary or protocol, or a missing, corrupt, partial or failed record, reruns
-every campaign cell. The build experiments below are never carried forward: every documentation release measures them
-again. This page is built from the validated records, and only the release workflow writes them: a run by hand, as
-above, measures any released version without reaching this page.
+An experiments release publishes a manifest and one validated archive for each campaign. If a campaign's image,
+harness and settings are unchanged, the release carries its previous archive forward byte for byte and names its original
+measuring release. A new Alpine image measures all three campaigns. A change to one campaign can reuse the other two.
+
+Before building the site, the docs release reads the exact experiments version in its plan and checks the archive
+hashes and the measured Alpine version. A missing, incomplete or incompatible release stops the docs leg. A docs-only
+release downloads the existing records. Local runs can measure any released Alpine version for their own reports.
 
 ## What this is for
 
@@ -679,9 +699,10 @@ measure none of that. Campaigns before commit 4a023d58 named the mailbox by its 
 
 ## LLVM distributed build
 
-The documentation release measures these builds itself, after the release and mode experiments and before the site is built,
-on the same GitHub-hosted runner: four vCPUs and 16 GB shared by the coordinator and both executors. There is no
-cloud machine and no record from another run. Read the figures as one runner's measurement at the `smoke` profile,
+The experiments release measures changed build inputs after the release and mode campaigns. All three are published
+before the site builds. The build campaign uses a GitHub-hosted runner with four vCPUs and 16 GB shared by the
+coordinator and both executors. Unchanged build inputs carry forward the previous archive with its original
+measurement identity. Read the figures as one runner's measurement at the `smoke` profile,
 not as a benchmark of a dedicated build cluster. The release runs one repetition per cell, and the summary states the
 count beside every figure: a difference of a few seconds between two four-minute builds is within one repetition's
 noise. Each row names the Dispat binary it measured, which is the one in the image this release published.
@@ -729,8 +750,8 @@ digests, LLVM versions, and a demangling result. Every task contains a fresh com
 cache is installed, so no earlier build can satisfy a measurement.
 
 Each cell has a 40-minute limit. A cell that reaches it is recorded as failed. A failed dispat cell fails the
-documentation release, as a failed release experiment does, and the remaining cells are not run. The settings are in
-the [docs package's configuration](https://github.com/yohimik/dispat/blob/main/packages/docs/dispat.yaml), and
+experiments release, as a failed release experiment does, and the remaining cells are stopped. The settings are in
+the [experiments package's configuration](https://github.com/yohimik/dispat/blob/main/tests/experiments/dispat.yaml), and
 [`tests/experiments/README.md`](https://github.com/yohimik/dispat/blob/main/tests/experiments/README.md) describes the
 harness and how to run any profile by hand.
 

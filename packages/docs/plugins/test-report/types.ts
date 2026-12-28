@@ -1,3 +1,5 @@
+import type {ExperimentRelease} from './experiment-release';
+
 // The report `go run -C tools ./testreport build` writes, as the site reads
 // it. Mirrors tools/testreport/report.go, which is where the field
 // documentation lives.
@@ -424,4 +426,5 @@ export interface ReportData {
   report: Report | null;
   currentVersions: string[];
   archivedVersions: string[];
+  experimentReleases: Record<string, ExperimentRelease>;
 }

@@ -1,0 +1,70 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {compareRelease, fetchRelease, installRecords, MissingRelease, releaseClient} from './download.mjs';
+import {prepare, ready, seal, stageCampaign} from './producer.mjs';
+
+async function readDocs(client, [version, alpineVersion, destination, manifest, output]) {
+  const bundle = await fetchRelease(client, version, alpineVersion);
+  await installRecords(bundle, destination);
+  await fs.mkdir(path.dirname(manifest), {recursive: true});
+  await fs.writeFile(manifest, bundle.manifestBytes);
+  const records = bundle.manifest.campaigns;
+  await fs.appendFile(output, [
+    `REPORT_EXPERIMENTS=${records.release.cells.join(' ')}`,
+    `REPORT_MODE_EXPERIMENTS=${records.modes.cells.join(' ')}`,
+    `REPORT_BUILD_EXPERIMENTS=${records.builds.cells.join(' ')}`,
+    `REPORT_EXPERIMENTS_VERSION=${alpineVersion}`,
+    '',
+  ].join('\n'));
+  console.log(`Read experiment release ${version} measured on Alpine ${alpineVersion}.`);
+}
+
+async function main(mode, args) {
+  const client = releaseClient(process.env.EXPERIMENTS_RELEASE_API);
+  switch (mode) {
+    case 'docs':
+      await readDocs(client, args);
+      return;
+    case 'prepare': {
+      const [version, root, directory, previous, alpineVersion, imageId, platform, runner, harnessCommit] = args;
+      const decisions = await prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit});
+      for (const [campaign, decision] of Object.entries(decisions)) console.log(`${campaign} ${decision}`);
+      return;
+    }
+    case 'ready': {
+      const [version, directory, campaign] = args;
+      if (!await ready(directory, version, campaign)) process.exitCode = 3;
+      return;
+    }
+    case 'stage': {
+      const [version, directory, campaign, source, image, startedAt, endedAt, expected] = args;
+      await stageCampaign({directory, version, campaign, source, image, startedAt, endedAt,
+        expectedCells: expected.trim().split(/\s+/)});
+      return;
+    }
+    case 'seal': {
+      const [version, directory] = args;
+      const assets = await seal(directory, version);
+      console.log(assets.join(' '));
+      return;
+    }
+    case 'compare': {
+      const [version, directory] = args;
+      try {
+        if (!await compareRelease(client, version, directory)) process.exitCode = 4;
+      } catch (error) {
+        if (!(error instanceof MissingRelease)) throw error;
+        process.exitCode = 3;
+      }
+      return;
+    }
+    default:
+      throw new Error('unknown experiment records operation');
+  }
+}
+
+const [, , mode, ...args] = process.argv;
+main(mode, args).catch((error) => {
+  console.error(`Experiments release ${args[0] ?? '(unspecified)'}: ${error.message}. Check the exact release and repair its experiment assets before retrying.`);
+  process.exitCode = 1;
+});

@@ -4,6 +4,7 @@ import path from 'node:path';
 import logger from '@docusaurus/logger';
 import type {LoadContext, Plugin} from '@docusaurus/types';
 
+import {experimentReleases} from './experiment-release';
 import {TEST_REPORT_PLUGIN} from './name';
 import type {ReportData} from './types';
 import {validateArchivedReport, validateReport} from './validate';
@@ -114,8 +115,9 @@ export default function testReport(context: LoadContext): Plugin {
         validateArchivedReport(archive, version);
         archivedVersions.push(version);
       }
+      const releases = await experimentReleases(context.siteDir, archiveVersion);
       const source = await readReportSource({reportPath, required});
-      if (source === null) return {report: null, currentVersions, archivedVersions};
+      if (source === null) return {report: null, currentVersions, archivedVersions, experimentReleases: releases};
       const report = validateReport(JSON.parse(source));
       if (required && process.env.GITHUB_SHA && report.commit !== process.env.GITHUB_SHA) {
         throw new Error(`Report commit ${report.commit} does not match GITHUB_SHA ${process.env.GITHUB_SHA}`);
@@ -137,7 +139,7 @@ export default function testReport(context: LoadContext): Plugin {
       )} statements, ${String(report.suite.totals.tests)} tests, ${String(
         report.experiments.cells.length,
       )} experiment cells, measured at commit ${report.commit.slice(0, 12)}.`;
-      return {report, currentVersions, archivedVersions};
+      return {report, currentVersions, archivedVersions, experimentReleases: releases};
     },
 
     contentLoaded({content, actions}) {

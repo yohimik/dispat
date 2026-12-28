@@ -1,6 +1,30 @@
-# Release experiment harness: script-only and never released.
-versioning: none
+# Experiment records have their own release line and follow the Alpine image.
+versioning: independent
+tagFormat: tests/experiments/v{version}
+ignore: [README.md, review-tokens/]
+isBuildWaitingPublish: true
+dependencies:
+  - provider: dispat-alpine
+    keep: true
+publish:
+  adoptPublished:
+    verify: verify-experiment-records
+env:
+  EXPERIMENTS_BUILD_WORKLOAD: llvm
+  EXPERIMENTS_BUILD_PROFILE: smoke
+  EXPERIMENTS_BUILD_TIMEOUT: 40m
+  EXPERIMENTS_BUILD_JOBS: "2"
+  EXPERIMENTS_BUILD_CPUS: "4"
+  EXPERIMENTS_BUILD_REPETITIONS: "1"
+  EXPERIMENTS_MODES_REPETITIONS: "3"
 scripts:
+  prepare-experiment-records: sh lib/release-records.sh prepare
+  release-experiment-records: sh lib/release-records.sh release
+  mode-experiment-records: sh lib/release-records.sh modes
+  build-experiment-records: sh lib/release-records.sh builds
+  seal-experiment-records: sh lib/release-records.sh seal
+  verify-experiment-records: sh lib/release-records.sh verify
+  publish-experiment-records: sh lib/release-records.sh publish
   # The version under test is the one the caller names, else the newest
   # published image: an experiment runs the bytes a release shipped,
   # never an implicit build of the checkout. Candidate mode below requires
@@ -8,6 +32,12 @@ scripts:
   # published stable image tags.
   build: |
     set -eu
+    if [ -n "${EXPERIMENTS_PREPARED_IMAGE_ID:-}" ]; then
+      current=$(docker image inspect --format '{{.Id}}' dispat-experiments)
+      [ "$current" = "$EXPERIMENTS_PREPARED_IMAGE_ID" ] ||
+        { echo "the prepared common experiment image changed" >&2; exit 1; }
+      exit 0
+    fi
     version=${EXPERIMENTS_DISPAT_VERSION:-$(git tag -l 'docker/dispat-alpine/v*' --sort=-v:refname | sed 's|.*/v||; /-/d' | head -n 1)}
     if [ -n "${EXPERIMENTS_DISPAT_ARTIFACT:-}" ]; then
       : "${EXPERIMENTS_DISPAT_ID:?EXPERIMENTS_DISPAT_ID is required with EXPERIMENTS_DISPAT_ARTIFACT}"
@@ -432,6 +462,15 @@ scripts:
       failed=1
     fi
     exit "$failed"
+# The common image is prepared once. Each campaign uses its own output folder.
+flow:
+  build: prepare-experiment-records
+  experiment: {script: release-experiment-records, after: build, before: modes, label: "Release experiments"}
+  modes: {script: mode-experiment-records, before: measure, label: "Mode experiments"}
+  measure: {script: build-experiment-records, before: seal, label: "Build experiments"}
+  seal: {script: seal-experiment-records, before: publish, label: "Seal experiment records"}
+  publish: publish-experiment-records
+
 runtimes:
   scripts:
     summary-export:
