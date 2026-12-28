@@ -1,6 +1,7 @@
 import {usePluginData} from '@docusaurus/useGlobalData';
 import {useDocsVersion} from '@docusaurus/plugin-content-docs/client';
 import {TEST_REPORT_PLUGIN} from '@site/plugins/test-report/name';
+import Admonition from '@theme/Admonition';
 import {
   ExperimentsPlanTable,
   ExperimentsLLVMTable,
@@ -12,6 +13,7 @@ import {
   ExperimentsTasksTable,
   ExperimentsTimingTable,
   ReportStamp,
+  useReport,
 } from '@site/src/components/TestReport';
 
 # Release experiments
@@ -20,12 +22,11 @@ These experiments run release tools against disposable Git repositories and a re
 what remains after a partial publication and what each tool does on retry. The separate [coverage](./coverage.mdx),
 [test results](./test-results.mdx), and [benchmarks](./benchmarks.mdx) pages describe the automated suite.
 
-<ReportStamp />
-
 export const ExperimentRecordSource = () => {
   const version = useDocsVersion().version;
   const release = usePluginData(TEST_REPORT_PLUGIN).experimentReleases?.[version];
-  if (!release) return null;
+  const report = useReport();
+  if (!release) return <ReportStamp />;
   const labels = {release: 'Release experiments', modes: 'Mode experiments', builds: 'Build experiments'};
   const carried = Object.entries(release.measuredIn).filter(([, version]) => version !== release.version);
   return <>
@@ -34,6 +35,10 @@ export const ExperimentRecordSource = () => {
     {carried.length > 0 && <ul>
       {carried.map(([campaign, version]) => <li key={campaign}>{labels[campaign]} carried forward from <code>{version}</code>.</li>)}
     </ul>}
+    {!report && <Admonition type="note" title="Experiment figures unavailable">
+      <p>This page has no test report to display for this documentation version.</p>
+    </Admonition>}
+    {report?.experiments.cells.length > 0 && <p>The summary below counts records in this experiments release.</p>}
   </>;
 };
 
@@ -443,8 +448,8 @@ time instead of compiling, so the few hundred milliseconds of coordination in wh
 under a compiler. They record what each mode does, in counted columns and in time. They gate on no time difference.
 
 Compilation is the default and the supported mode in 1.11; hybrid and interpretation are
-[experimental](../distributed-execution.md#choosing-a-mode). In this release, compilation does the least work.
-Interpretation also re-derives the plan on every node and checks each task frame, which costs Git processes on every
+[experimental](../distributed-execution.md#choosing-a-mode). In the measured comparisons below, compilation does the
+least coordination work. Interpretation also re-derives the plan on every node and checks each task frame, which costs Git processes on every
 executor. Hybrid runs exactly as compilation does and keeps the command text of first-only, publish and record steps
 out of the graph every executor receives: 306 bytes reached the executors in the release cell under compilation and
 interpretation, and none under hybrid. At commit 084e7d5f, measured on an arm64 Mac under Docker, the median of three
@@ -486,7 +491,7 @@ Every tool also runs each cell locally: the same fixture on one machine, with th
 executors' slots together. dispat runs without its `execution` object at a root budget of 2, Nx runs
 `run-many --parallel=2`, Lerna `run --concurrency=2` and Turborepo `run build --concurrency=2`. The local row is the
 baseline a distributed run has to beat, and the one row in which the tools schedule the same held tasks themselves.
-Campaigns recorded before this release have no local row.
+Older mode campaigns omit the local row.
 
 Turborepo runs in these cells as Nx and Lerna do: it has no distributed executor, so it runs the harness's static
 splits, one `turbo run build` per executor checkout, with no cache outside [reading C](#what-each-row-runs) and the
@@ -658,7 +663,7 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
   of Nx, Lerna or Turborepo, the mailbox for distributed dispat and nothing to deliver for `local`.
 - **Window**: from before the executors start until the coordinator, every comparison executor, or in reading C the
   restore run, has exited and every held task has left its record. dispat's executor shutdown is outside it.
-- **First build start**: each repetition's, not only a median. Campaigns recorded before this release show it at one
+- **First build start**: each repetition's, not only a median. Campaigns using the earlier claim order show it at one
   of two distant values, because a node put a task whose first claim was refused at the end of its queue. A node now
   proposes such a task again first, so the values sit together. Every repetition's value stays in the table so a
   return of the spread is visible.
@@ -707,7 +712,8 @@ coordinator and both executors. Unchanged build inputs carry forward the previou
 measurement identity. Read the figures as one runner's measurement at the `smoke` profile,
 not as a benchmark of a dedicated build cluster. The release runs one repetition per cell, and the summary states the
 count beside every figure: a difference of a few seconds between two four-minute builds is within one repetition's
-noise. Each row names the Dispat binary it measured, which is the one in the image this release published.
+noise. Each row names the dispat binary it measured. For release campaigns, the experiments manifest identifies
+the Alpine image used for the measurement.
 
 <ExperimentsLLVMTable />
 
