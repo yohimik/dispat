@@ -270,6 +270,7 @@ func (b *FirstNodeBroker) invalidatePreparedInputLocked(ctx context.Context,
 		return err
 	}
 	b.stopping, b.invalidated = invalidInputRunStopping, invalidInputRunInvalidated
+	b.disarmDecisionWaits()
 	b.wakeBudgetWaiters()
 	_, err := b.persist.StopClaims(ctx)
 	if err == nil {

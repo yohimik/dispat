@@ -37,6 +37,10 @@ const (
 	decisionWaitBoundLogField    = "decisionTimeout"
 	decisionWaitFailuresLogField = "failures"
 	decisionWaitOpenLogField     = "openWaits"
+
+	decisionWaitStopRefusalMessage = "admission stop was refused; the decision wait remains open"
+	decisionWaitCauseLogField      = "decisionError"
+
 	// decisionWaitUnbounded is a broker built without the setting or a clock:
 	// no wait is kept.
 	decisionWaitUnbounded = time.Duration(0)
@@ -489,6 +493,26 @@ func (b *FirstNodeBroker) closeDecisionWait(key decisionWaitKey, resolution deci
 	b.log.Debug().Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, wait.node).
 		Str(decisionWaitKindLogField, string(key.kind)).Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)).Int(decisionWaitFailuresLogField, wait.failures).
 		Msg(decisionWaitClosedLogMessage)
+}
+
+// noteDecisionWaitStopRefusal explains which wait remains bound after the
+// broker could not write the admission fence.
+func (b *FirstNodeBroker) noteDecisionWaitStopRefusal(stopErr error) {
+	waits := &b.decisionWaits
+	if waits.open.Load() == decisionWaitNoneOpen {
+		return
+	}
+	waits.mu.Lock()
+	key, records := waits.oldestLocked()
+	if len(records) == decisionWaitNoneOpen {
+		waits.mu.Unlock()
+		return
+	}
+	wait := summarizeDecisionWait(records)
+	waits.mu.Unlock()
+	b.log.Debug().Err(stopErr).AnErr(decisionWaitCauseLogField, wait.cause).
+		Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, wait.node).
+		Str(decisionWaitKindLogField, string(key.kind)).Msg(decisionWaitStopRefusalMessage)
 }
 
 // disarmDecisionWaits ends the bound once the run stops admitting claims:

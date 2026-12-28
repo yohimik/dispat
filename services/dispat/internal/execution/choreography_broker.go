@@ -1845,6 +1845,7 @@ func (b *FirstNodeBroker) StopClaims(ctx context.Context) (ChoreographyEventCurs
 	}
 	cursor, err := b.persist.StopClaims(ctx)
 	if err != nil {
+		b.noteDecisionWaitStopRefusal(err)
 		return ChoreographyEventCursor{}, err
 	}
 	b.stopping = choreographyBrokerRunStopping
