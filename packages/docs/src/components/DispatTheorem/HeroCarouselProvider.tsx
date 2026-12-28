@@ -7,6 +7,7 @@ import {
 } from 'react';
 
 import {INITIAL_CAROUSEL_STATE, isRotationActive, reduceCarousel, type CarouselAction} from './carousel';
+import {takeEarlyCarouselActions} from './earlyControls';
 
 export interface BaseHeroCarouselProviderProps {
   slideCount: number;
@@ -66,9 +67,10 @@ export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
       hasFocus: region?.contains(document.activeElement) ?? false,
       isHovered: window.matchMedia(HOVER_CAPABILITY_QUERY).matches && region?.matches(':hover') === true,
       isMotionReduced: preference.matches,
+      earlyActions: takeEarlyCarouselActions(region, slideCount),
     });
     return () => lifetime.abort();
-  }, []);
+  }, [slideCount]);
 
   useEffect(() => {
     if (!isPlaying) return undefined;

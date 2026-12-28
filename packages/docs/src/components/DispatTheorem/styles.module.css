@@ -22,9 +22,12 @@
   min-width: 0;
 }
 
-.slide[aria-hidden='true'],
-.controls[data-ready='false'] {
+.slide[aria-hidden='true'] {
   visibility: hidden;
+}
+
+@media (scripting: none) {
+  .controls { visibility: hidden; }
 }
 
 .header {
@@ -150,6 +153,13 @@
   gap: .35rem;
   padding-inline: .35rem;
   font: .7rem/1 var(--site-mono);
+}
+
+.controls .rotation.rotationReduced { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .controls .rotation.rotationEnabled { display: none; }
+  .controls .rotation.rotationReduced { display: inline-flex; }
 }
 
 .step { font: 1.15rem/1 var(--ifm-font-family-base); }

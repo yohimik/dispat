@@ -5,6 +5,7 @@ import Link from '@docusaurus/Link';
 import {useContext, useId, type FC, type ReactNode} from 'react';
 
 import {DispatTheorem} from './DispatTheorem';
+import {EARLY_CAROUSEL_SCRIPT} from './earlyControls';
 import {HeroCarouselContext} from './HeroCarouselProvider';
 import styles from './styles.module.css';
 
@@ -131,31 +132,28 @@ export const HeroCarousel: FC<HeroCarouselProps> = (props) => {
           );
         })}
       </div>
-      <div className={styles.controls} data-ready={state.isReady} role="group" aria-label="Carousel controls"
-        aria-hidden={state.isReady ? undefined : true} inert={!state.isReady}>
-        <button type="button" className={styles.rotation} aria-controls={slideDeckId}
-          aria-label={state.isMotionReduced ? 'Automatic rotation is off with reduced motion' : undefined}
-          disabled={state.isMotionReduced} onClick={() => dispatch({type: 'togglePause'})}>
-          {state.isMotionReduced ? 'Auto off' : (
-            <>
-              <span aria-hidden="true">{state.isPaused ? '▶' : 'Ⅱ'}</span>
-              {rotationLabel}
-            </>
-          )}
+      <script dangerouslySetInnerHTML={{__html: EARLY_CAROUSEL_SCRIPT}} />
+      <div className={styles.controls} role="group" aria-label="Carousel controls">
+        <button type="button" className={`${styles.rotation} ${styles.rotationEnabled}`} aria-controls={slideDeckId}
+          data-carousel-action="togglePause" onClick={() => dispatch({type: 'togglePause'})}>
+          <span aria-hidden="true">{state.isPaused ? '▶' : 'Ⅱ'}</span>{rotationLabel}
         </button>
+        <button type="button" className={`${styles.rotation} ${styles.rotationReduced}`} aria-controls={slideDeckId}
+          aria-label="Automatic rotation is off with reduced motion" disabled>Auto off</button>
         <div className={styles.navigation}>
-          <button type="button" className={styles.step} aria-label="Previous slide" aria-controls={slideDeckId}
+          <button type="button" className={styles.step} aria-label="Previous slide" aria-controls={slideDeckId} data-carousel-action="previous"
             onClick={() => dispatch({type: 'previous', count: HERO_SLIDE_COUNT})}>←</button>
           {SLIDES.map((slide, index) => (
             <button type="button" key={slide.id} className={styles.position}
               aria-label={`Slide ${index + SLIDE_NUMBER_OFFSET}: ${slide.title}`}
               aria-controls={`${id}-${slide.id}`}
               aria-current={index === state.index ? 'true' : undefined}
+              data-carousel-action={index}
               onClick={() => dispatch({type: 'select', index})}>
               <span aria-hidden="true" />
             </button>
           ))}
-          <button type="button" className={styles.step} aria-label="Next slide" aria-controls={slideDeckId}
+          <button type="button" className={styles.step} aria-label="Next slide" aria-controls={slideDeckId} data-carousel-action="next"
             onClick={() => dispatch({type: 'next', count: HERO_SLIDE_COUNT})}>→</button>
         </div>
       </div>

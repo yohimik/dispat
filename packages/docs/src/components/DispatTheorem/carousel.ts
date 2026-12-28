@@ -24,12 +24,16 @@ interface CarouselState {
   isReady: boolean;
 }
 
-export type CarouselAction =
-  | {type: 'hydrate'; hasFocus: boolean; isHovered: boolean; isMotionReduced: boolean}
-  | {type: 'next' | 'previous' | 'advance'; count: number}
+export type CarouselControlAction =
+  | {type: 'next' | 'previous'; count: number}
   | {type: 'select'; index: number}
-  | {type: 'motion' | 'hover' | 'focus'; matches: boolean}
   | {type: 'togglePause'};
+
+export type CarouselAction =
+  | CarouselControlAction
+  | {type: 'hydrate'; hasFocus: boolean; isHovered: boolean; isMotionReduced: boolean; earlyActions?: CarouselControlAction[]}
+  | {type: 'advance'; count: number}
+  | {type: 'motion' | 'hover' | 'focus'; matches: boolean};
 
 interface CarouselReducerOptions {
   state: CarouselState;
@@ -49,8 +53,11 @@ export function reduceCarousel(options: CarouselReducerOptions): CarouselState {
   const {state, action} = options;
   switch (action.type) {
     case 'hydrate': {
-      const {hasFocus, isHovered, isMotionReduced} = action;
-      return {...state, isReady: true, hasFocus, isHovered, isMotionReduced};
+      const {hasFocus, isHovered, isMotionReduced, earlyActions = []} = action;
+      return earlyActions.reduce<CarouselState>(
+        (readyState, control) => reduceCarousel({state: readyState, action: control}),
+        {...state, isReady: true, hasFocus, isHovered, isMotionReduced},
+      );
     }
     case 'motion':
       return {...state, isMotionReduced: action.matches};

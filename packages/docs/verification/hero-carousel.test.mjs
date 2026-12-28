@@ -5,11 +5,13 @@ import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';
 import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import ts from 'typescript';
 
 import {INITIAL_CAROUSEL_STATE, isRotationActive, reduceCarousel} from '../src/components/DispatTheorem/carousel.ts';
+import {EARLY_CAROUSEL_SCRIPT, takeEarlyCarouselActions} from '../src/components/DispatTheorem/earlyControls.ts';
 
 const COMPONENT_DIRECTORY = new URL('../src/components/DispatTheorem/', import.meta.url);
 const TYPESCRIPT_EXTENSIONS = ['.ts', '.tsx'];
@@ -149,9 +151,82 @@ test('the server shows the entire release recovery slide and disables controls u
   assert.match(markup, /dispat tags a release after its publish succeeds/);
   assert.match(markup, /adopts it only after verifying the artifact/);
   assert.match(markup, /href="\/reference\/releasing\/recovery"[^>]*>Read about recovery and retries/);
-  assert.match(markup, /aria-label="Carousel controls" aria-hidden="true" inert=""/);
+  assert.match(markup, /role="group" aria-label="Carousel controls">/);
   assert.match(markup, /aria-label="Automatic rotation is off with reduced motion" disabled="">Auto off<\/button>/);
   assert.match(markup, /role="status"><\/span>/);
+});
+
+test('server controls paint with the matching motion preference and hide when scripting is off', () => {
+  const markup = renderCarousel({state: INITIAL_CAROUSEL_STATE});
+  const stylesheet = readFileSync(new URL('styles.module.css', COMPONENT_DIRECTORY), 'utf8');
+  assert.match(markup, /<button[^>]*class="rotation rotationEnabled"[^>]*data-carousel-action="togglePause"><span aria-hidden="true">Ⅱ<\/span>Pause<\/button>/);
+  assert.match(markup, /<button[^>]*class="rotation rotationReduced"[^>]*disabled="">Auto off<\/button>/);
+  assert.match(markup, /<button[^>]*data-carousel-action="previous"/);
+  assert.match(markup, /<button[^>]*data-carousel-action="next"/);
+  assert.match(markup, /<button[^>]*data-carousel-action="0"/);
+  assert.match(stylesheet, /@media \(scripting: none\)\s*{\s*\.controls\s*{ visibility: hidden; }/);
+  assert.match(stylesheet, /\.controls \.rotation\.rotationReduced \{ display: none; }/);
+  assert.match(stylesheet, /@media \(prefers-reduced-motion: reduce\)\s*{\s*\.controls \.rotation\.rotationEnabled \{ display: none; }\s*\.controls \.rotation\.rotationReduced \{ display: inline-flex; }/);
+  assert.ok(markup.indexOf('<script>') < markup.indexOf('aria-label="Carousel controls"'));
+});
+
+test('early carousel presses are transferred into the first ready state in order and only once', () => {
+  const region = {contains: (button) => button.belongsHere};
+  let capture;
+  const document = {
+    currentScript: {parentElement: region},
+    addEventListener(type, listener, isCapture) {
+      assert.equal(type, 'click');
+      assert.equal(isCapture, true);
+      capture = listener;
+    },
+    removeEventListener(type, listener, isCapture) {
+      assert.equal(type, 'click');
+      assert.equal(isCapture, true);
+      assert.equal(listener, capture);
+      capture = undefined;
+    },
+  };
+  runInNewContext(EARLY_CAROUSEL_SCRIPT, {document});
+
+  function press(action, belongsHere = true, disabled = false) {
+    let wasStopped = false;
+    capture({
+      target: {closest: () => ({belongsHere, disabled, dataset: {carouselAction: action}})},
+      stopPropagation: () => { wasStopped = true; },
+    });
+    assert.equal(wasStopped, belongsHere && !disabled, action);
+  }
+
+  press('previous');
+  press('next');
+  press('2');
+  press('next');
+  press('next');
+  press('togglePause');
+  press('2', false);
+  press('togglePause', true, true);
+
+  const earlyActions = Array.from(takeEarlyCarouselActions(region, HERO_SLIDE_COUNT));
+  assert.deepEqual(earlyActions, [
+    {type: 'previous', count: HERO_SLIDE_COUNT},
+    {type: 'next', count: HERO_SLIDE_COUNT},
+    {type: 'select', index: FORMULA_INDEX},
+    {type: 'next', count: HERO_SLIDE_COUNT},
+    {type: 'next', count: HERO_SLIDE_COUNT},
+    {type: 'togglePause'},
+  ]);
+  const ready = reduceCarousel({
+    state: INITIAL_CAROUSEL_STATE,
+    action: {type: 'hydrate', hasFocus: true, isHovered: false, isMotionReduced: false, earlyActions},
+  });
+  assert.equal(ready.isReady, true);
+  assert.equal(ready.index, TOKEN_INDEX);
+  assert.equal(ready.announcedIndex, TOKEN_INDEX);
+  assert.equal(ready.isPaused, true);
+  assert.equal(ready.hasFocus, true);
+  assert.equal(capture, undefined);
+  assert.deepEqual(takeEarlyCarouselActions(region, HERO_SLIDE_COUNT), []);
 });
 
 test('all slides have real content, reachable links when active, and only manual announcements', () => {
