@@ -20,6 +20,9 @@ package execution
 const (
 	choreographyClaimAheadNodeLogField    = "node"
 	choreographyClaimAheadAdmittedMessage = "claim admitted ahead of the node's running task; counted apart until the node's next release"
+	choreographyClaimAheadReleasedMessage = "released claim held ahead"
+	choreographyClaimAheadMovedMessage    = "moved the claim held ahead onto the node's capacity"
+	choreographyReleasedTaskLogField      = "releasedTask"
 )
 
 // choreographyClaimAhead is the claim of a node counted apart from its
@@ -72,10 +75,17 @@ func (b *FirstNodeBroker) releaseNodeClaimLocked(node string, task *indexedChore
 	switch {
 	case held && ahead.task == task.spec.Task && ahead.claim == claim:
 		delete(b.claimsHeldAhead, node)
+		b.logClaimAheadRelease(node, ahead.task, task.spec.Task, choreographyClaimAheadReleasedMessage)
 	case held && task.spec.Weight >= ahead.weight:
 		delete(b.claimsHeldAhead, node)
 		b.nodeUsed[node] -= task.spec.Weight - ahead.weight
+		b.logClaimAheadRelease(node, ahead.task, task.spec.Task, choreographyClaimAheadMovedMessage)
 	default:
 		b.nodeUsed[node] -= task.spec.Weight
 	}
+}
+
+func (b *FirstNodeBroker) logClaimAheadRelease(node, aheadTask, releasedTask, message string) {
+	b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, aheadTask).
+		Str(choreographyClaimAheadNodeLogField, node).Str(choreographyReleasedTaskLogField, releasedTask).Msg(message)
 }

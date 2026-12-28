@@ -23,6 +23,7 @@ const (
 	ChoreographySegmentLogField        = "segment"
 	ChoreographyPlacementLogField      = "placement"
 	ChoreographyDeadlineLogField       = "deadline"
+	choreographyLivenessCutoffLogField = "livenessCutoff"
 	ChoreographyFilesLogField          = "files"
 	ChoreographyBytesLogField          = "bytes"
 	ChoreographyTookLogField           = "took"

@@ -5,6 +5,11 @@ package execution
 
 import "errors"
 
+const (
+	choreographySettlementKindLogField       = "settlementKind"
+	choreographySettlementStateRepairMessage = "repaired broker state from the signed settlement"
+)
+
 // A durable outcome must be reflected in the broker before another write can
 // depend on it. Package settlements can repair by exact signed lookup. A
 // fault after other state changes requires a fresh replay from the ledger.
@@ -51,6 +56,8 @@ func (b *FirstNodeBroker) finishSettlementRepair(kind ChoreographyEventKind, tas
 	b.settlementApplyFence = choreographySettlementApplyFence{}
 	b.fenceSettlementStore(nil)
 	b.wakeBudgetWaiters()
+	b.log.Info().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, task).
+		Str(choreographySettlementKindLogField, string(kind)).Msg(choreographySettlementStateRepairMessage)
 }
 
 // The close path can write directly through persistence. It must observe

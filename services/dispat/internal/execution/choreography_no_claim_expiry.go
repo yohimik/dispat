@@ -206,11 +206,12 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 			fmt.Sprintf(choreographyNoClaimDeadlineReasonFormat, deadline.Sub(now)),
 			choreographyNoClaimDispositionDeadlineFuture)
 	}
-	if nodes, recheckAt := b.waitingExpiryNodesLocked(task, now); len(nodes) > choreographyNoClaimNoRemainingEdges {
+	nodes, livenessCutoff := b.waitingExpiryNodesLocked(task, now)
+	if len(nodes) > choreographyNoClaimNoRemainingEdges {
 		b.warnWaitingForNodesLocked(task, nodes, now)
 		return &choreographyNoClaimBrokerRefusal{task: taskID, disposition: choreographyNoClaimDispositionEligible,
 			reason:    fmt.Sprintf(choreographyNoClaimEligibleReasonFormat, nodes[choreographyWaitingFirstNodeIndex]),
-			recheckAt: recheckAt}
+			recheckAt: livenessCutoff}
 	}
 	policyDigest, err := digestChoreographyAdmissionPolicy(b.joinPolicy)
 	if err != nil {
@@ -235,7 +236,9 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 	task.tip, task.terminal, task.succeeded = oid, choreographyNoClaimTaskTerminal, choreographyNoClaimTaskFailed
 	b.log.Error().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, taskID).
 		Str(ChoreographyPlacementLogField, string(task.spec.Placement)).
-		Str(ChoreographyDeadlineLogField, b.admissionDeadlineUTC).Msg(choreographyNoClaimExpiredMessage)
+		Str(ChoreographyDeadlineLogField, b.admissionDeadlineUTC).
+		Str(choreographyLivenessCutoffLogField, laterChoreographyAnchor(deadline, livenessCutoff).UTC().Format(choreographyAdmissionTimeFormat)).
+		Msg(choreographyNoClaimExpiredMessage)
 	b.wakeBudgetWaiters()
 	if task.spec.Package != choreographyNoClaimNoIdentity && task.spec.Kind != string(KindPrepare) {
 		task.pendingNoClaim = choreographyNoClaimSettlementPending

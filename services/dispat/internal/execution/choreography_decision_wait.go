@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -28,6 +29,7 @@ const (
 		"the run stops if none is stored within execution.timeouts.decision"
 	decisionWaitRepeatedLogMessage = "a decision on a task still could not be stored"
 	decisionWaitClosedLogMessage   = "a decision on the task was stored; its wait ends"
+	decisionWaitPartialLogMessage  = "a stored decision resolved part of the wait"
 	decisionWaitDisarmedLogMessage = "the run stopped admitting claims; the decision bound no longer applies"
 	undecidedDecisionLogMessage    = "no decision on a task could be stored within execution.timeouts.decision; " +
 		"the run stops"
@@ -231,18 +233,23 @@ type decisionWaitResolution struct {
 	hasLedger      bool
 }
 
+type settledDecisionWait struct {
+	decisionWait
+	partial bool
+}
+
 // A receipt retires the failures it resolved. Later failures keep their
 // own first timestamp even if they arrived before that receipt's reply.
-func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitResolution) (decisionWait, bool) {
+func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitResolution) (settledDecisionWait, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	waits := w.byDecision[key]
 	if len(waits) == decisionWaitNoneOpen {
-		return decisionWait{}, false
+		return settledDecisionWait{}, false
 	}
 	digest := resolution.proposalDigest
 	if digest != choreographyBrokerAbsentState && !slices.ContainsFunc(waits, resolution.provesReceipt) {
-		return decisionWait{}, false
+		return settledDecisionWait{}, false
 	}
 	var retired []decisionWait
 	remaining := slices.DeleteFunc(waits, func(wait decisionWait) bool {
@@ -254,7 +261,7 @@ func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitR
 		return false
 	})
 	if len(retired) == decisionWaitNoneOpen {
-		return decisionWait{}, false
+		return settledDecisionWait{}, false
 	}
 	if len(remaining) == decisionWaitNoneOpen {
 		delete(w.byDecision, key)
@@ -263,7 +270,7 @@ func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitR
 		w.byDecision[key] = remaining
 	}
 	w.rearmLocked()
-	return summarizeDecisionWait(retired), true
+	return settledDecisionWait{decisionWait: summarizeDecisionWait(retired), partial: len(remaining) != decisionWaitNoneOpen}, true
 }
 
 func (r decisionWaitResolution) provesReceipt(wait decisionWait) bool {
@@ -486,13 +493,17 @@ func (b *FirstNodeBroker) recoverDecisionWait(query ChoreographyReceiptQuery, re
 }
 
 func (b *FirstNodeBroker) closeDecisionWait(key decisionWaitKey, resolution decisionWaitResolution) {
-	wait, isClosed := b.decisionWaits.settleOpen(key, resolution)
-	if !isClosed {
+	settled, isSettled := b.decisionWaits.settleOpen(key, resolution)
+	if !isSettled {
 		return
 	}
-	b.log.Debug().Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, wait.node).
-		Str(decisionWaitKindLogField, string(key.kind)).Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)).Int(decisionWaitFailuresLogField, wait.failures).
-		Msg(decisionWaitClosedLogMessage)
+	level, message := zerolog.InfoLevel, decisionWaitClosedLogMessage
+	if settled.partial {
+		level, message = zerolog.DebugLevel, decisionWaitPartialLogMessage
+	}
+	b.log.WithLevel(level).Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, settled.node).
+		Str(decisionWaitKindLogField, string(key.kind)).Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(settled.decisionWait)).
+		Int(decisionWaitFailuresLogField, settled.failures).Msg(message)
 }
 
 // noteDecisionWaitStopRefusal explains which wait remains bound after the

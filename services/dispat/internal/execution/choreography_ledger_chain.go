@@ -46,6 +46,7 @@ type choreographyAtomicPush struct {
 	mutations  []choreographyLedgerMutation
 	oldLedger  string
 	newLedgers []string
+	reconciled bool
 }
 
 func (p *choreographyAtomicPush) newLedger() string {
@@ -269,6 +270,9 @@ func (g *GitChoreographyPersist) persistChain(ctx context.Context, mutations []c
 		return indexErr
 	}
 	g.finishLedgerTransactionLocked(ctx, refs)
+	if pending.reconciled {
+		g.logSettlementReadback(pending, choreographySettlementImmediateReadback)
+	}
 	if indexed {
 		return nil
 	}
@@ -478,6 +482,7 @@ func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context
 		tips, readErr := mailbox.readRemoteTips(ctx, branches)
 		outcome := classifyLedgerTransactionTips(refs, tips, readErr)
 		if outcome == choreographyLedgerTransactionLanded {
+			pending.reconciled = true
 			return nil
 		}
 		if errors.Is(pushErr, gitx.ErrRemoteRefused) && outcome == choreographyLedgerTransactionNotLanded {
@@ -519,7 +524,25 @@ func (g *GitChoreographyPersist) confirmIndexedPendingSettlementLocked(ctx conte
 		return g.unresolvedSettlementReadback(err)
 	}
 	g.finishLedgerTransactionLocked(ctx, refs)
+	g.logSettlementReadback(pending, choreographySettlementIndexedReadback)
 	return nil
+}
+
+const (
+	choreographySettlementReadbackMessage   = "confirmed the signed settlement after a failed push response"
+	choreographySettlementReadbackLogField  = "readback"
+	choreographySettlementImmediateReadback = "immediate"
+	choreographySettlementIndexedReadback   = "indexed"
+)
+
+func (g *GitChoreographyPersist) logSettlementReadback(pending *choreographyAtomicPush, readback string) {
+	if !pending.isSettlement() {
+		return
+	}
+	event := pending.mutations[choreographyLedgerFirstItemIndex].Event
+	g.opts.Mailbox.log.Info().Str(ChoreographyRunLogField, g.opts.Binding.Run).
+		Str(ChoreographyTaskLogField, event.Task).Str(choreographySettlementKindLogField, string(event.Kind)).
+		Str(choreographySettlementReadbackLogField, readback).Msg(choreographySettlementReadbackMessage)
 }
 
 func (g *GitChoreographyPersist) unresolvedSettlementReadback(err error) error {

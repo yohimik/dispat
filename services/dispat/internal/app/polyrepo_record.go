@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -121,28 +123,7 @@ type heldLock struct {
 func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 	var held []heldLock
 	unlock := func() error {
-		var cleanupErrs []error
-		for i := len(held) - 1; i >= 0; i-- {
-			owned := held[i]
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			releaseMutation, err := owned.repository.git.AcquireMutation(cleanupCtx)
-			if err != nil {
-				owned.repository.git.Log.Error().Err(err).Str("code", "E336").Int("order", owned.order).
-					Str("remedy", release.LockRemedy).
-					Msg("unable to acquire local mutation lock for fleet lock cleanup")
-				cleanupErrs = append(cleanupErrs, fmt.Errorf("repository %s: acquiring local mutation lock for release-lock cleanup: %w",
-					owned.repository.repo.Name, err))
-			} else {
-				owned.repository.git.Log.Debug().Int("order", owned.order).
-					Msg("releasing repository release lock")
-				if err := owned.lock.Release(cleanupCtx); err != nil {
-					cleanupErrs = append(cleanupErrs, fmt.Errorf("repository %s: %w", owned.repository.repo.Name, err))
-				}
-				releaseMutation()
-			}
-			cancel()
-		}
-		return config.WithDiagnostic("E336", errors.Join(cleanupErrs...))
+		return cleanUpFleetLocks(ctx, held).err
 	}
 	w.reportLockBypass()
 	for i, r := range w.ordered {
@@ -153,12 +134,12 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 		r.git.Log.Debug().Int("order", order).Msg("acquiring repository release lock")
 		lockRemote, resolveErr := lockDestination(ctx, r.git, r.remote(), r.git.Log)
 		if resolveErr != nil {
-			_ = unlock()
-			err := config.WithDiagnostic("E336", fmt.Errorf(
-				"E336: repository %s: resolve release-lock push destination: %w", r.repo.Name, resolveErr))
-			w.app.log.Error().Err(err).Str("code", "E336").Str("repository", r.repo.Name).
-				Int("order", order).Int("released", len(held)).Str("tag", release.LockTagName).
-				Str("remote", gitx.RedactURL(r.remote())).Msg("unable to create the fleet release lock tag")
+			cleanup := cleanUpFleetLocks(ctx, held)
+			err := config.WithDiagnostic("E336", errors.Join(fmt.Errorf(
+				"E336: repository %s: resolve release-lock push destination: %w", r.repo.Name, resolveErr), cleanup.err))
+			event := w.app.log.Error().Err(err).Str("code", "E336").Str("repository", r.repo.Name).
+				Int("order", order).Str("tag", release.LockTagName).Str("remote", gitx.RedactURL(r.remote()))
+			cleanup.describe(event).Msg("unable to create the fleet release lock tag")
 			return nil, err
 		}
 		lock := release.NewLock(w.app.clk, release.LockSettings{Git: r.git, Remote: lockRemote, Log: r.git.Log, Run: w.app.runID})
@@ -173,23 +154,65 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 			releaseMutation()
 		}
 		if err != nil {
-			released := len(held)
-			_ = unlock()
 			return nil, w.refuseHeldLocks(ctx, lockRefusal{
-				refused: r, remote: lockRemote, order: order, released: released, err: err, later: w.ordered[i+1:],
+				refused: r, remote: lockRemote, order: order, cleanup: cleanUpFleetLocks(ctx, held), err: err, later: w.ordered[i+1:],
 			})
 		}
 		held = append(held, heldLock{repository: r, lock: lock, order: order})
 	}
 	// Kept for the distributed run that asks later whether it still owns every
 	// repository it took (CCME §28.6) and names that ownership in what it
-	// dispatches. Only a complete acquisition is recorded: a failure above
-	// gave every lock back before returning. Cleanup keeps reading the local
-	// slice, so nothing about unlocking depends on this.
+	// dispatches. Only a complete acquisition is recorded. Cleanup reads the
+	// local slice, so it can also unwind a partial acquisition.
 	w.held = held
 	w.app.log.Debug().Int("repositories", len(w.ordered)).Int("locks", len(held)).
 		Strs("order", w.repositoryNames()).Msg("fleet release locks acquired")
 	return unlock, nil
+}
+
+// fleetLockCleanup reports full cleanup operations, each of which can fail
+// in the local repository even after its remote lock was returned.
+type fleetLockCleanup struct {
+	succeeded int
+	failed    []string
+	err       error
+}
+
+func (c fleetLockCleanup) describe(event *zerolog.Event) *zerolog.Event {
+	return event.Int("cleanupSucceeded", c.succeeded).Strs("cleanupFailedRepositories", c.failed)
+}
+
+func cleanUpFleetLocks(ctx context.Context, held []heldLock) fleetLockCleanup {
+	var result fleetLockCleanup
+	var cleanupErrs []error
+	for i := len(held) - 1; i >= 0; i-- {
+		owned := held[i]
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		err := cleanUpFleetLock(cleanupCtx, owned)
+		cancel()
+		if err == nil {
+			result.succeeded++
+			continue
+		}
+		name := owned.repository.repo.Name
+		result.failed = append(result.failed, name)
+		cleanupErrs = append(cleanupErrs, fmt.Errorf("repository %s: %w", name, err))
+	}
+	result.err = config.WithDiagnostic("E336", errors.Join(cleanupErrs...))
+	return result
+}
+
+func cleanUpFleetLock(ctx context.Context, owned heldLock) error {
+	releaseMutation, err := owned.repository.git.AcquireMutation(ctx)
+	if err != nil {
+		owned.repository.git.Log.Error().Err(err).Str("code", "E336").Int("order", owned.order).
+			Str("remedy", release.LockRemedy).
+			Msg("unable to acquire local mutation lock for fleet lock cleanup")
+		return fmt.Errorf("acquiring local mutation lock for release-lock cleanup: %w", err)
+	}
+	defer releaseMutation()
+	owned.repository.git.Log.Debug().Int("order", owned.order).Msg("releasing repository release lock")
+	return owned.lock.Release(ctx)
 }
 
 // fleetLockRemedy is LockRemedy for a refusal that may name several
@@ -201,26 +224,21 @@ const fleetLockRemedy = "another release may hold them; if you are sure nothing 
 // after an acquisition was refused.
 const fleetLockProbeTimeout = 10 * time.Second
 
-// lockRefusal is one failed fleet acquisition: the repository that refused,
-// the remote it was asked at, its position, how many locks this run had taken
-// and gave back, the error, and the repositories it never reached.
+// lockRefusal records the refused repository and its destination, the
+// cleanup of earlier repositories and the repositories it never reached.
 type lockRefusal struct {
-	refused  *repositoryRecord
-	remote   string
-	order    int
-	released int
-	err      error
-	later    []*repositoryRecord
+	refused *repositoryRecord
+	remote  string
+	order   int
+	cleanup fleetLockCleanup
+	err     error
+	later   []*repositoryRecord
 }
 
-// refuseHeldLocks reports a failed acquisition in one line that names every
-// repository whose remote carries a release lock, the refusing one and every
-// one this run never reached, so a fleet stranded by a killed run is cleared
-// in one go rather than one failed run per repository.
-//
-// The later repositories are read, never locked: one ls-remote each, bounded,
-// after this run gave back what it took. A repository whose lock cannot be
-// read is left out with a debug line; the refusal stands either way.
+// refuseHeldLocks reports a failed acquisition in one line. It probes for
+// confirmed locks at the refused repository and those it never reached,
+// and reports any cleanup failures for the earlier repositories separately.
+// Probes use one bounded ls-remote each. A failed probe is logged at debug.
 func (w *workspaceRecorder) refuseHeldLocks(ctx context.Context, refusal lockRefusal) error {
 	var holders, remotes []string
 	for _, r := range append([]*repositoryRecord{refusal.refused}, refusal.later...) {
@@ -252,12 +270,11 @@ func (w *workspaceRecorder) refuseHeldLocks(ctx context.Context, refusal lockRef
 		err = fmt.Errorf("E336: a release lock is held in repositories %s: repository %s: acquiring fleet release lock: %w",
 			strings.Join(holders, ", "), refusal.refused.repo.Name, refusal.err)
 	}
-	err = config.WithDiagnostic("E336", err)
-	w.app.log.Error().Err(err).Str("code", "E336").Str("repository", refusal.refused.repo.Name).
-		Int("order", refusal.order).Int("released", refusal.released).
-		Str("tag", release.LockTagName).Str("remote", gitx.RedactURL(refusal.remote)).
-		Strs("repositories", holders).Strs("remotes", remotes).Str("remedy", fleetLockRemedy).
-		Msg("fleet release lock acquisition failed; the locks this run took were given back")
+	err = config.WithDiagnostic("E336", errors.Join(err, refusal.cleanup.err))
+	event := w.app.log.Error().Err(err).Str("code", "E336").Str("repository", refusal.refused.repo.Name).
+		Int("order", refusal.order).Str("tag", release.LockTagName).Str("remote", gitx.RedactURL(refusal.remote)).
+		Strs("repositories", holders).Strs("remotes", remotes).Str("remedy", fleetLockRemedy)
+	refusal.cleanup.describe(event).Msg("fleet release lock acquisition failed")
 	return err
 }
 

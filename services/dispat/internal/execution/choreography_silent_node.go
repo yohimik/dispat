@@ -74,6 +74,8 @@ func (task *indexedChoreographyTask) hasSignedRetryBase() bool {
 		task.retryReadyOID != choreographyNoClaimNoIdentity && task.tip == task.retryReadyOID
 }
 
+// The cutoff is the latest end of any eligible idle node's window, even
+// after the window has elapsed. A busy node instead waits for settlement.
 func (b *FirstNodeBroker) waitingExpiryNodesLocked(task *indexedChoreographyTask,
 	now time.Time) ([]string, time.Time) {
 	window := time.Duration(b.joinPolicy.AdmissionDurationSeconds) * time.Second
@@ -94,9 +96,9 @@ func (b *FirstNodeBroker) waitingExpiryNodesLocked(task *indexedChoreographyTask
 		}
 		activity := b.memberActivity[node]
 		until := laterChoreographyAnchor(common, activity.admittedAt, activity.lastAcceptedAt).Add(window)
+		recheckAt = laterChoreographyAnchor(recheckAt, until)
 		if now.Before(until) {
 			eligible = append(eligible, node)
-			recheckAt = laterChoreographyAnchor(recheckAt, until)
 		}
 	}
 	if waitsForSettlement {
