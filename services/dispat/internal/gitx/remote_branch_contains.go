@@ -12,6 +12,7 @@ import (
 
 const (
 	gitReleaseBranchFetchOperationFormat         = "fetching release branch %s"
+	gitReleaseBranchIgnoreRefmapFlag             = "--refmap="
 	gitNoReplaceObjectsEnvironment               = "GIT_NO_REPLACE_OBJECTS=1"
 	gitReleaseBranchInvalidNameErrorFormat       = "gitx: invalid release branch %q: %w"
 	gitReleasePreparedHeadInvalidErrorFormat     = "gitx: prepared release head %q is not a full object ID"
@@ -48,8 +49,11 @@ func (c *LocalGitx) VerifyRemoteBranchContains(ctx context.Context,
 		return fmt.Errorf(gitReleaseBranchMissingErrorFormat,
 			branch, RedactURL(remote))
 	}
+	// An explicit source ref alone can still update destinations from the
+	// configured remote's fetch refspecs. An empty refmap suppresses them.
 	if _, err := c.runEnv(ctx, []string{gitNoReplaceObjectsEnvironment},
-		gitFetchCommandName, transportNoTagsFlag, transportNoFetchHeadWriteFlag, transportArgumentSeparatorText, remote, ref); err != nil {
+		gitFetchCommandName, transportNoTagsFlag, transportNoFetchHeadWriteFlag,
+		gitReleaseBranchIgnoreRefmapFlag, transportArgumentSeparatorText, remote, ref); err != nil {
 		return transportError(err, remote, gitReleaseBranchFetchOperationFormat, ref)
 	}
 	current, err := c.remoteRefObject(ctx, remote, ref)
