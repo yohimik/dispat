@@ -1,5 +1,26 @@
 # Changelog
 
+## pkg/writer/v1.2.2-rc.3 (2026-12-28)
+
+### Fixes
+
+- require Go 1.27 ([0741280](https://github.com/yohimik/dispat/commit/074128057dcda25409ce93d13c71da99a4fc742e)) (by yohimik, Claude Opus 5.5)
+  The module moves with the rest of the repository to the current Go
+  release. Its go directive goes from 1.25 to 1.27, so a program that imports
+  it now needs Go 1.27 or later, and the README says so. go mod tidy under a
+  go 1.27 directive keeps at most one direct and one indirect require block,
+  so the separate go-toml block joins the direct one.
+
+### Dependencies
+
+- [manifest](https://github.com/yohimik/dispat/releases/tag/pkg/manifest/v1.2.2-rc.3): 1.2.2-rc.2 -> 1.2.2-rc.3
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## pkg/writer/v1.2.2-rc.2 (2026-10-25)
 
 ### Fixes
