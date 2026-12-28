@@ -407,13 +407,14 @@ contract BondedK1Test is BondedFinalBase {
     /// S1 over every lock a claim can take: three convicting wallets keep `free` of their bond free. A claim is
     /// refused below the absence charge; whatever it accepts, the right appellant is repaid in full (under the 1/8
     /// floor 0.6875 S was accepted and the appellant got 3.5625 S of 5.5 S).
+    /// With the whole bond free nothing is locked elsewhere: the stake refuses a seat lock of zero.
     function testFuzzS1_EveryLockAClaimAcceptsRepaysTheAppellant(uint256 free) public {
         free = 1 + free % LOCK;
         bytes32 id = openBonded(REWARD, 2, 9);
         pair(id, GARBAGE, GARBAGE);
         market.accept(id, GARBAGE);
         challenge(id);
-        lockElsewhere(juror(0), LOCK - free);
+        if (free < LOCK) lockElsewhere(juror(0), LOCK - free);
         drawSeed(id, SEED);
         vm.prank(juror(0));
         try jury.claimSeat(id, 0) {}
@@ -423,7 +424,7 @@ contract BondedK1Test is BondedFinalBase {
         }
         require(free >= FLOOR, "a claim below the absence charge was accepted");
         for (uint256 i = 1; i < 3; ++i) {
-            lockElsewhere(juror(i), LOCK - free);
+            if (free < LOCK) lockElsewhere(juror(i), LOCK - free);
         }
         for (uint256 i = 1; i < 5; ++i) {
             claimOne(id, juror(i));
@@ -441,6 +442,12 @@ contract BondedK1Test is BondedFinalBase {
         require(stake.credits(APPELLANT) == bond, "the appellant is repaid in full");
         requireSeatsSettled();
         assertVaults();
+    }
+
+    /// The fuzz above once drew the whole bond free (input `LOCK - 1`) and stopped on its own lock of zero before
+    /// any claim was made. The case stays pinned: such a juror is seated and the appellant is repaid in full.
+    function testS1_AClaimWithTheWholeBondFreeRepaysTheAppellant() public {
+        testFuzzS1_EveryLockAClaimAcceptsRepaysTheAppellant(LOCK - 1);
     }
 
     /// e5 N1 / review N1, a documented limit K1 leaves (K2 removes it): the attacker owns the client, both miners
