@@ -1395,7 +1395,7 @@ func (g *GitChoreographyPersist) lookupReceiptOnce(ctx context.Context, q Choreo
 			Node: q.Node, Branch: q.Branch, ProposalID: q.ProposalID,
 			ProposalDigest: q.ProposalDigest, OID: receiptOID,
 			GraphRootOID: event.GraphRootOID, AssignmentOID: event.AssignmentOID,
-			PickupID: event.PickupID,
+			PickupID: event.PickupID, PickupDeadlineUTC: event.PickupDeadlineUTC,
 			Accepted: choreographyGitReceiptAccepted, Cursor: accepted}, choreographyGitReceiptAccepted, nil
 	}
 	for _, index := range g.taskEvents[q.Task] {
