@@ -2996,3 +2996,10 @@ cuts. Recovery reaches a fresh plan from the authoritative release records in bo
 absent read replace a fence, a terminal settle a different pickup, a ref name identify a different lock, or locator
 retirement precede proof. They also let process death, a different checkout or one lease's disposition clear
 another lease. Each control exhibits a violating trace.
+
+## 2026-12-28: Name both positions for a choreographer build
+
+Section 28.2 now uses `runOnly: [choreographer, orchestrator]` to restrict eligible build-side tasks to
+non-first nodes. A scalar `runOnly` applies to both build and publication, so scalar `choreographer`
+is refused before dispatch as already specified by §28.6 and vector 13. The finite placement check
+compares all three scalar values and all nine ordered pairs against that rule.

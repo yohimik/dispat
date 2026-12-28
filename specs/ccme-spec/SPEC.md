@@ -10914,8 +10914,9 @@ The public serving command is `dispat choreographer`. `dispat worker` is removed
 guidance before shorthand script dispatch; `dispat run worker` remains a valid ordinary script invocation.
 Configuration uses `execution.choreographers` for linked nodes, `execution.concurrency` for this node's
 positive cross-run command capacity, `execution.runOn` for whether a compilation run signs run-on claims (§28.3;
-default true), and `runOnly: choreographer` for a task eligible only on a non-first node.
-`runOnly: orchestrator` selects the first node. The old `execution.role`, `execution.workers`,
+default true), and `runOnly: [choreographer, orchestrator]` for eligible build-side tasks restricted to
+non-first nodes, with publication on the first node. Scalar `runOnly: orchestrator` selects the first node
+for both positions. The old `execution.role`, `execution.workers`,
 `runOnly: worker` and `--worker` spellings MUST fail explicitly. A linked repository or delegated package
 policy cannot change node capacity or the first node's authority. Node names identify execution endpoints,
 not repository peers.

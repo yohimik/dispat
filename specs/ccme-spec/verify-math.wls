@@ -6246,6 +6246,23 @@ requireTrue["retirement, negative control: disposition of one lease under the sh
       s[[rtSlots]] === {"Disposed", "Held"} && s[[rtLocks, 1]] === "Returned" && !rtStateSafeQ[s]]]]];
 $IterationLimit = rtSavedIterationLimit;
 
+(* Section 28.2 placement and vector 13. Scalars select both positions.
+   The second position determines whether publication can stay on the first node. *)
+runOnlyPlacementPair[value_String] := {value, value};
+runOnlyPlacementPair[pair_List] := pair;
+runOnlyAcceptsPlacementQ[value_] := Last[runOnlyPlacementPair[value]] =!= "choreographer";
+runOnlyPlacementValues = {"both", "choreographer", "orchestrator"};
+
+requireTrue["runOnly placement: scalar expansion refuses choreographer publication and a build-publish pair allows delegation",
+  With[{pairs = Tuples[runOnlyPlacementValues, 2]},
+    Map[runOnlyPlacementPair, runOnlyPlacementValues] ===
+      {{"both", "both"}, {"choreographer", "choreographer"}, {"orchestrator", "orchestrator"}} &&
+    Map[runOnlyPlacementPair, pairs] === pairs &&
+    Select[Join[runOnlyPlacementValues, pairs], Not[runOnlyAcceptsPlacementQ[#]] &] ===
+      {"choreographer", {"both", "choreographer"}, {"choreographer", "choreographer"},
+       {"orchestrator", "choreographer"}} &&
+    runOnlyAcceptsPlacementQ[{"choreographer", "orchestrator"}]]];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
