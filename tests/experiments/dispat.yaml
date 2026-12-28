@@ -9,14 +9,6 @@ dependencies:
 publish:
   adoptPublished:
     verify: verify-experiment-records
-env:
-  EXPERIMENTS_BUILD_WORKLOAD: llvm
-  EXPERIMENTS_BUILD_PROFILE: smoke
-  EXPERIMENTS_BUILD_TIMEOUT: 40m
-  EXPERIMENTS_BUILD_JOBS: "2"
-  EXPERIMENTS_BUILD_CPUS: "4"
-  EXPERIMENTS_BUILD_REPETITIONS: "1"
-  EXPERIMENTS_MODES_REPETITIONS: "3"
 scripts:
   prepare-experiment-records: sh lib/release-records.sh prepare
   release-experiment-records: sh lib/release-records.sh release

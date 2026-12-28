@@ -2,6 +2,16 @@
 set -eu
 
 operation=$1
+
+# Only the published campaign uses the bounded release-runner settings.
+# The same effective inputs go into prepare's fingerprints and each sweep.
+export EXPERIMENTS_BUILD_WORKLOAD=${EXPERIMENTS_BUILD_WORKLOAD:-llvm}
+export EXPERIMENTS_BUILD_PROFILE=${EXPERIMENTS_BUILD_PROFILE:-smoke}
+export EXPERIMENTS_BUILD_TIMEOUT=${EXPERIMENTS_BUILD_TIMEOUT:-40m}
+export EXPERIMENTS_BUILD_JOBS=${EXPERIMENTS_BUILD_JOBS:-2}
+export EXPERIMENTS_BUILD_CPUS=${EXPERIMENTS_BUILD_CPUS:-4}
+export EXPERIMENTS_BUILD_REPETITIONS=${EXPERIMENTS_BUILD_REPETITIONS:-1}
+export EXPERIMENTS_MODES_REPETITIONS=${EXPERIMENTS_MODES_REPETITIONS:-3}
 ROOT=$(git rev-parse --show-toplevel)
 version=${DISPAT_NEW_VERSION:?the planned experiments version is required}
 case "$version" in
