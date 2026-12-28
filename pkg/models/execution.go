@@ -114,6 +114,9 @@ type ExecutionConfig struct {
 	// either way. It is false by default, and has no effect on a run without
 	// choreographers or on a fleet.
 	OverlapPublications bool `json:"overlapPublications,omitempty"`
+	// RunOn is the first node's preference for run-on claims in compilation.
+	// An unstated value enables the preference.
+	RunOn *bool `json:"runOn,omitempty"`
 	// Concurrency bounds the assigned command tasks this node runs at once,
 	// across runs. It is a pointer because a stated 0 is a mistake worth
 	// refusing while an absent key means DefaultExecutionConcurrency, and a
@@ -254,6 +257,11 @@ func (c *ExecutionConfig) IsDistributed() bool { return c != nil && len(c.Worker
 // repository's publication commands overlap. Nil-safe; unstated is false.
 func (c *ExecutionConfig) IsPublicationOverlapAllowed() bool {
 	return c != nil && c.OverlapPublications
+}
+
+// IsRunOnRequested returns the first node's configured preference, defaulting to true.
+func (c *ExecutionConfig) IsRunOnRequested() bool {
+	return c == nil || c.RunOn == nil || *c.RunOn
 }
 
 // ResolveConcurrency returns the number of assigned tasks this node runs at

@@ -261,6 +261,9 @@ func (a *App) Status(ctx context.Context, opts ReleaseOptions) error {
 		return err
 	}
 	a.previewRuntimes(pl)
+	if a.cfg.Execution != nil {
+		a.log.Info().Bool(configuredExecutionRunOnLogField, a.cfg.Execution.IsRunOnRequested()).Msg(configuredExecutionLogMessage)
+	}
 	if blocked := a.releaseBlocked(pl); blocked != "" {
 		if pl.IsFatal() {
 			// No correct plan exists: the one case status itself fails on.

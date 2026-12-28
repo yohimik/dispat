@@ -35,6 +35,8 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
 )
 
+const linkedRunOnErrorFormat = "linked fleet: repository %q cannot set execution.runOn outside the entry configuration"
+
 // DefaultLinkPath is where a link to a peer lives when the roster states no
 // path of its own. It is short, so a nested checkout on Windows keeps room for
 // the paths inside it, and it starts with a dot, which is what keeps package
@@ -362,6 +364,9 @@ func (w *linkWalk) enter(node *linkNode, peer, path string) (*linkNode, error) {
 		return nil, w.refuse(DiagnosticIdentity, node.identity, peer, fmt.Errorf(
 			"E339: linked fleet: %s calls itself %q but repository %q links it as %q; an identity is spelled the same on both sides of a link",
 			configPath, config.Repository, node.identity, peer))
+	}
+	if config.Execution != nil && config.Execution.RunOn != nil {
+		return nil, WithDiagnostic(DiagnosticExecution, fmt.Errorf(linkedRunOnErrorFormat, peer))
 	}
 	next := &linkNode{
 		identity: config.Repository, root: root, configPath: configPath, config: config,

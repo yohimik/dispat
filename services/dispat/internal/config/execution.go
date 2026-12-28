@@ -8,7 +8,8 @@ package config
 // an unknown key, because a checkout that travels to another machine must not
 // be able to assign that machine a static role. And it is read from the
 // entry configuration alone, so an imported or linked peer's own `execution`
-// object is legal to state and is simply never consulted; it is still
+// object is generally legal to state and is simply never consulted. Run-on
+// is an entry-only policy and linked peers cannot set it. Each file is still
 // validated when that file is loaded, because a file that cannot say what it
 // means is a file nobody should be running from either.
 //
@@ -188,6 +189,10 @@ const (
 	executionIdentityKeyEnvFieldKey = "identitykeyenv"
 	executionRetryUncertainFieldKey = "retryafteruncertainattempt"
 	executionOverlapFieldKey        = "overlappublications"
+	executionRunOnFieldKey          = "runon"
+	executionConfigFieldKey         = "execution"
+	executionRunOnFieldPath         = "execution.runOn"
+	executionRunOnTypeError         = "execution.runOn must be a boolean"
 	executionWorkersFieldKey        = "choreographers"
 	executionTimeoutsFieldKey       = "timeouts"
 	executionTransferFieldKey       = "transfer"
@@ -226,10 +231,32 @@ func executionFields(dst *ExecutionConfig) fields {
 		executionIdentityKeyEnvFieldKey: str(&dst.IdentityKeyEnv),
 		executionRetryUncertainFieldKey: flag(&dst.RetryAfterUncertainAttempt),
 		executionOverlapFieldKey:        flag(&dst.OverlapPublications),
+		executionRunOnFieldKey:          executionRunOn(&dst.RunOn),
 		executionWorkersFieldKey:        objList(&dst.Workers, executionWorkerFields),
 		executionTimeoutsFieldKey:       obj(&dst.Timeouts, executionTimeoutsFields),
 		executionTransferFieldKey:       obj(&dst.Transfer, executionTransferFields),
 	}
+}
+
+func executionRunOn(dst **bool) setter {
+	return func(value any, _ string) error {
+		enabled, ok := value.(bool)
+		if !ok {
+			return WithDiagnostic(DiagnosticExecution, fmt.Errorf(executionRunOnTypeError))
+		}
+		*dst = &enabled
+		return nil
+	}
+}
+
+// Look at the parsed tree before settings expansion can discard an explicit null.
+func refuseNullExecutionRunOn(raw map[string]any) error {
+	value, present := lookupFold(raw, executionRunOnFieldPath)
+	nested, nestedPresent := lookupFold(rawEntries(raw, executionConfigFieldKey), executionRunOnFieldKey)
+	if (present && value == nil) || (nestedPresent && nested == nil) {
+		return WithDiagnostic(DiagnosticExecution, fmt.Errorf(executionRunOnTypeError))
+	}
+	return nil
 }
 
 // executionWorkerFields is one entry of `execution.choreographers`. It is a list of

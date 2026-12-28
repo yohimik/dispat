@@ -10,6 +10,8 @@ import (
 )
 
 const (
+	configuredExecutionRunOnLogField    = "runOn"
+	configuredExecutionLogMessage       = "configured execution"
 	choreographyRunStartedMessage       = "distributed run started"
 	choreographyGraphInitializedMessage = "task graph initialized"
 	choreographyHybridPartitionMessage  = "hybrid partition bound"

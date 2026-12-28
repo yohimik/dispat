@@ -510,6 +510,9 @@ func load(found ResolvedFile, flags *pflag.FlagSet, cliImports bool) (*File, err
 	if err := refuseRemovedExecutionKeys(t.Root); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	if err := refuseNullExecutionRunOn(t.Root); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 
 	// The keys a package entry may never hold are refused by name, at every
 	// map that holds entries, before decoding drops them into an unknown-key
