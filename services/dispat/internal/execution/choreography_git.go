@@ -208,8 +208,9 @@ type GitChoreographyPersist struct {
 	// readingAhead marks the pickups whose Result a request reads ahead. Only
 	// an awaited pickup is marked, once, and the request that marked it removes
 	// the mark when it ends.
-	readingAhead map[choreographyResultReadAheadIdentity]bool
-	dependencies *choreographyClaimDependencies
+	readingAhead             map[choreographyResultReadAheadIdentity]bool
+	dependencies             *choreographyClaimDependencies
+	decisionDependencyBroker *FirstNodeBroker
 	// branchTasks names the task of each canonical task branch; it is built
 	// once, at the first receipt lookup that asks.
 	branchTasks map[string]string

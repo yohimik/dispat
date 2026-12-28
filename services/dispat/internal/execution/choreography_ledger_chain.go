@@ -280,6 +280,7 @@ func (g *GitChoreographyPersist) persistChain(ctx context.Context, mutations []c
 		g.indexSettledEventLocked(mutation.Event, pending.newLedgers[i])
 	}
 	findLedgerReadStep(ctx).remember(g.ledgerTip)
+	g.resolveDecisionDependenciesLocked()
 	g.logLedgerTransaction(pending)
 	return nil
 }

@@ -397,11 +397,15 @@ func ChoreographyProposalDigest(proposal any) (string, error) {
 
 func FormatClaimReceiptQuery(p ChoreographyClaimProposal) (ChoreographyReceiptQuery, error) {
 	digest, err := ChoreographyProposalDigest(p)
+	return claimReceiptQuery(p, digest), err
+}
+
+func claimReceiptQuery(p ChoreographyClaimProposal, digest string) ChoreographyReceiptQuery {
 	return ChoreographyReceiptQuery{ChoreographyRunBinding: p.ChoreographyRunBinding,
 		GraphRootOID: p.GraphRootOID,
 		Kind:         choreographyClaimKind, Task: p.Task, Attempt: p.Attempt, Branch: p.Branch,
 		Node: p.Node, ProposalID: p.ProposalID, ProposalDigest: digest,
-		ExpectedOID: p.ExpectedOID, ExpectedLedgerOID: p.ExpectedLedgerOID}, err
+		ExpectedOID: p.ExpectedOID, ExpectedLedgerOID: p.ExpectedLedgerOID}
 }
 
 func FormatResultReceiptQuery(p ChoreographyResultProposal) (ChoreographyReceiptQuery, error) {

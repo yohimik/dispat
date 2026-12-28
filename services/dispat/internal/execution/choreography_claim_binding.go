@@ -92,12 +92,16 @@ func newChoreographyClaimDependencies(protocol int) *choreographyClaimDependenci
 		tasks: make(map[string]uint64), earlierTasks: make(map[string]uint64), nodes: make(map[string]uint64)}
 }
 
+func isClaimDependencyEvent(event ChoreographyEvent) bool {
+	return !event.repeatedSettlement && event.Kind != ChoreographyClaimRefused && event.Kind != ChoreographyMemberJoinRefused
+}
+
 // record moves the mark of whatever a durable signed event names. Every
 // event names a task, the membership or the run. A claim refusal and a join
 // refusal are no dependency: neither changes anything a claim's validation
 // reads.
 func (d *choreographyClaimDependencies) record(event ChoreographyEvent) {
-	if event.repeatedSettlement || event.Kind == ChoreographyClaimRefused || event.Kind == ChoreographyMemberJoinRefused {
+	if !isClaimDependencyEvent(event) {
 		return
 	}
 	switch event.Task {

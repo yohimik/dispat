@@ -701,6 +701,9 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 			}
 		}
 	}
+	if ledger, ok := b.persist.(interface{ bindDecisionDependencyWaits(*FirstNodeBroker) }); ok {
+		ledger.bindDecisionDependencyWaits(b)
+	}
 	return b, nil
 }
 
@@ -801,6 +804,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	if err != nil {
 		return ChoreographyReceipt{}, err
 	}
+	failure.claimQuery = query
 	// Exact durable replay takes precedence over current membership, readiness
 	// and capacity. A later drain or finality cannot undo an accepted attempt.
 	failure.lookupGeneration = b.decisionWaits.generation.Load()

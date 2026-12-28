@@ -141,7 +141,7 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 	if old, found, err := b.persist.LookupReceipt(ctx, query); err != nil || found {
 		if err != nil {
 			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: decisionWaitKey{task: continuation.Task, kind: decisionWaitKindContinuation},
-				node: continuation.Node, err: err})
+				node: continuation.Node, err: err, claimQuery: query})
 		} else {
 			b.recoverDecisionWait(query, old)
 		}
@@ -204,13 +204,13 @@ func (b *FirstNodeBroker) acceptResultDecliningContinuation(ctx context.Context,
 		return receipt, ChoreographyContinuationAnswer{Receipt: old}, nil
 	}
 	if lookupErr != nil {
-		b.noteDecisionFailure(decisionFailure{ctx: ctx, key: key, node: continuation.Node, err: lookupErr})
+		b.noteDecisionFailure(decisionFailure{ctx: ctx, key: key, node: continuation.Node, err: lookupErr, claimQuery: query})
 	}
 	refusalCtx, done := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 	defer done()
 	refusal, err := b.persistClaimRefusal(refusalCtx, continuation, ChoreographyRefusalTerminal)
 	if err != nil {
-		failure := decisionFailure{ctx: refusalCtx, key: key, node: continuation.Node, err: err}
+		failure := decisionFailure{ctx: refusalCtx, key: key, node: continuation.Node, err: err, claimQuery: query}
 		if lookupErr == nil {
 			failure.absentProposalDigest = query.ProposalDigest
 			failure.lookupGeneration = lookupGeneration
@@ -297,7 +297,8 @@ func (b *FirstNodeBroker) registerContinuationAfterMiss(ctx context.Context, res
 		key := decisionWaitKey{task: c.Task, kind: decisionWaitKindContinuation}
 		if entry.err != nil {
 			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: key, node: c.Node, err: entry.err,
-				absentProposalDigest: miss.digest, lookupGeneration: entry.lookupGeneration})
+				absentProposalDigest: miss.digest, lookupGeneration: entry.lookupGeneration,
+				claimQuery: claimReceiptQuery(c, miss.digest)})
 		}
 		close(entry.done)
 	}
@@ -388,7 +389,8 @@ func (b *FirstNodeBroker) refuseContinuationLocked(ctx context.Context, entry *c
 		// Not durable, so not answered: the continuation stays undecided
 		// and the node settles it by resubmission.
 		b.noteDecisionFailure(decisionFailure{ctx: refusalCtx, key: key, node: entry.proposal.Node,
-			err: entry.err, absentProposalDigest: entry.digest, lookupGeneration: entry.lookupGeneration})
+			err: entry.err, absentProposalDigest: entry.digest, lookupGeneration: entry.lookupGeneration,
+			claimQuery: claimReceiptQuery(entry.proposal, entry.digest)})
 		return
 	}
 	entry.decided = true
@@ -775,7 +777,7 @@ func (b *FirstNodeBroker) answerFoundContinuationLocked(ctx context.Context, ent
 	if answered, err := b.adoptSignedContinuationLocked(ctx, entry); !answered {
 		if err != nil {
 			b.noteDecisionFailure(decisionFailure{ctx: ctx, key: decisionWaitKey{task: entry.proposal.Task, kind: decisionWaitKindContinuation},
-				node: entry.proposal.Node, err: err})
+				node: entry.proposal.Node, err: err, claimQuery: claimReceiptQuery(entry.proposal, entry.digest)})
 		}
 		b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
 	}

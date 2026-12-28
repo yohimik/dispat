@@ -688,6 +688,7 @@ func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {
 		if err := g.confirmIndexedPendingSettlementLocked(ctx); err != nil {
 			return err
 		}
+		g.resolveDecisionDependenciesLocked()
 		step.remember(g.ledgerTip)
 		return nil
 	}
@@ -1143,6 +1144,9 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 	}
 	if len(oids) > choreographyLedgerNoItems {
 		g.replayPasses++
+	}
+	if !g.pending.isSettlement() {
+		g.resolveDecisionDependenciesLocked()
 	}
 	g.isLedgerReplayed = true
 	return nil

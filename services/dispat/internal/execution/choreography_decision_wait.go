@@ -40,6 +40,9 @@ const (
 	decisionWaitFailuresLogField = "failures"
 	decisionWaitOpenLogField     = "openWaits"
 
+	decisionWaitDependencyClosedMessage  = "a signed task dependency made the proposal stale and ended its wait"
+	decisionWaitDependencyPartialMessage = "a signed task dependency made a waiting proposal stale"
+
 	decisionWaitStopRefusalMessage = "admission stop was refused; the decision wait remains open"
 	decisionWaitCauseLogField      = "decisionError"
 
@@ -110,6 +113,7 @@ type decisionFailure struct {
 	// A later receipt can prove a fresh store only for a proposal that
 	// was absent when the broker began deciding it.
 	absentProposalDigest string
+	claimQuery           ChoreographyReceiptQuery
 	lookupGeneration     uint64
 	ledgerSequence       uint64
 }
@@ -194,6 +198,7 @@ type decisionWait struct {
 	generation         uint64
 	ledgerSequence     uint64
 	proposalDigest     string
+	claimQuery         ChoreographyReceiptQuery
 	missLedgerSequence uint64
 	isMissInWait       bool
 	lastFailure        uint64
@@ -235,7 +240,8 @@ type decisionWaitResolution struct {
 
 type settledDecisionWait struct {
 	decisionWait
-	partial bool
+	partial      bool
+	byDependency bool
 }
 
 // A receipt retires the failures it resolved. Later failures keep their
@@ -251,10 +257,20 @@ func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitR
 	if digest != choreographyBrokerAbsentState && !slices.ContainsFunc(waits, resolution.provesReceipt) {
 		return settledDecisionWait{}, false
 	}
+	settled, isSettled := w.retireLocked(key, func(wait decisionWait) bool {
+		return !resolution.hasLedger || resolution.ledgerSequence > wait.ledgerSequence ||
+			(digest != choreographyBrokerAbsentState && resolution.provesReceipt(wait))
+	})
+	if isSettled {
+		w.rearmLocked()
+	}
+	return settled, isSettled
+}
+
+func (w *decisionWaits) retireLocked(key decisionWaitKey, resolves func(decisionWait) bool) (settledDecisionWait, bool) {
 	var retired []decisionWait
-	remaining := slices.DeleteFunc(waits, func(wait decisionWait) bool {
-		if !resolution.hasLedger || resolution.ledgerSequence > wait.ledgerSequence ||
-			(digest != choreographyBrokerAbsentState && resolution.provesReceipt(wait)) {
+	remaining := slices.DeleteFunc(w.byDecision[key], func(wait decisionWait) bool {
+		if resolves(wait) {
 			retired = append(retired, wait)
 			return true
 		}
@@ -269,7 +285,6 @@ func (w *decisionWaits) settleOpen(key decisionWaitKey, resolution decisionWaitR
 	} else {
 		w.byDecision[key] = remaining
 	}
-	w.rearmLocked()
 	return settledDecisionWait{decisionWait: summarizeDecisionWait(retired), partial: len(remaining) != decisionWaitNoneOpen}, true
 }
 
@@ -293,13 +308,14 @@ func (w *decisionWaits) fail(failure decisionFailure) (decisionWait, bool, bool)
 		isMissInWait = failure.lookupGeneration >= waits[decisionWaitHeadIndex].generation
 	}
 	waitIndex := slices.IndexFunc(waits, func(wait decisionWait) bool {
-		return wait.ledgerSequence == failure.ledgerSequence && wait.proposalDigest == failure.absentProposalDigest
+		return wait.ledgerSequence == failure.ledgerSequence && wait.proposalDigest == failure.absentProposalDigest &&
+			wait.claimQuery == failure.claimQuery
 	})
 	if waitIndex == decisionWaitMissingIndex {
 		waitIndex = len(waits)
 		waits = append(waits, decisionWait{
 			since: w.clock.Now(), generation: w.generation.Add(decisionWaitFirst),
-			ledgerSequence: failure.ledgerSequence, proposalDigest: failure.absentProposalDigest,
+			ledgerSequence: failure.ledgerSequence, proposalDigest: failure.absentProposalDigest, claimQuery: failure.claimQuery,
 			missLedgerSequence: missLedgerSequence,
 		})
 		w.byDecision[failure.key] = waits
@@ -497,9 +513,17 @@ func (b *FirstNodeBroker) closeDecisionWait(key decisionWaitKey, resolution deci
 	if !isSettled {
 		return
 	}
-	level, message := zerolog.InfoLevel, decisionWaitClosedLogMessage
+	b.logDecisionWaitSettlement(key, settled)
+}
+
+func (b *FirstNodeBroker) logDecisionWaitSettlement(key decisionWaitKey, settled settledDecisionWait) {
+	complete, partial := decisionWaitClosedLogMessage, decisionWaitPartialLogMessage
+	if settled.byDependency {
+		complete, partial = decisionWaitDependencyClosedMessage, decisionWaitDependencyPartialMessage
+	}
+	level, message := zerolog.InfoLevel, complete
 	if settled.partial {
-		level, message = zerolog.DebugLevel, decisionWaitPartialLogMessage
+		level, message = zerolog.DebugLevel, partial
 	}
 	b.log.WithLevel(level).Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, settled.node).
 		Str(decisionWaitKindLogField, string(key.kind)).Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(settled.decisionWait)).
