@@ -118,6 +118,7 @@ type executionPreparedAheadProposals struct {
 func (p *executionPreparedAheadProposals) add(reply harness.RunResult) {
 	log := reply.Stdout + reply.Stderr
 	p.ordinary += strings.Count(log, pinnedClaimProposedMessage)
+	p.ordinary += strings.Count(log, executionHeldAheadClaimProposedMessage)
 	p.continuations += strings.Count(log, leaseHandoverGrantedOutcome)
 }
 

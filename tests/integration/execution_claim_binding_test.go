@@ -104,11 +104,15 @@ func startWorkerBin(t *testing.T, rig *executionRig, bin string, cfg models.File
 	return &executionWorker{t: t, proc: proc, stateDir: state, root: root}
 }
 
+const executionHeldAheadClaimProposedMessage = `"message":"claim proposed ahead of the node's running task"`
+
 // executionLoggedClaimProposals counts the claim proposals every node logged.
 func executionLoggedClaimProposals(replies []harness.RunResult) int {
 	proposals := 0
 	for _, reply := range replies {
-		proposals += strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage)
+		log := reply.Stdout + reply.Stderr
+		proposals += strings.Count(log, pinnedClaimProposedMessage)
+		proposals += strings.Count(log, executionHeldAheadClaimProposedMessage)
 	}
 	return proposals
 }
