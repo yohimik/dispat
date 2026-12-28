@@ -1,5 +1,29 @@
 # Changelog
 
+## pkg/models/v1.11.0-rc.11 (2026-12-28)
+
+### Features
+
+- add execution.timeouts.decision ([7d6c34e](https://github.com/yohimik/dispat/commit/7d6c34ec3c50610006f219d5655e7790d569d38a)) (by yohimik, Claude Opus 5.5)
+  ExecutionTimeoutsConfig gains Decision: how long the first node may go on
+  failing to store a decision on a task's claim, continuation claim or
+  result, counted from the first failure and ended by a decision stored for
+  the task. It defaults to 600 seconds, and zero or an absent value keeps
+  the default, as for the other execution timeouts.
+
+### Fixes
+
+- require Go 1.27 ([27398e4](https://github.com/yohimik/dispat/commit/27398e42fc85ab6ae8f84c2e79b05d85e519d7f5)) (by yohimik, Claude Opus 5.5)
+  The module moves with the rest of the repository to the current Go
+  release. Its go directive goes from 1.22 to 1.27, so a program that imports
+  it now needs Go 1.27 or later, and the README says so.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## pkg/models/v1.11.0-rc.10 (2026-12-21)
 
 ### Features
