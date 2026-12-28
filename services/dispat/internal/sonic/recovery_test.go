@@ -20,6 +20,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// otherJob is a job other than jobHash: an operation on it leaves the settled records of jobHash in place.
+var otherJob = common.HexToHash("0x0dd")
+
 func pendingFile(t *testing.T, client *Client) string {
 	t.Helper()
 	address, err := client.wallet("")
@@ -261,7 +264,7 @@ func TestAMinedEarlierTransactionIsSetAsideForItsRetry(t *testing.T) {
 			cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
 			require.FileExists(t, path)
 			node.missingReceipt.Store(!tc.isMined)
-			expired, err := c.Expire(t.Context(), jobHash)
+			expired, err := c.Expire(t.Context(), otherJob)
 			if !tc.isMined {
 				require.ErrorIs(t, err, ErrPendingTransaction)
 				require.ErrorContains(t, err, cancelled, "the error names the earlier transaction")
@@ -291,7 +294,7 @@ func TestAMinedEarlierTransactionIsSetAsideForItsRetry(t *testing.T) {
 func TestASettledRecordAnswersOnlyWithinItsRetention(t *testing.T) {
 	c, node := setupClient(t)
 	cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
-	_, err := c.Expire(t.Context(), jobHash)
+	_, err := c.Expire(t.Context(), otherJob)
 	require.NoError(t, err)
 	require.Equal(t, []string{cancelled}, settledHashes(t, c))
 	record := pendingFile(t, c) + settledRecordMarker + cancelled
@@ -314,7 +317,7 @@ func TestFullSettledRecordsDropTheOldest(t *testing.T) {
 	for i := range maximumSettledRecordCount {
 		job := common.BigToHash(big.NewInt(int64(i + 1)))
 		hashes = append(hashes, leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), job) }))
-		_, err := c.Expire(t.Context(), job)
+		_, err := c.Expire(t.Context(), otherJob)
 		require.NoError(t, err)
 		modified := time.Now().Add(time.Duration(i-maximumSettledRecordCount) * time.Minute)
 		require.NoError(t, os.Chtimes(pendingFile(t, c)+settledRecordMarker+hashes[i], modified, modified))
@@ -322,7 +325,7 @@ func TestFullSettledRecordsDropTheOldest(t *testing.T) {
 	require.Len(t, settledHashes(t, c), maximumSettledRecordCount)
 	log := logTo(c)
 	leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
-	_, err := c.Expire(t.Context(), jobHash)
+	_, err := c.Expire(t.Context(), otherJob)
 	require.NoError(t, err, "a full set of records does not block the signer")
 	remaining := settledHashes(t, c)
 	require.Len(t, remaining, maximumSettledRecordCount)
@@ -356,15 +359,15 @@ func TestARevertedEarlierTransactionIsNotKept(t *testing.T) {
 // the retried operation answers it and the other stays.
 func TestTheMatchingSettledRecordAnswers(t *testing.T) {
 	c, node := setupClient(t)
-	other := common.HexToHash("0x9876")
+	other, third := common.HexToHash("0x9876"), common.HexToHash("0x9877")
 	cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
 	_, err := c.Cancel(t.Context(), other)
 	require.NoError(t, err)
-	expired := leaveUnread(t, node, func() (string, error) { return c.Expire(t.Context(), jobHash) })
+	expired := leaveUnread(t, node, func() (string, error) { return c.Expire(t.Context(), third) })
 	_, err = c.Expire(t.Context(), other)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{cancelled, expired}, settledHashes(t, c))
-	again, err := c.Expire(t.Context(), jobHash)
+	again, err := c.Expire(t.Context(), third)
 	require.NoError(t, err)
 	require.Equal(t, expired, again)
 	require.Equal(t, []string{cancelled}, settledHashes(t, c))
@@ -377,7 +380,7 @@ func TestTheMatchingSettledRecordAnswers(t *testing.T) {
 func TestASettledRecordWithoutItsReceiptStaysSettled(t *testing.T) {
 	c, node := setupClient(t)
 	cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
-	_, err := c.Expire(t.Context(), jobHash)
+	_, err := c.Expire(t.Context(), otherJob)
 	require.NoError(t, err)
 	node.missingReceipt.Store(true)
 	again, err := c.Cancel(t.Context(), jobHash)
@@ -399,4 +402,21 @@ func TestAnUnreadableReceiptKeepsTheEarlierTransactionPending(t *testing.T) {
 	require.FileExists(t, pendingFile(t, c))
 	require.Empty(t, settledHashes(t, c))
 	require.Equal(t, int32(1), node.submissions.Load())
+}
+
+// TestALaterOperationOnTheJobEndsTheSettledAnswer pins C-F7: claim, release, claim are three intents. Once the
+// release on the job is mined, the earlier claim's settled record no longer answers, so the second claim is sent.
+func TestALaterOperationOnTheJobEndsTheSettledAnswer(t *testing.T) {
+	c, node := setupClient(t)
+	ctx := t.Context()
+	first := leaveUnread(t, node, func() (string, error) { return c.Claim(ctx, jobHash) })
+	log := logTo(c)
+	_, err := c.ReleaseClaim(ctx, jobHash)
+	require.NoError(t, err)
+	require.Empty(t, settledHashes(t, c))
+	require.Contains(t, log.String(), forgottenSettledMessage)
+	second, err := c.Claim(ctx, jobHash)
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
+	require.Equal(t, int32(3), node.submissions.Load(), "the second claim is sent")
 }

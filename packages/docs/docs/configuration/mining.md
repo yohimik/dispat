@@ -481,7 +481,8 @@ never sends an operation twice and never signs past a transaction that may still
 What the client recovers by itself:
 
 - **Mined.** The operation that sent it is answered with its hash. A retry of an earlier operation whose
-  transaction was mined is answered the same way for 24 hours.
+  transaction was mined is answered the same way, for 24 hours or until a later transaction on the same job is
+  mined; after that the same operation is a new one and is sent.
 - **Its nonce was used by another transaction**, for example by the same key on a second machine. The client drops
   it and logs `Dropped a journaled Sonic transaction: another transaction used its nonce` at warning level with the
   nonce and the hash. The operation that signed it ends with `Sonic transaction can never be mined: another

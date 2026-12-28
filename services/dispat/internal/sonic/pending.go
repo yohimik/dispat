@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind/v2"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
 
 const (
@@ -45,6 +48,7 @@ const (
 	supersededRecordMessage  = "Signed this operation at the nonce of a journaled Sonic transaction the node no longer holds"
 	unaffordableMessage      = "An under-priced Sonic transaction cannot be outbid within the gas limits; it waits"
 	orphanReplacedMessage    = "Removed a replaced Sonic transaction whose pending journal is gone"
+	forgottenSettledMessage  = "Dropped a settled Sonic transaction: a later transaction on its job was mined"
 	resentRecordMessage      = "Sent the journaled Sonic transaction again: the node no longer holds it"
 )
 
@@ -460,6 +464,7 @@ func (c *Client) settleMined(record *pendingRecord, state pendingState, p paymen
 		if receipt.Status != types.ReceiptStatusSuccessful {
 			return final(hash.Hex(), fmt.Errorf(revertedTransactionError, hash.Hex()))
 		}
+		c.forgetEarlierSettled(record.path, mined.tx)
 		return final(hash.Hex(), nil)
 	}
 	own := record.owner(p)
@@ -476,6 +481,7 @@ func (c *Client) settleMined(record *pendingRecord, state pendingState, p paymen
 		if err := c.dropPending(record, state.confirmed, &mined, true); err != nil {
 			return final("", fmt.Errorf(settledRecordWriteErrorFormat, hash.Hex(), err))
 		}
+		c.forgetEarlierSettled(record.path, mined.tx)
 	}
 	if own != nil {
 		return final("", droppedError(own.tx))
@@ -606,4 +612,59 @@ func (c *Client) journalOver(record *pendingRecord, next *types.Transaction) err
 // gasCeiling is the most a transaction can cost in gas.
 func gasCeiling(tx *types.Transaction) *big.Int {
 	return new(big.Int).Mul(tx.GasFeeCap(), new(big.Int).SetUint64(tx.Gas()))
+}
+
+// jobOf is the job a transaction acts on: its first argument when the bound method takes a bytes32 job id first.
+func (c *Client) jobOf(tx *types.Transaction) (common.Hash, bool) {
+	const methodSelectorSize = 4
+	if tx.To() == nil || len(tx.Data()) < methodSelectorSize+common.HashLength {
+		return common.Hash{}, false
+	}
+	metadata := map[common.Address]*bind.MetaData{c.market: &bindings.MarketplaceMetaData, c.escrow: &bindings.EscrowMetaData, c.stake: &bindings.StakeMetaData,
+		c.jury: &bindings.JuryMetaData}[*tx.To()]
+	if metadata == nil {
+		return common.Hash{}, false
+	}
+	parsed, err := metadata.ParseABI()
+	if err != nil {
+		return common.Hash{}, false
+	}
+	method, err := parsed.MethodById(tx.Data())
+	if err != nil || len(method.Inputs) == 0 || method.Inputs[0].Type.T != abi.FixedBytesTy || method.Inputs[0].Type.Size != common.HashLength {
+		return common.Hash{}, false
+	}
+	return common.BytesToHash(tx.Data()[methodSelectorSize : methodSelectorSize+common.HashLength]), true
+}
+
+// forgetEarlierSettled drops the settled records of earlier nonces on the job a mined transaction acted on: the
+// caller has moved that job on, so a later identical operation is a new one and is sent. A failure is logged and
+// leaves the record, which then answers as before.
+func (c *Client) forgetEarlierSettled(path string, tx *types.Transaction) {
+	job, isJob := c.jobOf(tx)
+	if !isJob {
+		return
+	}
+	records, err := c.collectSettled(path)
+	if err != nil {
+		c.cfg.Log.Warn().Err(err).Msg(forgottenSettledMessage)
+		return
+	}
+	for _, record := range records {
+		raw, err := os.ReadFile(record.path)
+		if err != nil {
+			continue
+		}
+		earlier := new(types.Transaction)
+		if earlier.UnmarshalBinary(raw) != nil || earlier.Nonce() >= tx.Nonce() {
+			continue
+		}
+		if other, isJob := c.jobOf(earlier); !isJob || other != job {
+			continue
+		}
+		if err := removeJournal(record.path); err != nil {
+			c.cfg.Log.Warn().Err(err).Str("transaction", earlier.Hash().Hex()).Msg(forgottenSettledMessage)
+			continue
+		}
+		c.cfg.Log.Debug().Str("transaction", earlier.Hash().Hex()).Str("minedTransaction", tx.Hash().Hex()).Str("job", job.Hex()).Msg(forgottenSettledMessage)
+	}
 }
