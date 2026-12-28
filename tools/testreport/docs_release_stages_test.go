@@ -118,48 +118,67 @@ func decodeDocsReleaseStage(t *testing.T, config docsReleaseConfig, name string)
 }
 
 func TestDocsReleaseMeasuresBuildExperimentsInItsOwnStage(t *testing.T) {
-	config := readDocsReleaseConfig(t, docsReleaseConfigPath)
-	if _, isPresent := config.Flow[docsReleaseBeforeBuildHook]; isPresent {
-		t.Fatal("the site's inputs are stages of their own; a beforeBuild list would run them one after another")
+	docs := readDocsReleaseConfig(t, docsReleaseConfigPath)
+	experiments := readDocsReleaseConfig(t, experimentsConfigPath)
+	if _, present := docs.Flow[docsReleaseBeforeBuildHook]; present {
+		t.Fatal("the site's inputs must run as named stages")
 	}
 	for _, expected := range []struct {
-		stage, script string
-		before        []string
+		config              docsReleaseConfig
+		stage, script, next string
 	}{
-		{docsReleaseDownloadStage, docsReleaseSizesScript, []string{docsReleaseBuildStage}},
-		{docsReleaseExperimentStage, docsReleaseExperimentsScript, []string{docsReleaseModesStage}},
-		{docsReleaseModesStage, docsReleaseModeExperiments, []string{docsReleaseMeasureStage}},
-		{docsReleaseMeasureStage, docsReleaseBuildExperiments, []string{docsReleaseReportStage}},
-		{docsReleaseReportStage, docsReleaseReportScript, []string{docsReleaseBuildStage}},
+		{experiments, docsReleaseExperimentStage, "release-experiment-records", docsReleaseModesStage},
+		{experiments, docsReleaseModesStage, "mode-experiment-records", docsReleaseMeasureStage},
+		{experiments, docsReleaseMeasureStage, "build-experiment-records", "seal"},
+		{experiments, "seal", "seal-experiment-records", "publish"},
+		{docs, docsReleaseDownloadStage, docsReleaseSizesScript, docsReleaseBuildStage},
+		{docs, "readExperiments", "experiment-records", docsReleaseReportStage},
+		{docs, docsReleaseReportStage, docsReleaseReportScript, docsReleaseBuildStage},
 	} {
-		stage := decodeDocsReleaseStage(t, config, expected.stage)
+		stage := decodeDocsReleaseStage(t, expected.config, expected.stage)
 		before := decodeDocsReleaseNames(t, stage.Before)
-		if stage.Script != expected.script || !slices.Equal(before, expected.before) || stage.Label == "" {
-			t.Errorf(docsReleaseStageErrorFormat, expected.stage, stage.Script, before, stage.Label, expected.script, expected.before)
+		if stage.Script != expected.script || !slices.Equal(before, []string{expected.next}) || stage.Label == "" {
+			t.Errorf(docsReleaseStageErrorFormat, expected.stage, stage.Script, before, stage.Label, expected.script, []string{expected.next})
 		}
 	}
-	download := decodeDocsReleaseStage(t, config, docsReleaseDownloadStage)
+	var start struct {
+		After yaml.Node `yaml:"after"`
+	}
+	node := experiments.Flow[docsReleaseExperimentStage]
+	if err := node.Decode(&start); err != nil {
+		t.Fatal(err)
+	}
+	if after := decodeDocsReleaseNames(t, start.After); !slices.Equal(after, []string{docsReleaseBuildStage}) {
+		t.Errorf("release experiments must start after image preparation, got %v", after)
+	}
+	for stage, script := range map[string]string{
+		docsReleaseBuildStage: "prepare-experiment-records",
+		"publish":             "publish-experiment-records",
+	} {
+		if experiments.Flow[stage].Value != script {
+			t.Errorf("experiments flow stage %s must run %s, got %q", stage, script, experiments.Flow[stage].Value)
+		}
+	}
+	download := decodeDocsReleaseStage(t, docs, docsReleaseDownloadStage)
 	parallel := decodeDocsReleaseNames(t, download.Parallel)
-	for _, name := range []string{docsReleaseExperimentStage, docsReleaseModesStage, docsReleaseMeasureStage, docsReleaseReportStage} {
+	for _, name := range []string{"readExperiments", docsReleaseReportStage} {
 		if !slices.Contains(parallel, name) {
 			t.Errorf(docsReleaseParallelErrorFormat, docsReleaseDownloadStage, name, parallel)
 		}
 	}
-	measure := config.Scripts[docsReleaseBuildExperiments]
-	if !strings.Contains(measure, docsReleaseDelegatedCampaign) || !strings.Contains(measure, docsReleaseBuildOutput) {
-		t.Error("the build experiments stage must run the harness's campaign and export the cells it recorded")
+	for _, name := range []string{docsReleaseExperimentsScript, docsReleaseModeExperiments, docsReleaseBuildExperiments} {
+		if _, present := docs.Scripts[name]; present {
+			t.Errorf("docs must get the %s cells through the release reader", name)
+		}
 	}
-	if !strings.Contains(config.Scripts[docsReleaseBuildStage], docsReleaseBuildOutputReference) {
-		t.Error("the site build must check the report for the build experiments' cells")
+	for _, reference := range []string{
+		"${DISPAT_OUTPUT_REPORT_EXPERIMENTS:-}", docsReleaseModeOutputReference, docsReleaseBuildOutputReference,
+	} {
+		if !strings.Contains(docs.Scripts[docsReleaseBuildStage], reference) {
+			t.Errorf("the site build must check the report for the cells in %s", reference)
+		}
 	}
-	modes := config.Scripts[docsReleaseModeExperiments]
-	if !strings.Contains(modes, docsReleaseModeCampaign) || !strings.Contains(modes, docsReleaseModeOutput) {
-		t.Error("the mode experiments stage must run the harness's campaign and export the cells it recorded")
-	}
-	if !strings.Contains(config.Scripts[docsReleaseBuildStage], docsReleaseModeOutputReference) {
-		t.Error("the site build must check the report for the mode experiments' cells")
-	}
-	for name, script := range config.Scripts {
+	for name, script := range docs.Scripts {
 		for _, retired := range docsReleaseRetiredCommands {
 			if strings.Contains(script, retired) {
 				t.Errorf(docsReleaseScriptErrorFormat, docsReleaseConfigPath, name, retired)
@@ -169,7 +188,34 @@ func TestDocsReleaseMeasuresBuildExperimentsInItsOwnStage(t *testing.T) {
 }
 
 func TestDocsReleaseBuildExperimentSettingsFitTheRunner(t *testing.T) {
-	settings := readDocsReleaseConfig(t, docsReleaseConfigPath).Env
+	driver, err := os.ReadFile("../../tests/experiments/lib/release-records.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]string{}
+	for _, line := range strings.Split(string(driver), "\n") {
+		export, found := strings.CutPrefix(line, "export ")
+		if !found {
+			continue
+		}
+		name, expression, found := strings.Cut(export, "=")
+		if !found {
+			continue
+		}
+		fallback, found := strings.CutPrefix(expression, "${"+name+"-")
+		if found {
+			settings[name] = strings.TrimSuffix(fallback, "}")
+		}
+	}
+	packageSettings := readDocsReleaseConfig(t, experimentsConfigPath).Env
+	for _, name := range []string{
+		docsReleaseWorkloadSetting, docsReleaseProfileSetting, docsReleaseTimeoutSetting,
+		docsReleaseJobsSetting, docsReleaseCPUsSetting, docsReleaseRepetitionsSetting, docsReleaseModeRepetitions,
+	} {
+		if _, present := packageSettings[name]; present {
+			t.Errorf("release runner setting %s must not change direct campaign commands", name)
+		}
+	}
 	if settings[docsReleaseWorkloadSetting] != docsReleaseWorkload {
 		t.Errorf(docsReleaseSettingErrorFormat, docsReleaseWorkloadSetting, settings[docsReleaseWorkloadSetting], docsReleaseWorkload)
 	}
@@ -210,7 +256,6 @@ func TestReleaseMeasuresItsOwnExperimentsWithoutSelectingOtherRuns(t *testing.T)
 			t.Errorf("the release job still carries campaign selection variable %s", name)
 		}
 	}
-	isCacheChecked := false
 	for _, step := range release.Steps {
 		if _, isPresent := step.With[docsReleaseRunIDInput]; isPresent {
 			t.Errorf("release step %s downloads another run's artifacts", step.Uses)
@@ -225,17 +270,55 @@ func TestReleaseMeasuresItsOwnExperimentsWithoutSelectingOtherRuns(t *testing.T)
 				t.Errorf("a release step still runs %q", retired)
 			}
 		}
-		if !strings.Contains(step.With[docsReleaseCachePathKey], docsReleaseExperimentsPath) {
-			continue
-		}
-		isCacheChecked = true
-		for _, exclusion := range docsReleaseCellExclusions {
-			if !strings.Contains(step.With[docsReleaseCachePathKey], exclusion) {
-				t.Errorf("%s must leave the build experiments' cells out with %s", docsReleaseCacheStepName, exclusion)
+		for _, oldPath := range append([]string{docsReleaseExperimentsPath}, docsReleaseCellExclusions...) {
+			if strings.Contains(step.With[docsReleaseCachePathKey], oldPath) {
+				t.Errorf("release step %s still carries the %s cache path %s", step.Uses, docsReleaseCacheStepName, oldPath)
 			}
 		}
 	}
-	if !isCacheChecked {
-		t.Errorf("the release has no %s step over %s", docsReleaseCacheStepName, docsReleaseExperimentsPath)
+	for operation, command := range map[string]string{
+		"prepare-experiment-records": "prepare",
+		"seal-experiment-records":    "seal",
+		"verify-experiment-records":  "verify",
+		"publish-experiment-records": "publish",
+	} {
+		want := "sh lib/release-records.sh " + command
+		if harness.Scripts[operation] != want {
+			t.Errorf("experiment records script %s = %q, want %q", operation, harness.Scripts[operation], want)
+		}
+	}
+	driver, err := os.ReadFile("../../tests/experiments/lib/release-records.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := string(driver)
+	for _, command := range []string{
+		`decisions=$(records prepare`,
+		`if printf '%s\n' "$decisions" | grep -q ' measure$'; then`,
+		`records ready "$directory" "$operation" || status=$?`,
+	} {
+		if !strings.Contains(shell, command) {
+			t.Errorf("experiment records must consult the reusable assets before a campaign: missing %s", command)
+		}
+	}
+	sweep := strings.Index(shell, `package_exec "$sweep" || campaign_status=$?`)
+	summary := strings.Index(shell, "package_exec summary || true")
+	sweepResult := strings.Index(shell, `[ "$campaign_status" -eq 0 ] || exit "$campaign_status"`)
+	stage := strings.Index(shell, `records stage "$directory" "$operation"`)
+	if !strings.HasPrefix(shell, "#!/bin/sh\nset -eu\n") ||
+		!strings.Contains(shell, `trap 'status=$?; if [ "$status" -ne 0 ]; then`) ||
+		sweep < 0 || summary <= sweep || sweepResult <= summary || stage <= sweepResult {
+		t.Error("a failed sweep must retain its exit through the summary and stop before staging campaign assets")
+	}
+	_, publish, found := strings.Cut(shell, "\n  publish)\n")
+	if !found {
+		t.Fatal("experiment records have no publish branch")
+	}
+	firstCheck := strings.Index(publish, `records compare "$directory/assets" || status=$?`)
+	complete := strings.Index(publish, `already has the verified assets"; exit 0`)
+	upload := strings.Index(publish, "dispat github --ignore-errors=false")
+	finalCheck := strings.LastIndex(publish, `records compare "$directory/assets"`)
+	if firstCheck < 0 || complete <= firstCheck || upload <= complete || finalCheck <= upload {
+		t.Fatal("publishing must compare the existing assets, exit if they are complete, and verify any upload")
 	}
 }

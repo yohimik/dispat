@@ -17,9 +17,7 @@ function extractScript(options) {
   return config.slice(start + header.length, end).replace(/^    /gm, '');
 }
 
-const script = extractScript({name: 'experiments', following: '\n\n  # The build experiments:'});
-const buildScript = extractScript({name: 'build-experiments', following: '\n\n  # The mode experiments:'});
-const modeScript = extractScript({name: 'mode-experiments', following: '\n\n  # The release announcement'});
+const script = extractScript({name: 'experiment-records', following: '\n\n  # The release announcement'});
 
 const git = `#!/bin/sh
 set -eu
@@ -65,109 +63,147 @@ const expectedDelegations = [
   'summary 1.11.0-rc.7',
 ].join('\n') + '\n';
 
-test('standard experiments select the published image and import nothing from another run', async (t) => {
-  const {dir, output, env} = await prepareFixture(t);
-  const result = spawnSync('sh', ['-c', script], {cwd: dir, env, encoding: 'utf8', timeout: 5000});
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /yohimik\/dispat-alpine:1\.11\.0-rc\.7/);
-  assert.equal(await fs.readFile(path.join(dir, 'delegated-commands'), 'utf8'), expectedDelegations);
-  assert.match(await fs.readFile(output, 'utf8'), /^REPORT_EXPERIMENTS_VERSION=1\.11\.0-rc\.7$/m);
-
-  await fs.rm(path.join(dir, 'delegated-commands'));
-  const missing = spawnSync('sh', ['-c', script], {
-    cwd: dir,
-    env: {...env, DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION: ''},
-    encoding: 'utf8',
-    timeout: 5000,
+test('the docs stage installs the exact verified experiment release', async (t) => {
+  const {createServer} = await import('node:http');
+  const {execFile} = await import('node:child_process');
+  const {promisify} = await import('node:util');
+  const {archiveName, digest, manifestName, newManifest, packArchive, releaseTag} =
+    await import('../plugins/experiment-records/records.mjs');
+  const execute = promisify(execFile);
+  const version = '0.1.0-rc.2';
+  const alpine = '1.11.0-rc.7';
+  const inventories = {
+    release: ['orphan-dispat', 'propagation-nx'],
+    modes: ['modes-chains-dispat-d', 'modes-ladder-nx-b', 'modes-long-lerna-c', 'modes-skew-dispat-a'],
+    builds: ['llvm-smoke-compilation-dispat-trial-r1', 'llvm-smoke-manual-split-nx-trial-r1'],
+  };
+  const assets = new Map();
+  const records = {};
+  const measuredAt = '2026-12-27T00:00:00Z';
+  const fixtureImage = 'sha256:' + 'a'.repeat(64);
+  for (const [campaign, cells] of Object.entries(inventories)) {
+    const archive = archiveName(campaign);
+    const packed = packArchive(campaign, cells.map((name) => ({
+      name, verdict: {experiment: campaign, tool: 'dispat', passed: true},
+      observation: {label: 'completed', packages: {}},
+    })));
+    assets.set(archive, packed);
+    records[campaign] = {
+      archive, bytes: packed.length, sha256: digest(packed), inputSha256: digest(campaign),
+      alpineVersion: alpine, imageId: fixtureImage, platform: 'linux/amd64', experimentsImageId: fixtureImage,
+      runner: 'fixture', harnessCommit: 'c'.repeat(40), tools: {lerna: '10.1.3'}, cells,
+      startedAt: measuredAt, endedAt: measuredAt, measuredIn: '0.1.0-rc.1',
+    };
+  }
+  const manifest = JSON.stringify(newManifest(version, records));
+  assets.set(manifestName, Buffer.from(manifest));
+  const tagPath = `/releases/tags/${encodeURIComponent(releaseTag(version))}`;
+  let currentAssets;
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    if (request.method !== 'GET' || request.headers.authorization) return response.writeHead(400).end();
+    if (request.url === tagPath && currentAssets) {
+      return response.end(JSON.stringify({tag_name: releaseTag(version), draft: false,
+        assets: currentAssets.map(([name, data], index) => ({id: index + 1, name, size: data.length, state: 'uploaded'}))}));
+    }
+    const asset = currentAssets?.[Number(request.url.match(/^\/releases\/assets\/(\d+)$/)?.[1]) - 1];
+    if (asset) return response.end(asset[1]);
+    return response.writeHead(404).end();
   });
-  assert.ifError(missing.error);
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION is required/);
-  await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
-});
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
 
-test('release experiment failures keep the campaign error and still summarize the records', async (t) => {
-  const scenarios = [
-    {name: 'standard fails', standard: '17', summary: '0', expected: 17},
-    {name: 'summary fails after a successful campaign', standard: '0', summary: '29', expected: 0},
-  ];
-  for (const scenario of scenarios) {
-    await t.test(scenario.name, async (t) => {
-      const {dir, output, env} = await prepareFixture(t);
-      const result = spawnSync('sh', ['-c', script], {
-        cwd: dir,
-        env: {...env, MOCK_STANDARD_EXIT: scenario.standard, MOCK_SUMMARY_EXIT: scenario.summary},
-        encoding: 'utf8',
-        timeout: 5000,
-      });
-      assert.ifError(result.error);
-      assert.equal(result.status, scenario.expected, result.stderr);
-      assert.equal(await fs.readFile(path.join(dir, 'delegated-commands'), 'utf8'), expectedDelegations);
-      const outputs = await fs.readFile(output, 'utf8');
-      assert.match(outputs, /^REPORT_EXPERIMENTS=cell $/m);
-      assert.match(outputs, /^REPORT_EXPERIMENTS_VERSION=1\.11\.0-rc\.7$/m);
+  async function readerFixture(caseTest) {
+    const fixture = await prepareFixture(caseTest);
+    const cli = new URL('../plugins/experiment-records/', import.meta.url);
+    await fs.cp(cli, path.join(fixture.dir, 'plugins/experiment-records'), {recursive: true});
+    return {...fixture, env: {...fixture.env,
+      DISPAT_WORKSPACE_EXPERIMENTS_VERSION: version,
+      EXPERIMENTS_RELEASE_API: `http://127.0.0.1:${server.address().port}`,
+    }};
+  }
+
+  await t.test('installs only published cells and exports all three campaign identities', async (subtest) => {
+    const {dir, output, env} = await readerFixture(subtest);
+    currentAssets = [...assets];
+    requests.length = 0;
+    const result = await execute('sh', ['-c', script], {cwd: dir, env, timeout: 5000});
+    assert.match(result.stdout, /Read experiment release 0\.1\.0-rc\.2 measured on Alpine 1\.11\.0-rc\.7/);
+    assert.deepEqual(requests, [tagPath, '/releases/assets/4', '/releases/assets/1', '/releases/assets/2', '/releases/assets/3']);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, 'data/experiments-release.json'), 'utf8')), {
+      ...JSON.parse(manifest), documentedAlpineVersion: alpine,
     });
-  }
-});
+    assert.deepEqual((await fs.readdir(path.join(dir, 'coverage/experiments'))).sort(), Object.values(inventories).flat().sort());
+    assert.equal(await fs.readFile(output, 'utf8'), [
+      `REPORT_EXPERIMENTS=${inventories.release.join(' ')}`,
+      `REPORT_MODE_EXPERIMENTS=${inventories.modes.join(' ')}`,
+      `REPORT_BUILD_EXPERIMENTS=${inventories.builds.join(' ')}`,
+      `REPORT_EXPERIMENTS_VERSION=${alpine}`,
+      '',
+    ].join('\n'));
+    await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
+  });
 
-async function prepareBuildFixture(t) {
-  const fixture = await prepareFixture(t);
-  for (const cell of ['llvm-smoke-compilation-dispat-trial-r1', 'llvm-smoke-manual-split-nx-trial-r1']) {
-    await fs.mkdir(path.join(fixture.dir, 'coverage/experiments', cell), {recursive: true});
-    await fs.writeFile(path.join(fixture.dir, 'coverage/experiments', cell, 'verdict.json'), '{}\n');
-  }
-  await fs.writeFile(path.join(fixture.dir, 'coverage/experiments/llvm-smoke-compilation-dispat.log'), 'log\n');
-  return {...fixture, env: {...fixture.env, EXPERIMENTS_BUILD_WORKLOAD: 'llvm', EXPERIMENTS_BUILD_PROFILE: 'smoke', EXPERIMENTS_BUILD_TIMEOUT: '40m'}};
-}
+  await t.test('installs older measurements without triggering a campaign', async (subtest) => {
+    const {dir, output, env} = await readerFixture(subtest);
+    const documentedAlpineVersion = '1.11.0-rc.20';
+    currentAssets = [...assets];
+    requests.length = 0;
+    const result = await execute('sh', ['-c', script], {
+      cwd: dir, env: {...env, DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION: documentedAlpineVersion}, timeout: 5000,
+    });
+    assert.match(result.stdout, /Read experiment release 0\.1\.0-rc\.2 measured on Alpine 1\.11\.0-rc\.7/);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, 'data/experiments-release.json'), 'utf8')), {
+      ...JSON.parse(manifest), documentedAlpineVersion,
+    });
+    assert.match(await fs.readFile(output, 'utf8'), /^REPORT_EXPERIMENTS_VERSION=1\.11\.0-rc\.7$/m);
+    assert.equal(requests[0], tagPath);
+    await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
+  });
 
-test('build experiments run the configured workload on the published image and export only their own cells', async (t) => {
-  const {dir, output, env} = await prepareBuildFixture(t);
-  const result = spawnSync('sh', ['-c', buildScript], {cwd: dir, env, encoding: 'utf8', timeout: 5000});
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /llvm smoke build experiments against yohimik\/dispat-alpine:1\.11\.0-rc\.7/);
-  assert.equal(await fs.readFile(path.join(dir, 'delegated-commands'), 'utf8'), 'build-experiments 1.11.0-rc.7\n');
-  assert.equal(await fs.readFile(path.join(dir, 'build-settings'), 'utf8'), 'llvm smoke 40m\n');
-  const outputs = await fs.readFile(output, 'utf8');
-  assert.match(outputs, /^REPORT_BUILD_EXPERIMENTS=llvm-smoke-compilation-dispat-trial-r1 llvm-smoke-manual-split-nx-trial-r1 $/m);
-  assert.doesNotMatch(outputs, /^REPORT_EXPERIMENTS=/m);
-});
+  await t.test('requires the planned experiments release before reading any asset', async (subtest) => {
+    const {dir, output, env} = await readerFixture(subtest);
+    requests.length = 0;
+    const result = spawnSync('sh', ['-c', script], {
+      cwd: dir, env: {...env, DISPAT_WORKSPACE_EXPERIMENTS_VERSION: ''}, encoding: 'utf8', timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /the planned experiments version is required/);
+    assert.deepEqual(requests, []);
+    await assert.rejects(fs.access(output));
+    await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
+  });
 
-test('a failed build campaign fails the stage and still exports the cells it recorded', async (t) => {
-  const {dir, output, env} = await prepareBuildFixture(t);
-  const result = spawnSync('sh', ['-c', buildScript], {cwd: dir, env: {...env, MOCK_BUILD_EXIT: '19'}, encoding: 'utf8', timeout: 5000});
-  assert.ifError(result.error);
-  assert.equal(result.status, 19, result.stderr);
-  assert.match(await fs.readFile(output, 'utf8'), /^REPORT_BUILD_EXPERIMENTS=llvm-smoke-compilation-dispat-trial-r1 /m);
-});
-
-test('build experiments refuse to start without their settings or the published image', async (t) => {
-  for (const missing of ['EXPERIMENTS_BUILD_WORKLOAD', 'EXPERIMENTS_BUILD_PROFILE', 'DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION']) {
-    await t.test(missing, async (t) => {
-      const {dir, env} = await prepareBuildFixture(t);
-      const result = spawnSync('sh', ['-c', buildScript], {cwd: dir, env: {...env, [missing]: ''}, encoding: 'utf8', timeout: 5000});
-      assert.ifError(result.error);
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, new RegExp(`${missing} is required`));
+  const corrupt = Buffer.from(assets.get(archiveName('release')));
+  corrupt[0] ^= 0xff;
+  for (const [name, published, error] of [
+    ['missing release', null, /missing published GitHub release tests\/experiments\/v0\.1\.0-rc\.2/],
+    ['missing mode archive', new Map([...assets].filter(([key]) => key !== archiveName('modes'))), /missing release asset experiments-modes\.json\.gz/],
+    ['missing build archive', new Map([...assets].filter(([key]) => key !== archiveName('builds'))), /missing release asset experiments-builds\.json\.gz/],
+    ['corrupt release archive', new Map(assets).set(archiveName('release'), corrupt), /SHA-256 or size does not match/],
+    ['wrong experiments release version', new Map(assets).set(manifestName,
+      Buffer.from(JSON.stringify(newManifest('0.1.0-rc.3', records)))), /experiment manifest names a different release/],
+  ]) {
+    await t.test(name, async (subtest) => {
+      const {dir, output, env} = await readerFixture(subtest);
+      currentAssets = published && [...published];
+      requests.length = 0;
+      await assert.rejects(execute('sh', ['-c', script], {cwd: dir, env, timeout: 5000}), (result) => {
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, error);
+        assert.match(result.stderr, /Check the exact release and repair its experiment assets before retrying/);
+        return true;
+      });
+      assert.equal(requests[0], tagPath);
+      assert.deepEqual(await fs.readdir(path.join(dir, 'coverage/experiments')), ['cell']);
+      await assert.rejects(fs.access(output));
+      await assert.rejects(fs.access(path.join(dir, 'data/experiments-release.json')));
       await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
     });
   }
-});
-
-// The mode campaign runs every cell the experiments package lists, the new
-// shapes included, against the image this release published, and exports
-// exactly the mode cells it recorded, so the site's table names no cell a
-// run left out.
-test('mode experiments run the published image and export every recorded mode cell', async (t) => {
-  const {dir, output, env} = await prepareFixture(t);
-  for (const cell of ['modes-skew-dispat-a', 'modes-ladder-nx-b', 'modes-long-lerna-c', 'modes-chains-dispat-d']) {
-    await fs.mkdir(path.join(dir, 'coverage/experiments', cell), {recursive: true});
-    await fs.writeFile(path.join(dir, 'coverage/experiments', cell, 'verdict.json'), '{}\n');
-  }
-  const result = spawnSync('sh', ['-c', modeScript], {cwd: dir, env: {...env, MOCK_MODES_EXIT: '5'}, encoding: 'utf8', timeout: 5000});
-  assert.ifError(result.error);
-  assert.equal(result.status, 5, 'a failed dispat mode cell fails the stage');
-  assert.equal(await fs.readFile(path.join(dir, 'delegated-commands'), 'utf8'), 'mode-experiments 1.11.0-rc.7\n');
-  assert.match(await fs.readFile(output, 'utf8'), /^REPORT_MODE_EXPERIMENTS=modes-chains-dispat-d modes-ladder-nx-b modes-long-lerna-c modes-skew-dispat-a $/m);
 });
