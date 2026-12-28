@@ -17,6 +17,7 @@ scripts:
   seal-experiment-records: sh lib/release-records.sh seal
   verify-experiment-records: sh lib/release-records.sh verify
   publish-experiment-records: sh lib/release-records.sh publish
+  test-release-records: sh lib/release-records-test.sh
   # The version under test is the one the caller names, else the newest
   # published image: an experiment runs the bytes a release shipped,
   # never an implicit build of the checkout. Candidate mode below requires
