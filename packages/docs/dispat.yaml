@@ -137,14 +137,14 @@ scripts:
     echo "REPORT_COMMIT=$commit" >> "$DISPAT_OUTPUT"
     echo "measured $(wc -l < data/benchmarked.txt) modules into data/report.json"
 
-  # Both package versions are fixed by the plan. The experiments provider
-  # must publish its verified assets before this stage can read them.
+  # Read the experiments release selected by the plan. The documented Alpine
+  # version is for the site's provenance note.
   experiment-records: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
     node plugins/experiment-records/cli.mjs docs \
       "${DISPAT_WORKSPACE_EXPERIMENTS_VERSION:?the planned experiments version is required}" \
-      "${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:?the planned Alpine version is required}" \
+      "${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:-}" \
       "$ROOT/coverage/experiments" data/experiments-release.json "$DISPAT_OUTPUT"
 
   # The release announcement, posted by this package because every link in it

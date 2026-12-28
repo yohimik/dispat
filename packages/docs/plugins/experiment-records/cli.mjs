@@ -3,12 +3,13 @@ import path from 'node:path';
 import {compareRelease, fetchRelease, installRecords, MissingRelease, releaseClient} from './download.mjs';
 import {prepare, ready, seal, stageCampaign} from './producer.mjs';
 
-async function readDocs(client, [version, alpineVersion, destination, manifest, output]) {
-  const bundle = await fetchRelease(client, version, alpineVersion);
+async function readDocs(client, [version, documentedAlpineVersion, destination, manifest, output]) {
+  const bundle = await fetchRelease(client, version);
   await installRecords(bundle, destination);
   await fs.mkdir(path.dirname(manifest), {recursive: true});
-  await fs.writeFile(manifest, bundle.manifestBytes);
+  await fs.writeFile(manifest, JSON.stringify({...bundle.manifest, documentedAlpineVersion}) + '\n');
   const records = bundle.manifest.campaigns;
+  const alpineVersion = records.release.alpineVersion;
   await fs.appendFile(output, [
     `REPORT_EXPERIMENTS=${records.release.cells.join(' ')}`,
     `REPORT_MODE_EXPERIMENTS=${records.modes.cells.join(' ')}`,

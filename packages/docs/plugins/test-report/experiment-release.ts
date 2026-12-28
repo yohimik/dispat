@@ -7,18 +7,56 @@ export interface ExperimentRelease {
   version: string;
   alpineVersion: string;
   imageId: string;
+  newerDocumentedAlpineVersion?: string;
   measuredIn: Record<Campaign, string>;
 }
 
+const versionParts = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const digits = /^\d+$/;
+
+function isOlder(measured: string, documented: string): boolean {
+  const prior = versionParts.exec(measured);
+  const current = versionParts.exec(documented);
+  if (!prior || !current) return false;
+  for (const index of [1, 2, 3]) {
+    const left = BigInt(prior[index]);
+    const right = BigInt(current[index]);
+    if (left !== right) return left < right;
+  }
+  if (!prior[4]) return false;
+  if (!current[4]) return true;
+  const left = prior[4].split('.');
+  const right = current[4].split('.');
+  for (const [index, identifier] of left.entries()) {
+    const other = right[index];
+    if (other === undefined) return false;
+    if (identifier === other) continue;
+    const leftNumeric = digits.test(identifier);
+    const rightNumeric = digits.test(other);
+    if (leftNumeric && rightNumeric) {
+      const first = BigInt(identifier);
+      const second = BigInt(other);
+      if (first === second) continue;
+      return first < second;
+    }
+    if (leftNumeric !== rightNumeric) return leftNumeric;
+    return identifier < other;
+  }
+  return left.length < right.length;
+}
+
 function readIdentity(value: unknown): ExperimentRelease {
-  const {version, campaigns: records} = value as {
+  const {version, documentedAlpineVersion, campaigns: records} = value as {
     version: string;
+    documentedAlpineVersion?: string;
     campaigns: Record<Campaign, {alpineVersion: string; imageId: string; measuredIn: string}>;
   };
   return {
     version,
     alpineVersion: records.release.alpineVersion,
     imageId: records.release.imageId,
+    newerDocumentedAlpineVersion: documentedAlpineVersion && isOlder(records.release.alpineVersion, documentedAlpineVersion)
+      ? documentedAlpineVersion : undefined,
     measuredIn: {
       release: records.release.measuredIn,
       modes: records.modes.measuredIn,

@@ -30,6 +30,7 @@ export const ExperimentRecordSource = () => {
   const carried = Object.entries(release.measuredIn).filter(([, version]) => version !== release.version);
   return <>
     <p>Experiments release <code>{release.version}</code>, measured on <code>yohimik/dispat-alpine:{release.alpineVersion}</code> (<code>{release.imageId}</code>).</p>
+    {release.newerDocumentedAlpineVersion && <p>These results were measured on Alpine <code>{release.alpineVersion}</code> and have not been re-measured for <code>{release.newerDocumentedAlpineVersion}</code>.</p>}
     {carried.length > 0 && <ul>
       {carried.map(([campaign, version]) => <li key={campaign}>{labels[campaign]} carried forward from <code>{version}</code>.</li>)}
     </ul>}
@@ -421,9 +422,10 @@ An experiments release publishes a manifest and one validated archive for each c
 harness and settings are unchanged, the release carries its previous archive forward byte for byte and names its original
 measuring release. A new Alpine image measures all three campaigns. A change to one campaign can reuse the other two.
 
-Before building the site, the docs release reads the exact experiments version in its plan and checks the archive
-hashes and the measured Alpine version. A missing, incomplete or incompatible release stops the docs leg. A docs-only
-release downloads the existing records. Local runs can measure any released Alpine version for their own reports.
+Before building the site, the docs release reads the exact experiments version in its plan and verifies the manifest
+and archives. A missing, incomplete or corrupt release stops the docs leg. A docs-only release downloads the existing
+records. The site names the Alpine version that actually ran the experiments, even when the docs describe a newer
+version. Local runs can measure any released Alpine version for their own reports.
 
 ## What this is for
 

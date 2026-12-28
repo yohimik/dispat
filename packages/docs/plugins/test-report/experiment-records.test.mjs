@@ -134,10 +134,12 @@ test('reads exact complete assets and installs only public verdicts and final ob
   const output = path.join(local, 'outputs');
   await fs.mkdir(destination);
   await fs.writeFile(path.join(destination, 'superseded'), 'old file');
-  const {stdout} = await execute(process.execPath, [cli, 'docs', initial, facts.alpineVersion, destination, manifest, output],
+  const {stdout} = await execute(process.execPath, [cli, 'docs', initial, '1.11.0-rc.20', destination, manifest, output],
     {env: {...process.env, GITHUB_TOKEN: 'intentionally-unused', EXPERIMENTS_RELEASE_API: api.base}});
   assert.match(stdout, /Read experiment release 0\.1\.0-rc\.1 measured on Alpine 1\.11\.0-rc\.18/);
-  assert.deepEqual(await fs.readFile(manifest), files.get(manifestName));
+  assert.deepEqual(JSON.parse(await fs.readFile(manifest)), {
+    ...JSON.parse(files.get(manifestName)), documentedAlpineVersion: '1.11.0-rc.20',
+  });
   const names = Object.values(specimens).map(([name]) => name).sort();
   assert.deepEqual((await fs.readdir(destination)).sort(), names);
   for (const campaign of campaigns) {
@@ -153,10 +155,34 @@ test('reads exact complete assets and installs only public verdicts and final ob
   assert.match(lines, /REPORT_EXPERIMENTS_VERSION=1\.11\.0-rc\.18\n/);
 });
 
-test('rejects missing release, missing asset, wrong hash, schema and incompatible Alpine version', async (t) => {
+test('only an older measured Alpine version carries a note into the site records', async (t) => {
+  const {experimentReleases} = await import('./experiment-release.ts');
+  const site = await scratch(t);
+  const data = path.join(site, 'data');
+  await fs.mkdir(data);
+  const campaigns = Object.fromEntries(['release', 'modes', 'builds'].map((name) => [name, {
+    alpineVersion: facts.alpineVersion, imageId: facts.imageId, measuredIn: initial,
+  }]));
+  for (const [documentedAlpineVersion, expected] of [
+    ['1.11.0-rc.20', '1.11.0-rc.20'],
+    ['1.11.0-rc.18', undefined],
+    ['1.11.0-rc.9', undefined],
+    ['1.11.0', '1.11.0'],
+    ['', undefined],
+  ]) {
+    await fs.writeFile(path.join(data, 'experiments-release.json'), JSON.stringify({
+      version: initial, campaigns, documentedAlpineVersion,
+    }));
+    const records = await experimentReleases(site, '');
+    assert.equal(records.current.alpineVersion, facts.alpineVersion);
+    assert.equal(records.current.newerDocumentedAlpineVersion, expected);
+  }
+});
+
+test('rejects a missing release, missing asset, wrong hash and unknown schema', async (t) => {
   const api = await fixture(t);
   const {files} = await sealed(t, api);
-  const load = (alpineVersion = facts.alpineVersion) => fetchRelease(api.client, initial, alpineVersion);
+  const load = () => fetchRelease(api.client, initial);
   await assert.rejects(load(), /missing published GitHub release tests\/experiments\/v0\.1\.0-rc\.1/);
 
   const missing = new Map(files);
@@ -178,7 +204,7 @@ test('rejects missing release, missing asset, wrong hash, schema and incompatibl
   await assert.rejects(load(), /unknown experiment manifest schema/);
 
   api.expose(initial, files);
-  await assert.rejects(load('1.11.0-rc.19'), /measured on Alpine 1\.11\.0-rc\.18, expected Alpine 1\.11\.0-rc\.19/);
+  assert.equal((await load()).manifest.campaigns.release.alpineVersion, facts.alpineVersion);
 });
 
 test('carries forward exact bytes and measures just the changed campaign', async (t) => {
