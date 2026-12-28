@@ -632,10 +632,11 @@ unconditionally.
 
 ## Coverage matrix
 
-### Goal 1: plan logic (`plan_test.go`, `admission_test.go`, `admission_removed_provider_test.go`, `final_history_boundaries_test.go`, `final_planning_logs_test.go`, `history_unrelated_roots_test.go`, `unicode_identity_test.go`)
+### Goal 1: plan logic (`plan_test.go`, `admission_test.go`, `admission_removed_provider_test.go`, `final_history_boundaries_test.go`, `final_planning_logs_test.go`, `history_unrelated_roots_test.go`, `unicode_identity_test.go`, `experiment_release_plan_test.go`)
 
 | Test                                                      | Claims proven                                                                                                                                                                                                                                               |
 |-----------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `TestExperimentReleasePlanReachesDocsFromAnImageOrHarness` | `dispat status` plans docs alone for a docs edit. An experiments or Alpine fix with `^` and a service fix with `+2` select the intended downstream releases without creating tags. |
 | `TestPlanCancelSemantics` | Cancel discards pending work irreversibly (post-cancel fix releases 0.0.1, not 0.1.1); a spent cancel warns (W170); a cancelled/no-op release run executes zero scripts; and a cancel takes a hold with everything else it discards, so work after the barrier releases unheld. |
 | `TestPlanCancelOutlivesAPrereleaseTag` | A breaking unit cancelled before `0.1.0-rc.0` was cut stays cancelled once that tag exists: the next run plans `0.1.0-rc.1`, not `1.0.0-rc.0`; a genuine breaking change arriving mid-train still moves the train with its counter reset. |
 | `TestPlanCancelledOnlyUnitLeavesItsPackageOut` | Beside a package that publishes, a package whose only unit was cancelled is not planned, built or tagged, and its cancel raises no `W170`. |
