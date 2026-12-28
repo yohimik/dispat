@@ -472,6 +472,15 @@ func (s *ethService) GasPrice() *hexutil.Big {
 	return (*hexutil.Big)(s.n.suggestedPrice())
 }
 
+func (s *ethService) MaxPriorityFeePerGas() *hexutil.Big {
+	s.n.mu.Lock()
+	defer s.n.mu.Unlock()
+	if tip := s.n.mempool.suggestedTip; tip != nil {
+		return (*hexutil.Big)(new(big.Int).Set(tip))
+	}
+	return nil
+}
+
 func (s *ethService) GetCode(address common.Address, tag string) (hexutil.Bytes, error) {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
@@ -503,7 +512,11 @@ func (s *ethService) GetBlockByNumber(tag string, _ bool) (*types.Header, error)
 	if err != nil || number > s.n.head {
 		return nil, err
 	}
-	return &types.Header{Number: new(big.Int).SetUint64(number), Difficulty: big.NewInt(1), Time: s.n.times[number], GasLimit: 30000000}, nil
+	header := &types.Header{Number: new(big.Int).SetUint64(number), Difficulty: big.NewInt(1), Time: s.n.times[number], GasLimit: 30000000}
+	if baseFee := s.n.mempool.baseFee; baseFee != nil {
+		header.BaseFee = new(big.Int).Set(baseFee)
+	}
+	return header, nil
 }
 
 func (s *ethService) Call(args callArgs, _ any) (hexutil.Bytes, error) {

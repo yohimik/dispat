@@ -325,7 +325,8 @@ func (c *Client) isUnderPriced(ctx context.Context, tx *types.Transaction) bool 
 		c.cfg.Log.Trace().AnErr("cause", endpointCause(err)).Msg(pendingCheckMessage)
 		return false
 	}
-	isUnder := tx.GasFeeCap().Cmp(market.feeCap) < 0
+	isUnder := tx.GasFeeCap().Cmp(market.feeCap) < 0 ||
+		(tx.Type() == types.DynamicFeeTxType && tx.GasTipCap().Cmp(market.tip) < 0)
 	c.cfg.Log.Trace().Str("transaction", tx.Hash().Hex()).Str("feeCapWei", tx.GasFeeCap().String()).Str("marketWei", market.feeCap.String()).
 		Bool("underPriced", isUnder).Msg(pendingCheckMessage)
 	return isUnder
