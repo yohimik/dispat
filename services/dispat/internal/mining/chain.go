@@ -346,14 +346,14 @@ func (market *marketplace) Accept(ctx context.Context, id string, digest [32]byt
 	if job.Status != jobStatusOpen {
 		return fmt.Errorf(unacceptableStatusFormat, id, job.Status)
 	}
-	_, err = market.client.Accept(market.budget(ctx, job), common.HexToHash(id), digest)
+	hash, err := market.client.Accept(market.budget(ctx, job), common.HexToHash(id), digest)
 	if err != nil {
 		after, readErr := market.client.Job(ctx, id)
 		if readErr != nil || !isSettledWith(after, digest) {
 			return err
 		}
-		// A transaction the estimate refused was never signed: only a mined revert cost gas.
-		market.log.Debug().Str("job", id).Bool("sent", !errors.Is(err, sonic.ErrRejectedEstimate)).Err(err).Msg(settledByOtherPartyMessage)
+		// The client returns an empty hash when it has no signed acceptance to report.
+		market.log.Debug().Str("job", id).Bool("sent", hash != "").Err(err).Msg(settledByOtherPartyMessage)
 		job = after
 	}
 	return market.forgetSettled(ctx, job)

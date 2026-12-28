@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,14 +38,14 @@ const (
 	// receiptPollInterval is how often a send reads the receipts of its journaled transactions while it waits.
 	receiptPollInterval      = time.Second
 	pendingTransactionFormat = "%w: %s"
-	// droppedTransactionFormat names the dropped transaction and its nonce.
-	droppedTransactionFormat = "%w: transaction %s at nonce %d"
-	droppedTransactionError  = "Sonic transaction can never be mined: another transaction used its nonce. Read the chain and decide again"
+	droppedTransactionError  = "Sonic transaction dropped during recovery"
+	droppedTransactionFormat = "%w: transaction %s at nonce %d can never be mined because another transaction used its nonce. Read the chain and decide again"
+	unverifiedDropFormat     = "%w: the endpoint reports that nonce %d was used but could not verify whether the earlier transaction took effect (%s). Check the chain before retrying"
 	endpointUnavailableError = "Sonic transaction not signed: the endpoint gave no answer while it was prepared"
 	pendingRecordReadError   = "Sonic journal cannot read its replaced transactions: %w"
 	pendingCheckMessage      = "Checked the pending Sonic transaction"
 	pendingDecisionMessage   = "Decided on the pending Sonic transaction"
-	droppedRecordMessage     = "Dropped a journaled Sonic transaction: another transaction used its nonce"
+	droppedRecordMessage     = "Dropped a journaled Sonic transaction after its nonce was used"
 	replacedRecordMessage    = "Replaced an under-priced Sonic transaction at the same nonce"
 	supersededRecordMessage  = "Signed this operation at the nonce of a journaled Sonic transaction the node no longer holds"
 	unaffordableMessage      = "An under-priced Sonic transaction cannot be outbid within the gas limits; it waits"
@@ -57,8 +58,9 @@ const (
 // signed for this operation.
 var ErrPendingTransaction = errors.New(pendingTransactionError)
 
-// ErrTransactionDropped is this operation's journaled transaction that can never be mined, because another
-// transaction used its nonce: the operation was not done by it and the client does not send it again by itself.
+// ErrTransactionDropped means the client cleared this operation's journal because the nonce is used.
+// If the endpoint could not identify the mined transaction, the earlier effect remains unverified.
+// The client does not send the dropped transaction again by itself.
 var ErrTransactionDropped = errors.New(droppedTransactionError)
 
 // ErrEndpointUnavailable is a transaction that could not be prepared because the endpoint gave no answer: nothing
@@ -225,8 +227,8 @@ func replacedFiles(path string) ([]string, error) {
 	return files, nil
 }
 
-// classify reads what the chain shows of a pending record. The confirmed nonce is read before the receipts, so a
-// used nonce with no receipt for any of the record's transactions proves another transaction took it.
+// classify reads the confirmed nonce before the receipts. When the nonce is used and the endpoint cannot identify
+// any candidate, recovery clears the record without verifying which transaction took effect.
 func (c *Client) classify(ctx context.Context, record *pendingRecord, sender common.Address) pendingState {
 	log := c.cfg.Log
 	confirmed, err := c.rpc.NonceAt(ctx, sender, nil)
@@ -407,7 +409,7 @@ func (c *Client) recoverPending(ctx context.Context, record *pendingRecord, send
 			return final("", err)
 		}
 		if own != nil {
-			return final("", droppedError(own.tx))
+			return final("", fmt.Errorf(unverifiedDropFormat, ErrTransactionDropped, own.tx.Nonce(), own.tx.Hash().Hex()))
 		}
 		return pendingOutcome{settled: settled}
 	case pendingUnknown:
@@ -478,7 +480,7 @@ func (c *Client) settleMined(record *pendingRecord, state pendingState, p paymen
 		if receipt.Status != types.ReceiptStatusSuccessful {
 			return final(hash.Hex(), fmt.Errorf(revertedTransactionError, hash.Hex()))
 		}
-		c.forgetEarlierSettled(record.path, mined.tx)
+		c.forgetEarlierSettled(settled, mined.tx)
 		return final(hash.Hex(), nil)
 	}
 	own := record.owner(p)
@@ -495,7 +497,7 @@ func (c *Client) settleMined(record *pendingRecord, state pendingState, p paymen
 		if err := c.dropPending(record, state.confirmed, &mined, true); err != nil {
 			return final("", fmt.Errorf(settledRecordWriteErrorFormat, hash.Hex(), err))
 		}
-		c.forgetEarlierSettled(record.path, mined.tx)
+		settled = c.forgetEarlierSettled(settled, mined.tx)
 	}
 	if own != nil {
 		return final("", droppedError(own.tx))
@@ -650,35 +652,32 @@ func (c *Client) jobOf(tx *types.Transaction) (common.Hash, bool) {
 	return common.BytesToHash(tx.Data()[methodSelectorSize : methodSelectorSize+common.HashLength]), true
 }
 
-// forgetEarlierSettled drops the settled records of earlier nonces on the job a mined transaction acted on: the
-// caller has moved that job on, so a later identical operation is a new one and is sent. A failure is logged and
-// leaves the record, which then answers as before.
-func (c *Client) forgetEarlierSettled(path string, tx *types.Transaction) {
+// forgetEarlierSettled removes earlier records for the job and returns the records still available to this send.
+func (c *Client) forgetEarlierSettled(records []settledRecord, tx *types.Transaction) []settledRecord {
 	job, isJob := c.jobOf(tx)
 	if !isJob {
-		return
+		return records
 	}
-	records, err := c.collectSettled(path)
-	if err != nil {
-		c.cfg.Log.Warn().Err(err).Msg(forgottenSettledMessage)
-		return
-	}
-	for _, record := range records {
+	return slices.DeleteFunc(records, func(record settledRecord) bool {
 		raw, err := os.ReadFile(record.path)
 		if err != nil {
-			continue
+			return errors.Is(err, os.ErrNotExist)
 		}
 		earlier := new(types.Transaction)
 		if earlier.UnmarshalBinary(raw) != nil || earlier.Nonce() >= tx.Nonce() {
-			continue
+			return false
 		}
 		if other, isJob := c.jobOf(earlier); !isJob || other != job {
-			continue
+			return false
 		}
-		if err := removeJournal(record.path); err != nil {
+		if err := os.Remove(record.path); err != nil {
 			c.cfg.Log.Warn().Err(err).Str("transaction", earlier.Hash().Hex()).Msg(forgottenSettledMessage)
-			continue
+			return errors.Is(err, os.ErrNotExist)
+		}
+		if err := syncJournal(record.path); err != nil {
+			c.cfg.Log.Warn().Err(err).Str("transaction", earlier.Hash().Hex()).Msg(forgottenSettledMessage)
 		}
 		c.cfg.Log.Debug().Str("transaction", earlier.Hash().Hex()).Str("minedTransaction", tx.Hash().Hex()).Str("job", job.Hex()).Msg(forgottenSettledMessage)
-	}
+		return true
+	})
 }

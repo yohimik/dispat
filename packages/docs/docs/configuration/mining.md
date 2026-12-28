@@ -475,46 +475,53 @@ no `Root` to keep the storage scan and the artifact writes inside the workspace.
 
 ### Recover a stuck transaction
 
-The client writes each signed transaction to the journal, `<chainId>-<signer>.pending` in the journal folder, before
-it sends it. The next operation of that signer reads the chain and settles the journaled transaction first. It
-never sends an operation twice and never signs past a transaction that may still be mined.
+Before broadcasting, the client stores the signed transaction in `<chainId>-<signer>.pending` in the journal
+folder. A later operation using the same signer and journal checks the signer's on-chain nonce, then looks for
+receipts and, if needed, looks up the signed transactions by hash. Earlier signed candidates at the same nonce
+are kept beside the pending file as `.pending.replaced-<hash>`.
 
-What the client recovers by itself:
+- **A receipt is available.** The client returns the matching transaction hash and reports a revert if the
+  receipt shows failure. It may keep a successful transaction from an earlier operation in a separate settled
+  record. A matching request can consume that record and return the earlier hash without submitting again.
+  The record can expire after 24 hours, be evicted when the journal fills, or be removed when the client sees a
+  later successful transaction on the same job. A stake deposit has no job ID, so a matching deposit within the
+  retention period can return the earlier hash. Check that hash and the stake balance before sending funds again.
+- **A receipt identifies which candidate used the nonce.** The client clears losing candidates from the pending
+  journal and logs the mined hash alongside the dropped hashes. If the mined candidate was for another
+  operation, the client reports that this operation's losing transaction cannot be mined at that nonce.
+- **The endpoint reports a higher nonce and cannot find any of the candidates.** The client removes the pending
+  journal and warns that the nonce was used. A matching request receives `Sonic transaction dropped during
+  recovery` without submitting a new transaction. The error says the endpoint could not verify whether the earlier
+  transaction took effect. An endpoint that prunes transaction history can give this answer after the operation
+  succeeded. Check the transaction history and current contract state before asking for the operation again.
+- **The endpoint cannot find the current candidate and reports the nonce still available.** Retrying the
+  current operation can resend the same signed bytes. A different operation can be signed at the same nonce.
+  Only one of the candidates can execute on the canonical chain at that nonce, and an earlier candidate can
+  still win. A miner keeps both earlier and newer reveal records and uses the one that matches the
+  commitment on chain.
+- **The client detects that the candidate's fee is too low.** It can replace the candidate at the same nonce
+  and logs both hashes. A legacy replacement raises the gas price. A dynamic-fee replacement raises both the
+  total fee cap and the priority fee cap. The bump must be at least one tenth and fit within the configured gas
+  limit and the operation's budget. A low priority fee can keep a transaction waiting even when its total fee
+  cap is high. The replacement can still wait for inclusion if fees change.
 
-- **Mined.** The operation that sent it is answered with its hash. A retry of an earlier operation whose
-  transaction was mined is answered the same way, for 24 hours or until a later transaction on the same job is
-  mined; after that the same operation is a new one and is sent.
-- **Its nonce was used by another transaction**, for example by the same key on a second machine. The client drops
-  it and logs `Dropped a journaled Sonic transaction: another transaction used its nonce` at warning level with the
-  nonce and the hash. The operation that signed it ends with `Sonic transaction can never be mined: another
-  transaction used its nonce. Read the chain and decide again`. The client does not send it again: run the
-  operation again only if the chain still needs it, and the retry signs a new transaction.
-- **The node no longer holds it.** A retry of the same operation sends the same signed bytes again. Another
-  operation is signed at the same nonce instead and logged at warning level with `Signed this operation at the
-  nonce of a journaled Sonic transaction the node no longer holds`. Only one of the two can be mined. A miner's
-  commitment that lands this way is the one whose salt the journal holds.
-- **It is priced below what the node mines now.** The client replaces it at the same nonce, at the price the node
-  suggests and at least a tenth above the old one, and logs `Replaced an under-priced Sonic transaction at the same
-  nonce` at warning level with both hashes. The replacement stays within the gas limit, `maximumGasPerAttempt` or
-  `maximumGasPerRun`, and within the run's or the job's budget. The budget counts the transaction once. The earlier
-  copy stays journaled beside the record, as `.pending.replaced-<hash>`, until one of them is mined.
+Each budget scope reserves the highest gas ceiling and the highest payment value it authorized at the pending
+nonce. A cheaper replacement keeps those reservations because an earlier transaction can still be mined.
 
-What needs you:
+If the command reports `Sonic transaction <hash> is unresolved` or names a different pending transaction, keep
+the pending, replaced and settled files together. Record the hashes, check the signer's nonce and each receipt
+through a trusted endpoint that retains transaction history, and check the operation's effect on the account
+or job. An unresolved hash can mean the endpoint could not answer or the transaction is still waiting. Once the
+endpoint responds reliably, retry the same operation with the same journal if it still needs reconciliation.
+If recovery reports that the replacement cannot fit within the gas limits, the existing signed candidates
+remain eligible. Check the fee and budget before retrying.
 
-- `An under-priced Sonic transaction cannot be outbid within the gas limits; it waits`: the gas limit or the budget
-  leaves no room for a valid replacement. Wait for the price to fall, or raise the limit and run again.
-- `Sonic transaction <hash> is unresolved`: the endpoint did not answer, or the transaction is still waiting to be
-  mined. The journal is kept. Check the endpoint and retry the operation.
-- `a different pending Sonic transaction for this signer must be reconciled first: <hash>`: another operation's
-  transaction may still be mined. Nothing was signed. It clears once that transaction is mined, replaced or dropped.
-- `Sonic journal contains an invalid signed transaction`: the file holds a transaction of another chain or signer.
-  Stop every process that signs with this key, move the `.pending` file and its `.pending.replaced-*` files out of
-  the folder, and keep them until you have checked each hash on the chain. A replaced file left without its
-  `.pending` file is removed with a warning on the next operation.
+If the client reports an invalid journal, stop all processes using that signer and preserve the signed files
+before investigating the signer, chain ID, and nonce. Removing only the pending file can cause the client to
+discard its replaced files on the next operation.
 
-For a pending nonce, each budget scope reserves the highest gas ceiling and the highest payment value it authorized
-across the signed transactions at that nonce. A cheaper replacement keeps both reservations because an earlier
-transaction can still be mined.
-
-One key on two machines works, but each nonce one machine loses to the other ends that machine's operation with the
-error above. Use one machine per key.
+The client accepts a matching receipt when it sees one. Receipt monitoring ends when the client resolves the
+operation and clears the pending journal. A chain reorganization can remove that receipt or change which
+same-nonce candidate executes. Verify canonical state before repeating an operation that moves funds.
+Use one machine and one journal per signer. Separate journals track nonce selection, requests, and spending
+independently.
