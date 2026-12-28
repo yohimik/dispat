@@ -87,6 +87,8 @@ COPY --chown=gopher:gopher tests/experiments/Dockerfile.llvm tests/experiments/D
 # The tool versions the experiments image installs, which the mode experiments'
 # test holds a Turborepo fixture's package managers to.
 COPY --chown=gopher:gopher tests/experiments/tools/package.json ./tests/experiments/tools/package.json
+# TestDocsReleaseBuildExperimentSettingsFitTheRunner reads the release script defaults.
+COPY --chown=gopher:gopher tests/experiments/lib/release-records.sh ./tests/experiments/lib/release-records.sh
 # The two workflows whose job layout the testreport tests pin: a change to
 # either re-runs this suite, which is what those tests are for.
 COPY --chown=gopher:gopher .github/workflows/release.yml .github/workflows/tests.yml ./.github/workflows/
