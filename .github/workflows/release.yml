@@ -28,10 +28,9 @@ name: Release
 # A local-chain lane beside them holds the Solidity package and the dispat
 # client to each other against a disposable EVM, and blocks publication the
 # same way.
-# The published-image experiments and the LLVM build experiments run inside
-# the production release, as stages of the docs package, against the image
-# the same run just published, so the figures the site ships are that run's
-# own rather than a courier's. Every job runs on a GitHub-hosted runner; the
+# The experiments package measures the planned Alpine image and publishes its
+# records as release assets. The docs package reads that experiment release
+# before building the site. Every job runs on a GitHub-hosted runner. The
 # only cloud account the release uses hosts the docs site and its
 # infrastructure.
 on:
@@ -397,26 +396,6 @@ jobs:
         with:
           fetch-depth: 0      # full history: dispat reads tags and commit ranges
 
-      # A docs-only release often measures the same published CLI with the
-      # same harness. Restore the newest candidate for these inputs; the
-      # harness validates its image id, complete cell list and record files
-      # before reusing it, and replaces partial or failed records otherwise.
-      # The build and mode experiments' cells are left out: every release
-      # measures them again, and a restored one would stand beside the release
-      # experiments' exact cell list and void their reuse. The entries are
-      # listed one level down because an excluded path inside a listed
-      # folder would still travel with that folder.
-      - name: Restore release experiment records
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        with:
-          path: |
-            coverage/experiments/*
-            !coverage/experiments/llvm-*
-            !coverage/experiments/linux-kernel-*
-            !coverage/experiments/modes-*
-          key: experiments-${{ hashFiles('tests/experiments/**', 'tests/experiments/dispat.yaml') }}-${{ github.run_id }}
-          restore-keys: |
-            experiments-${{ hashFiles('tests/experiments/**', 'tests/experiments/dispat.yaml') }}-
 
       # The docker space builds two architectures per image, so the arm64 legs
       # run emulated. The containerd image store is what lets a multi-platform
@@ -650,19 +629,13 @@ jobs:
         # commit.name/commit.email in dispat.yaml.
         run: dispat release --log-format json --require-release
 
-      # The experiments' records, from the docs package's two experiment
-      # stages.
-      # always(), because a cell that failed is the record most worth keeping:
-      # it is what says which tool did what, and the run that failed is the one
-      # somebody will want to read back. if-no-files-found: ignore, because a
-      # run that never reached the docs package leaves the folder absent, which
-      # is not a failure of this step.
-      - name: Keep the experiments' records
-        if: always()
+      # Keep the stage name and exit status when an experiment campaign fails.
+      - name: Keep experiment failure diagnostics
+        if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: experiments
-          path: coverage/experiments
+          name: experiment-failures
+          path: coverage/experiment-releases/*/failure-*.json
           if-no-files-found: ignore
           retention-days: 30
 
