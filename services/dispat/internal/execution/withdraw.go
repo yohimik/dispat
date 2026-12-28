@@ -91,6 +91,30 @@ type claimedTask struct {
 	isProcessGroupEnded bool
 	isResultPrepared    bool
 	isSlotHandedOver    bool
+	// A claim held ahead (worker_claim_ahead.go) takes the lease weight and
+	// in-process slot while the command still runs, and starts once
+	// commandEnd is closed: the command ended with no process left, never
+	// started, or, with isCommandEndUnsettled, left a process group not known
+	// stopped. isSlotReleasePassed records that the task goroutine skipped
+	// or made its slot release, and isAheadTried that a claim was proposed
+	// ahead of the task once; slotMu guards the three flags.
+	commandEnd            chan struct{}
+	commandEndOnce        sync.Once
+	isCommandEndUnsettled bool
+	isSlotReleasePassed   bool
+	isAheadTried          bool
+	// isCommandRefused, fixed before the task goroutine starts, makes runTask
+	// report the attempt as failed before its inputs without a command: the
+	// claim held ahead of a task whose process group is not known stopped.
+	isCommandRefused bool
+	// isHeldAhead marks a claim held ahead, whose deadline counts from its
+	// grant: one that passed while it waited ends the attempt before a
+	// command starts.
+	isHeldAhead bool
+	// claimsAhead is whether the task's run admits claims held ahead: the
+	// settlement of its lease, where a hand-over held it, wakes the poll,
+	// which may then claim ahead of the task that took the weight over.
+	claimsAhead bool
 
 	// release is the task outcome's release, kept on the task as well so a
 	// panic that unwinds past answerTask still removes the checkout. It is

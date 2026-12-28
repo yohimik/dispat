@@ -817,6 +817,37 @@ interpretation](#input-identity-in-interpretation). An earlier dispat started on
 refuses it with `invalid node slot summary` and leaves the journal unchanged; it serves again once both tasks are
 settled.
 
+### A busy node claims its next task ahead
+
+In `compilation`, a node whose slots are all taken by running commands proposes one claim more while one of those
+commands runs, so that its next task starts as soon as that command ends rather than after its result is packed, sent,
+accepted and settled. The proposal is an ordinary one. Its lease intent takes over the running task's lease weight in the
+slot journal, as a continuation's does, so the node's used capacity does not grow. The orchestrator admits such a claim
+beyond the node's capacity only where the run's signed bootstrap says it may, the node holds no other claim ahead, and
+one of the node's claims of at least the task's weight can carry it; the run's budget is checked as for any claim. It
+counts the claim apart until the node's next release of a claim of at least that weight, which then carries it, and
+logs `claim admitted ahead of the node's running task; counted apart until the node's next release` at debug. Hybrid and
+interpretation runs do not sign the field, and an orchestrator of an earlier dispat signs no bootstrap with it, so their
+nodes propose no claim ahead.
+
+The node makes the task's checkout as soon as the claim is granted, and creates its pending ref and starts its command
+only once the running command has ended with no process of it left running. It reads the task ref again before that, so
+a cancel that arrived meanwhile is acknowledged with no command started. When the running command left a process group
+that is not known stopped, the claimed task does not run: it is reported failed before its inputs. Its deadline counts
+from the grant, so the wait never extends it. The running task's result carries no continuation, since its slot is
+already taken over. A node proposes at most one claim ahead of each running task, holds at most one at a time, and
+proposes none while it drains. It names the task its [share](#which-ready-task-a-node-proposes) would give the node last
+when the running task ends, among the executors that are not held up, only where there are at least as many prepared
+ready tasks as executors to take them, and never while a task waits only on the running task. A node that restarts
+before the claimed task's pending ref exists never starts it; the orchestrator decides that attempt as for any node
+that died after its claim, and the node's slot journal keeps both leases, their shared weight counted once, until both
+outcomes are signed, as for [a node that keeps capacity after a killed run](#a-node-keeps-capacity-after-a-killed-run).
+
+At debug level the node logs `claim proposed ahead of the node's running task` with `aheadOf`, `claim held ahead granted;
+its command starts when the running task's command ends`, and `the running task's command ended; the claim held ahead
+starts` with `predecessorUnsettled`, or, where the claim is refused, `claim held ahead was not admitted; the running task
+keeps its slot`.
+
 ### Input identity in interpretation
 
 In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source

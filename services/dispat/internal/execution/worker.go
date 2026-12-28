@@ -1305,6 +1305,14 @@ type claimedTaskStart struct {
 	Claimed    string
 	Held       []NodeSlotLease
 	Ahead      *checkoutAhead
+	// DeadlineFrom, when set, is when the task's deadline starts instead of
+	// its start: a claim held ahead counts it from its grant.
+	DeadlineFrom time.Time
+	// IsCommandRefused starts the attempt only to report it as failed
+	// before its inputs, with no command.
+	IsCommandRefused bool
+	// ClaimsAhead is whether the task's run admits claims held ahead.
+	ClaimsAhead bool
 }
 
 func (w *Worker) startClaimedTaskWith(start claimedTaskStart) (bool, error) {
@@ -1322,9 +1330,11 @@ func (w *Worker) startClaimedTaskWith(start claimedTaskStart) (bool, error) {
 	// The task's own context is created here rather than inside the goroutine
 	// because the party that cancels it is this one: a withdrawal arrives on
 	// the poll, and the cancellation has to be reachable from it.
-	bounded, stop := resolveTaskDeadline(ctx, assignment.DeadlineSeconds)
+	bounded, stop := resolveTaskDeadlineFrom(ctx, assignment.DeadlineSeconds, start.DeadlineFrom)
 	task := &claimedTask{assignment: assignment, tip: tip, claimed: claimed,
-		stop: stop, expectedTip: claimed, finalityCtx: ctx, servingCtx: w.servingCtx, ahead: start.Ahead}
+		stop: stop, expectedTip: claimed, finalityCtx: ctx, servingCtx: w.servingCtx, ahead: start.Ahead,
+		commandEnd: make(chan struct{}), isCommandRefused: start.IsCommandRefused,
+		isHeldAhead: !start.DeadlineFrom.IsZero(), claimsAhead: start.ClaimsAhead}
 	if len(held) != workerRuntimeNoActiveWork {
 		task.slotLease = held[workerRuntimeFirstHeldLeaseIndex]
 	}
@@ -1340,6 +1350,7 @@ func (w *Worker) startClaimedTaskWith(start claimedTaskStart) (bool, error) {
 		defer forget()
 		defer stop()
 		defer w.recoverTask(ctx, task)
+		defer w.settleCommandEnd(task)
 		w.answerTask(ctx, bounded, task)
 	}()
 	return true, nil

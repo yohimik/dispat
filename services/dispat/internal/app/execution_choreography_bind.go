@@ -116,6 +116,7 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 		FirstNode:  c.Local.Name,
 		Tasks:      initialized.Tasks, Templates: initialized.Templates,
 		Members: c.ChoreographyNodes(), NodeCapacity: nodeCapacity, Budgets: budgets,
+		ClaimsAhead:     c.IsClaimAheadEnabled(),
 		ResolveBindings: resolveBindings,
 		OnFatalBinding: func(bindingErr error) {
 			c.Log.Error().Err(bindingErr).Msg(fatalChoreographyBindingLogMessage)

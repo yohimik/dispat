@@ -258,7 +258,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			return fmt.Errorf(choreographyReplayDecisionError)
 		}
 		b.used[task.spec.Budget] -= task.spec.Weight
-		b.nodeUsed[pickup.node] -= task.spec.Weight
+		b.releaseNodeClaimLocked(pickup.node, task, pickup.claimOID)
 		pickup.settled = choreographyReplayPickupSettled
 		pickup.settlementDigest = event.ProposalDigest
 		if task.claim == pickup.claimOID {
@@ -334,7 +334,8 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			(task.offeredNode != choreographyReplayMissingIdentity && task.offeredNode != event.Node) ||
 			(task.inputsDigest != choreographyReplayMissingIdentity && task.inputsDigest != event.InputsDigest) ||
 			b.used[task.spec.Budget]+task.spec.Weight > b.budgets[task.spec.Budget] ||
-			b.nodeUsed[event.Node]+task.spec.Weight > b.nodeCaps[event.Node] {
+			b.nodeUsed[event.Node]+task.spec.Weight > b.nodeCaps[event.Node] &&
+				!b.isClaimAheadAdmissibleLocked(event.Node, task.spec.Weight) {
 			return fmt.Errorf(choreographyReplayClaimError)
 		}
 		task.claim, task.tip, task.owner = event.TaskOID, event.TaskOID, event.Node
@@ -353,7 +354,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 		}
 		task.inputsDigest = event.InputsDigest
 		b.used[task.spec.Budget] += task.spec.Weight
-		b.nodeUsed[event.Node] += task.spec.Weight
+		b.chargeNodeClaimLocked(event.Node, task, event.TaskOID)
 		return nil
 	case ChoreographyResultAccepted, ChoreographyAckAccepted:
 		if event.Kind == ChoreographyAckAccepted && event.PickupID != choreographyReplayMissingIdentity &&
@@ -465,7 +466,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 				return err
 			}
 			b.used[task.spec.Budget] -= task.spec.Weight
-			b.nodeUsed[pickup.node] -= task.spec.Weight
+			b.releaseNodeClaimLocked(pickup.node, task, pickup.claimOID)
 			pickup.settled = choreographyReplayPickupSettled
 			task.tip = event.TaskOID
 			if task.claim == pickup.claimOID {
@@ -503,7 +504,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			}
 			task.terminal, task.succeeded, task.tip = choreographyReplayTerminal, event.Succeeded, event.TaskOID
 			b.used[task.spec.Budget] -= task.spec.Weight
-			b.nodeUsed[task.owner] -= task.spec.Weight
+			b.releaseNodeClaimLocked(task.owner, task, task.claim)
 			task.claim, task.owner = choreographyReplayMissingIdentity, choreographyReplayMissingIdentity
 			if err := b.validatePackageOutcome(event.Package, event.PackageOutcome); err != nil {
 				return err
@@ -550,7 +551,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			return err
 		}
 		b.used[task.spec.Budget] -= task.spec.Weight
-		b.nodeUsed[task.owner] -= task.spec.Weight
+		b.releaseNodeClaimLocked(task.owner, task, task.claim)
 		task.claim, task.cancel, task.result, task.owner, task.offeredNode = choreographyReplayMissingIdentity, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity, choreographyReplayMissingIdentity
 		task.tip = event.TaskOID
 		if event.Kind == ChoreographyRetryReady {

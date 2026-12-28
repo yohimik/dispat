@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
@@ -81,9 +82,13 @@ type workerCompiledClaim struct {
 	// isHandedOver marks a continuation whose lease intent took over the
 	// finished task's lease weight.
 	isHandedOver bool
-	// checkout is a continuation's checkout, started at its reservation; its
-	// start takes it, and every other settlement discards it aside.
+	// checkout is a continuation's checkout, started at its reservation, or
+	// a claim held ahead's, started at its grant; its start takes it, and
+	// every other settlement discards it aside.
 	checkout *checkoutAhead
+	// ahead is set for a claim held ahead of a running task
+	// (worker_claim_ahead.go).
+	ahead *workerClaimAhead
 }
 
 type compiledParkedCapacity struct {
@@ -593,12 +598,16 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 		}
 		progress = progress || settled != compiledClaimUnsettled
 	}
-	if run.claimRefresh != nil || run.isQuarantined || !w.isStateOwned() || len(w.slots) == cap(w.slots) ||
+	if run.claimRefresh != nil || run.isQuarantined || !w.isStateOwned() ||
 		run.frontier.stopped || run.frontier.sealed || run.frontier.head == len(run.frontier.ready) {
 		return progress, nil
 	}
 	if err := w.Seen.Persist(); err != nil {
 		return progress, err
+	}
+	if len(w.slots) == cap(w.slots) {
+		proposed, err := w.pickClaimAhead(ctx, run)
+		return progress || proposed, err
 	}
 	limit := len(run.frontier.ready) - run.frontier.head
 	heldCapacityWarned := compiledClaimHeldCapacityNotWarned
@@ -651,6 +660,9 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 
 func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun,
 	pending *workerCompiledClaim) (compiledClaimSettlement, error) {
+	if pending.ahead != nil && pending.ahead.assignment != nil {
+		return w.startGrantedAhead(ctx, run, pending)
+	}
 	proposal := pending.proposal
 	receipt, settled, err := w.submitReturnClaim(ctx, run.channel, proposal)
 	if !settled {
@@ -670,7 +682,7 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 		if err := w.releaseNodeSlot(ctx, pending.lease, receipt.FenceOID); err != nil {
 			return compiledClaimUnsettled, err
 		}
-		<-w.slots
+		w.releaseProposalSlot(pending)
 		delete(run.pending, proposal.Task)
 		if receipt.RefusalReason == ChoreographyRefusalStale {
 			if err := run.requeueStaleClaim(proposal.Task); err != nil {
@@ -701,6 +713,9 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 	if run.interpreted != nil && pending.frame == nil {
 		return compiledClaimUnsettled, fmt.Errorf(interpretedReadyFrameMissingError)
 	}
+	if ahead := pending.ahead; ahead != nil && ahead.grantedAt.IsZero() {
+		ahead.grantedAt = time.Now()
+	}
 	assignment, head, err := w.fetchGrantedAssignment(ctx, run, proposal, receipt)
 	if err != nil {
 		return compiledClaimUnsettled, err
@@ -709,12 +724,15 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 		inputsDigest: proposal.InputsDigest, identity: proposal.Bindings, frame: pending.frame}); err != nil {
 		return compiledClaimUnsettled, err
 	}
+	if pending.ahead != nil {
+		return w.holdGrantedAhead(ctx, run, pending, assignment, receipt)
+	}
 	assignmentTip := ChainTip{OID: receipt.AssignmentOID, Branch: proposal.Branch,
 		Kind: MessageAssignment}
 	started, done, err := w.startReturnedClaim(returnedClaimStart{
 		LookupContext: ctx, TaskContext: ctx, Tip: assignmentTip,
 		Assignment: *assignment, ClaimOID: receipt.OID, Held: []NodeSlotLease{pending.lease},
-		VerifiedHead: head,
+		VerifiedHead: head, ClaimsAhead: run.bootstrap.ClaimsAhead,
 	})
 	if done {
 		delete(run.pending, proposal.Task)

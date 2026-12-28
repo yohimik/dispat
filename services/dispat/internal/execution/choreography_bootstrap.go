@@ -53,6 +53,11 @@ type RunBootstrap struct {
 	ReturnCertSHA256     string                       `json:"returnCertSha256"`
 	PinnedInputs         PinnedRunInputs              `json:"pinnedInputs"`
 	TagClosurePacks      []ChoreographyTagPackCarrier `json:"tagClosurePacks,omitempty"`
+	// ClaimsAhead signs that the run's first node admits claims held ahead
+	// (SPEC §28.3). Earlier readers decode the bootstrap without refusing
+	// a field they do not know and ignore it: an earlier node never proposes
+	// such a claim, and a node never proposes one in a run that lacks it.
+	ClaimsAhead bool `json:"claimsAhead,omitempty"`
 }
 
 type ChoreographyBootstrapOptions struct {

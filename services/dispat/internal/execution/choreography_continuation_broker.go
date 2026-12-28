@@ -761,7 +761,7 @@ func (b *FirstNodeBroker) applyAcceptedContinuationLocked(entry *choreographyPen
 			leaseIntentID: admitted.LeaseIntentID, deadlineUTC: receipt.PickupDeadlineUTC}
 	}
 	b.used[task.spec.Budget] += task.spec.Weight
-	b.nodeUsed[admitted.Node] += task.spec.Weight
+	b.chargeNodeClaimLocked(admitted.Node, task, receipt.OID)
 	if admitted.resolvedBindings != nil && b.onClaimAccepted != nil {
 		b.onClaimAccepted(task.spec, *admitted.resolvedBindings)
 	}

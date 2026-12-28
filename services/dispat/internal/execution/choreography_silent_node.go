@@ -52,9 +52,9 @@ func (b *FirstNodeBroker) dischargeEdgeLocked(task *indexedChoreographyTask) {
 	}
 }
 
-func (b *FirstNodeBroker) releaseChoreographyBudgetLocked(task *indexedChoreographyTask, node string) {
+func (b *FirstNodeBroker) releaseChoreographyBudgetLocked(task *indexedChoreographyTask, node, claimOID string) {
 	b.used[task.spec.Budget] -= task.spec.Weight
-	b.nodeUsed[node] -= task.spec.Weight
+	b.releaseNodeClaimLocked(node, task, claimOID)
 	b.budgetReleasedAt = b.choreographyNow()
 }
 

@@ -72,21 +72,24 @@ func (t *claimedTask) takeBackSlot() {
 	t.isSlotHandedOver = false
 }
 
-// hasHandedOverSlot reports whether the continuation owns the task's
-// in-process slot.
+// hasHandedOverSlot reports whether the continuation, or a claim held ahead
+// (worker_claim_ahead.go), owns the task's in-process slot.
 func (t *claimedTask) hasHandedOverSlot() bool {
 	t.slotMu.Lock()
 	defer t.slotMu.Unlock()
 	return t.isSlotHandedOver
 }
 
-// releaseTaskSlot gives back a task goroutine's in-process slot unless its
-// continuation took it over: the continuation's own release or run gives it
-// back then. Either way it wakes the poll to reconsider the slot, before the
-// task's checkout is removed: nothing the next task needs waits for that
-// removal, which a fetch into the same repository can hold up.
+// releaseTaskSlot gives back the in-process slot before checkout removal,
+// unless a continuation or a claim held ahead owns it. Record that release
+// passed under slotMu so a refused claim held ahead knows who returns the
+// slot. Wake the poll in either case so cleanup never delays the next claim.
 func (w *Worker) releaseTaskSlot(task *claimedTask) {
-	if !task.hasHandedOverSlot() {
+	task.slotMu.Lock()
+	task.isSlotReleasePassed = true
+	isHandedOver := task.isSlotHandedOver
+	task.slotMu.Unlock()
+	if !isHandedOver {
 		<-w.slots
 		w.Log.Trace().Str(ChoreographyRunLogField, task.assignment.Run).Str(ChoreographyTaskLogField, task.assignment.Task).
 			Int(ChoreographyAttemptLogField, task.assignment.Attempt).Msg(taskSlotReleasedMessage)

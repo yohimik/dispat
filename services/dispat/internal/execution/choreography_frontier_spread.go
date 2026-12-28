@@ -138,10 +138,26 @@ func (f *ChoreographyFrontier) spreadHead() {
 		f.isHeadPinned = false
 		return
 	}
-	window := min(len(f.ready)-f.head, frontierSpreadProbeLimit)
-	if window <= frontierSpreadSingleNode {
+	if min(len(f.ready)-f.head, frontierSpreadProbeLimit) <= frontierSpreadSingleNode {
 		return
 	}
+	pool := f.sharePool()
+	if len(pool) == frontierSpreadNoShare {
+		return
+	}
+	candidates := make([]frontierShareCandidate, frontierSpreadNoShare, len(pool))
+	for _, position := range pool {
+		candidates = append(candidates, f.shareCandidate(position))
+	}
+	pick := pool[chooseFrontierShare(candidates, f.node, f.shareTakerSince(f.sharePreviousClaim[f.node]))]
+	f.ready[f.head], f.ready[pick] = f.ready[pick], f.ready[f.head]
+}
+
+// sharePool is the queue positions the share is taken over, in its order:
+// the still-ready tasks this node may run among the first
+// frontierSpreadProbeLimit entries, only the prepared ones where any are.
+func (f *ChoreographyFrontier) sharePool() []int {
+	window := min(len(f.ready)-f.head, frontierSpreadProbeLimit)
 	var ready, prepared []int
 	for index := f.head; index < f.head+window; index++ {
 		task := f.tasks[f.ready[index]]
@@ -158,18 +174,10 @@ func (f *ChoreographyFrontier) spreadHead() {
 	if len(prepared) > frontierSpreadNoShare {
 		pool = prepared
 	}
-	if len(pool) == frontierSpreadNoShare {
-		return
-	}
 	slices.SortFunc(pool, func(left, right int) int {
 		return compareFrontierShareCandidates(f.shareCandidate(left), f.shareCandidate(right))
 	})
-	candidates := make([]frontierShareCandidate, frontierSpreadNoShare, len(pool))
-	for _, position := range pool {
-		candidates = append(candidates, f.shareCandidate(position))
-	}
-	pick := pool[chooseFrontierShare(candidates, f.node, f.shareTakerSince(f.sharePreviousClaim[f.node]))]
-	f.ready[f.head], f.ready[pick] = f.ready[pick], f.ready[f.head]
+	return pool
 }
 
 // shareCandidate is the queue entry at position as the share reads it.

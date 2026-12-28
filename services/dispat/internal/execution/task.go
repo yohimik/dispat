@@ -51,6 +51,8 @@ const taskReportTimeout = 30 * time.Second
 
 const (
 	taskTypedExportLogCodeKey                 = "code"
+	taskCommandRefusedLogField                = "commandRefused"
+	taskCommandNotStartedMessage              = "the task's command did not start: the task it waited for left processes not known stopped, or its deadline passed"
 	taskTypedExportLogCategoryKey             = "category"
 	taskTypedExportVerificationFailureMessage = "the task's typed prior exports could not be verified"
 	taskFailedSweepNoOutputs                  = 0
@@ -118,10 +120,19 @@ func (o taskOutcome) releaseCheckout() {
 // Zero seconds is an assignment that states no bound, and the caller's context
 // is then the only one.
 func resolveTaskDeadline(ctx context.Context, seconds int) (context.Context, context.CancelFunc) {
+	return resolveTaskDeadlineFrom(ctx, seconds, time.Time{})
+}
+
+// resolveTaskDeadlineFrom counts the deadline from since, or from now where
+// since is zero.
+func resolveTaskDeadlineFrom(ctx context.Context, seconds int, since time.Time) (context.Context, context.CancelFunc) {
 	if seconds <= 0 {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	if since.IsZero() {
+		return context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	}
+	return context.WithDeadline(ctx, since.Add(time.Duration(seconds)*time.Second))
 }
 
 // runTask materializes the task's checkouts, runs its frame and answers what
@@ -207,14 +218,22 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 				reason: ReasonOutputIdentity}
 		}
 	}
+	if task.isCommandRefused || task.isHeldAhead && ctx.Err() != nil {
+		// No command starts: a claim held ahead of a task whose process
+		// group is not known stopped, or a deadline that passed while it
+		// waited for that task (§28.3).
+		log.Warn().Bool(taskCommandRefusedLogField, task.isCommandRefused).Msg(taskCommandNotStartedMessage)
+		return taskOutcome{status: StatusFailed, failedPart: release.PartInputs}
+	}
 	outcome = w.runFrame(ctx, taskFrameOptions{Task: task, Assignment: assignment,
 		CheckoutRoot: checkout.root, Dir: checkout.Dir(owner, assignment.Package.Dir), Log: log})
 	if !outcome.unsettledEffects {
 		// The command returned and its process group is stopped: a panic
 		// from here on, in the capture or the checks after it, leaves
 		// nothing of the task running in the checkout, so recoverTask
-		// removes it too.
+		// removes it too. A claim held ahead of the task may start now.
 		task.markProcessGroupEnded()
+		w.signalCommandEnd(task)
 	}
 	outcome.strayWrites = checkout.CountStrayWrites(ctx, owner, formatDeclaredPaths(assignment))
 	if outcome.status != StatusSucceeded {

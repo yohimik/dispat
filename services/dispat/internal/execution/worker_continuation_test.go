@@ -511,7 +511,7 @@ func TestContinuationStartsOnlyAfterItsPendingRefIsConfirmed(t *testing.T) {
 	require.NoError(t, os.WriteFile(hook, []byte(workerPickupTestRejectHook), 0o700))
 	receipt := ChoreographyReceipt{OID: fixture.task.claimed, AssignmentOID: fixture.task.tip.OID}
 	started, _, err := fixture.worker.startContinuation(t.Context(), fixture.task.slotLease, receipt,
-		grantedAssignment{assignment: fixture.assignment})
+		grantedAssignment{assignment: fixture.assignment}, false)
 	require.Error(t, err)
 	require.False(t, started)
 	require.False(t, seen.IsSeen(fixture.assignment.Run, fixture.assignment.Task, fixture.assignment.Attempt),

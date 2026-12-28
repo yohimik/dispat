@@ -50,7 +50,7 @@ func (c *Coordinator) PrepareChoreographyBootstrap(ctx context.Context,
 			},
 			CoordinationEndpoint: c.CanonicalEndpoint,
 			ReturnEndpoint:       c.ReturnEndpoint, ReturnCertSHA256: c.ReturnCertSHA256,
-			PinnedInputs: *c.PinnedInputs},
+			PinnedInputs: *c.PinnedInputs, ClaimsAhead: c.IsClaimAheadEnabled()},
 		MaxDocumentBytes: c.Limits.MaxManifestBytes,
 		MaxTagBytes:      c.Limits.MaxPackBytes,
 		TagSources:       sources.TagSources,
@@ -61,6 +61,12 @@ func (c *Coordinator) PrepareChoreographyBootstrap(ctx context.Context,
 	}
 	c.BootstrapOID = oid
 	return nil
+}
+
+// IsClaimAheadEnabled reports whether the first node signs claims held ahead
+// into the bootstrap and admits them. Only compilation enables them.
+func (c *Coordinator) IsClaimAheadEnabled() bool {
+	return DistributionMode(c.Mode) == DistributionCompilation
 }
 
 // BootstrapProtocol is the protocol this first node signs into its run's

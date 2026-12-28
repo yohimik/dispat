@@ -81,7 +81,7 @@ func (b *FirstNodeBroker) settleLosingPickup(ctx context.Context,
 	if _, err := persist.PersistPickupSettlement(ctx, settlement); err != nil {
 		return err
 	}
-	b.releaseChoreographyBudgetLocked(task, pickup.node)
+	b.releaseChoreographyBudgetLocked(task, pickup.node, pickup.claimOID)
 	pickup.settled = choreographyPickupSettlementRecorded
 	pickup.settlementDigest = digest
 	if task.claim == pickup.claimOID {

@@ -316,15 +316,18 @@ type FirstNodeBrokerOptions struct {
 	Members                   []ChoreographyRuntimeNode
 	NodeCapacity              map[string]int
 	Budgets                   map[string]int
-	ResolveInputs             func(context.Context, string) (string, error)
-	ResolveBindings           func(context.Context, string, string) (ChoreographyTaskBindings, error)
-	OnClaimAccepted           func(ChoreographyTaskSpec, ChoreographyTaskBindings)
-	OnFatalBinding            func(error)
-	ValidateJoinReport        func(*NodeReport) error
-	VerifyNodeJoin            func(context.Context, ChoreographyJoinProposal) error
-	OutcomePolicy             ChoreographyOutcomePolicyx
-	Persist                   ChoreographyPersistable
-	CancelResponseDuration    time.Duration
+	// ClaimsAhead is the run's signed bootstrap field that admits claims
+	// held ahead (choreography_claim_ahead_broker.go).
+	ClaimsAhead            bool
+	ResolveInputs          func(context.Context, string) (string, error)
+	ResolveBindings        func(context.Context, string, string) (ChoreographyTaskBindings, error)
+	OnClaimAccepted        func(ChoreographyTaskSpec, ChoreographyTaskBindings)
+	OnFatalBinding         func(error)
+	ValidateJoinReport     func(*NodeReport) error
+	VerifyNodeJoin         func(context.Context, ChoreographyJoinProposal) error
+	OutcomePolicy          ChoreographyOutcomePolicyx
+	Persist                ChoreographyPersistable
+	CancelResponseDuration time.Duration
 	// DecisionDuration bounds an unstored decision on a task. Without it
 	// or Clock there is no decision wait.
 	DecisionDuration time.Duration
@@ -485,6 +488,11 @@ type FirstNodeBroker struct {
 	tasks                  map[string]*indexedChoreographyTask
 	nodeCaps               map[string]int
 	nodeUsed               map[string]int
+	// claimsAhead is whether the run admits claims held ahead, and
+	// claimsHeldAhead each node's claim counted apart from its capacity
+	// (choreography_claim_ahead_broker.go).
+	claimsAhead     bool
+	claimsHeldAhead map[string]choreographyClaimAhead
 	// shareClaimCount numbers the admitted claims in ledger order, and
 	// shareLastClaim holds each node's latest: the share leaves out a node
 	// held up by a long task (SPEC §28.3).
@@ -579,7 +587,8 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 		draining:  make(map[string]bool),
 		firstNode: opts.FirstNode, tasks: make(map[string]*indexedChoreographyTask, len(opts.Tasks)),
 		nodeCaps: make(map[string]int, len(opts.NodeCapacity)), nodeUsed: make(map[string]int),
-		budgets: make(map[string]int, len(opts.Budgets)), used: make(map[string]int),
+		claimsAhead: opts.ClaimsAhead,
+		budgets:     make(map[string]int, len(opts.Budgets)), used: make(map[string]int),
 		resolveInputs: opts.ResolveInputs, resolveBindings: opts.ResolveBindings,
 		onClaimAccepted:    opts.OnClaimAccepted,
 		onFatalBinding:     opts.OnFatalBinding,
@@ -826,7 +835,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 				// it in the ledger and before any after it.
 				b.noteShareClaimLocked(task, p.Node)
 				b.used[task.spec.Budget] += task.spec.Weight
-				b.nodeUsed[p.Node] += task.spec.Weight
+				b.chargeNodeClaimLocked(p.Node, task, old.OID)
 			}
 			b.mu.Unlock()
 		}
@@ -958,7 +967,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	if b.used[task.spec.Budget]+task.spec.Weight > b.budgets[task.spec.Budget] {
 		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalBudgetCapacity)
 	}
-	if b.nodeUsed[p.Node]+task.spec.Weight > b.nodeCaps[p.Node] {
+	if b.nodeUsed[p.Node]+task.spec.Weight > b.nodeCaps[p.Node] && !b.isClaimAheadAdmissibleLocked(p.Node, task.spec.Weight) {
 		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalNodeCapacity)
 	}
 	if !judged {
@@ -1095,7 +1104,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			leaseIntentID: p.LeaseIntentID, deadlineUTC: receipt.PickupDeadlineUTC}
 	}
 	b.used[task.spec.Budget] += task.spec.Weight
-	b.nodeUsed[p.Node] += task.spec.Weight
+	b.chargeNodeClaimLocked(p.Node, task, receipt.OID)
 	b.noteMemberActivityLocked(p.Node)
 	if judged && !verdict.IsAtHead() {
 		b.logLaterHeadAdmission(p, verdict)
@@ -1614,7 +1623,7 @@ func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecis
 	if decisionOID == choreographyBrokerAbsentState {
 		return fmt.Errorf(choreographyBrokerPersistenceReturnedNoDecisionCommitError)
 	}
-	b.releaseChoreographyBudgetLocked(task, task.owner)
+	b.releaseChoreographyBudgetLocked(task, task.owner, task.claim)
 	b.wakeBudgetWaiters()
 	task.claim, task.cancel, task.result, task.owner = choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState, choreographyBrokerAbsentState
 	task.tip = decisionOID
@@ -1664,8 +1673,8 @@ func (b *FirstNodeBroker) AcceptLocalOutcome(ctx context.Context, outcome Choreo
 		return err
 	}
 	task.terminal, task.succeeded, task.tip = choreographyBrokerTaskTerminal, outcome.Succeeded, decisionOID
+	b.releaseChoreographyBudgetLocked(task, outcome.Node, outcome.ClaimOID)
 	task.claim = choreographyBrokerAbsentState
-	b.releaseChoreographyBudgetLocked(task, outcome.Node)
 	if err := b.applyLandedPackageOutcome(choreographyBrokerAbsentState, task, outcome.PackageOutcome); err != nil {
 		return err
 	}

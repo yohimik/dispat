@@ -462,6 +462,11 @@ type returnedClaimStart struct {
 	// start uses it only where it is exactly the checkout the assignment
 	// names, and removes it otherwise.
 	Ahead *checkoutAhead
+	// DeadlineFrom, IsCommandRefused and ClaimsAhead pass to
+	// claimedTaskStart.
+	DeadlineFrom     time.Time
+	IsCommandRefused bool
+	ClaimsAhead      bool
 }
 
 func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, error) {
@@ -519,7 +524,9 @@ func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, err
 		// command must inherit the serving run's context instead, or the
 		// successful claim cancels its own materialization immediately.
 		started, err := w.startClaimedTaskWith(claimedTaskStart{Context: taskCtx, Tip: tip,
-			Assignment: assignment, Claimed: claim, Held: held, Ahead: ahead})
+			Assignment: assignment, Claimed: claim, Held: held, Ahead: ahead,
+			DeadlineFrom: request.DeadlineFrom, IsCommandRefused: request.IsCommandRefused,
+			ClaimsAhead: request.ClaimsAhead})
 		if started {
 			ahead = nil
 		}
@@ -1003,5 +1010,10 @@ func (w *Worker) settleClaimedNodeSlot(ctx context.Context, task *claimedTask, e
 		return err
 	}
 	task.slotSettled = workerReturnSlotSettled
+	if task.claimsAhead && task.isSlotHandedOver {
+		// The hand-over ended with this lease: the task that took its
+		// weight over may now have a claim held ahead of it.
+		w.notifyFeed()
+	}
 	return nil
 }

@@ -213,7 +213,7 @@ func startContinuationIn(t *testing.T, fixture workerPickupFixture, assignment A
 	started, _, err := worker.startContinuation(t.Context(), fixture.task.slotLease,
 		ChoreographyReceipt{OID: fixture.task.claimed, AssignmentOID: fixture.task.tip.OID},
 		grantedAssignment{assignment: assignment, ahead: ahead,
-			head: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
+			head: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}}, false)
 	require.NoError(t, err)
 	require.True(t, started)
 	worker.running.Wait()

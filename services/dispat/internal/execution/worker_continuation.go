@@ -215,7 +215,7 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 	run := w.compiledRuns[finished.assignment.Run]
 	if ctx.Err() != nil || run == nil || run.joining || run.frontier == nil || run.isQuarantined ||
 		run.interpreted != nil || run.claimRefresh != nil || run.membershipEpoch == compiledMissingIdentity ||
-		run.channel == nil || !w.isStateOwned() {
+		run.channel == nil || !w.isStateOwned() || finished.hasHandedOverAheadSlot() {
 		return nil, nil
 	}
 	if _, ok := run.channel.client.(workerContinuationReturnx); !ok {
@@ -552,7 +552,7 @@ func (w *Worker) startGrantedAssignment(ctx context.Context, run *workerCompiled
 	// The start takes the checkout: one it does not start from is removed by
 	// it, and a later start makes its own.
 	granted.ahead, pending.checkout = pending.checkout, nil
-	started, done, err := w.startContinuation(ctx, pending.lease, receipt, granted)
+	started, done, err := w.startContinuation(ctx, pending.lease, receipt, granted, run.bootstrap.ClaimsAhead)
 	if done {
 		delete(run.pending, proposal.Task)
 	}
@@ -589,13 +589,13 @@ func verifyContinuationAssignment(run *workerCompiledRun, pending *workerCompile
 // startContinuation starts a verified continuation exactly as any returned
 // claim: startReturnedClaim confirms the pending ref before any command.
 func (w *Worker) startContinuation(ctx context.Context, lease NodeSlotLease, receipt ChoreographyReceipt,
-	granted grantedAssignment) (bool, bool, error) {
+	granted grantedAssignment, claimsAhead bool) (bool, bool, error) {
 	assignment := granted.assignment
 	return w.startReturnedClaim(returnedClaimStart{
 		LookupContext: ctx, TaskContext: ctx,
 		Tip:        ChainTip{OID: receipt.AssignmentOID, Branch: assignment.Branch, Kind: MessageAssignment},
 		Assignment: assignment, ClaimOID: receipt.OID, Held: []NodeSlotLease{lease},
-		VerifiedHead: granted.head, Ahead: granted.ahead,
+		VerifiedHead: granted.head, Ahead: granted.ahead, ClaimsAhead: claimsAhead,
 	})
 }
 

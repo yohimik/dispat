@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+// Claims held ahead (SPEC §28.2, §28.3). In a compilation run whose
+// bootstrap signs them, a node whose capacity is all held by running
+// commands may propose one claim more and start its command as soon as one
+// of those commands ends. The proposal is an ordinary one, so the first node
+// tells it apart only by its capacity: a claim the node's admitted capacity
+// does not hold is admitted as held ahead where no claim of that node is held
+// ahead already and a claim of that node of at least its weight is charged on
+// its capacity. Such a claim is counted apart until the first release of
+// another claim of the node of at least its weight; it is then charged on the
+// weight that release frees. The charge on a node's capacity therefore never
+// exceeds it, at every ledger position, and every reader that replays the
+// ledger rebuilds the same charges. The run budget is checked as for any
+// claim.
+
+const (
+	choreographyClaimAheadNodeLogField    = "node"
+	choreographyClaimAheadAdmittedMessage = "claim admitted ahead of the node's running task; counted apart until the node's next release"
+)
+
+// choreographyClaimAhead is the claim of a node counted apart from its
+// capacity: the task and claim commit it names and its weight.
+type choreographyClaimAhead struct {
+	task   string
+	claim  string
+	weight int
+}
+
+// isClaimAheadAdmissibleLocked answers whether a claim of weight by node
+// that its admitted capacity does not hold may be admitted as held ahead.
+func (b *FirstNodeBroker) isClaimAheadAdmissibleLocked(node string, weight int) bool {
+	if !b.claimsAhead || b.nodeUsed[node] > b.nodeCaps[node] {
+		return false
+	}
+	if _, held := b.claimsHeldAhead[node]; held {
+		return false
+	}
+	for _, task := range b.tasks {
+		if task.owner == node && task.claim != choreographyBrokerAbsentState && task.spec.Weight >= weight {
+			return true
+		}
+	}
+	return false
+}
+
+// chargeNodeClaimLocked charges an admitted claim on its node: on the node's
+// capacity where it fits, and otherwise apart, as the node's claim held
+// ahead, which the caller has found admissible.
+func (b *FirstNodeBroker) chargeNodeClaimLocked(node string, task *indexedChoreographyTask, claim string) {
+	if b.nodeUsed[node]+task.spec.Weight <= b.nodeCaps[node] {
+		b.nodeUsed[node] += task.spec.Weight
+		return
+	}
+	if b.claimsHeldAhead == nil {
+		b.claimsHeldAhead = make(map[string]choreographyClaimAhead)
+	}
+	b.claimsHeldAhead[node] = choreographyClaimAhead{task: task.spec.Task, claim: claim, weight: task.spec.Weight}
+	b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, task.spec.Task).
+		Str(choreographyClaimAheadNodeLogField, node).Msg(choreographyClaimAheadAdmittedMessage)
+}
+
+// releaseNodeClaimLocked releases a claim's charge on its node. The node's
+// claim held ahead frees nothing of its capacity when it is released itself,
+// and takes over the weight that the release of another claim of the node
+// of at least its weight frees.
+func (b *FirstNodeBroker) releaseNodeClaimLocked(node string, task *indexedChoreographyTask, claim string) {
+	ahead, held := b.claimsHeldAhead[node]
+	switch {
+	case held && ahead.task == task.spec.Task && ahead.claim == claim:
+		delete(b.claimsHeldAhead, node)
+	case held && task.spec.Weight >= ahead.weight:
+		delete(b.claimsHeldAhead, node)
+		b.nodeUsed[node] -= task.spec.Weight - ahead.weight
+	default:
+		b.nodeUsed[node] -= task.spec.Weight
+	}
+}
