@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -329,6 +330,8 @@ func TestNoClaimExpiryClassifiesOnlyBrokerLockedProgress(t *testing.T) {
 				{Name: "late", CoordinationEndpoint: fixture.endpoint.endpoint,
 					IdentityPublicKey: base64.RawURLEncoding.EncodeToString(public), LateJoin: true}}}
 		opts.JoinPolicy = policy
+		clk := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Now().UTC()}})
+		opts.Clock = clk
 		persist.opts.JoinPolicy = policy
 		broker, err := NewFirstNodeBroker(opts)
 		require.NoError(t, err)
@@ -355,13 +358,25 @@ func TestNoClaimExpiryClassifiesOnlyBrokerLockedProgress(t *testing.T) {
 				OS: "linux", Arch: "amd64", Capacity: 1,
 				AuthorityID: "22222222222222222222222222222222", GitVersion: "git"}}
 		require.NoError(t, SignChoreographyJoinProposal(&join, private))
+		deadline, err := time.Parse(choreographyAdmissionTimeFormat, broker.admissionDeadlineUTC)
+		require.NoError(t, err)
+		window := time.Duration(policy.AdmissionDurationSeconds) * time.Second
+		// Join 500 ms after the signed start. At the original deadline,
+		// exactly 500 ms of this node's own admission window remain.
+		clk.Advance(clk.Until(deadline.Add(-window + 500*time.Millisecond)))
+		joinedDeadline := clk.Now().Add(window)
 		joined, err := broker.AdmitNode(t.Context(), join)
 		require.NoError(t, err)
 		require.True(t, joined.Accepted)
-		waitForFixtureAdmissionDeadline(t, broker.admissionDeadlineUTC)
+		clk.Advance(clk.Until(deadline))
 		requireNoClaimDisposition(t, broker.ExpireUnclaimed(t.Context(), fixture.spec.Task),
 			choreographyNoClaimDispositionEligible)
 		require.False(t, broker.tasks[fixture.spec.Task].terminal)
+		t.Run("silent join expires after its own window", func(t *testing.T) {
+			clk.Advance(clk.Until(joinedDeadline.Add(time.Nanosecond)))
+			require.NoError(t, broker.ExpireUnclaimed(t.Context(), fixture.spec.Task))
+			require.True(t, broker.tasks[fixture.spec.Task].terminal)
+		})
 	})
 	t.Run("signed inert terminal already won", func(t *testing.T) {
 		_, persist, _, spec := newChoreographyLedgerFixtureWithSettings(t,
