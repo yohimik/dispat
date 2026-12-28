@@ -5814,6 +5814,15 @@ dtStep[{tick_, deadlines_, outcome_}, {event_, task_, kind_}, rule_] := Which[
       "clear all kinds", ReplacePart[deadlines, task -> dtIdle],
       _, ReplacePart[deadlines, {task, kind} -> Infinity]], outcome},
   True, {tick, deadlines, outcome}];
+(* A signed dependency of the named task establishes the proposal's stale
+   refusal only when it follows the proposal's bound ledger position. The
+   traces separate durability checkpoints with ticks; storedAt is when the
+   proof's event became durable, not when a receipt was requested or read. *)
+dtStep[{tick_, deadlines_, outcome_}, {"dependency evidence", task_, kind_, storedAt_, bound_, dependency_}, _] :=
+  If[outcome === "admitting" && IntegerQ[deadlines[[task, kind]]] &&
+      bound < dependency && deadlines[[task, kind]] - dtWindow < storedAt <= tick,
+    {tick, ReplacePart[deadlines, {task, kind} -> Infinity], outcome},
+    {tick, deadlines, outcome}];
 dtTrace[events_, rule_ : "spec"] := FoldList[dtStep[#1, #2, rule] &, dtInitial, events];
 dtFinish[events_, rule_ : "spec"] := Last[dtTrace[events, rule]];
 dtFailA = {"store failed", 1, dtClaim};
@@ -5910,6 +5919,24 @@ requireTrue["decision wait, negative control: treating an old same-kind lookup o
     dtFinish[events] === {1 + dtWindow, {{Infinity, Infinity, 1 + dtWindow}, dtIdle}, "decision timeout"} &&
     dtFinish[events, "settle on old receipt"] === {1 + dtWindow, dtNoWaits, "admitting"}],
     {event, {"old receipt lookup", "old receipt replay"}}]];
+
+requireTrue["decision wait: only a fresh dependency that determines the exact stale refusal settles its wait",
+  And @@ Table[With[{failure = {"store failed", 1, kind},
+    fresh = {"dependency evidence", 1, kind, 2, 1, 2},
+    undetermined = {"dependency evidence", 1, kind, 2, 2, 2},
+    older = {"dependency evidence", 1, kind, 0, 1, 2}},
+    With[{history = {dtTick, failure, dtTick},
+      pending = {ReplacePart[dtIdle, kind -> 1 + dtWindow], dtIdle}},
+      dtFinish[Join[history, {fresh}, dtSilence]] === {2 + dtWindow, dtNoWaits, "admitting"} &&
+      dtFinish[Join[history, dtSilence]] === {1 + dtWindow, pending, "decision timeout"} &&
+      dtFinish[Join[history, {undetermined}, dtSilence]] === {1 + dtWindow, pending, "decision timeout"} &&
+      dtFinish[Join[history, {older}, dtSilence]] === {1 + dtWindow, pending, "decision timeout"}]],
+    {kind, {dtClaim, dtContinuation}}] &&
+  With[{history = {dtTick, dtFailA, dtFailB, dtFailResultA, dtTick,
+      {"dependency evidence", 1, dtClaim, 2, 1, 2}},
+    pending = {{Infinity, Infinity, 1 + dtWindow}, {1 + dtWindow, Infinity, Infinity}}},
+    dtFinish[history] === {2, pending, "admitting"} &&
+    dtFinish[Join[history, dtSilence]] === {1 + dtWindow, pending, "decision timeout"}]];
 
 (* Same-checkout retirement (§§28.4, 28.6, vector 68). The retained
    journal, gate and authenticated identities name one stopped generation,

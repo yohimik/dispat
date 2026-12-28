@@ -11510,8 +11510,10 @@ In every mode that stall is bounded. The first failed store of a decision on a C
 starts a deadline for that task and decision kind at `execution.timeouts.decision` after the failure. Further failures
 of the same kind for that task leave its deadline in place. Only a newly durable decision of the same kind for the same task clears the deadline. This includes a store
 first reported as failed whose durability a later lookup establishes. A reply or replay of a decision already
-durable before the operation that first started the wait leaves the deadline in place. The first node ends
-the run as a failure at the earliest outstanding deadline if the run still admits claims.
+durable before the operation that first started the wait leaves the deadline in place.
+A dependency event of that task that becomes durable after the wait begins counts as a newly durable decision
+of the proposal's kind where the event establishes the exact waiting proposal's stale refusal.
+The first node ends the run as a failure at the earliest outstanding deadline if the run still admits claims.
 The orchestrator cannot certify a peer's actual free local slots from a timestamp: the peer enforces and
 attests its own cross-run limit. A failed attempt is not a logical terminal failure until its retry/exhaustion
 decision is durable. First-node local work uses the same broker rules.

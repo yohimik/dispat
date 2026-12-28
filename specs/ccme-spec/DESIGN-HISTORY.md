@@ -2969,6 +2969,17 @@ clearing it for another task or kind, or treating a same-kind replay as fresh ca
 within a single in-flight storage operation and restart behavior follow their own rules. The block passes in Mathics
 10.0.1 and has not been run in Wolfram.
 
+## 2026-12-28: A durable dependency can settle a decision wait
+
+Section 28.3 already lets the ledger determine an exact stale refusal without a separate refusal event. A
+store failure can open a decision wait and a later signed no-claim terminal can make the waiting Claim stale.
+When the dependency event becomes durable after the wait begins and determines the exact refusal, it is the
+fresh decision for that wait, even if the node sends no further request.
+
+The check behind vector 67 uses a Claim and a continuation Claim, with evidence that either follows the
+proposal's bound ledger position or leaves it undecided. It also checks evidence durable before the wait and
+preserves the independent deadlines of another task and another kind.
+
 ## 2026-12-27: Retire a stopped checkout after reconciliation
 
 A run may stop without its normal signed seal and leave its checkout unable to plan again. Sections 28.4 and 28.6
