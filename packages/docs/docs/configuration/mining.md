@@ -512,5 +512,9 @@ What needs you:
   the folder, and keep them until you have checked each hash on the chain. A replaced file left without its
   `.pending` file is removed with a warning on the next operation.
 
+For a pending nonce, each budget scope reserves the highest gas ceiling and the highest payment value it authorized
+across the signed transactions at that nonce. A cheaper replacement keeps both reservations because an earlier
+transaction can still be mined.
+
 One key on two machines works, but each nonce one machine loses to the other ends that machine's operation with the
 error above. Use one machine per key.

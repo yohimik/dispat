@@ -175,7 +175,7 @@ func (c *Client) signAndSend(ctx context.Context, s signing) (string, error) {
 	if ceiling.Cmp(c.cfg.MaximumGasWei) > 0 {
 		return "", errors.New(gasCapError)
 	}
-	if err = c.reserve(ctx, s.path, expenditure{Gas: ceiling, Reward: tx.Value(), LastTransaction: tx.Hash()}, replaced); err != nil {
+	if err = c.reserve(ctx, s.path, transactionCharge(tx), s.over); err != nil {
 		return "", err
 	}
 	record := s.over

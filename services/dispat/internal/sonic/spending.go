@@ -32,6 +32,55 @@ type spendingLimit struct {
 type expenditure struct {
 	Gas, Reward     *big.Int
 	LastTransaction common.Hash
+	LastNonce       *nonceCharge `json:",omitempty"`
+}
+
+type nonceCharge struct {
+	Nonce       uint64
+	Anchor      common.Hash
+	Gas, Reward *big.Int
+}
+
+func transactionCharge(tx *types.Transaction) expenditure {
+	gas, reward := gasCeiling(tx), tx.Value()
+	return expenditure{
+		Gas: gas, Reward: reward, LastTransaction: tx.Hash(),
+		LastNonce: &nonceCharge{Nonce: tx.Nonce(), Anchor: tx.Hash(), Gas: gas, Reward: reward},
+	}
+}
+
+// chargeAt finds the portion already assigned to this nonce in this scope.
+// Older journals identify the last charged transaction by hash alone.
+func (total expenditure) chargeAt(record *pendingRecord) *nonceCharge {
+	if record == nil {
+		return nil
+	}
+	if last := total.LastNonce; last != nil {
+		if last.Nonce == record.nonce() {
+			for _, candidate := range record.all() {
+				if candidate.tx.Hash() == last.Anchor {
+					return last
+				}
+			}
+		}
+		return nil
+	}
+	for _, candidate := range record.all() {
+		if candidate.tx.Hash() == total.LastTransaction {
+			return transactionCharge(candidate.tx).LastNonce
+		}
+	}
+	return nil
+}
+
+func (total expenditure) hasValidTotals() bool {
+	if total.Gas == nil || total.Reward == nil || total.Gas.Sign() < 0 || total.Reward.Sign() < 0 {
+		return false
+	}
+	last := total.LastNonce
+	return last == nil || (last.Gas != nil && last.Reward != nil &&
+		last.Gas.Sign() >= 0 && last.Reward.Sign() >= 0 &&
+		last.Gas.Cmp(total.Gas) <= 0 && last.Reward.Cmp(total.Reward) <= 0)
 }
 
 // WithBudget bounds signing across the whole run for a client or job for a miner.
@@ -42,10 +91,11 @@ func WithBudget(ctx context.Context, scope string, rewardWei *big.Int) context.C
 
 // reserve is called inside the signer's cross-process lock. Charge the worst
 // case before broadcasting, retaining that ceiling after ambiguous failures.
-// A transaction that replaces another at its nonce, of which at most one is
-// mined, is charged instead of the replaced one when that was the scope's last
-// charge, so the scope counts the nonce once.
-func (c *Client) reserve(ctx context.Context, path string, charge expenditure, replaced *types.Transaction) error {
+// Only one transaction at a nonce can mine. While the nonce is pending, retain
+// the highest gas and reward ceilings reserved at that nonce in this scope.
+// Keep those ceilings in the budget file because it is written before the
+// pending journal and can survive a crash that leaves older signed bytes there.
+func (c *Client) reserve(ctx context.Context, path string, charge expenditure, record *pendingRecord) error {
 	limit, ok := ctx.Value(spendingKey{}).(spendingLimit)
 	if !ok {
 		return nil
@@ -54,19 +104,28 @@ func (c *Client) reserve(ctx context.Context, path string, charge expenditure, r
 		return errors.New(unscopedSpendingError)
 	}
 	addsReward := charge.Reward.Sign() > 0
+	if record != nil {
+		// The current bytes bind the charge to this pending history even if
+		// signing succeeds and the process exits before journaling the replacement.
+		charge.LastNonce.Anchor = record.current.tx.Hash()
+	}
 	filename := path + "." + crypto.Keccak256Hash([]byte(limit.scope)).Hex() + ".budget"
 	data, err := os.ReadFile(filename)
 	if err == nil {
 		var total expenditure
-		if json.Unmarshal(data, &total) != nil || total.Gas == nil || total.Reward == nil || total.Gas.Sign() < 0 || total.Reward.Sign() < 0 {
+		if json.Unmarshal(data, &total) != nil || !total.hasValidTotals() {
 			return errors.New(invalidSpendingJournal)
 		}
 		if total.LastTransaction == charge.LastTransaction {
 			return nil
 		}
-		if replaced != nil && total.LastTransaction == replaced.Hash() {
-			total.Gas = maxBig(new(big.Int).Sub(total.Gas, gasCeiling(replaced)), new(big.Int))
-			total.Reward = maxBig(new(big.Int).Sub(total.Reward, replaced.Value()), new(big.Int))
+		if prior := total.chargeAt(record); prior != nil {
+			charge.LastNonce.Gas = maxBig(charge.Gas, prior.Gas)
+			charge.LastNonce.Reward = maxBig(charge.Reward, prior.Reward)
+			total.Gas = maxBig(new(big.Int).Sub(total.Gas, prior.Gas), new(big.Int))
+			total.Reward = maxBig(new(big.Int).Sub(total.Reward, prior.Reward), new(big.Int))
+			charge.Gas = charge.LastNonce.Gas
+			charge.Reward = charge.LastNonce.Reward
 		}
 		charge.Gas = new(big.Int).Add(charge.Gas, total.Gas)
 		charge.Reward = new(big.Int).Add(charge.Reward, total.Reward)

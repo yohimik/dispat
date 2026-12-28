@@ -577,7 +577,7 @@ func (c *Client) replace(ctx context.Context, record *pendingRecord, key *ecdsa.
 		c.cfg.Log.Warn().Str("transaction", old.Hash().Hex()).Uint64("nonce", old.Nonce()).Str("feeCapWei", old.GasFeeCap().String()).Msg(unaffordableMessage)
 		return nil
 	}
-	if err := c.reserve(ctx, record.path, expenditure{Gas: gasCeiling(next), Reward: next.Value(), LastTransaction: next.Hash()}, old); err != nil {
+	if err := c.reserve(ctx, record.path, transactionCharge(next), record); err != nil {
 		c.cfg.Log.Warn().Err(err).Str("transaction", old.Hash().Hex()).Uint64("nonce", old.Nonce()).Msg(unaffordableMessage)
 		return nil
 	}
