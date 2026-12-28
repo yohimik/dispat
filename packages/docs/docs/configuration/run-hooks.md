@@ -30,7 +30,7 @@ All seven hooks receive `DISPAT_STAGE` naming the hook and the
 [run outcome listing](../reference/environment.md#run-outcome-data). This data reports which packages published,
 failed, were skipped, or were never planned to release. `run.beforeAll` fires before any outcome exists.
 
-## Release and step commands
+## Release and step commands {#they-belong-to-dispat-release}
 
 A regular `dispat release` runs the hooks for the operations it performs. The single-repository
 [step commands](../reference/releasing/steps.md) have no run hooks. In a centrally configured fleet, a standalone
