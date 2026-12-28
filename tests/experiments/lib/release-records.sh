@@ -5,13 +5,34 @@ operation=$1
 
 # Only the published campaign uses the bounded release-runner settings.
 # The same effective inputs go into prepare's fingerprints and each sweep.
-export EXPERIMENTS_BUILD_WORKLOAD=${EXPERIMENTS_BUILD_WORKLOAD:-llvm}
-export EXPERIMENTS_BUILD_PROFILE=${EXPERIMENTS_BUILD_PROFILE:-smoke}
-export EXPERIMENTS_BUILD_TIMEOUT=${EXPERIMENTS_BUILD_TIMEOUT:-40m}
-export EXPERIMENTS_BUILD_JOBS=${EXPERIMENTS_BUILD_JOBS:-2}
-export EXPERIMENTS_BUILD_CPUS=${EXPERIMENTS_BUILD_CPUS:-4}
-export EXPERIMENTS_BUILD_REPETITIONS=${EXPERIMENTS_BUILD_REPETITIONS:-1}
-export EXPERIMENTS_MODES_REPETITIONS=${EXPERIMENTS_MODES_REPETITIONS:-3}
+export EXPERIMENTS_BUILD_WORKLOAD=${EXPERIMENTS_BUILD_WORKLOAD-llvm}
+export EXPERIMENTS_BUILD_PROFILE=${EXPERIMENTS_BUILD_PROFILE-smoke}
+export EXPERIMENTS_BUILD_TIMEOUT=${EXPERIMENTS_BUILD_TIMEOUT-40m}
+export EXPERIMENTS_BUILD_JOBS=${EXPERIMENTS_BUILD_JOBS-2}
+export EXPERIMENTS_BUILD_CPUS=${EXPERIMENTS_BUILD_CPUS-4}
+export EXPERIMENTS_BUILD_REPETITIONS=${EXPERIMENTS_BUILD_REPETITIONS-1}
+export EXPERIMENTS_MODES_REPETITIONS=${EXPERIMENTS_MODES_REPETITIONS-3}
+case "$operation" in
+  prepare|release|modes|builds)
+    export EXPERIMENTS_DISPAT_VERSION=${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:?the planned Alpine version is required}
+    ;;
+esac
+case "$operation" in
+  prepare|builds)
+    : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required}"
+    : "${EXPERIMENTS_BUILD_PROFILE:?EXPERIMENTS_BUILD_PROFILE is required}"
+    : "${EXPERIMENTS_BUILD_TIMEOUT:?EXPERIMENTS_BUILD_TIMEOUT is required}"
+    : "${EXPERIMENTS_BUILD_JOBS:?EXPERIMENTS_BUILD_JOBS is required}"
+    : "${EXPERIMENTS_BUILD_CPUS:?EXPERIMENTS_BUILD_CPUS is required}"
+    : "${EXPERIMENTS_BUILD_REPETITIONS:?EXPERIMENTS_BUILD_REPETITIONS is required}"
+    ;;
+esac
+case "$operation" in
+  prepare|modes)
+    : "${EXPERIMENTS_MODES_REPETITIONS:?EXPERIMENTS_MODES_REPETITIONS is required}"
+    ;;
+esac
+
 ROOT=$(git rev-parse --show-toplevel)
 version=${DISPAT_NEW_VERSION:?the planned experiments version is required}
 case "$version" in
@@ -33,7 +54,6 @@ inspection() {
 
 case "$operation" in
   prepare)
-    export EXPERIMENTS_DISPAT_VERSION=${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:?the planned Alpine version is required}
     alpine="yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
     docker pull --platform linux/amd64 "$alpine"
     image=$(inspection '{{.Id}}' "$alpine")
@@ -62,7 +82,6 @@ case "$operation" in
       3) ;;
       *) exit "$status" ;;
     esac
-    export EXPERIMENTS_DISPAT_VERSION=${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:?the planned Alpine version is required}
     export EXPERIMENTS_PREPARED_IMAGE_ID=${DISPAT_OUTPUT_EXPERIMENTS_COMMON_IMAGE_ID:?the common experiment image was not prepared}
     mkdir -p "$directory"
     EXPERIMENTS_ARTIFACTS=$(mktemp -d "$directory/$operation.XXXXXXXX")
@@ -75,21 +94,53 @@ case "$operation" in
         expected=$(package_exec cells | awk 'NF == 2 { print $1 "-" $2 } NF == 3 { print $1 "-" $3 "-" $2 }')
         sweep=experiments
         image=dispat-experiments
+        cell_pattern='*'
+        cell_output=REPORT_EXPERIMENTS
         ;;
       modes)
         expected=$(package_exec mode-cells | awk 'NF == 2 { print $1 ":" $2 }')
         sweep=mode-experiments
         image=dispat-experiments-modes
+        cell_pattern='modes-*'
+        cell_output=REPORT_MODE_EXPERIMENTS
         ;;
       builds)
-        expected=$(package_exec build-cells | awk -v repetitions="${EXPERIMENTS_BUILD_REPETITIONS:-1}" \
+        expected=$(package_exec build-cells | awk -v repetitions="$EXPERIMENTS_BUILD_REPETITIONS" \
           'NF == 2 { for (r = 1; r <= repetitions; r++) print $1 ":" $2 ":" r }')
         sweep=build-experiments
-        image="dispat-experiments-${EXPERIMENTS_BUILD_WORKLOAD:?the campaign workload is required}"
+        image="dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD"
+        cell_pattern="$EXPERIMENTS_BUILD_WORKLOAD-*"
+        cell_output=REPORT_BUILD_EXPERIMENTS
         ;;
     esac
+    alpine="yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
+    case "$operation" in
+      release) printf 'running the release experiments against %s\n' "$alpine" ;;
+      modes) printf 'running the mode experiments against %s\n' "$alpine" ;;
+      builds) printf 'running the %s %s build experiments against %s\n' \
+        "$EXPERIMENTS_BUILD_WORKLOAD" "$EXPERIMENTS_BUILD_PROFILE" "$alpine" ;;
+    esac
     started=$(date -u +%FT%TZ)
-    package_exec "$sweep"
+    campaign_status=0
+    package_exec "$sweep" || campaign_status=$?
+    if [ "$operation" = release ]; then
+      package_exec summary || true
+    fi
+    # Export an inventory for diagnostics even when the campaign fails. The
+    # archive writer below is reached only after a successful sweep.
+    cells=$(find "$EXPERIMENTS_ARTIFACTS" -mindepth 2 -maxdepth 2 -type f \
+      -path "$EXPERIMENTS_ARTIFACTS/$cell_pattern/verdict.json" \
+      | sed 's|/verdict\.json$||; s|.*/||' \
+      | awk '/^[a-z0-9][a-z0-9_-]*$/' \
+      | LC_ALL=C sort \
+      | paste -sd ' ' -)
+    output_status=0
+    printf '%s=%s\n' "$cell_output" "$cells" >> "$DISPAT_OUTPUT" || output_status=$?
+    if [ "$operation" = release ]; then
+      printf 'REPORT_EXPERIMENTS_VERSION=%s\n' "$EXPERIMENTS_DISPAT_VERSION" >> "$DISPAT_OUTPUT" || output_status=$?
+    fi
+    [ "$campaign_status" -eq 0 ] || exit "$campaign_status"
+    [ "$output_status" -eq 0 ] || exit "$output_status"
     records stage "$directory" "$operation" "$EXPERIMENTS_ARTIFACTS" "$(inspection '{{.Id}}' "$image")" \
       "$started" "$(date -u +%FT%TZ)" "$expected"
     ;;

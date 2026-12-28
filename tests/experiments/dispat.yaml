@@ -157,28 +157,26 @@ scripts:
       experiment_cache_write "$ARTIFACTS" "$image" "$expected"
     fi
     exit "$rc"
-  # The table over whatever the cells recorded, through the same verb the
-  # site's report reads them with, so a job summary and the published page
-  # are one renderer over one set of records.
-  #
-  # A build of Dockerfile.gotest like every other gate, which means it
-  # reads the repository's own coverage/experiments through the build
-  # context: EXPERIMENTS_ARTIFACTS moves where the cells write, and a
-  # summary of a folder outside the checkout is a `testreport experiments`
-  # away rather than this script's business.
+  # Both summary paths use the testreport renderer. The release gives it its
+  # own campaign folder, while the standalone summary uses coverage/experiments.
   summary-export: dispat:build
   summary: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
-    dispat exec summary-export --for pkg:experiments --in pkg:experiments
-    cat "$ROOT/coverage/experiments.md"
-    # The heading is the step summary's alone: a terminal already knows
-    # what it just asked for, and a summary page is a wall of other
-    # sections.
+    ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
+    if [ "$ARTIFACTS" = "$ROOT/coverage/experiments" ]; then
+      dispat exec summary-export --for pkg:experiments --in pkg:experiments
+      table=$(cat "$ROOT/coverage/experiments.md")
+    else
+      dispat exec mode-image --for pkg:experiments --in pkg:experiments
+      table=$(docker run --rm --entrypoint testreport -v "$ARTIFACTS:/artifacts:ro" \
+        dispat-experiments-modes experiments -markdown /artifacts)
+    fi
+    printf '%s\n' "$table"
     {
       echo "### Release experiments"
       echo
-      cat "$ROOT/coverage/experiments.md"
+      printf '%s\n' "$table"
     } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   # The build experiments: one workload built twice, for two backends or
   # architectures, by two executors on this host, once per tool and mode.
