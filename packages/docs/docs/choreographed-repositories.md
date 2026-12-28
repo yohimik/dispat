@@ -467,8 +467,10 @@ record to avoid publishing the same version again. When a receipt is visible:
 
 - **In the same checkout**, it pushes the prepared tag once the remote accepts it, along with any release commit.
   While the remote still refuses, the run fails again without publishing.
-- **In a fresh clone** composed with `dispat compute --init`, it records the version at the receipt's commit, logs
-  `W246` and replans.
+- **In a fresh clone** composed with `dispat compute --init`, a reachable receipt can supply the commit for the
+  release tag. When dispat settles the receipt before the release, it logs `W246` and replans. If a planned receipt
+  carries an `INTEGRITY` value at the planned head, dispat first verifies the rebuilt artifact against that value.
+  A receipt at an unreachable commit is retained and can cause the `E335` refusal below.
 
 If the receipt itself cannot be written, the run reports `E335`, writes no record for that package and blocks its
 consumers. A checkout whose link points before a commit the peer already records, by a tag or by a receipt, is

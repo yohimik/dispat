@@ -257,11 +257,13 @@ layer. Participation stays centrally owned for every source, imported or not.
 needs a branch push. A detached tag-only operation or local commit that pushes no branch does not need it. Branches are
 never force-pushed.
 
-Once the plan is known, and before any hook, build or publication, dispat checks every repository's record settings
-against everything the plan will record. A detached repository that must push without `commit.branch` (`E337`), a
-source release a pushed control checkpoint would name while that source keeps its records local, a branch guard that
-refuses a repository: each is reported, and the run refuses in one error line that names every repository and the
-setting to change. The release locks are given back. The checks made while recording stay in place behind it.
+Once the plan is known, and before any hook, build or publication, dispat verifies heads and push branches, then
+checks record settings against the plan. The aggregate record policy refusal names the repositories and settings
+that fail that check, such as a missing `commit.branch` for a required branch push (`E337`) or a source keeping
+records local when a pushed control checkpoint needs them (`E340`). A configured `run.allowBranch` checks each
+repository that will record and the entry even when it will record nothing. For a detached checkout, it checks
+`commit.branch`. The earlier head and push-branch checks can refuse before that aggregate report. On refusal,
+dispat attempts to return the acquired release locks. It still checks the exact records when writing them.
 
 When a source release writes files and commits them, dispat records and pushes that source result before moving the
 control gitlink. A control commit can checkpoint the resulting gitlink transitions only after the source commit and

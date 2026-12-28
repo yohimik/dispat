@@ -164,11 +164,15 @@ stays out of every package's history even under a tag format broad enough to mat
 repository-name order, and gives them back in reverse. The lock covers the whole combined
 workspace, so independent per-repository locks do not make two fleet runs safe.
 
-When one of those locks is refused, the run gives back the ones it took and checks the refusing repository and the
-remaining lock-enabled repositories without taking any more locks. It refuses with one `E336` line whose `repositories`
-and `remotes` fields list confirmed lock holders and their remotes, alongside the `repository`, `remote`, `tag` and
-`remedy` fields. If a remote could not be read, check it once it is available before treating cleanup as complete.
-Before deleting any stranded tag, confirm that the run named in it has stopped.
+When acquisition fails, the run attempts to return the locks it took. In both `E336` paths, `cleanupSucceeded`
+counts the earlier locks whose cleanup completed without error, and `cleanupFailedRepositories` names any earlier
+repositories whose cleanup failed. The error includes those cleanup failures.
+
+If acquisition reached the holder probe, the run checks the refusing repository and the remaining lock-enabled
+repositories without taking more locks. The `repositories` and `remotes` fields list confirmed lock holders and
+their remotes, alongside `repository`, `remote`, `tag` and `remedy`. An earlier push-destination resolution
+failure reports `repository`, `remote` and `tag` without the holder list or `remedy`. Check any unreadable remote
+once it is available. Before deleting a stranded tag, confirm that the run named in it has stopped.
 
 ## Turning it off
 

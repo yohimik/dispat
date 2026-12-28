@@ -278,6 +278,9 @@ Checkout retirement requires a supported Unix checkout. Use the run ID from the 
 dispat recover retire-run --run <run>
 ```
 
+Supply `--run` exactly once with a run ID of 32 lowercase hexadecimal characters. The command exits `0` after a
+successful retirement, `1` on an operational failure or refusal, and `2` for invalid command usage.
+
 Before retiring the run, settle every accepted pickup against the signed stop on that run's ledger. A pickup must
 have its own verified settlement or a stop that prevents it from acting later. If a peer is still polling the
 stopped run, stop it through its normal shutdown path and check that its pickup is settled. dispat can give back
@@ -294,8 +297,9 @@ first-node hooks also prevent retirement.
 
 dispat saves the retirement proof, returns the exact locks recorded for the run, then retires the checkout's
 locator. The lock remotes must support atomic ref updates and allow writes under `refs/dispat/retirement-locks/`
-so each lock return and its receipt reach the remote together. Rerun the same command after an interruption.
-If a lock was replaced, dispat preserves the replacement and refuses retirement. The old ledger, task outcomes
+so each lock return and its receipt reach the remote together. Leave each owned lock in place until the command
+returns it. Deleting it manually first leaves the command without the exact lock if its return receipt is absent.
+Rerun the same command after an interruption. If a lock was replaced, dispat preserves the replacement and refuses retirement. The old ledger, task outcomes
 and release records are preserved. After a successful retirement, the next plan accounts for recorded versions
 and can still propose versions whose publication had no effect.
 

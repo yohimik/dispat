@@ -14,9 +14,9 @@ run:
 |--------------------|-----------------------------------------------------------------------------------|
 | `run.beforeAll`    | Once, after planning and verification, before the task graph starts.              |
 | `run.postAll`      | Once, after the whole task graph finishes, even when nothing released.            |
-| `run.beforeCommit` | Before the release commit. `commit` mode only, and only when something published. |
-| `run.afterCommit`  | After the release commit succeeded.                                               |
-| `run.postCommit`   | After the release commit **and** the tags.                                        |
+| `run.beforeCommit` | Before a release record commit or a fleet commit.                                 |
+| `run.afterCommit`  | After the commit succeeds.                                                        |
+| `run.postCommit`   | After the commit. During a source release, after its tag is written.              |
 | `run.beforePush`   | Before the push. `commit.push` mode only.                                         |
 | `run.afterPush`    | After the push succeeded.                                                         |
 
@@ -30,11 +30,12 @@ All seven hooks receive `DISPAT_STAGE` naming the hook and the
 [run outcome listing](../reference/environment.md#run-outcome-data). This data reports which packages published,
 failed, were skipped, or were never planned to release. `run.beforeAll` fires before any outcome exists.
 
-## They belong to `dispat release`
+## Release and step commands
 
-These seven fire for `dispat release` and nothing else. The [step commands](../reference/releasing/steps.md) do not
-fire them. For example, `dispat commit --tag --push` makes the release commit, writes tags, and pushes without ever
-triggering `run.beforeCommit` or `run.afterPush`.
+A regular `dispat release` runs the hooks for the operations it performs. The single-repository
+[step commands](../reference/releasing/steps.md) have no run hooks. In a centrally configured fleet, a standalone
+`dispat commit` runs the configured commit and push hooks for the operations it performs. For that step,
+`run.postCommit` runs before any requested release tag is written.
 
 When your script calls a step command, put any checks or notifications directly before and after it. For example:
 
@@ -50,8 +51,8 @@ spaces:
 ```
 
 The `run` hooks stay separate because they execute once per run. In contrast, `flow.beforePublish` executes **per
-package**, and nesting step commands there is a [recommended pattern](../reference/releasing/steps.md). Those nested
-commands do not trigger additional run hooks.
+package**, and nesting step commands there is a [recommended pattern](../reference/releasing/steps.md). The same
+step-command rules apply when called from a flow.
 
 ## In a fleet
 
@@ -63,7 +64,8 @@ repository keeps its own `run` hooks, and each one runs in the root of the repos
 - `run.postAll` runs for every other repository in repository-name order, then for the repository the run started in.
 - The commit and push hooks bracket each repository's own records, in that repository's checkout and from the
   configuration that governs it: around each source release commit, each fleet-link settlement and the control
-  checkpoint. `run.postCommit` runs once that repository's release tag is written, so it sees the tag on `HEAD`.
+  checkpoint. After an ordinary source release commit, `run.postCommit` sees the source release tag. A fleet-link
+  settlement or control checkpoint also runs `run.postCommit` for its untagged commit.
 - They run only around a commit or a push dispat attempts. A tag-only repository runs no commit hooks, a control
   checkpoint that no source release moved is not attempted and runs none, and a tag push alone runs no push hooks,
   as in a single repository.
@@ -78,20 +80,20 @@ run:
   allowBranch: [main, release/*]
 ```
 
-A run from `main` proceeds normally. A run from `feature/tryout` stops with exit `1` and prints a message naming both
-the branch and the patterns. This happens before any verification, hooks, or release work, leaving the repository
-exactly as dispat found it.
+A run from `main` passes this guard. A run from `feature/tryout` stops with exit `1` and prints a message naming both
+the branch and the patterns. In a single repository, it stops before verification, hooks or release work.
 
 A `*` matches any run of characters, including separators. This means `release/*` matches `release/v2/hotfix`. A
 detached HEAD has no branch name, so in a single repository it matches nothing, even a pattern as broad as `*`.
 
-Every source or peer checkout of a fleet is detached. There the guard reads the branch the repository releases to, its
-`commit.branch`, and refuses a detached repository that names none. In a fleet the guard runs once the plan is known,
-for every repository the plan records in, before any hook or build; every refused repository is named in one refusal
-line, and the release locks are given back.
+For a detached fleet checkout with `run.allowBranch` configured, the guard checks `commit.branch` and refuses if it
+is missing or does not match. Once the plan is known, the guard checks the fleet entry even if it has no planned
+records, plus every repository the plan records in. This happens before hooks or builds. When preflight reaches the
+aggregate record policy check, its refusal names all repositories that failed that check. Earlier head or push-branch
+verification can refuse separately. On refusal, dispat attempts to return the acquired release locks.
 
 The guard restricts releasing, not looking. Read-only commands like `status`, `preview`, and `compute` work on any
-branch. The [step commands](../reference/releasing/steps.md) are also unguarded. They are built to run inside a release
+branch. The [step commands](../reference/releasing/steps.md) are also unguarded so they can be used inside a release
 stage that this guard has already cleared.
 
 Leave the list unset to release from any branch. This is the default behavior. It suits single-branch repositories and

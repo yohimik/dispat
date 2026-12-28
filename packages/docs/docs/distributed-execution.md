@@ -1181,9 +1181,11 @@ serving other runs. The run no longer counts the node, so another node takes its
 fails at the run's admission deadline (`execution.timeouts.admission`) with `no eligible node claimed the task before
 its admission deadline`, and the run ends.
 
-A node can only leave a run it can reach. If it cannot read the run's notice on its slot ref, or cannot reach the
-orchestrator, the run keeps counting it and waits until you interrupt it. The node logs `the mailbox could not be
-served` at error level while this lasts.
+A node can only send a signed drain to a run it can reach. If it cannot read the run's notice on its slot ref or
+reach the orchestrator, the node logs `the mailbox could not be served` at error level. A silent member with no
+unresolved accepted attempt stops holding a ready, unclaimed task after its inactivity bound. A task still without
+an eligible node can then expire under [`execution.timeouts.admission`](./configuration/execution.md#timeouts).
+An unresolved accepted attempt still needs exact finality.
 
 ### The orchestrator cannot store a decision
 
@@ -1260,12 +1262,14 @@ way: the result stays unsettled and the worker submits it again. None of these f
 
 A failure of the orchestrator's store or of the coordination repository in any read or write that is part of deciding
 a node's claim, continuation claim or result opens a wait for that task and kind of decision. A protocol answer
-such as a refusal or a stale claim opens no wait. When a wait opens, the orchestrator warns
-`a decision on a task could not be stored; the run stops if none is stored within execution.timeouts.decision`,
-with the `task`, the `decisionKind`, the `worker`, the `store` and the cause in `error`. Further failures for that task
-and kind are logged at debug and leave the original deadline in place.
+such as a refusal or a stale claim opens no wait. The orchestrator warns once when a wait opens for a task and
+kind, including when a Git object write was refused. The warning
+`a decision on a task could not be stored; the run stops if none is stored within execution.timeouts.decision`
+names the `task`, the `decisionKind`, the `worker`, the `store` and the cause in `error`. Further failures for that
+task and kind are logged at debug and leave the original deadline in place.
 
-A newly durable decision of the same kind for the same task ends the wait. A retry or another node can produce that
+A newly durable decision of the same kind for the same task ends the wait and the orchestrator logs the recovery
+once at info level with `a decision on the task was stored; its wait ends`. A retry or another node can produce that
 decision, including a recorded refusal. Looking up the exact receipt can confirm a new store that returned an error.
 A reply based on an earlier decision leaves the wait in place.
 
@@ -1298,35 +1302,42 @@ keeps its release lock and its run identity. With a claim open it warns `W244`
 `active claim must settle before run seal`, and that task's command may still be running on its node. Release again
 with the steps below.
 
-If it can, it seals the run and gives the lock back. The nodes still serve the stopped run, so a release started
-while they do waits without end: the nodes' answers are refused with
-`return endpoint certificate differs from signed preflight`. Stop and start every node, then release again. No other
-step is needed.
+If it can, it seals the run and gives the lock back. Nodes may still serve the stopped run and answer from its old
+return endpoint. A new run can refuse those answers with `return endpoint certificate differs from signed preflight`.
+If a required node cannot pass preflight, the new run fails within
+[`execution.timeouts.preflight`](./configuration/execution.md#timeouts). Stop and start the affected nodes before
+releasing again.
 
 The worker never runs a command for a claim that was not accepted. With no store, the orchestrator cannot sign the
 run's end, so the worker keeps serving until it is stopped or its `--idle-timeout` elapses. It then exits `1` with
 `worker could not settle its signed membership drain`. The slot it held for the proposal stays held after it restarts,
-because no signed answer settles it. A release that runs while the slot is held takes the release lock and waits for
-the slot without end while the node serves: the admission deadline does not end the wait, because the node is still
-eligible for the task, only busy. When the release kept its lock, the checkout that ran it refuses every later
-release with `prior release has no normal signed run seal`, as after any release that ended unsealed.
+because no signed answer settles it. This retained proposal uses local capacity. For a new run, a node with no
+unresolved accepted attempt can become silent for a ready, unclaimed task, and the admission rules can expire that
+task. A release that keeps its lock and ends unsealed leaves its checkout refusing later releases with
+`prior release has no normal signed run seal`.
 
 To release again after a run that kept its lock:
 
 1. Make the orchestrator's store take writes again, for example by freeing disk space.
 2. On every node that served the run, check that no `dispat choreographer` for the node is running and that no
-   process of the run's tasks is still alive. Then remove the node's folder under `node-state`, as in the second step
-   under [a killed run](#a-node-keeps-capacity-after-a-killed-run), and start the node again.
-3. Check that the release process has ended, and delete the release lock as
+   process of the run's tasks is still alive. Preserve the node-slot state if you intend to retire and reuse the
+   original checkout. For fresh-checkout recovery, follow the conditions for removing a stopped node's folder
+   under `node-state` in [a killed run](#a-node-keeps-capacity-after-a-killed-run) before starting it again.
+3. To reuse the original checkout, follow [Retire a stopped distributed release](./reference/releasing/recovery.md#retire-a-stopped-distributed-release).
+   Keep the original journal and node-slot evidence available for that route. Leave each owned lock in place until
+   the command records its atomic return. Deleting a lock first removes the exact lock the command needs when no
+   return receipt exists. If you will release from a fresh checkout instead, follow
    [a lock a distributed run retained](./reference/releasing/release-lock.md#a-lock-a-distributed-run-retained)
-   describes.
-4. If the release does not push its tags, push the package tags the stopped run created in its checkout, for example
+   after confirming the old release process has ended.
+4. For a fresh-checkout retry, if the release kept tags local, first reconcile those records. To make a local
+   package tag visible to the fresh clone, push the tag the stopped run recorded, for example
    `git push origin refs/tags/alpha@0.1.0`. A fresh clone does not see a tag that stayed in the stopped checkout, so it
    releases that package again. A release that pushes its tags needs no such step. The new run skips the packages the
    stopped run already published and tagged. A package published without a tag is planned again at the same version:
    see [when the destination already holds the version](./reference/releasing/recovery.md#when-the-destination-already-holds-the-version).
-5. Run the release from a fresh clone of the repository, with the same configuration and signing secret and the nodes
-   serving. The new run does not read the stopped run's branches, which stay in the coordination repository.
+5. After successful checkout retirement, you can release again from that checkout. If you used the fresh-checkout
+   procedure, release from a fresh clone with the same configuration and signing secret and the nodes serving.
+   The stopped run's branches remain in the coordination repository.
 
 ### A node keeps capacity after a killed run
 
@@ -1393,9 +1404,11 @@ leaves it as the member it admitted, with the signed drain any leaving node send
 `the run admitted this node as another member, so this node takes no task of it` once per start, naming that run in
 `run`. The run then no longer counts the node: a task no other node can take fails at the run's admission deadline
 (`execution.timeouts.admission`) with `no eligible node claimed the task before its admission deadline`, and the run
-ends. If the node cannot reach the run's orchestrator, the `verify` field says so, and the run waits for the node until
-you interrupt it. The node serves every other run meanwhile. A run that has already ended keeps its notice in the
-coordination repository; the node sets it aside without a warning, and the next release from the same checkout, with
+ends. If the node cannot reach the run's orchestrator, the `verify` field says so. For a ready, unclaimed task,
+the orchestrator can stop counting that member once it is silent within the admission rules. An unresolved
+accepted attempt still needs exact finality. The node serves every other run meanwhile. A run that has already ended
+keeps its notice in the coordination repository; the node sets it aside without a warning, and the next release from
+the same checkout, with
 the node serving, runs as usual.
 
 ### An uncertain publication
@@ -1468,16 +1481,15 @@ A run with an aborted seal and incomplete finality is also refused. To recover:
    Keep release exclusion in place while any request can still complete or its outcome is uncertain. Follow the
    [publication recovery procedure](./reference/releasing/recovery.md#when-the-destination-already-holds-the-version)
    for incomplete records and any adoption through [`publish.adoptPublished`](./configuration/spaces.md#publish).
-3. If a release lock remains, verify it still belongs to the stopped run and clear only that exact lock after
-   reconciling its effects. Leave a replacement lock in place. If the old lock is already gone while a publication
-   remains uncertain, keep other releases stopped until its outcome is settled. Preserve the journal and signed refs.
-   See [a lock a distributed run retained](./reference/releasing/release-lock.md#a-lock-a-distributed-run-retained).
-4. Once the outcome and records are reconciled, retry through the release workflow using a fresh checkout. Its plan
-   uses the release records it can read. Verify any local-only tags in the original checkout and reconcile them
-   through your release policy before retrying from a fresh checkout.
-
-The original checkout continues refusing while it holds the journal for a run without a seal that satisfies
-normal finality.
+3. Keep the journal and signed refs. To reuse the original checkout, follow
+   [Retire a stopped distributed release](./reference/releasing/recovery.md#retire-a-stopped-distributed-release).
+   Leave each owned lock in place until the command records its atomic return. Deleting a lock first removes the
+   exact lock the command needs when no return receipt exists. Leave any replacement lock in place.
+4. For fresh-checkout recovery, once the effects are reconciled, follow
+   [a lock a distributed run retained](./reference/releasing/release-lock.md#a-lock-a-distributed-run-retained)
+   to clear only the old run's exact lock. If the old lock is already gone while a publication remains uncertain,
+   keep other releases stopped until its outcome is settled. Verify any local-only tags in the original checkout
+   and reconcile them through your release policy before retrying through the release workflow.
 
 ### Cleanup and leftover branches
 
@@ -1644,20 +1656,21 @@ command execution, and `timeouts.admission` bounds entry of preauthorized late w
 
 ## Diagnostics
 
-Each distributed failure has a numbered code and an outcome category. The category distinguishes configuration,
-authority, data integrity and cleanup problems.
+The distributed diagnostic codes carry an outcome category. Look for `category` in the release error or refusal
+log to distinguish configuration, authority, integrity, publication, cleanup and native record or lock problems.
 
 | Code   | Category                    | Means                                                                            |
 |--------|-----------------------------|----------------------------------------------------------------------------------|
-| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a capacity that is not one, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement the run's coordination protocol (5), or a node whose own plan of an interpretation run differs from the signed graph |
+| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a nonpositive capacity, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement the run's coordination protocol (5), or a node whose own plan of an interpretation run differs from the signed graph |
 | `E226` | `execution-authority`       | work refused because of who asked: a release or a distributed sweep initiated on a worker or under a task's authority, a `--choreographer` link stated there, a claim that is not authentically this run's, or a write the task's authority does not extend to |
-| `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes; it fails one prerequisite and blocks that prerequisite's consumers. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
+| `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes. A conflicting repeat settlement for the same pickup also receives `E227`. For a prerequisite failure, its consumers are blocked. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
+| `E228` | `publication-unknown`       | a publication may still be in flight, with no verified destination outcome. Follow [publication recovery](./reference/releasing/recovery.md#when-the-destination-already-holds-the-version) before retrying. |
 | `E234` | `io-integrity`              | with `overlapPublications`, a build input of a published package changed while its publish command ran beside another, or afterwards while that one still ran; the package is published and recorded, and the run fails |
 | `E229` | `transport-cleanup`         | transport state the run could not leave in a safe place: an attempt that had to be fenced, or owned refs whose survival leaves an effect unresolved |
 | `W244` | `transport-cleanup`         | the harmless half of the same subject: refs a completed run could not safely delete, writes a build made outside what it declared, and folders and files a node could not clean up, such as a task checkout. A run that is otherwise clean still exits `0`; inspect a retained ref before deleting it |
 
 Existing record and lock diagnostics keep their codes and use the `native-recording-or-lock` category:
-`E220`, `E221` and `E222` for a tag or a record, and `E335` and `E336` for a lock.
+`E220`, `E221`, `E222` and `E335` for tags or records, and `E336` for locks.
 
 A hook or script that fails on a worker is the package's own failure, as it is on one machine: the package fails at
 its stage with no distributed code, and the message names the node and the command's exit status, such as
