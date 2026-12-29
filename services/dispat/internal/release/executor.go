@@ -2601,10 +2601,12 @@ func (r *run) execute(ctx context.Context, t task) {
 		if err := r.BeginLocalAuthorityTask(ctx, taskGraphID(t)); err != nil {
 			if errors.Is(err, ErrSignedPreEffectCancellation) {
 				tc.recordSignedPreEffectCancellation(res)
-				finishLocal = nil
-				r.mu.Lock()
-				r.activePhysical[t.pkg]--
-				r.mu.Unlock()
+				if finishLocal != nil {
+					finishLocal = nil
+					r.mu.Lock()
+					r.activePhysical[t.pkg]--
+					r.mu.Unlock()
+				}
 				return
 			}
 			tc.unresolvedEffect = executorUnresolvedEffect
@@ -2618,10 +2620,12 @@ func (r *run) execute(ctx context.Context, t task) {
 		if err != nil || finish == nil {
 			if errors.Is(err, ErrSignedPreEffectCancellation) {
 				tc.recordSignedPreEffectCancellation(res)
-				finishLocal = nil
-				r.mu.Lock()
-				r.activePhysical[t.pkg]--
-				r.mu.Unlock()
+				if finishLocal != nil {
+					finishLocal = nil
+					r.mu.Lock()
+					r.activePhysical[t.pkg]--
+					r.mu.Unlock()
+				}
 				return
 			}
 			if err == nil {
