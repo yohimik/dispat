@@ -22,6 +22,24 @@ A consumer using local output does not need a registry hop. A consumer that pull
 `FROM registry.example.com/base:1.2.3` needs that exact image and platform manifest. A mutable `latest` tag does not
 provide reproducible identity; retain the planned version or digest.
 
+For a source package whose consumers install from Git, the remote tag is the published artifact. Define two scripts
+and run them in order in the provider's `flow.publish`. This example is the provider's package-level `dispat.yaml`:
+
+```yaml
+isBuildWaitingPublish: true
+scripts:
+  write-changelog: dispat changelog
+  push-release: dispat commit --tag --push
+flow:
+  publish: [write-changelog, push-release]
+```
+
+Set the tag format to what the package manager resolves, and declare the provider under the consumer's
+`dependencies`. The provider's publish must finish before the consumer's version stage, including any lockfile
+resolver, or its build can run. By default, dispat writes release records during finalization. Use this sequence
+when the tag needs to be fetchable earlier, and keep the ecosystem's native upload or deploy command for
+packages that ship to a registry or hosting service.
+
 ## Pin a runtime snapshot before downloading
 
 Resolve mutable discovery pointers once, then download every related file from the resulting immutable snapshot.

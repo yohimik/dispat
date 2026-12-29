@@ -1,81 +1,83 @@
-# A Go module workspace
+# Releasing Go modules
 
-For Go modules, publishing means pushing the right Git tags. This example tests modules in dependency order and
-updates their `require` versions before recording the release. Pay particular attention to the tag format: Go uses
-it to find modules in subdirectories.
+Release each Go module by pushing its Git tag during its publish stage. A consumer in the same release can then
+resolve the provider's new version before it runs `go mod tidy` or tests.
 
 ## The layout
 
-```
+In the `github.com/acme/monorepo` repository, each release package has its own `go.mod`.
+
+```text
 packages/core/go.mod      module github.com/acme/monorepo/packages/core
-services/api/go.mod       module github.com/acme/monorepo/services/api, requires core
+services/api/go.mod       module github.com/acme/monorepo/services/api
 dispat.json
 ```
 
+The `api` module imports `core` and already requires a published version, such as
+`require github.com/acme/monorepo/packages/core v1.2.0`.
+
 ## The configuration
 
-This configuration shows the per-module tests and version updates. A complete release job also needs a way to resolve
-new provider versions before their tags reach the remote. `go mod tidy` cannot fetch a tag that has not been pushed.
-Choose that ordering for your project before using this configuration in CI. The
-[local-link pattern below](#building-against-the-working-tree) covers tests against the checkout; it does not publish
-the new tags.
+With `commit.enabled` and `commit.push` alone, the release commit and tags are pushed during finalization, after
+consumer builds have run. Go needs the provider's tag earlier. Put the changelog and commit scripts in
+`flow.publish` to commit, tag and push the provider during the run.
 
 ```json title="dispat.json"
 {
+  "concurrency": [0, 1],
+  "isBuildWaitingPublish": true,
   "scripts": {
-    "test": "go test ./...",
-    "tidy": "go mod tidy"
+    "test": "GOWORK=off go test ./...",
+    "go-mod-tidy": "GOWORK=off go mod tidy",
+    "changelog": "dispat changelog --ignore-errors=false",
+    "commit": "dispat commit --tag --push"
   },
+  "flow": {
+    "build": "test",
+    "publish": ["changelog", "commit"]
+  },
+  "autoVersion": {"enabled": true, "syncLock": ["go-mod-tidy"]},
+  "changelog": {"enabled": true},
+  "commit": {"enabled": true, "push": true},
   "spaces": {
     "libs": {
       "path": "packages",
-      "tagFormat": "packages/{name}/v{version}",
-      "flow": {"build": "test"},
-      "autoVersion": {"enabled": true, "syncLock": ["tidy"]}
+      "tagFormat": "packages/{name}/v{version}"
     },
     "services": {
       "path": "services",
-      "tagFormat": "services/{name}/v{version}",
-      "flow": {"build": "test"},
-      "autoVersion": {"enabled": true, "syncLock": ["tidy"]}
+      "tagFormat": "services/{name}/v{version}"
     }
-  }
+  },
+  "dependencies": {"api": ["core"]}
 }
 ```
 
-You do not write a `publish` script because a Go module is fetched directly from a git tag. Run
-`dispat commit --tag --push` to finish the release, or let the [release commit](../configuration/records.md) do it for
-you. The `autoVersion` field keeps the `require` lines pointing at the versions this run produced, and `tidy` updates
-`go.sum` to match.
+Run `dispat release` from the repository root in a single checkout with a Git author configured and permission to
+push the release branch and tags. Use a Go toolchain that supports `GOWORK` (Go 1.18 or later). The publish budget of
+one serializes the stages that commit, tag and push in that checkout.
+
+1. For each releasing module, dispat reconciles its existing `require` versions. If that rewrite changes the manifest,
+   `autoVersion.syncLock` runs `go mod tidy` in the module's own directory before `go test ./...`. This updates
+   `go.sum` and can adjust requirements in `go.mod`. The commands also work in a repository with no `go.work`.
+2. Each publish stage writes the changelog, then commits the module changes, creates the release tag and pushes it.
+   The changelog command uses `--ignore-errors=false` so a write failure stops the publish stage before tagging.
+3. When both modules release, the `api` → `core` edge and `isBuildWaitingPublish: true` on the provider make `api`
+   wait for `core` to publish before starting its version stage, `syncLock` and tests. Both spaces inherit the setting
+   from the root, so it also applies when a service is a provider. Go must be able to resolve the pushed version
+   through the release runner's configured proxy or direct Git access.
 
 ## The tag format matters here
 
-The tag prefix must match the module's directory. In the `github.com/acme/monorepo` repository above, a module at
-`packages/core` needs a tag such as `packages/core/v0.1.0`. The two spaces set different prefixes so both module
-directories produce the right tags. See Go's [guide to module source layouts](https://go.dev/doc/modules/managing-source).
+The tag prefix matches the module's directory relative to the repository root. For example, Go looks for
+`packages/core/v1.3.0` for `core` and `services/api/v1.0.0` for `api`. See Go's
+[guide to module source layouts](https://go.dev/doc/modules/managing-source).
 
 ## Letting dispat read the graph
 
-Your `go.mod` already says that `api` requires `core`. Run [`dispat compute`](../cli/compute.md) to turn that into
-configuration instead of writing it out yourself:
-
-```console
-$ dispat compute --write
-+ add     api -> core (dependencies)  services/api/go.mod dependencies "github.com/acme/monorepo/packages/core": "v1.2.0"
-
-applied 1 change(s) to dispat.json (previous copies carry the .backup suffix)
-```
-
-The plan is ordered from then on, and `api` waits for `core`:
-
-```console
-$ git commit -m "feat(core): typed client options"
-$ git commit -m "fix(api): retry on 502"
-$ dispat status
-12:37:43 INF ● changed bump=minor channel=stable dueToProviders=[] ownCommits=1 package=core reason=direct space=libs version="0.0.0 -> 0.1.0"
-12:37:43 INF ● changed bump=patch channel=stable dependsOn=["core"] dueToProviders=[] ownCommits=1 package=api reason=direct space=services version="0.0.0 -> 0.0.1"
-12:37:43 INF release plan ready held=0 packages=2 releasing=2
-```
+The configuration already declares the edge. For a repository where the edge is missing, run
+[`dispat compute --write`](../cli/compute.md) to add it from the `require` in `services/api/go.mod`.
+Use `dispat status` to review the release plan before running the release.
 
 ## What dispat reads and writes
 
@@ -121,23 +123,16 @@ release. [`dispat autowriter`](../editing/autowriter.md) can add and remove the 
 A local `replace` directive points to a path that will not exist on a consumer's machine. Run `verify` before release
 to catch leftover links; a detected link fails with `E215`.
 
-## Worth knowing
+## Major versions
 
-- **Major versions past v1 change the module path.** A `v2` release means the path becomes
-  `github.com/acme/monorepo/packages/core/v2` in the module line and in every consumer's `require`. dispat writes the
-  versions, but moving the path is a source change you make in the commit that breaks the API.
-- **`go mod tidy` runs after the version stage, not before.** This is what `syncLock` is for. The manifest is already
-  reconciled when the command runs, so it only refreshes `go.sum`.
-- **Indirect requirements are left alone.** The scanner keeps them apart from the module's own declarations because the
-  toolchain owns them.
-- **Nothing publishes if the tag is not pushed.** Set `commit.push` in your
-  [release records](../configuration/records.md), or push the tags in the job that runs dispat.
+When `core` releases v2 from the same directory, update the module and import paths to
+`github.com/acme/monorepo/packages/core/v2` and tag it `packages/core/v2.0.0`. Update the consumer's imports and
+`require` path as part of the migration. Auto-versioning updates versions for existing requirements.
 
 ## Verify the published module
 
-Before publication, use a clean consumer without local replacement directives against the packaged source to verify
-the exact module path. Check proxy visibility separately after native release records exist. Multi-module notes and
-GitHub release pages are additional outputs; a tag alone does not prove every output was finalized. See
+After pushing the tag, fetch the exact module path and version from a clean consumer with `GOWORK=off` and no
+local replacements. Check it through the same module proxy or direct Git configuration your consumers use. See
 [integration patterns](./release-integration.md#apply-the-pattern-to-your-ecosystem).
 
 ## Keep each module namespace explicit

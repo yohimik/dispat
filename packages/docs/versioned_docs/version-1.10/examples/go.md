@@ -1,74 +1,83 @@
-# A Go module workspace
+# Releasing Go modules
 
-Keep several Go modules in one repository, and release them in dependency order. Go has no registry to publish to, so
-the tag *is* the release. This makes a Go workspace the shortest setup on the site.
+Release each Go module by pushing its Git tag during its publish stage. A consumer in the same release can then
+resolve the provider's new version before it runs `go mod tidy` or tests.
 
 ## The layout
 
-```
-packages/core/go.mod      module github.com/acme/core
-services/api/go.mod       module github.com/acme/api, requires core
+In the `github.com/acme/monorepo` repository, each release package has its own `go.mod`.
+
+```text
+packages/core/go.mod      module github.com/acme/monorepo/packages/core
+services/api/go.mod       module github.com/acme/monorepo/services/api
 dispat.json
 ```
 
+The `api` module imports `core` and already requires a published version, such as
+`require github.com/acme/monorepo/packages/core v1.2.0`.
+
 ## The configuration
+
+With `commit.enabled` and `commit.push` alone, the release commit and tags are pushed during finalization, after
+consumer builds have run. Go needs the provider's tag earlier. Put the changelog and commit scripts in
+`flow.publish` to commit, tag and push the provider during the run.
 
 ```json title="dispat.json"
 {
-  "tagFormat": "{name}/v{version}",
+  "concurrency": [0, 1],
+  "isBuildWaitingPublish": true,
   "scripts": {
-    "test": "go test ./...",
-    "tidy": "go mod tidy"
+    "test": "GOWORK=off go test ./...",
+    "go-mod-tidy": "GOWORK=off go mod tidy",
+    "changelog": "dispat changelog",
+    "commit": "dispat commit --tag --push"
   },
+  "flow": {
+    "build": "test",
+    "publish": ["changelog", "commit"]
+  },
+  "autoVersion": {"enabled": true, "syncLock": ["go-mod-tidy"]},
+  "changelog": {"enabled": true},
+  "commit": {"enabled": true, "push": true},
   "spaces": {
     "libs": {
       "path": "packages",
-      "flow": {"build": "test"},
-      "autoVersion": {"enabled": true, "syncLock": ["tidy"]}
+      "tagFormat": "packages/{name}/v{version}"
     },
     "services": {
       "path": "services",
-      "flow": {"build": "test"},
-      "autoVersion": {"enabled": true, "syncLock": ["tidy"]}
+      "tagFormat": "services/{name}/v{version}"
     }
-  }
+  },
+  "dependencies": {"api": ["core"]}
 }
 ```
 
-You do not write a `publish` script because a Go module is fetched directly from a git tag. Run
-`dispat commit --tag --push` to finish the release, or let the [release commit](../configuration/records.md) do it for
-you. The `autoVersion` field keeps the `require` lines pointing at the versions this run produced, and `tidy` updates
-`go.sum` to match.
+Run `dispat release` from the repository root in a single checkout with a Git author configured and permission to
+push the release branch and tags. Use a Go toolchain that supports `GOWORK` (Go 1.18 or later). The publish budget of
+one serializes the stages that commit, tag and push in that checkout.
+
+1. For each releasing module, dispat reconciles its existing `require` versions. If that rewrite changes the manifest,
+   `autoVersion.syncLock` runs `go mod tidy` in the module's own directory before `go test ./...`. This updates
+   `go.sum` and can adjust requirements in `go.mod`. The commands also work in a repository with no `go.work`.
+2. Each publish stage writes the changelog, then commits the module changes, creates the release tag and pushes it.
+   In dispat 1.10, `dispat changelog` fails the publish stage if it cannot write the entry.
+3. When both modules release, the `api` → `core` edge and `isBuildWaitingPublish: true` on the provider make `api`
+   wait for `core` to publish before starting its version stage, `syncLock` and tests. Both spaces inherit the setting
+   from the root, so it also applies when a service is a provider. Go must be able to resolve the pushed version
+   through the release runner's configured proxy or direct Git access.
 
 ## The tag format matters here
 
-The `{name}/v{version}` format is not decoration. The go tool finds a module in a subdirectory only under a tag
-prefixed with that subdirectory, so a module at `packages/core` must be tagged `packages/core/v0.1.0`. Name your
-packages after their folders to produce exactly that format, just as dispat uses `"tagFormat": "pkg/{name}/v{version}"`
-for its own modules.
+The tag prefix matches the module's directory relative to the repository root. For example, Go looks for
+`packages/core/v1.3.0` for `core` and `services/api/v1.0.0` for `api`. See Go's
+[guide to module source layouts](https://go.dev/doc/modules/managing-source).
 
 ## Letting dispat read the graph
 
-Your `go.mod` already says that `api` requires `core`. Run [`dispat compute`](../cli/compute.md) to turn that into
-configuration instead of writing it out yourself:
-
-```console
-$ dispat compute --write
-+ add     api -> core (dependencies)  services/api/go.mod dependencies "github.com/acme/core": "v1.2.0"
-
-applied 1 change(s) to dispat.json (previous copies carry the .backup suffix)
-```
-
-The plan is ordered from then on, and `api` waits for `core`:
-
-```console
-$ git commit -m "feat(core): typed client options"
-$ git commit -m "fix(api): retry on 502"
-$ dispat status
-12:37:43 INF ● changed bump=minor channel=stable dueToProviders=[] ownCommits=1 package=core reason=direct space=libs version="0.0.0 -> 0.1.0"
-12:37:43 INF ● changed bump=patch channel=stable dependsOn=["core"] dueToProviders=[] ownCommits=1 package=api reason=direct space=services version="0.0.0 -> 0.0.1"
-12:37:43 INF release plan ready held=0 packages=2 releasing=2
-```
+The configuration already declares the edge. For a repository where the edge is missing, run
+[`dispat compute --write`](../cli/compute.md) to add it from the `require` in `services/api/go.mod`.
+Use `dispat status` to review the release plan before running the release.
 
 ## What dispat reads and writes
 
@@ -77,25 +86,24 @@ folder. A `go.mod` file declares no version of its own. This is why the identity
 
 ```console
 $ dispat scanner
-packages/core/go.mod  gomod  github.com/acme/core
-services/api/go.mod  gomod  github.com/acme/api
-  dependencies  github.com/acme/core      v1.2.0
-  dependencies  github.com/go-chi/chi/v5  v5.1.0
+packages/core/go.mod  gomod  github.com/acme/monorepo/packages/core
+services/api/go.mod  gomod  github.com/acme/monorepo/services/api
+  dependencies  github.com/acme/monorepo/packages/core  v1.2.0
+  dependencies  github.com/go-chi/chi/v5                 v5.1.0
 2 manifest(s), 2 dependency declaration(s)
 ```
 
 dispat writes through the same module parser the go tool uses. A `require` block keeps its grouping and its comments:
 
 ```console
-$ dispat writer services/api/go.mod --set github.com/acme/core=v1.3.0
+$ dispat writer services/api/go.mod --set github.com/acme/monorepo/packages/core=v1.3.0
 services/api/go.mod
-  applied  dependencies  github.com/acme/core  v1.3.0
+  applied  dependencies  github.com/acme/monorepo/packages/core  v1.3.0
 1 manifest(s): 1 applied, 0 skipped, 0 missing
 ```
 
-Two rules belong to Go rather than dispat. Ranges do not exist in `go.mod`, so a `caret` or `tilde` policy still writes
-the exact canonical `vX.Y.Z`. dispat never adds a requirement that is not already there, because adding one is
-`go get`'s job and it has a `go.sum` to update.
+`go.mod` uses exact versions, so even a `caret` or `tilde` policy writes `vX.Y.Z`. dispat updates existing requirements.
+Use `go get` to add a new one and update `go.sum`.
 
 ## Building against the working tree
 
@@ -117,29 +125,16 @@ A `replace` directive must never reach a tag, because a consumer fetching the mo
 exist on their machine. Run `verify` before the release. A leftover link fails the run with code `E215` instead of
 shipping.
 
-## Worth knowing
+## Major versions
 
-- **Major versions past v1 change the module path.** A `v2` release means the path becomes `github.com/acme/core/v2` in
-  the module line and in every consumer's `require`. dispat writes the versions, but moving the path is a source change
-  you make in the commit that breaks the API.
-- **`go mod tidy` runs after the version stage, not before.** This is what `syncLock` is for. The manifest is already
-  reconciled when the command runs, so it only refreshes `go.sum`.
-- **Indirect requirements are left alone.** The scanner keeps them apart from the module's own declarations because the
-  toolchain owns them.
-- **Nothing publishes if the tag is not pushed.** Set `commit.push` in your
-  [release records](../configuration/records.md), or push the tags in the job that runs dispat.
-
-## See also
-
-- Read [Manifest tools](../editing/manifests.md) to use the scanner and writer on their own.
-- Run [`dispat compute`](../cli/compute.md) to derive the graph and the starting versions.
-- Check [Pipeline patterns](../reference/pipelines.md) for the working-tree link bracket in a CI job.
+When `core` releases v2 from the same directory, update the module and import paths to
+`github.com/acme/monorepo/packages/core/v2` and tag it `packages/core/v2.0.0`. Update the consumer's imports and
+`require` path as part of the migration. Auto-versioning updates versions for existing requirements.
 
 ## Verify the published module
 
-Before publication, use a clean consumer without local replacement directives against the packaged source to verify
-the exact module path. Check proxy visibility separately after native release records exist. Multi-module notes and
-GitHub release pages are additional outputs; a tag alone does not prove every output was finalized. See
+After pushing the tag, fetch the exact module path and version from a clean consumer with `GOWORK=off` and no
+local replacements. Check it through the same module proxy or direct Git configuration your consumers use. See
 [integration patterns](./release-integration.md#apply-the-pattern-to-your-ecosystem).
 
 ## Keep each module namespace explicit
@@ -153,3 +148,9 @@ drafts, assets and already-published module releases by exact tag OID. dispat ca
 cannot infer release intent from the directory tree.
 
 See [From one package to many](./one-to-many.md) to add deliverables while preserving existing package identities and release history.
+
+## See also
+
+- Read [Manifest tools](../editing/manifests.md) to use the scanner and writer on their own.
+- Run [`dispat compute`](../cli/compute.md) to derive the graph and the starting versions.
+- Check [Pipeline patterns](../reference/pipelines.md) for the working-tree link bracket in a CI job.

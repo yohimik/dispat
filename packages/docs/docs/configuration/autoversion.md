@@ -83,9 +83,13 @@ reading `DISPAT_STAGE` sees it.
 
 When a provider releases alone, its consumers do not move and their manifests keep the old version until each consumer
 releases for a reason of its own. That next release's version stage reconciles the range to the provider's current
-released version, even though the provider releases nothing in that run. The parsing strategy performs this pickup by
-resolving every declared provider against the plan, while lock-file scripts under `syncLock` like `npm install` or
-`go mod tidy` run afterwards to make the lock follow the manifest without choosing versions.
+released version, even though the provider releases nothing in that run. The parsing strategy resolves every declared
+provider against the plan. The `syncLock` scripts run after the rewrite, from the package directory.
+
+For Go modules, use `GOWORK=off go mod tidy` in each module's `syncLock` script. It updates `go.sum` and can add,
+remove or change requirements in `go.mod`. When a consumer needs a version published in the same run, declare its
+dependency and set `isBuildWaitingPublish: true` on the provider so the provider's publish stage pushes the tag before
+the consumer starts its version stage and runs `syncLock`. See [Releasing Go modules](../examples/go.md).
 
 A consumer can also be released without a provider's new version in the same run: where taking it would close a
 cycle through `devDependencies`, dispat gives that version up for the run and logs one info line naming the package
@@ -129,12 +133,12 @@ spaces:
     autoVersion:
       match: [ "workspace:*" ]      # only ranges the workspace manages
       range: caret                # write ^<new version>
-      syncLock: [ npm-install ]     # scripts.npm-install: "npm install"
+      syncLock: [ npm-install ]
 scripts:
   npm-install: npm install --package-lock-only
   # pnpm's equivalent, resolving into pnpm-lock.yaml without touching
   # node_modules:
-  pnpm-lock: pnpm install --lockfile-only
+  pnpm-lock: pnpm install --lockfile-only --no-frozen-lockfile
 ```
 
 Run [`dispat autoversion`](../cli/autoversion.md) to call the same reconciliation outside a release. Pass flags like
@@ -144,6 +148,9 @@ reconcile exactly when you need, so the version stage later finds nothing left t
 Three shapes cover most repositories:
 
 ```yaml
+scripts:
+  npm-install: npm install --package-lock-only
+  go-mod-tidy: GOWORK=off go mod tidy
 spaces:
   js:                            # manifests dispat can parse
     path: packages
@@ -160,7 +167,7 @@ spaces:
           find:  "com.acme:{provider}:{providerPrevious}"
           write: "com.acme:{provider}:{providerVersion}"
 
-  go:                            # nothing to reconcile, one script to run
+  go:                            # tidy only, with manifest rewriting disabled
     path: services
     autoVersion:
       manifests: none
