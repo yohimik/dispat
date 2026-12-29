@@ -12,6 +12,7 @@ const docs = (path) => read(`packages/docs/docs/${path}`);
 const goSources = {
   bonded: 'services/dispat/internal/mining/bonded.go',
   chain: 'services/dispat/internal/mining/bonded_chain.go',
+  timing: 'services/dispat/internal/chainprofile/mining_timing.go',
   models: 'pkg/models/mining.go',
   reservation: 'services/dispat/internal/sonic/reservation.go',
   exposure: 'services/dispat/internal/mining/exposure.go',
@@ -34,6 +35,14 @@ function goConstant(source, name) {
   const match = source.match(new RegExp(`\\b${name}\\s*=\\s*([^\\n/]+)`));
   assert.ok(match, `Go constant ${name} exists`);
   return match[1].trim();
+}
+
+function goJobTiming(source, name) {
+  const values = source.match(/^func legacyJobTiming\(\) JobTiming \{\n\s*return JobTiming\{([\s\S]*?)\n\t\}\n\}/m);
+  assert.ok(values, 'legacyJobTiming returns a JobTiming literal');
+  const matches = [...values[1].matchAll(new RegExp(`(?:^|,)\\s*${name}:\\s*([^,\\n]+)(?=,)`, 'g'))];
+  assert.equal(matches.length, 1, `legacyJobTiming sets ${name} once`);
+  return matches[0][1].trim();
 }
 
 function solidityConstant(source, name) {
@@ -83,8 +92,8 @@ test('every bonded page shows the one status admonition, and it matches the rele
 });
 
 test('the bonded configuration keys and their defaults match the Go client', async () => {
-  const [bonded, chain, models, reference, guide, parameters] = await Promise.all([
-    read(goSources.bonded), read(goSources.chain), read(goSources.models),
+  const [bonded, chain, timing, models, reference, guide, parameters] = await Promise.all([
+    read(goSources.bonded), read(goSources.chain), read(goSources.timing), read(goSources.models),
     docs('configuration/mining.md'), docs('marketplace/clients.md'), docs('marketplace/parameters.md'),
   ]);
   const block = models.match(/type BondedConfig struct \{([\s\S]*?)\n\}/);
@@ -104,9 +113,9 @@ test('the bonded configuration keys and their defaults match the Go client', asy
   const minimum = goConstant(bonded, 'minimumStakeMultiple');
   const maximum = goConstant(bonded, 'maximumStakeMultiple');
   const multiple = goConstant(bonded, 'defaultStakeMultiple');
-  const window = goDuration(goConstant(bonded, 'defaultChallengeWindow'));
-  const shortest = goDuration(goConstant(bonded, 'minimumChallengeWindow'));
-  const longest = goDuration(goConstant(bonded, 'maximumChallengeWindow'));
+  const window = goDuration(goJobTiming(timing, 'DefaultChallengeWindow'));
+  const shortest = goDuration(goJobTiming(timing, 'MinimumChallengeWindow'));
+  const longest = goDuration(goJobTiming(timing, 'MaximumChallengeWindow'));
   const probability = goConstant(bonded, 'defaultChallengeProbability');
   for (const text of [reference, guide]) {
     assert.ok(text.includes(`bonded.stakeMultiple\` | \`${multiple}\` | ${minimum} to ${maximum} |`), 'stake multiple');
@@ -116,7 +125,7 @@ test('the bonded configuration keys and their defaults match the Go client', asy
   assert.match(bonded, /floor := 1\.2 \/ float64\(1\+b\.StakeMultiple\)/, 'the sampling floor is 1.2/(1+k)');
   assert.match(bonded, /max\(defaultChallengeProbability, 2\/float64\(1\+b\.StakeMultiple\)\)/, 'the default is max(0.2, 2/(1+k))');
   assert.ok(guide.includes('above `1.2/(1+stakeMultiple)`, at most 1'));
-  assert.equal(goDuration(goConstant(bonded, 'bondedDisclosureWindow')), '15m');
+  assert.equal(goDuration(goJobTiming(timing, 'DefaultDisclosureWindow')), '15m');
   assert.ok(parameters.includes('| Disclosure window | 15 minutes |'));
   const tickets = goConstant(chain, 'minimumPoolTickets');
   const override = goConstant(chain, 'hardPoolTickets');
@@ -126,7 +135,7 @@ test('the bonded configuration keys and their defaults match the Go client', asy
   assert.ok(parameters.includes('| Largest wallet | At most 1/10 of the dependable tickets |'));
   assert.equal(goConstant(chain, 'positionedShareDenominator'), '4');
   assert.ok(parameters.includes('| Other bond | At most 1/4 of the dependable tickets |'));
-  assert.equal(goDuration(goConstant(chain, 'dependableBondAge')), '72h');
+  assert.equal(goDuration(goJobTiming(timing, 'DependableBondAge')), '72h');
   assert.ok(parameters.includes('| Dependable bond | Bonded 3 days before'));
   assert.equal(goConstant(chain, 'turnoutNumerator') + '/' + goConstant(chain, 'turnoutDenominator'), '9/10');
 });
