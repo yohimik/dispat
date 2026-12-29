@@ -58,6 +58,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -300,15 +301,13 @@ func (c *localObjectCopy) consultClosures(writer transportObjectWritable) uint64
 	}
 	c.objectFolder = located.objectFolder()
 	if c.isDestinationBorrowing() {
-		c.closures.logDecline(c.destination.Log, localClosureMemoBorrowingMessage, nil).
-			Str(localClosureMemoRepositoryLogField, c.destination.Dir).Msg(localClosureMemoBorrowingMessage)
+		c.closures.logDecline(c.destination, localClosureMemoBorrowingMessage, nil)
 		c.closures = nil
 		return 0
 	}
 	generation, err := c.closures.checkPacks(filepath.Join(c.objectFolder, looseObjectPackFolderName), c.destination.Log)
 	if err != nil {
-		c.closures.logDecline(c.destination.Log, localClosureMemoUnlistedMessage, err).
-			Str(localClosureMemoRepositoryLogField, c.destination.Dir).Msg(localClosureMemoUnlistedMessage)
+		c.closures.logDecline(c.destination, localClosureMemoUnlistedMessage, err)
 		c.closures = nil
 		return 0
 	}
@@ -891,17 +890,20 @@ func (m *localClosureMemo) isWhole(oid string) bool {
 	return isRemembered && time.Since(at) < localClosureMemoLifetime
 }
 
-// logDecline starts the line that says why a copy does not consult the
+// logDecline writes the line that says why a copy does not consult the
 // memo: debug the first time for a reason, trace while it repeats.
-func (m *localClosureMemo) logDecline(log zerolog.Logger, reason string, err error) *zerolog.Event {
+func (m *localClosureMemo) logDecline(git *LocalGitx, reason string, err error) {
 	m.mu.Lock()
 	isRepeated := m.reportedDecline == reason
 	m.reportedDecline = reason
 	m.mu.Unlock()
+	level := logger.LevelDebug
 	if isRepeated {
-		return log.Trace().Err(err)
+		level = logger.LevelTrace
 	}
-	return log.Debug().Err(err)
+	if log := gitLogger(git.Log, level); log.IsEnabled(level) {
+		log.Log(level, reason, logger.Err(err), logger.Str(localClosureMemoRepositoryLogField, git.Dir))
+	}
 }
 
 // checkPacks lists the pack folder and empties the memo when its packs or
@@ -919,8 +921,13 @@ func (m *localClosureMemo) checkPacks(folder string, log zerolog.Logger) (uint64
 	m.reportedDecline = ""
 	if m.packs != nil && (!maps.Equal(m.packs, packs) || !m.packFolderTime.Equal(packFolderTime)) {
 		if len(m.remembered) > 0 {
-			log.Debug().Str(localClosureMemoPackFolderLogField, folder).Int(localClosureMemoPacksLogField, len(packs)).
-				Int(localClosureMemoCountLogField, len(m.remembered)).Msg(localClosureMemoForgottenMessage)
+			if log := gitLogger(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(localClosureMemoForgottenMessage,
+					logger.Str(localClosureMemoPackFolderLogField, folder),
+					logger.Int(localClosureMemoPacksLogField, len(packs)),
+					logger.Int(localClosureMemoCountLogField, len(m.remembered)),
+				)
+			}
 		}
 		m.remembered = nil
 		m.generation++

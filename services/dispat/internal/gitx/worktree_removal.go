@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -57,8 +59,14 @@ func (c *LocalGitx) removeWorktree(ctx context.Context, dir string) error {
 	started := time.Now()
 	deleted, err := emptyAddedWorktree(ctx, c.Dir, dir)
 	if deleted > 0 || err != nil {
-		c.Log.Trace().Err(err).Str(worktreeRemovalDirField, dir).Int(worktreeRemovalDeletedField, deleted).
-			Dur(worktreeRemovalTookField, time.Since(started)).Msg(worktreeRemovalEmptiedMessage)
+		if log := gitLogger(c.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(worktreeRemovalEmptiedMessage,
+				logger.Err(err),
+				logger.Str(worktreeRemovalDirField, dir),
+				logger.Int(worktreeRemovalDeletedField, deleted),
+				logger.Duration(worktreeRemovalTookField, time.Since(started)),
+			)
+		}
 	}
 	_, err = c.run(ctx, "worktree", "remove", "--force", "--", dir)
 	return err

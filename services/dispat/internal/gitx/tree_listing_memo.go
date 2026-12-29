@@ -15,7 +15,11 @@ package gitx
 // garbage, and only under an object ID of the store's own hash: a name that can
 // move is listed each time.
 
-import "context"
+import (
+	"context"
+
+	"github.com/yohimik/kit/pkg/logger"
+)
 
 const (
 	// treeListingMemoMaximumBytes bounds what all kept listings weigh. A full
@@ -129,7 +133,11 @@ func (p *Plumbing) ListTreeOnce(ctx context.Context, tree string, visit func(Tre
 	}
 	memo := p.git.objectMemo()
 	if entries, isKept := memo.treeListing(tree); isKept && ctx.Err() == nil {
-		p.git.Log.Trace().Str(treeListingLogField, tree).Msg(treeListingRememberedMessage)
+		if log := gitLogger(p.git.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(treeListingRememberedMessage,
+				logger.Str(treeListingLogField, tree),
+			)
+		}
 		p.fail(visitTreeEntries(entries, visit))
 		return
 	}

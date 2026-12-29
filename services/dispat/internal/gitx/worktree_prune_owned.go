@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A `git worktree add` locks the record it is writing ("initializing") and
@@ -78,12 +80,21 @@ func (c *LocalGitx) unlockAbandonedWorktrees(owned string) {
 			continue
 		}
 		if err := os.Remove(locked); err != nil {
-			c.Log.Debug().Err(err).Str(worktreePruneRecordLogField, entry.Name()).
-				Str(worktreePrunePathLogField, folder).Msg(worktreePruneStillLockedMessage)
+			if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(worktreePruneStillLockedMessage,
+					logger.Err(err),
+					logger.Str(worktreePruneRecordLogField, entry.Name()),
+					logger.Str(worktreePrunePathLogField, folder),
+				)
+			}
 			continue
 		}
-		c.Log.Debug().Str(worktreePruneRecordLogField, entry.Name()).Str(worktreePrunePathLogField, folder).
-			Msg(worktreePruneUnlockedMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(worktreePruneUnlockedMessage,
+				logger.Str(worktreePruneRecordLogField, entry.Name()),
+				logger.Str(worktreePrunePathLogField, folder),
+			)
+		}
 	}
 }
 

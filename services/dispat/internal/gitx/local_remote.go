@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -283,27 +284,35 @@ func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote string, judging 
 		judgement.expires = time.Now().Add(localRemoteSettingsLifetime)
 	}
 	if local == nil {
-		level := zerolog.DebugLevel
+		level := logger.LevelDebug
 		switch {
 		case reason == judging.previousReason:
-			level = zerolog.TraceLevel
+			level = logger.LevelTrace
 		case !isKept, judging.isAhead, reason == localRemoteOwnerReason && !isRepositoryOwnerRead:
 		case isLocalRemotePath(remote):
-			level = zerolog.WarnLevel
+			level = logger.LevelWarn
 		}
-		c.Log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(remote)).Str(localRemoteReasonField, reason).
-			Msg(localRemoteJudgedTransportMessage)
+		if log := gitLogger(c.Log, level); log.IsEnabled(level) {
+			log.Log(level, localRemoteJudgedTransportMessage,
+				logger.Str(localRemoteRemoteField, RedactEndpoint(remote)),
+				logger.Str(localRemoteReasonField, reason),
+			)
+		}
 		return judgement, isKept && !judging.isAhead
 	}
 	// A path judged unreadable before, whose warning and worker started line
 	// said the transport, is read in place from now on: that is said where
 	// the warning was seen.
-	level := zerolog.DebugLevel
+	level := logger.LevelDebug
 	if judging.previousReason != "" {
-		level = zerolog.InfoLevel
+		level = logger.LevelInfo
 	}
-	c.Log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(remote)).
-		Str(refTransactionDirField, local.repository.Dir).Msg(localRemoteJudgedLocalMessage)
+	if log := gitLogger(c.Log, level); log.IsEnabled(level) {
+		log.Log(level, localRemoteJudgedLocalMessage,
+			logger.Str(localRemoteRemoteField, RedactEndpoint(remote)),
+			logger.Str(refTransactionDirField, local.repository.Dir),
+		)
+	}
 	return judgement, isKept
 }
 
@@ -424,15 +433,20 @@ func redactRewriteSetting(name string) string {
 // operation is handed over for any other reason, and a trace line for every
 // repeat, since a reason that holds hands over every operation and poll.
 func (r *localRepositoryRemote) handOver(operation, reason string, isOperatorReason bool) {
-	level := zerolog.TraceLevel
+	level := logger.LevelTrace
 	if r.isFirstReport(&r.reportedOperations, operation+localRemoteReportKeySeparator+reason) {
-		level = zerolog.DebugLevel
+		level = logger.LevelDebug
 	}
 	if isOperatorReason && r.isFirstReport(&r.reportedReasons, reason) {
-		level = zerolog.WarnLevel
+		level = logger.LevelWarn
 	}
-	r.log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
-		Str(localRemoteOperationField, operation).Str(localRemoteReasonField, reason).Msg(localRemoteFallbackMessage)
+	if log := gitLogger(r.log, level); log.IsEnabled(level) {
+		log.Log(level, localRemoteFallbackMessage,
+			logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+			logger.Str(localRemoteOperationField, operation),
+			logger.Str(localRemoteReasonField, reason),
+		)
+	}
 }
 
 // isFirstReport reports whether key is reported for the first time in
@@ -457,11 +471,16 @@ func (r *localRepositoryRemote) logFilesLeft(err error) {
 	if r.log.GetLevel() > zerolog.DebugLevel || zerolog.GlobalLevel() > zerolog.DebugLevel {
 		return
 	}
-	level := zerolog.TraceLevel
+	level := logger.LevelTrace
 	if r.isFirstReport(&r.reportedOperations, localRemoteFilesLeftMessage+localRemoteReportKeySeparator+err.Error()) {
-		level = zerolog.DebugLevel
+		level = logger.LevelDebug
 	}
-	r.log.WithLevel(level).Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
+	if log := gitLogger(r.log, level); log.IsEnabled(level) {
+		log.Log(level, localRemoteFilesLeftMessage,
+			logger.Err(err),
+			logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+		)
+	}
 }
 
 // traceOperation is the trace line of one operation answered here, beside
@@ -473,8 +492,13 @@ func (r *localRepositoryRemote) traceOperation(started time.Time, arguments ...s
 // traceOperationOutcome is the trace line of one operation answered here,
 // with the error it answered, if any.
 func (r *localRepositoryRemote) traceOperationOutcome(started time.Time, err error, arguments ...string) {
-	r.log.Trace().Err(err).Strs(localRemoteArgumentsField, append([]string{localRemoteDirectArgument}, arguments...)).
-		Dur(localRemoteDurationField, time.Since(started)).Msg(localRemoteOperationMessage)
+	if log := gitLogger(r.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(localRemoteOperationMessage,
+			logger.Err(err),
+			logger.Strs(localRemoteArgumentsField, append([]string{localRemoteDirectArgument}, arguments...)),
+			logger.Duration(localRemoteDurationField, time.Since(started)),
+		)
+	}
 }
 
 // findReadRefusal names a setting of the repository that changes what the

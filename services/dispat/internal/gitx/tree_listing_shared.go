@@ -22,6 +22,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -74,14 +76,25 @@ func (c *LocalGitx) listTreeOnSharedReader(ctx context.Context, tree string) (tr
 		})
 	})
 	if err != nil && ctx.Err() == nil {
-		c.Log.Debug().Err(err).Str(treeListingLogField, tree).Bool(treeListingSharedReaderLogField,
-			isObjectBatchAnswer(err)).Int64(treeListingSharedSizeLogField,
-			treeListingSharedMaximumBlobBytes).Msg(treeListingSharedFallbackMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(treeListingSharedFallbackMessage,
+				logger.Err(err),
+				logger.Str(treeListingLogField, tree),
+				logger.Bool(treeListingSharedReaderLogField,
+					isObjectBatchAnswer(err)),
+				logger.Int64(treeListingSharedSizeLogField,
+					treeListingSharedMaximumBlobBytes),
+			)
+		}
 	}
 	if err != nil || listing.isLarge {
 		return treeListing{}, false
 	}
-	c.Log.Trace().Str(treeListingLogField, tree).Msg(treeListingSharedMessage)
+	if log := gitLogger(c.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(treeListingSharedMessage,
+			logger.Str(treeListingLogField, tree),
+		)
+	}
 	return listing, true
 }
 

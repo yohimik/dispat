@@ -50,6 +50,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // Transportx is the mailbox surface of a Git remote: create a branch nobody
@@ -558,8 +559,11 @@ func (c *LocalGitx) deleteLeasedOverTransport(ctx context.Context, remote string
 	for i, ref := range refs {
 		status, isReported := report[ref]
 		if !isReported {
-			c.Log.Debug().Err(transportError(runErr, remote, "deleting %s", ref)).
-				Msg("the remote reported nothing about a leased delete")
+			if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("the remote reported nothing about a leased delete",
+					logger.Err(transportError(runErr, remote, "deleting %s", ref)),
+				)
+			}
 			outcomes = append(outcomes, BranchOutcome{Branch: leases[i].Branch, Result: BranchUnknown})
 			continue
 		}
@@ -1949,7 +1953,11 @@ func OpenObjectReader(ctx context.Context, git *LocalGitx) (*ObjectReader, error
 		stop()
 		return nil, fmt.Errorf("gitx: starting the object reader of %s: %w", git.Dir, err)
 	}
-	git.Log.Trace().Str("dir", git.Dir).Msg("object reader opened")
+	if log := gitLogger(git.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace("object reader opened",
+			logger.Str("dir", git.Dir),
+		)
+	}
 	return &ObjectReader{cmd: cmd, stdin: stdin, stdout: bufio.NewReaderSize(stdout, 64<<10), stop: stop}, nil
 }
 

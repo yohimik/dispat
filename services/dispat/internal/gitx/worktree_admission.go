@@ -15,6 +15,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -268,17 +269,28 @@ type worktreeAdmissionRequest struct {
 // traceWaited says at trace level that the invocation waited for turn, and
 // how long.
 func (r worktreeAdmissionRequest) traceWaited(log zerolog.Logger, turn string) {
-	log.Trace().Str(worktreeAdmissionRepoLogKey, r.file.common).Str(worktreeAdmissionTurnLogKey, turn).
-		Str(worktreeAdmissionCommandLogKey, r.file.command).Dur(worktreeAdmissionWaitLogKey, time.Since(r.started)).
-		Msg(worktreeAdmissionWaitedText)
+	if log := gitLogger(log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(worktreeAdmissionWaitedText,
+			logger.Str(worktreeAdmissionRepoLogKey, r.file.common),
+			logger.Str(worktreeAdmissionTurnLogKey, turn),
+			logger.Str(worktreeAdmissionCommandLogKey, r.file.command),
+			logger.Duration(worktreeAdmissionWaitLogKey, time.Since(r.started)),
+		)
+	}
 }
 
 // traceStopped says at trace level that the invocation stopped waiting for
 // turn, and why.
 func (r worktreeAdmissionRequest) traceStopped(log zerolog.Logger, err error, turn string) {
-	log.Trace().Err(err).Str(worktreeAdmissionRepoLogKey, r.file.common).Str(worktreeAdmissionTurnLogKey, turn).
-		Str(worktreeAdmissionCommandLogKey, r.file.command).Dur(worktreeAdmissionWaitLogKey, time.Since(r.started)).
-		Msg(worktreeAdmissionStoppedText)
+	if log := gitLogger(log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(worktreeAdmissionStoppedText,
+			logger.Err(err),
+			logger.Str(worktreeAdmissionRepoLogKey, r.file.common),
+			logger.Str(worktreeAdmissionTurnLogKey, turn),
+			logger.Str(worktreeAdmissionCommandLogKey, r.file.command),
+			logger.Duration(worktreeAdmissionWaitLogKey, time.Since(r.started)),
+		)
+	}
 }
 
 // joinWorktreeAdmissionLeaves gives the lock file back, then the turn.
@@ -330,18 +342,29 @@ func (a *worktreeAdmission) lockFile(ctx context.Context, turn worktreeAdmission
 	file, isWaited, err := lockWorktreeAdmissionFile(ctx, path, turn.kind != worktreeAdmissionShared)
 	if err != nil {
 		if ctx.Err() != nil {
-			log.Trace().Err(ctx.Err()).Str(worktreeAdmissionRepoLogKey, turn.common).
-				Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).Str(worktreeAdmissionCommandLogKey, turn.command).
-				Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionStoppedText)
+			if log := gitLogger(log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+				log.Trace(worktreeAdmissionStoppedText,
+					logger.Err(ctx.Err()),
+					logger.Str(worktreeAdmissionRepoLogKey, turn.common),
+					logger.Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile),
+					logger.Str(worktreeAdmissionCommandLogKey, turn.command),
+					logger.Duration(worktreeAdmissionWaitLogKey, time.Since(locked)),
+				)
+			}
 			return func() {}, ctx.Err()
 		}
 		a.warnUnlocked(path, turn, err, log)
 		return func() {}, nil
 	}
 	if isWaited {
-		log.Trace().Str(worktreeAdmissionRepoLogKey, turn.common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).
-			Str(worktreeAdmissionCommandLogKey, turn.command).Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).
-			Msg(worktreeAdmissionWaitedText)
+		if log := gitLogger(log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(worktreeAdmissionWaitedText,
+				logger.Str(worktreeAdmissionRepoLogKey, turn.common),
+				logger.Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile),
+				logger.Str(worktreeAdmissionCommandLogKey, turn.command),
+				logger.Duration(worktreeAdmissionWaitLogKey, time.Since(locked)),
+			)
+		}
 	}
 	return releaseWorktreeAdmissionFile(file, turn, log), nil
 }
@@ -350,9 +373,14 @@ func (a *worktreeAdmission) lockFile(ctx context.Context, turn worktreeAdmission
 // locked and what that leaves unordered.
 func (a *worktreeAdmission) warnUnlocked(path string, turn worktreeAdmissionFileTurn, err error, log zerolog.Logger) {
 	if _, isSaid := a.unlocked.LoadOrStore(path, true); !isSaid {
-		log.Warn().Err(err).Str(worktreeAdmissionRepoLogKey, turn.common).
-			Str(worktreeAdmissionFileLogKey, worktreeAdmissionLockFileName).
-			Str(worktreeAdmissionOrdersLogKey, worktreeAdmissionOrdersAll).Msg(worktreeAdmissionUnlockedText)
+		if log := gitLogger(log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+			log.Warn(worktreeAdmissionUnlockedText,
+				logger.Err(err),
+				logger.Str(worktreeAdmissionRepoLogKey, turn.common),
+				logger.Str(worktreeAdmissionFileLogKey, worktreeAdmissionLockFileName),
+				logger.Str(worktreeAdmissionOrdersLogKey, worktreeAdmissionOrdersAll),
+			)
+		}
 	}
 }
 
@@ -362,7 +390,12 @@ func releaseWorktreeAdmissionFile(file *os.File, turn worktreeAdmissionFileTurn,
 		if err := unlockWorktreeAdmissionFile(file); err != nil {
 			// The lock is dropped with the handle, or with the process at the
 			// latest, so a failed unlock costs another process a wait at most.
-			log.Debug().Err(err).Str(worktreeAdmissionRepoLogKey, turn.common).Msg(worktreeAdmissionUnlockFailedText)
+			if log := gitLogger(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(worktreeAdmissionUnlockFailedText,
+					logger.Err(err),
+					logger.Str(worktreeAdmissionRepoLogKey, turn.common),
+				)
+			}
 		}
 	}
 }

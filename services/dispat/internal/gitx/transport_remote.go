@@ -19,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // remoteRefsx is one remote's mailbox operations, with the remote fixed. The
@@ -125,8 +127,12 @@ func (c *LocalGitx) reportURL(remote string) {
 	r.urlMu.Unlock()
 	r.lastURL.Store(digest)
 	if !isReported {
-		c.Log.Debug().Str(localRemoteRemoteField, redacted).Str(localRemoteReasonField, localRemoteNotPathReason).
-			Msg(localRemoteJudgedTransportMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(localRemoteJudgedTransportMessage,
+				logger.Str(localRemoteRemoteField, redacted),
+				logger.Str(localRemoteReasonField, localRemoteNotPathReason),
+			)
+		}
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -201,22 +201,26 @@ func (h *looseObjectStoreHolder) warnNewerGit(git *LocalGitx, declined error) {
 		return
 	}
 	h.warnedVersion = newer.version
-	git.Log.Warn().Str(looseObjectStoreGitLogField, newer.version).
-		Str(looseObjectStoreVerifiedLogField, fmt.Sprintf(looseObjectStoreVerifiedRangeFormat,
-			looseObjectStoreGitMinimumMinorVersion, looseObjectStoreGitMaximumMinorVersion)).
-		Str(looseObjectStoreDirLogField, git.Dir).Msg(looseObjectStoreNewerGitMessage)
+	if log := gitLogger(git.Log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+		log.Warn(looseObjectStoreNewerGitMessage,
+			logger.Str(looseObjectStoreGitLogField, newer.version),
+			logger.Str(looseObjectStoreVerifiedLogField, fmt.Sprintf(looseObjectStoreVerifiedRangeFormat,
+				looseObjectStoreGitMinimumMinorVersion, looseObjectStoreGitMaximumMinorVersion)),
+			logger.Str(looseObjectStoreDirLogField, git.Dir),
+		)
+	}
 }
 
 // resolveDeclineLevel is the level a store's reason is logged at: every message
 // written to such a store has the same one, so only the first is a decision.
-func (h *looseObjectStoreHolder) resolveDeclineLevel(reason string) zerolog.Level {
+func (h *looseObjectStoreHolder) resolveDeclineLevel(reason string) logger.Level {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.reportedReason == reason {
-		return zerolog.TraceLevel
+		return logger.LevelTrace
 	}
 	h.reportedReason = reason
-	return zerolog.DebugLevel
+	return logger.LevelDebug
 }
 
 // describeLooseObjectStore answers the store, or why only git may write it.
@@ -265,8 +269,12 @@ func describeLooseObjectStore(ctx context.Context, git *LocalGitx) (store looseO
 	insideErr := checkPathInside(store.directory, git.Dir)
 	store.isInsideRepository = insideErr == nil
 	if git.isDispensableCache && insideErr != nil {
-		git.Log.Debug().Err(insideErr).Str(looseObjectStoreDirLogField, store.directory).
-			Msg(looseObjectStoreOutsideCacheText)
+		if log := gitLogger(git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(looseObjectStoreOutsideCacheText,
+				logger.Err(insideErr),
+				logger.Str(looseObjectStoreDirLogField, store.directory),
+			)
+		}
 	}
 	return store, nil, nil
 }

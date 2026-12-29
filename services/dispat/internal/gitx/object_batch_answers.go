@@ -14,6 +14,8 @@ package gitx
 
 import (
 	"context"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -50,9 +52,13 @@ func (c *LocalGitx) sharedObjectType(ctx context.Context, oid string) (string, b
 		c.logLeftRead(ctx, err)
 		return transportAbsentObjectText, false
 	}
-	c.Log.Trace().Str(objectBatchAnswerQuestionLogField, objectBatchTypeQuestion).
-		Str(objectBatchAnswerObjectLogField, oid).Str(objectBatchAnswerLogField, types[0]).
-		Msg(ObjectBatchAnswerMessage)
+	if log := gitLogger(c.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(ObjectBatchAnswerMessage,
+			logger.Str(objectBatchAnswerQuestionLogField, objectBatchTypeQuestion),
+			logger.Str(objectBatchAnswerObjectLogField, oid),
+			logger.Str(objectBatchAnswerLogField, types[0]),
+		)
+	}
 	return types[0], true
 }
 
@@ -80,9 +86,13 @@ func (c *LocalGitx) sharedCommitTree(ctx context.Context, commit string) (string
 		c.logLeftRead(ctx, err)
 		return transportAbsentObjectText, false
 	}
-	c.Log.Trace().Str(objectBatchAnswerQuestionLogField, objectBatchCommitTreeQuestion).
-		Str(objectBatchAnswerObjectLogField, commit).Str(objectBatchAnswerLogField, tree).
-		Msg(ObjectBatchAnswerMessage)
+	if log := gitLogger(c.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(ObjectBatchAnswerMessage,
+			logger.Str(objectBatchAnswerQuestionLogField, objectBatchCommitTreeQuestion),
+			logger.Str(objectBatchAnswerObjectLogField, commit),
+			logger.Str(objectBatchAnswerLogField, tree),
+		)
+	}
 	return tree, true
 }
 
@@ -93,5 +103,10 @@ func (c *LocalGitx) logLeftRead(ctx context.Context, err error) {
 	if err == nil || isObjectBatchAnswer(err) || ctx.Err() != nil {
 		return
 	}
-	c.Log.Debug().Err(err).Str(objectBatchDirLogField, c.Dir).Msg(objectBatchLeftMessage)
+	if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(objectBatchLeftMessage,
+			logger.Err(err),
+			logger.Str(objectBatchDirLogField, c.Dir),
+		)
+	}
 }

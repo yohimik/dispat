@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // objectBatchIdleTimeout ends a shared reader nobody used for this long, so
@@ -113,7 +114,12 @@ func (c *LocalGitx) UseObjectReader(ctx context.Context, read func(*ObjectReader
 			// The caller ended: a reader of its own would answer the same.
 			return err
 		}
-		c.Log.Debug().Err(err).Str(objectBatchDirLogField, c.Dir).Msg(objectBatchLeftMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(objectBatchLeftMessage,
+				logger.Err(err),
+				logger.Str(objectBatchDirLogField, c.Dir),
+			)
+		}
 	}
 	reader, err := OpenObjectReader(ctx, c)
 	if err != nil {
@@ -207,8 +213,13 @@ func (b *objectBatch) closeLocked(end objectBatchEnd) {
 	// is logged beside the cause.
 	exit := b.reader.Close()
 	b.reader = nil
-	b.log.Trace().Str(objectBatchEndedCauseLogField, end.cause).Err(end.err).
-		AnErr(objectBatchEndedExitLogField, exit).Msg(objectBatchEndedMessage)
+	if log := gitLogger(b.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(objectBatchEndedMessage,
+			logger.Str(objectBatchEndedCauseLogField, end.cause),
+			logger.Err(end.err),
+			logger.NamedErr(objectBatchEndedExitLogField, exit),
+		)
+	}
 }
 
 // CloseObjectReader ends the store's shared batch reader, if one runs. The
@@ -255,7 +266,11 @@ func (c *LocalGitx) WalkCommitTree(ctx context.Context, commit string, visit fun
 	if batch == nil || !transportOID(commit) {
 		return errObjectBatchNotACommit
 	}
-	c.Log.Trace().Str(objectBatchTreeWalkLogField, commit).Msg(ObjectBatchTreeWalkMessage)
+	if log := gitLogger(c.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(ObjectBatchTreeWalkMessage,
+			logger.Str(objectBatchTreeWalkLogField, commit),
+		)
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

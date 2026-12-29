@@ -42,6 +42,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -239,7 +240,12 @@ func (s *refTransactionSession) prepareLocked(ctx context.Context, commands []st
 		if answered > 0 || isFresh || ctx.Err() != nil {
 			return process, err
 		}
-		s.log.Debug().Err(err).Str(refTransactionDirField, s.repository.Dir).Msg(refTransactionReplacedMessage)
+		if log := gitLogger(s.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(refTransactionReplacedMessage,
+				logger.Err(err),
+				logger.Str(refTransactionDirField, s.repository.Dir),
+			)
+		}
 		isFresh = true
 	}
 }
@@ -310,8 +316,12 @@ func (s *refTransactionSession) startLocked(ctx context.Context) (*refTransactio
 		exited:  make(chan struct{}),
 	}
 	go process.readAnswers(stdout)
-	s.log.Trace().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, cmd.Process.Pid).
-		Msg(refTransactionOpenedMessage)
+	if log := gitLogger(s.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(refTransactionOpenedMessage,
+			logger.Str(refTransactionDirField, s.repository.Dir),
+			logger.Int(refTransactionPIDField, cmd.Process.Pid),
+		)
+	}
 	return process, nil
 }
 
@@ -356,8 +366,14 @@ func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *ref
 	request := strings.Join(lines, refTransactionLineTerminator) + refTransactionLineTerminator
 	started := time.Now()
 	defer func() {
-		s.log.Trace().Err(err).Str(refTransactionDirField, s.repository.Dir).Strs(refTransactionStepsField, steps).
-			Dur(refTransactionDurationField, time.Since(started)).Msg(refTransactionExchangedMessage)
+		if log := gitLogger(s.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(refTransactionExchangedMessage,
+				logger.Err(err),
+				logger.Str(refTransactionDirField, s.repository.Dir),
+				logger.Strs(refTransactionStepsField, steps),
+				logger.Duration(refTransactionDurationField, time.Since(started)),
+			)
+		}
 	}()
 	if _, err := io.WriteString(process.stdin, request); err != nil {
 		return 0, process.describeEnd(steps[0], err)
@@ -440,8 +456,12 @@ func (s *refTransactionSession) endLocked(open []string) {
 		<-process.exited
 		s.logStopped(process, open)
 	}
-	s.log.Trace().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
-		Msg(refTransactionClosedMessage)
+	if log := gitLogger(s.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(refTransactionClosedMessage,
+			logger.Str(refTransactionDirField, s.repository.Dir),
+			logger.Int(refTransactionPIDField, process.cmd.Process.Pid),
+		)
+	}
 }
 
 // logStopped says that a process was stopped: a warning when a transaction
@@ -452,17 +472,24 @@ func (s *refTransactionSession) endLocked(open []string) {
 // names the refs either way.
 func (s *refTransactionSession) logStopped(process *refTransactionProcess, open []string) {
 	if len(open) == 0 {
-		s.log.Debug().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
-			Msg(refTransactionStoppedMessage)
+		if log := gitLogger(s.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(refTransactionStoppedMessage,
+				logger.Str(refTransactionDirField, s.repository.Dir),
+				logger.Int(refTransactionPIDField, process.cmd.Process.Pid),
+			)
+		}
 		return
 	}
 	refs := commandRefs(open)
-	event := s.log.Warn().Str(refTransactionDirField, s.repository.Dir).
-		Int(refTransactionPIDField, process.cmd.Process.Pid).Strs(localRemoteRefsField, refs)
+	var lockField logger.Field
 	if locks := findLeftLocks(s.repository.Dir, refs); len(locks) > 0 {
-		event = event.Strs(refTransactionLocksField, locks)
+		lockField = logger.Strs(refTransactionLocksField, locks)
 	}
-	event.Msg(refTransactionLockLeftMessage)
+	gitLogger(s.log, logger.LevelWarn).Warn(refTransactionLockLeftMessage,
+		logger.Str(refTransactionDirField, s.repository.Dir),
+		logger.Int(refTransactionPIDField, process.cmd.Process.Pid),
+		logger.Strs(localRemoteRefsField, refs), lockField,
+	)
 }
 
 // findLeftLocks answers the lock files of refs, and packed-refs.lock, that

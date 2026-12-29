@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -250,12 +251,15 @@ func updateRefNames(updates []leasedRefUpdate) []string {
 // logWrite is the debug line of a write answered here: its refs, its verdict,
 // and for a refusal or an unknown outcome why.
 func (r *localRepositoryRemote) logWrite(operation string, refs []string, result localRemotePushResult) {
-	event := r.log.Debug().Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Str(localRemoteOperationField, operation).
-		Strs(localRemoteRefsField, refs).Str(localRemoteVerdictField, localRemoteVerdictNames[result.verdict])
-	if result.reason != nil {
-		event = event.Err(result.reason)
+	if log := gitLogger(r.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(localRemoteWriteMessage,
+			logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+			logger.Str(localRemoteOperationField, operation),
+			logger.Strs(localRemoteRefsField, refs),
+			logger.Str(localRemoteVerdictField, localRemoteVerdictNames[result.verdict]),
+			logger.Err(result.reason),
+		)
 	}
-	event.Msg(localRemoteWriteMessage)
 }
 
 func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []leasedRefUpdate, isAtomic bool) localRemotePushResult {
@@ -415,17 +419,31 @@ func listRefTips(ctx context.Context, listing refTipsListing) map[string]string 
 	if err == nil {
 		return found
 	}
-	listing.log.Trace().Err(err).Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteFilesLeftMessage)
+	if log := gitLogger(listing.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(localRemoteFilesLeftMessage,
+			logger.Err(err),
+			logger.Str(refTransactionDirField, listing.git.Dir),
+		)
+	}
 	out, err := listing.git.run(ctx, localRemoteListingCommandName, localRemoteRefReadFormat, listing.prefix)
 	if err != nil {
-		listing.log.Debug().Err(err).Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteTipsFailedText)
+		if log := gitLogger(listing.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(localRemoteTipsFailedText,
+				logger.Err(err),
+				logger.Str(refTransactionDirField, listing.git.Dir),
+			)
+		}
 		return nil
 	}
 	found = make(map[string]string)
 	for line := range strings.Lines(out) {
 		oid, ref, isLine := strings.Cut(strings.TrimSuffix(line, transportObjectLineSeparatorText), localRemoteListingFieldSeparator)
 		if !isLine || !transportOID(oid) {
-			listing.log.Debug().Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteTipsFailedText)
+			if log := gitLogger(listing.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(localRemoteTipsFailedText,
+					logger.Str(refTransactionDirField, listing.git.Dir),
+				)
+			}
 			return nil
 		}
 		found[ref] = oid
@@ -541,8 +559,14 @@ func (r *localRepositoryRemote) formatDeleteOutcomes(batch deleteBatch, fallback
 		outcomes = append(outcomes, BranchOutcome{Branch: lease.Branch, Result: batch.results[i]})
 		names = append(names, localRemoteBranchResultNames[batch.results[i]])
 	}
-	r.log.Debug().Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Str(localRemoteOperationField, localRemoteDeleteOperationName).
-		Strs(localRemoteRefsField, batch.refs).Strs(localRemoteVerdictField, names).Msg(localRemoteWriteMessage)
+	if log := gitLogger(r.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(localRemoteWriteMessage,
+			logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+			logger.Str(localRemoteOperationField, localRemoteDeleteOperationName),
+			logger.Strs(localRemoteRefsField, batch.refs),
+			logger.Strs(localRemoteVerdictField, names),
+		)
+	}
 	return outcomes
 }
 
@@ -563,14 +587,23 @@ func (r *localRepositoryRemote) deleteTogether(ctx context.Context, batch delete
 			markBranchResults(batch.results, pending, BranchDeleted)
 			return nil
 		case result.outcome == refTransactionUnknown || ctx.Err() != nil:
-			r.log.Debug().Err(result.reason).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteDeleteUnsettledText)
+			if log := gitLogger(r.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(localRemoteDeleteUnsettledText,
+					logger.Err(result.reason),
+					logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+				)
+			}
 			markBranchResults(batch.results, pending, BranchUnknown)
 			return nil
 		}
 		remaining, err := r.setAsideMovedDeletes(ctx, batch, pending)
 		if err != nil {
-			r.log.Debug().Err(errors.Join(result.reason, err)).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
-				Msg(localRemoteDeleteUnsettledText)
+			if log := gitLogger(r.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(localRemoteDeleteUnsettledText,
+					logger.Err(errors.Join(result.reason, err)),
+					logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+				)
+			}
 			markBranchResults(batch.results, pending, BranchUnknown)
 			return nil
 		}
@@ -600,7 +633,12 @@ func (r *localRepositoryRemote) deleteAlone(ctx context.Context, batch deleteBat
 	case localRemotePushStale:
 		batch.results[i] = BranchStale
 	case localRemotePushRefused:
-		r.log.Debug().Err(settled.reason).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteDeleteUnsettledText)
+		if log := gitLogger(r.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(localRemoteDeleteUnsettledText,
+				logger.Err(settled.reason),
+				logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+			)
+		}
 		batch.results[i] = BranchRefused
 	default:
 		batch.results[i] = BranchUnknown
@@ -644,7 +682,12 @@ func markBranchResults(results []BranchResult, indexes []int, result BranchResul
 func (r *localRepositoryRemote) runOwedMaintenance(ctx context.Context) {
 	values, err := r.settings.resolve(ctx, r.repository)
 	if err != nil {
-		r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteSettingsFailedText)
+		if log := gitLogger(r.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(localRemoteSettingsFailedText,
+				logger.Err(err),
+				logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+			)
+		}
 		return
 	}
 	if values.isFalse(localRemoteAutoGCSetting) || !automaticMaintenance.isDue(r.repository.Dir) {
@@ -653,7 +696,12 @@ func (r *localRepositoryRemote) runOwedMaintenance(ctx context.Context) {
 	defer r.repository.CloseObjectReader()
 	if _, err := r.repository.run(ctx, localRemoteMaintenanceCommand, localRemoteMaintenanceRun,
 		localRemoteMaintenanceAuto, localRemoteMaintenanceQuiet); err != nil {
-		r.log.Warn().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteMaintenanceFailedText)
+		if log := gitLogger(r.log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+			log.Warn(localRemoteMaintenanceFailedText,
+				logger.Err(err),
+				logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+			)
+		}
 	}
 }
 

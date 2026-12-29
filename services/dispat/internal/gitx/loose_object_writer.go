@@ -26,6 +26,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // looseObjectWrittenMessage is the trace line of one object written without a
@@ -219,7 +220,11 @@ func (w *looseObjectWriter) replaceUnheldFiles(ctx context.Context, request tran
 	}
 	compressor, err := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
 	if err != nil {
-		w.log.Debug().Err(err).Msg(looseObjectUnheldFailedText)
+		if log := gitLogger(w.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(looseObjectUnheldFailedText,
+				logger.Err(err),
+			)
+		}
 		return
 	}
 	for _, index := range slices.Sorted(maps.Keys(held.unheld)) {
@@ -233,8 +238,13 @@ func (w *looseObjectWriter) replaceUnheldFiles(ctx context.Context, request tran
 			err = w.syncPath(filepath.Dir(path))
 		}
 		if err != nil {
-			w.log.Debug().Err(err).Str(looseObjectLogObjectField, object.oid).Str(looseObjectLogFileField, path).
-				Msg(looseObjectUnheldFailedText)
+			if log := gitLogger(w.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(looseObjectUnheldFailedText,
+					logger.Err(err),
+					logger.Str(looseObjectLogObjectField, object.oid),
+					logger.Str(looseObjectLogFileField, path),
+				)
+			}
 		}
 	}
 }
@@ -330,10 +340,15 @@ func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request tran
 // logObjectWritten is the trace line of one object of a write.
 func (w *looseObjectWriter) logObjectWritten(request transportObjectWrite, index int, isHeld bool, took time.Duration) {
 	object := request.objects[index]
-	w.log.Trace().
-		Strs(looseObjectLogArgumentsField, []string{looseObjectLogOperationName, object.kind, object.oid, transportMessagePrefix + request.kind}).
-		Dur(looseObjectLogDurationField, took).Int(looseObjectLogBytesField, len(object.content)).
-		Bool(looseObjectLogExistingField, isHeld).Bool(looseObjectLogSyncedField, request.isSynced).Msg(looseObjectWrittenMessage)
+	if log := gitLogger(w.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace(looseObjectWrittenMessage,
+			logger.Strs(looseObjectLogArgumentsField, []string{looseObjectLogOperationName, object.kind, object.oid, transportMessagePrefix + request.kind}),
+			logger.Duration(looseObjectLogDurationField, took),
+			logger.Int(looseObjectLogBytesField, len(object.content)),
+			logger.Bool(looseObjectLogExistingField, isHeld),
+			logger.Bool(looseObjectLogSyncedField, request.isSynced),
+		)
+	}
 }
 
 // looseObjectLayer is the objects of one layer of a write: [start, end).
@@ -560,13 +575,14 @@ func (w *looseObjectWriter) isUnheldFileReplaceable(path, oid string) bool {
 	if err == nil && info.Mode().IsRegular() {
 		return true
 	}
-	event := w.log.Debug().Str(looseObjectLogObjectField, oid).Str(looseObjectLogFileField, path)
-	if err != nil {
-		event = event.Err(err)
-	} else {
-		event = event.Stringer(looseObjectLogFileModeField, info.Mode())
+	if log := gitLogger(w.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		detail := logger.Err(err)
+		if err == nil {
+			detail = logger.Stringer(looseObjectLogFileModeField, info.Mode())
+		}
+		log.Debug(looseObjectUnheldKeptText,
+			logger.Str(looseObjectLogObjectField, oid), logger.Str(looseObjectLogFileField, path), detail)
 	}
-	event.Msg(looseObjectUnheldKeptText)
 	return false
 }
 
@@ -825,8 +841,13 @@ func (w *looseObjectWriter) publishPrepared(object transportObject, temporary st
 		err := os.Rename(temporary, path)
 		w.removeTemporary(temporary)
 		if err == nil {
-			w.log.Warn().Str(looseObjectLogObjectField, object.oid).Str(looseObjectLogFileField, path).
-				Str(looseObjectLogReasonField, unheld.Error()).Msg(looseObjectUnheldFileText)
+			if log := gitLogger(w.log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+				log.Warn(looseObjectUnheldFileText,
+					logger.Str(looseObjectLogObjectField, object.oid),
+					logger.Str(looseObjectLogFileField, path),
+					logger.Str(looseObjectLogReasonField, unheld.Error()),
+				)
+			}
 		}
 		return err
 	}
@@ -842,7 +863,12 @@ func (w *looseObjectWriter) publishPrepared(object transportObject, temporary st
 // removeTemporary removes a temporary object file that is still there.
 func (w *looseObjectWriter) removeTemporary(temporary string) {
 	if err := os.Remove(temporary); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		w.log.Warn().Err(err).Str(looseObjectLogFileField, temporary).Msg(looseObjectStrayFileLogText)
+		if log := gitLogger(w.log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+			log.Warn(looseObjectStrayFileLogText,
+				logger.Err(err),
+				logger.Str(looseObjectLogFileField, temporary),
+			)
+		}
 	}
 }
 

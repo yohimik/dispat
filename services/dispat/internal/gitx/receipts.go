@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // ReceiptRefPrefix is the namespace receipts live under, locally and on the
@@ -198,7 +200,11 @@ func (c *LocalGitx) listReceipts(ctx context.Context, pattern string) ([]Receipt
 		}
 		r, err := ParseReceiptMessage(message)
 		if err != nil || commit == "" || ReceiptRefPrefix+r.Tag != name {
-			c.Log.Warn().Str("ref", name).Msg("a ref in the receipt namespace is not a dispat receipt; ignored")
+			if log := gitLogger(c.Log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+				log.Warn("a ref in the receipt namespace is not a dispat receipt; ignored",
+					logger.Str("ref", name),
+				)
+			}
 			continue
 		}
 		r.Commit, r.Object = commit, object

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -171,8 +173,12 @@ func (c *LocalGitx) removeCorruptLooseObjects(ctx context.Context, fetchErr erro
 	idLength := hex.EncodedLen(newObjectHash(store.format).Size())
 	oids, isOver := findCorruptLooseObjects(fetchErr.Error(), idLength)
 	if isOver {
-		c.Log.Warn().Int(cacheLogCountField, len(oids)).Int(cacheLogMaximumField, cacheCorruptObjectMaximumCount).
-			Msg(cacheCorruptObjectsOverText)
+		if log := gitLogger(c.Log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+			log.Warn(cacheCorruptObjectsOverText,
+				logger.Int(cacheLogCountField, len(oids)),
+				logger.Int(cacheLogMaximumField, cacheCorruptObjectMaximumCount),
+			)
+		}
 		return nil
 	}
 	return c.removeNamedLooseFiles(ctx, store, oids)
@@ -189,11 +195,21 @@ func (c *LocalGitx) removeNamedLooseFiles(ctx context.Context, store looseObject
 		}
 		path := writer.formatObjectPath(oid)
 		if reason := removeCorruptLooseFile(path, oid, store.format); reason != nil {
-			c.Log.Debug().Str(looseObjectLogObjectField, oid).Str(looseObjectLogFileField, path).
-				Str(looseObjectLogReasonField, reason.Error()).Msg(cacheCorruptObjectKeptText)
+			if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(cacheCorruptObjectKeptText,
+					logger.Str(looseObjectLogObjectField, oid),
+					logger.Str(looseObjectLogFileField, path),
+					logger.Str(looseObjectLogReasonField, reason.Error()),
+				)
+			}
 			continue
 		}
-		c.Log.Warn().Str(looseObjectLogObjectField, oid).Str(looseObjectLogFileField, path).Msg(cacheCorruptObjectRemovedText)
+		if log := gitLogger(c.Log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+			log.Warn(cacheCorruptObjectRemovedText,
+				logger.Str(looseObjectLogObjectField, oid),
+				logger.Str(looseObjectLogFileField, path),
+			)
+		}
 		removed = append(removed, cacheRemovedObject{oid: oid, path: path})
 	}
 	return removed
@@ -216,17 +232,30 @@ func (c *LocalGitx) describeCacheStore(ctx context.Context) (looseObjectStore, b
 	description, err := c.run(ctx, transportResolveRevisionCommandName, looseObjectStoreAbsolutePathFlag,
 		looseObjectStoreFormatFlag, looseObjectStorePathFlag, looseObjectStoreFolderName)
 	if err != nil {
-		c.Log.Debug().Err(err).Msg(cacheCorruptObjectKeptText)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(cacheCorruptObjectKeptText,
+				logger.Err(err),
+			)
+		}
 		return looseObjectStore{}, false
 	}
 	store, isRead := parseLooseObjectStore(description)
 	if !isRead {
-		c.Log.Debug().Str(looseObjectStoreDirLogField, description).Msg(cacheCorruptObjectKeptText)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(cacheCorruptObjectKeptText,
+				logger.Str(looseObjectStoreDirLogField, description),
+			)
+		}
 		return looseObjectStore{}, false
 	}
 	if err := checkPathInside(store.directory, c.Dir); err != nil {
-		c.Log.Debug().Err(err).Str(looseObjectStoreDirLogField, store.directory).
-			Str(looseObjectLogReasonField, cacheStoreOutsideText).Msg(cacheCorruptObjectKeptText)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(cacheCorruptObjectKeptText,
+				logger.Err(err),
+				logger.Str(looseObjectStoreDirLogField, store.directory),
+				logger.Str(looseObjectLogReasonField, cacheStoreOutsideText),
+			)
+		}
 		return looseObjectStore{}, false
 	}
 	return store, true
@@ -568,8 +597,13 @@ func (c *LocalGitx) settleAbsentAfterRefetch(ctx context.Context, absent []cache
 	kept := make([]cacheRemovedObject, 0, len(absent))
 	for _, object := range absent {
 		if heldErr == nil || !object.isWarned {
-			c.Log.Warn().Str(looseObjectLogObjectField, object.oid).Str(looseObjectLogFileField, object.path).
-				Strs(cacheLogRefsField, object.refs).Msg(message)
+			if log := gitLogger(c.Log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+				log.Warn(message,
+					logger.Str(looseObjectLogObjectField, object.oid),
+					logger.Str(looseObjectLogFileField, object.path),
+					logger.Strs(cacheLogRefsField, object.refs),
+				)
+			}
 		}
 		if heldErr != nil {
 			object.isWarned = true

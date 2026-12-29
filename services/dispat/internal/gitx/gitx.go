@@ -26,6 +26,7 @@ import (
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // Tag is a "pkg@version" release tag. When the newest tag's version is not
@@ -827,7 +828,9 @@ func (c *LocalGitx) newCommand(ctx context.Context, args ...string) *exec.Cmd {
 		base = append(base, "-c", "user.email="+c.Email)
 	}
 	if options := automaticMaintenance.maintenanceOptions(c.Dir, args); len(options) > 0 {
-		c.Log.Trace().Msg(automaticMaintenancePacedText)
+		if log := gitLogger(c.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(automaticMaintenancePacedText)
+		}
 		base = append(base, options...)
 	}
 	base = append(base, "-C", c.Dir)
@@ -875,7 +878,12 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 		// An invocation that did not get its turn must not run beside what
 		// the turn keeps it from: no git process is started, and none counted.
 		safeArgs := redactGitArgs(args)
-		c.Log.Debug().Strs("args", safeArgs).Err(err).Msg(gitNotRunMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(gitNotRunMessage,
+				logger.Strs("args", safeArgs),
+				logger.Err(err),
+			)
+		}
 		return "", fmt.Errorf("git %s: %w", strings.Join(safeArgs, " "), err)
 	}
 	// Deferred as well, so that a panic does not keep the turn and its lock
@@ -899,20 +907,27 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 	// a trace can be read as the sequence of git calls the run actually made.
 	// The arguments are the command's own, never the repository path or the
 	// identity flags, which are the same on every line and say nothing.
-	level := zerolog.TraceLevel
+	level := logger.LevelTrace
 	if mutates(args) {
-		level = zerolog.DebugLevel
+		level = logger.LevelDebug
 	}
 	safeArgs := redactGitArgs(args)
-	ev := c.Log.WithLevel(level).Strs("args", safeArgs).Dur("took", time.Since(started))
+	log := gitLogger(c.Log, level)
+	took := time.Since(started)
 	if err != nil {
 		safeStderr := strings.TrimSpace(redactGitOutput(stderr.String(), args))
-		ev.Err(err).Str("stderr", safeStderr).Msg("git failed")
+		if log.IsEnabled(level) {
+			log.Log(level, "git failed", logger.Strs("args", safeArgs), logger.Duration("took", took),
+				logger.Err(err), logger.Str("stderr", safeStderr))
+		}
 		gitOutputBytes.Add(uint64(out.Len() + written.count))
 		return out.String(), fmt.Errorf("git %s: %w: %s",
 			strings.Join(safeArgs, " "), err, safeStderr)
 	}
-	ev.Int("outBytes", out.Len()+written.count).Msg("git")
+	if log.IsEnabled(level) {
+		log.Log(level, "git", logger.Strs("args", safeArgs), logger.Duration("took", took),
+			logger.Int("outBytes", out.Len()+written.count))
+	}
 	gitOutputBytes.Add(uint64(out.Len() + written.count))
 	return out.String(), nil
 }
@@ -2406,7 +2421,11 @@ func (c *LocalGitx) MergeRemote(ctx context.Context, remote, branch, message str
 		// the merge is the thing that did not work, and saying so twice would
 		// bury it.
 		if abortErr := c.AbortMerge(cleanupCtx); abortErr != nil {
-			c.Log.Warn().Err(abortErr).Msg("could not abort the merge")
+			if log := gitLogger(c.Log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+				log.Warn("could not abort the merge",
+					logger.Err(abortErr),
+				)
+			}
 		}
 		return err
 	}

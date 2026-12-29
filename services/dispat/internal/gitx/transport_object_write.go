@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The objects of one signed message are written by one of two writers. The
@@ -96,16 +97,22 @@ func (w fallbackObjectWriter) writeObjects(ctx context.Context, request transpor
 	if !errors.Is(err, errObjectWriteLeftToGit) {
 		return err
 	}
-	w.log.WithLevel(w.resolveDeclineLevel(err)).Err(err).Str(transportWriteStoreLogField, w.git.git.Dir).
-		Str(transportWriteKindLogField, request.kind).Msg(transportWriteLeftToGitLogMessage)
+	level := w.resolveDeclineLevel(err)
+	if log := gitLogger(w.log, level); log.IsEnabled(level) {
+		log.Log(level, transportWriteLeftToGitLogMessage,
+			logger.Err(err),
+			logger.Str(transportWriteStoreLogField, w.git.git.Dir),
+			logger.Str(transportWriteKindLogField, request.kind),
+		)
+	}
 	return w.git.writeObjects(ctx, request)
 }
 
 // resolveDeclineLevel is debug for a message git has to write and for the
 // first time a store is left to git, and trace for each later message there.
-func (w fallbackObjectWriter) resolveDeclineLevel(err error) zerolog.Level {
+func (w fallbackObjectWriter) resolveDeclineLevel(err error) logger.Level {
 	if _, isStoreDeclined := w.preferred.(declinedObjectWriter); !isStoreDeclined {
-		return zerolog.DebugLevel
+		return logger.LevelDebug
 	}
 	return w.git.git.looseObjects.resolveDeclineLevel(err.Error())
 }

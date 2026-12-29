@@ -43,6 +43,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -164,12 +166,22 @@ func (c *LocalGitx) removeEndedFetchLocks(ctx context.Context, branches []string
 	// The refs of a linked worktree are its main repository's.
 	commonDir, err := c.mutationCommonDir(cleanupCtx)
 	if err != nil {
-		c.Log.Debug().Err(err).Str(refTransactionDirField, c.Dir).Msg(refLockEndedUnresolvedMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(refLockEndedUnresolvedMessage,
+				logger.Err(err),
+				logger.Str(refTransactionDirField, c.Dir),
+			)
+		}
 		return
 	}
 	locks, err := resolveTransportRefLocks(commonDir, branches)
 	if err != nil {
-		c.Log.Debug().Err(err).Str(refTransactionDirField, commonDir).Msg(refLockEndedUnresolvedMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(refLockEndedUnresolvedMessage,
+				logger.Err(err),
+				logger.Str(refTransactionDirField, commonDir),
+			)
+		}
 		return
 	}
 	notBefore := started.Add(-refLockClockTolerance)
@@ -179,17 +191,32 @@ func (c *LocalGitx) removeEndedFetchLocks(ctx context.Context, branches []string
 			continue
 		}
 		if made.Before(notBefore) {
-			c.Log.Debug().Str(refLockRefField, lock.ref).Time(refLockMadeField, made).Msg(refLockEndedKeptMessage)
+			if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(refLockEndedKeptMessage,
+					logger.Str(refLockRefField, lock.ref),
+					logger.Time(refLockMadeField, made),
+				)
+			}
 			continue
 		}
 		if err := os.Remove(lock.path); err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
-				c.Log.Debug().Err(err).Str(refLockRefField, lock.ref).Str(refLockPathField, lock.path).
-					Msg(refLockEndedRemoveFailedMessage)
+				if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug(refLockEndedRemoveFailedMessage,
+						logger.Err(err),
+						logger.Str(refLockRefField, lock.ref),
+						logger.Str(refLockPathField, lock.path),
+					)
+				}
 			}
 			continue
 		}
-		c.Log.Debug().Str(refLockRefField, lock.ref).Str(refLockPathField, lock.path).Msg(refLockEndedRemovedMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(refLockEndedRemovedMessage,
+				logger.Str(refLockRefField, lock.ref),
+				logger.Str(refLockPathField, lock.path),
+			)
+		}
 	}
 }
 
@@ -260,8 +287,12 @@ func (c *LocalGitx) RemoveAbandonedRefLocks(ctx context.Context, branches []stri
 			}
 			continue
 		}
-		c.Log.Debug().Str(refLockRefField, lock.ref).Str(refLockPathField, lock.path).
-			Msg(refLockAbandonedRemovedMessage)
+		if log := gitLogger(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(refLockAbandonedRemovedMessage,
+				logger.Str(refLockRefField, lock.ref),
+				logger.Str(refLockPathField, lock.path),
+			)
+		}
 		sweep.Removed = append(sweep.Removed, lock.ref)
 	}
 	return sweep, errors.Join(errs...)

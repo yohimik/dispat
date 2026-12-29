@@ -27,6 +27,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -280,7 +282,12 @@ func (r *localRepositoryRemote) runFetchMaintenance(ctx context.Context) {
 	}
 	if _, err := git.run(ctx, localRemoteMaintenanceCommand, localRemoteMaintenanceRun,
 		localRemoteMaintenanceAuto, localRemoteMaintenanceQuiet); err != nil {
-		r.log.Warn().Err(err).Str(refTransactionDirField, git.Dir).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
-			Msg(localRemoteCheckoutMaintenanceFailedMessage)
+		if log := gitLogger(r.log, logger.LevelWarn); log.IsEnabled(logger.LevelWarn) {
+			log.Warn(localRemoteCheckoutMaintenanceFailedMessage,
+				logger.Err(err),
+				logger.Str(refTransactionDirField, git.Dir),
+				logger.Str(localRemoteRemoteField, RedactEndpoint(r.remote)),
+			)
+		}
 	}
 }
