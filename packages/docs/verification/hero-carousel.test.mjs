@@ -53,15 +53,17 @@ hooks.deregister();
 
 const OPENING_INDEX = 0;
 const TOKEN_INDEX = 1;
-const FORMULA_INDEX = 2;
+const FORMULA_INDEX = 3;
 const SLIDE_URLS = [
-  '/reference/releasing/recovery',
+  '/next/comparison/#planning-and-release-time',
   '/next/internals/experiments#release-review-input-tokens',
+  '/reference/releasing/recovery',
   'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/SPEC.md#1311-complexity-and-scale',
 ];
 const SLIDE_TITLES = [
-  'Resume an interrupted release',
+  'Plan and release in seconds',
   'Fewer input tokens for an AI review',
+  'Resume an interrupted release',
   'Minimum expected modeled finish time',
 ];
 const READY_STATE = reduceCarousel({
@@ -145,7 +147,7 @@ test('the server shows the entire release recovery slide with its controls in th
     HeroCarouselProvider, {slideCount: HERO_SLIDE_COUNT}, createElement(HeroCarousel),
   ));
   assert.match(markup, /<section[^>]*aria-label="dispat features and scheduling" aria-roledescription="carousel"/);
-  assert.match(markup, /aria-label="1 of 3">/);
+  assert.match(markup, /aria-label="1 of 4">/);
   assert.match(markup, /If a send stops halfway, finish it without hitting the same people twice/);
   assert.match(markup, /dispat skips versions with a release record/);
   assert.match(markup, /dispat tags a release after its publish succeeds/);
@@ -200,11 +202,11 @@ test('early carousel presses are transferred into the first ready state in order
 
   press('previous');
   press('next');
-  press('2');
+  press('3');
   press('next');
   press('next');
   press('togglePause');
-  press('2', false);
+  press('3', false);
   press('togglePause', true, true);
 
   const earlyActions = Array.from(takeEarlyCarouselActions(region, HERO_SLIDE_COUNT));
@@ -237,7 +239,7 @@ test('all slides have real content, reachable links when active, and only manual
     const groups = markup.match(SLIDE_GROUP_PATTERN);
     assert.equal(groups?.length, HERO_SLIDE_COUNT);
     for (const [position, group] of groups.entries()) {
-      assert.ok(group.includes(`aria-label="${position + 1} of 3"`));
+      assert.ok(group.includes(`aria-label="${position + 1} of 4"`));
       assert.equal(group.includes('aria-hidden="true" inert=""'), position !== index);
     }
     const openingTag = groups[index];
@@ -246,7 +248,7 @@ test('all slides have real content, reachable links when active, and only manual
     const slide = markup.slice(slideStart, slideEnd);
     assert.ok(slide.includes(`>${title}</h2>`));
     assert.ok(slide.includes(`href="${SLIDE_URLS[index]}"`));
-    assert.ok(markup.includes(`role="status">${index + 1} of 3: ${title}</span>`));
+    assert.ok(markup.includes(`role="status">${index + 1} of 4: ${title}</span>`));
     assert.ok(markup.includes(`aria-label="Slide ${index + 1}: ${title}"`));
     assert.equal((markup.match(/aria-current="true"/g) ?? []).length, 1);
     assert.match(markup, /<button[^>]*aria-label="Previous slide"/);
