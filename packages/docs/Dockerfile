@@ -80,6 +80,7 @@ COPY --from=counter-test /counter-test-ok /counter-test-ok
 # verification/bonded-market.test.mjs reads them. Copied here rather than into
 # the source stage, so a code change does not invalidate the site build.
 COPY pkg/models/mining.go ./pkg/models/mining.go
+COPY services/dispat/internal/chainprofile/mining_timing.go ./services/dispat/internal/chainprofile/
 COPY services/dispat/internal/mining/bonded.go services/dispat/internal/mining/bonded_chain.go services/dispat/internal/mining/bonded_desk.go services/dispat/internal/mining/exposure.go services/dispat/internal/mining/reexecution.go services/dispat/internal/mining/source_mirror.go ./services/dispat/internal/mining/
 COPY services/dispat/internal/sonic/reservation.go ./services/dispat/internal/sonic/
 COPY services/dispat/internal/cli/bonded.go services/dispat/internal/cli/usage.go services/dispat/internal/cli/options.go ./services/dispat/internal/cli/

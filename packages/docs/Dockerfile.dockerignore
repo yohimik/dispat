@@ -38,6 +38,7 @@ services/dispat/*
 # against the Go and Solidity sources that define the numbers they state.
 !services/dispat/internal
 services/dispat/internal/*
+!services/dispat/internal/chainprofile/mining_timing.go
 !services/dispat/internal/mining
 services/dispat/internal/mining/*
 !services/dispat/internal/mining/bonded.go
