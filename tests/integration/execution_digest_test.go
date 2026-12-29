@@ -212,27 +212,53 @@ func TestExecutionPlanDigestIgnoresPlacementAndTime(t *testing.T) {
 	}
 }
 
-// TestExecutionPlanIsIndependentOfWorkers: the plan a reader sees is the plan
-// they always saw. Configuring worker links adds the one line that names the
-// fixed plan and changes nothing else about the diagnostics, the graph or the
-// summary.
+// TestExecutionPlanIsIndependentOfWorkers checks that configuring workers adds
+// only the fixed plan and configured-execution lines. Neither those lines nor
+// the plan and diagnostics depend on the number of workers.
 func TestExecutionPlanIsIndependentOfWorkers(t *testing.T) {
 	outputs := models.PathList{"dist"}
 	local := executionDigestRepo(t, executionDigestConfig(echoBuild, outputs, nil))
-	localShape := executionRunShape(local.StatusOK("--log-format", "json"))
-	assert.NotContains(t, strings.Join(localShape, "\n"), "plan fixed",
-		"a repository with no workers computes no digest and says nothing about one")
 
-	local.WriteConfigModel(executionDigestConfig(echoBuild, outputs, executionWorkers(2, "build-a", "build-b")))
-	distributed := executionRunShape(local.StatusOK("--log-format", "json"))
-
-	withoutFixed := make([]string, 0, len(distributed))
-	for _, line := range distributed {
-		if strings.HasSuffix(line, "|plan fixed") {
-			continue
-		}
-		withoutFixed = append(withoutFixed, line)
+	type statusLog struct {
+		planFixed  []harness.Event
+		configured []harness.Event
+		other      []harness.Event
 	}
-	assert.Equal(t, len(localShape)+1, len(distributed), "exactly one line is added")
-	assert.Equal(t, localShape, withoutFixed)
+	readStatus := func() statusLog {
+		res := local.StatusOK("--log-format", "json")
+		var log statusLog
+		for _, event := range res.Events {
+			delete(event, "time")
+			switch event.Str("message") {
+			case "plan fixed":
+				log.planFixed = append(log.planFixed, event)
+			case "configured execution":
+				log.configured = append(log.configured, event)
+			default:
+				log.other = append(log.other, event)
+			}
+		}
+		return log
+	}
+	baseline := readStatus()
+	baselineShape := executionRunShape(harness.RunResult{Events: baseline.other})
+	assert.Empty(t, baseline.planFixed, "a repository with no workers computes no digest and says nothing about one")
+	assert.Empty(t, baseline.configured, "nil execution has no configured-execution line")
+
+	runWithWorkers := func(names ...string) statusLog {
+		local.WriteConfigModel(executionDigestConfig(echoBuild, outputs, executionWorkers(len(names), names...)))
+		log := readStatus()
+		require.Len(t, log.planFixed, 1)
+		require.Len(t, log.configured, 1)
+		assert.NotEmpty(t, strings.TrimSpace(log.planFixed[0].Str("planDigest")))
+		assert.Equal(t, true, log.configured[0]["runOn"])
+		assert.Equal(t, baselineShape, executionRunShape(harness.RunResult{Events: log.other}),
+			"configuring workers preserves the original plan and diagnostic shape")
+		return log
+	}
+	one := runWithWorkers("build-a")
+	two := runWithWorkers("build-a", "build-b")
+	assert.Equal(t, one.other, two.other, "the plan and every other diagnostic are independent of worker count")
+	assert.Equal(t, one.planFixed[0], two.planFixed[0])
+	assert.Equal(t, one.configured[0], two.configured[0])
 }
