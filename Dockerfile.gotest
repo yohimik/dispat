@@ -608,6 +608,39 @@ node scripts/forge.mjs build --out /tmp/standard/out --cache-path /tmp/standard/
 node scripts/check-jury-pin.mjs /tmp/standard/out /src/services/dispat/internal/sonic/bindings/Deployment.go
 EOF
 
+# Reuse the compiler the legacy stage installed without depending on where
+# Forge keeps it in root's home.
+FROM chain-contracts AS chain-v1-compiler
+RUN --network=none <<'EOF'
+set -eu
+compiler=$(find /root -type f -name solc-0.8.28 -print)
+[ -x "$compiler" ] || { echo "expected one installed solc-0.8.28 in the legacy stage" >&2; exit 1; }
+"$compiler" --version | grep -F 'Version: 0.8.28+'
+install -D -m 0755 "$compiler" /opt/solc/solc-0.8.28
+EOF
+
+# Build V1 in a separate root with the compiler the legacy stage already
+# installed. The size-only build has its own cache; the tests, Jury pin and
+# binding generator use the standard build, including scripts and tests.
+FROM chain-toolchain AS chain-contracts-v1
+WORKDIR /src/contracts/sonic/v1
+COPY --from=chain-v1-compiler /opt/solc/solc-0.8.28 /opt/solc/solc-0.8.28
+COPY contracts/sonic/v1/foundry.toml ./
+COPY contracts/sonic/v1/scripts/forge.mjs contracts/sonic/v1/scripts/check-jury-pin.mjs ./scripts/
+COPY contracts/sonic/v1/src ./src
+COPY contracts/sonic/v1/test ./test
+COPY contracts/sonic/v1/script ./script
+COPY services/dispat/internal/sonic/bindings/v1/Deployment.go /src/services/dispat/internal/sonic/bindings/v1/
+RUN --network=none <<'EOF'
+set -eu
+solc=/opt/solc/solc-0.8.28
+node scripts/forge.mjs build --offline --use "$solc" --sizes --skip test --skip script \
+  --out /tmp/v1-sizes/out --cache-path /tmp/v1-sizes/cache
+node scripts/forge.mjs build --offline --use "$solc"
+node scripts/forge.mjs test --offline --use "$solc"
+node scripts/check-jury-pin.mjs
+EOF
+
 # The Go half, on the dispat source stage with the artifacts the suite above
 # built. The committed bindings are held to a regeneration by the generator
 # generate.sh names: abigen at the go-ethereum version services/dispat
@@ -621,6 +654,7 @@ COPY --from=chain-toolchain /usr/local/bin/node /usr/local/bin/node
 COPY --from=chain-toolchain /opt/anvil /opt/anvil
 COPY --from=chain-contracts --chown=gopher:gopher /src/contracts/sonic/out ./contracts/sonic/out
 COPY --chown=gopher:gopher contracts/sonic/src ./contracts/sonic/src
+COPY --from=chain-contracts-v1 --chown=gopher:gopher /src/contracts/sonic/v1/out ./contracts/sonic/v1/out
 RUN --mount=type=cache,target=/home/gopher/.cache/go-build,uid=1001,gid=1001 <<'EOF'
 set -eu
 cd services/dispat
@@ -628,8 +662,17 @@ version=$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
 (cd /tmp && GOBIN=/tmp/chain-bin GOWORK=off go install "github.com/ethereum/go-ethereum/cmd/abigen@$version")
 committed=$(mktemp -d)
 cp internal/sonic/bindings/*.go "$committed"/
+# Generate into empty directories so the full tree comparison catches stale extras.
+binding_snapshot=$(mktemp -d)
+mv internal/sonic/bindings "$binding_snapshot/committed"
+mkdir internal/sonic/bindings
+cp "$binding_snapshot/committed/generate.sh" internal/sonic/bindings/
 PATH=/tmp/chain-bin:$PATH sh internal/sonic/bindings/generate.sh
 diff -ru -x generate.sh "$committed" internal/sonic/bindings
+mkdir internal/sonic/bindings/v1
+cp "$binding_snapshot/committed/v1/generate.sh" internal/sonic/bindings/v1/
+PATH=/tmp/chain-bin:$PATH sh internal/sonic/bindings/v1/generate.sh
+diff -ru "$binding_snapshot/committed" internal/sonic/bindings
 packages=$(grep -rl --include='*.go' DISPAT_TEST_ANVIL . | sed 's|/[^/]*$||' | sort -u)
 [ -n "$packages" ] || { echo "no services/dispat package reads DISPAT_TEST_ANVIL" >&2; exit 1; }
 echo "local-chain packages:" $packages
