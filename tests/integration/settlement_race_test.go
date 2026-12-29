@@ -651,34 +651,102 @@ func TestSettlementWithTheChainClockBehindTheMinersStillLeavesItToTheOrchestrato
 }
 
 func TestSettlementOfAQuorumAcceptableThroughATimeoutLeavesItToTheOrchestrator(t *testing.T) {
-	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 2, maximum: 3, miners: []string{"alpha", "beta", "gamma"}, binary: harness.BuildVariant(t, harness.BondedPacedLDFlag)})
-	// The project admits alpha and beta first; alpha's result differs, so gamma is admitted, and alpha never reveals.
-	silent := n.addPinned("alpha", bondedE2EBadReport)
-	r := &settleRace{pinnedNetwork: n, miners: []*bondedNode{silent, n.addPinned("beta"), n.addPinned("gamma")}}
-	matching := r.miners[1:]
-	n.chain.Call(nil, "fake_failFrom", settleReveal, silent.wallet)
-	r.holdTransactions(r.nodes()...)
-	r.serve(r.miners...)
-	r.run()
-	r.until("the matching pair reveals", r.hasRevealed(2))
-	// The silent miner's disclosure window passes: the quorum becomes acceptable through its timeout, long after
-	// the last reveal.
-	n.chain.Call(nil, "fake_rewind", settleTimeoutSeconds)
-	r.until("the orchestrator sends its accept", r.isHeld(r.project, false))
-	for _, miner := range matching {
-		r.until("each matching miner sends an accept or leaves it to the orchestrator", func() bool {
-			return r.isHeld(miner, false)() || deferredUntil(t, r.printed(miner)) != 0
+	for _, firstName := range []string{"beta", "gamma"} {
+		t.Run(firstName+" first", func(t *testing.T) {
+			thirdName := "gamma"
+			if firstName == "gamma" {
+				thirdName = "beta"
+			}
+			n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 2, maximum: 3, miners: []string{"alpha", "beta", "gamma"}, binary: harness.BuildVariant(t, harness.BondedPacedLDFlag)})
+			silent := n.addPinned("alpha", bondedE2EBadReport)
+			first, third := n.addPinned(firstName), n.addPinned(thirdName)
+			r := &settleRace{pinnedNetwork: n, miners: []*bondedNode{silent, first, third}}
+			matching := r.miners[1:]
+			n.chain.Call(nil, "fake_failFrom", settleReveal, silent.wallet)
+			r.holdTransactions(r.nodes()...)
+			// The third miner can claim only after the project records the initial pair's disagreement.
+			r.serve(silent)
+			r.serve(first)
+			r.run()
+			var job string
+			r.until("the project records the initial pair's disagreement", func() bool {
+				job = r.job()
+				if job == "" {
+					return false
+				}
+				for _, tx := range r.transactions() {
+					if tx.Method == "market.recordDisagreement" && !tx.IsReverted &&
+						strings.EqualFold(tx.From, r.project.wallet) && containsFold(tx.Jobs, job) {
+						return true
+					}
+				}
+				return false
+			})
+			r.serve(third)
+			r.until("the matching pair reveals", r.hasRevealed(2))
+			const (
+				committedPhase = 3
+				revealedPhase  = 4
+				timedOutPhase  = 5
+				// isAcceptable(bytes32,bytes32) and the width of one ABI word in hex.
+				isAcceptableSelector = "0x7376cb1a"
+				abiWordHexDigits     = 64
+			)
+			type assignment struct {
+				Phase  int
+				Digest string
+			}
+			assignments := func() map[string]assignment {
+				var state struct{ Assignments map[string]assignment }
+				n.chain.Call(&state, "fake_job", job)
+				byWallet := make(map[string]assignment, len(state.Assignments))
+				for wallet, slot := range state.Assignments {
+					byWallet[strings.ToLower(wallet)] = slot
+				}
+				return byWallet
+			}
+			silentWallet := strings.ToLower(silent.wallet)
+			firstWallet, secondWallet := strings.ToLower(matching[0].wallet), strings.ToLower(matching[1].wallet)
+			beforeTimeout := assignments()
+			require.Equal(t, committedPhase, beforeTimeout[silentWallet].Phase, "alpha committed and did not reveal")
+			require.Equal(t, revealedPhase, beforeTimeout[firstWallet].Phase)
+			require.Equal(t, revealedPhase, beforeTimeout[secondWallet].Phase)
+			digest := beforeTimeout[firstWallet].Digest
+			require.Equal(t, digest, beforeTimeout[secondWallet].Digest, "the revealed pair matches")
+			acceptable := func() string {
+				var answer string
+				input := isAcceptableSelector + strings.TrimPrefix(job, "0x") + strings.TrimPrefix(digest, "0x")
+				n.chain.Call(&answer, "eth_call", map[string]string{"to": bondedMarketAddress, "input": input}, "latest")
+				return answer
+			}
+			require.Equal(t, fmt.Sprintf("0x%0*x", abiWordHexDigits, 0), acceptable(), "the unrevealed assignment still blocks acceptance")
+			n.chain.Call(nil, "fake_rewind", settleTimeoutSeconds)
+			require.Equal(t, fmt.Sprintf("0x%0*x", abiWordHexDigits, 1), acceptable(), "the timeout makes the quorum acceptable")
+			r.until("the orchestrator sends its accept", r.isHeld(r.project, false))
+			for _, miner := range matching {
+				r.until("each matching miner sends an accept or leaves it to the orchestrator", func() bool {
+					return r.isHeld(miner, false)() || deferredUntil(t, r.printed(miner)) != 0
+				})
+			}
+			r.release(r.project)
+			r.until("the orchestrator's accept lands", r.hasSettled(r.project))
+			r.release(r.miners...)
+			r.finishInstalled()
+			r.requireSettledBy(job, "orchestrator")
+			require.Equal(t, timedOutPhase, assignments()[silentWallet].Phase, "settlement records alpha's timeout")
+			var ranked []string
+			for _, wallet := range r.commitmentOrder(job) {
+				wallet = strings.ToLower(wallet)
+				if wallet != silentWallet {
+					ranked = append(ranked, wallet)
+				}
+			}
+			require.ElementsMatch(t, []string{firstWallet, secondWallet}, ranked)
+			require.Equal(t, sonicMilli(715), r.funds(ranked[0]).EscrowCredits)
+			require.Equal(t, sonicMilli(585), r.funds(ranked[1]).EscrowCredits)
+			require.Equal(t, "0x0", r.funds(silent.wallet).EscrowCredits, "the silent miner is paid nothing")
 		})
 	}
-	r.release(r.project)
-	r.until("the orchestrator's accept lands", r.hasSettled(r.project))
-	r.release(r.miners...)
-	r.finishInstalled()
-	job := r.job()
-	r.requireSettledBy(job, "orchestrator")
-	require.Equal(t, sonicMilli(715), r.funds(matching[0].wallet).EscrowCredits)
-	require.Equal(t, sonicMilli(585), r.funds(matching[1].wallet).EscrowCredits)
-	require.Equal(t, "0x0", r.funds(silent.wallet).EscrowCredits, "the silent miner is paid nothing")
 }
 
 // settleFallbackSeconds is the fallback delay of a SettlementFallbackLDFlag build in whole seconds.
