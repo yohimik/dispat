@@ -27,15 +27,26 @@ const (
 	listingRhythmHandoffSpacing = 100 * time.Millisecond
 )
 
-// countingMailbox counts the listings a node makes; everything else is the
-// fake's.
+// countingMailbox counts every Observe for the benchmark and each listing
+// pattern separately for the timer-bound test.
 type countingMailbox struct {
 	mailboxx
-	listings atomic.Int64
+	listings      atomic.Int64
+	probeListings atomic.Int64
+	slotListings  atomic.Int64
+	otherListings atomic.Int64
 }
 
 func (m *countingMailbox) Observe(ctx context.Context, pattern string, isWanted func(string) bool) ([]gitx.RemoteHead, error) {
 	m.listings.Add(1)
+	switch pattern {
+	case FormatBranchPattern(heldEventTestNode):
+		m.probeListings.Add(1)
+	case FormatSlotPattern(heldEventTestNode):
+		m.slotListings.Add(1)
+	default:
+		m.otherListings.Add(1)
+	}
 	return m.mailboxx.Observe(ctx, pattern, isWanted)
 }
 
@@ -101,7 +112,9 @@ func TestHeldEventWakesReadTheFeedWithoutListingTheMailbox(t *testing.T) {
 	stopped := make(chan string, 1)
 	go func() { stopped <- r.worker.poll(ctx) }()
 	time.Sleep(workerStartupPollWindow)
-	before := r.mailbox.listings.Load()
+	beforeProbes := r.mailbox.probeListings.Load()
+	beforeSlots := r.mailbox.slotListings.Load()
+	beforeOther := r.mailbox.otherListings.Load()
 	started := time.Now()
 	for range listingRhythmTestEventCount {
 		r.appendPeerClaim()
@@ -109,17 +122,22 @@ func TestHeldEventWakesReadTheFeedWithoutListingTheMailbox(t *testing.T) {
 	}
 	time.Sleep(listingRhythmSettle)
 	elapsed := time.Since(started)
-	listings := r.mailbox.listings.Load() - before
+	probes := r.mailbox.probeListings.Load() - beforeProbes
+	slots := r.mailbox.slotListings.Load() - beforeSlots
+	other := r.mailbox.otherListings.Load() - beforeOther
 	cancel()
 	require.Equal(t, StopSignal, <-stopped)
 
 	assert.Equal(t, uint64(listingRhythmTestEventCount), r.run.frontier.Cursor().Sequence,
 		"every signed event was applied")
-	// The timer alone lists at most once per shortest interval; a wake per
-	// event would add one listing for each of the events.
+	// Each timer poll can read probes and slots once each. An event-driven
+	// read would add to the count of its own kind.
 	timerBound := int64(elapsed/minimumPollInterval) + 1
-	assert.LessOrEqual(t, listings, timerBound, "listings over %s", elapsed)
-	assert.Less(t, listings, int64(listingRhythmTestEventCount), "not one listing per event")
+	assert.LessOrEqual(t, probes, timerBound, "probe listings over %s", elapsed)
+	assert.LessOrEqual(t, slots, timerBound, "slot listings over %s", elapsed)
+	assert.Less(t, probes, int64(listingRhythmTestEventCount), "not one probe listing per event")
+	assert.Less(t, slots, int64(listingRhythmTestEventCount), "not one slot listing per event")
+	assert.Zero(t, other, "unexpected listing patterns over %s", elapsed)
 }
 
 // TestAnAssignmentOfferedToThisNodeIsListedAtOnce: the one signed event that
