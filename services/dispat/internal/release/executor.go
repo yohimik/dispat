@@ -1514,9 +1514,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		cancel()
 		if err != nil {
 			wrapped := fmt.Errorf(delegatedNoClaimProofErrorFormat, taskGraphID(tc.t), err)
-			tc.runLog.Error(executorTaskPersistLogMessage,
-				logger.Err(wrapped), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
-			tc.stop(wrapped)
+			tc.failTaskFinality(wrapped)
 			return
 		}
 		if proven {
@@ -1526,9 +1524,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 	if tc.noClaim != nil {
 		if tc.noClaim.Blocker == executorNoTaskBlocker {
 			err := fmt.Errorf(delegatedNoClaimAbsentErrorFormat, taskGraphID(tc.t))
-			tc.runLog.Error(executorTaskPersistLogMessage,
-				logger.Err(err), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
-			tc.stop(err)
+			tc.failTaskFinality(err)
 			return
 		}
 		var taskOutcome PackageOutcome
@@ -1537,7 +1533,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		}
 		if tc.noClaim.Blocker == tc.t.pkg && taskOutcome == executorNoPackageOutcome && status == OutcomeFailed {
 			if causalDone == nil {
-				tc.stop(fmt.Errorf(delegatedCausalFinalityErrorFormat, taskGraphID(tc.t)))
+				tc.failTaskFinality(fmt.Errorf(delegatedCausalFinalityErrorFormat, taskGraphID(tc.t)))
 				return
 			}
 			select {
@@ -1556,12 +1552,12 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		defer cancel()
 		if tc.noClaim.SignedTerminal {
 			if tc.TaskOutcomeSettled == nil {
-				tc.stop(fmt.Errorf(delegatedBlockedRecorderErrorFormat, taskGraphID(tc.t)))
+				tc.failTaskFinality(fmt.Errorf(delegatedBlockedRecorderErrorFormat, taskGraphID(tc.t)))
 				return
 			}
 			if err := persistTaskOutcome(settleCtx, tc.TaskOutcomeSettled,
 				taskGraphID(tc.t), taskOutcome); err != nil {
-				tc.stop(fmt.Errorf(delegatedNoClaimPersistErrorFormat, taskGraphID(tc.t), err))
+				tc.failTaskFinality(fmt.Errorf(delegatedNoClaimPersistErrorFormat, taskGraphID(tc.t), err))
 			} else if tc.noClaim.Blocker == executorSignedRunStoppingBlocker {
 				tc.firstOnlySettled = executorLocalTaskSettled
 			}
@@ -1602,7 +1598,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		// cause waits above until every sibling has stopped.
 		if status == OutcomeFailed && cause != tc.t {
 			if causalDone == nil {
-				tc.stop(fmt.Errorf(acceptedCausalFinalityErrorFormat, taskGraphID(tc.t)))
+				tc.failTaskFinality(fmt.Errorf(acceptedCausalFinalityErrorFormat, taskGraphID(tc.t)))
 				return
 			}
 			select {
@@ -1635,6 +1631,18 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 			tc.stop(wrapped)
 		}
 	}
+}
+
+// failTaskFinality reports a persistence failure to RunCompiled before stopping the tasks.
+func (tc *taskCtx) failTaskFinality(err error) {
+	tc.runLog.Error(executorTaskPersistLogMessage, logger.Err(err),
+		logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
+	tc.mu.Lock()
+	if tc.outcomeErr == nil {
+		tc.outcomeErr = err
+	}
+	tc.mu.Unlock()
+	tc.stop(err)
 }
 
 func persistTaskOutcome(ctx context.Context,
