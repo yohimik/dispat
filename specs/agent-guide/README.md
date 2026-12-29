@@ -34,6 +34,7 @@ Keep the configuration and API references from the installed binary's help pinne
 12. Release through the repository's established CI/CD workflow. Change CI/CD setup only when the user directly instructs you to do so; otherwise use or rerun the existing workflow.
 13. When a release delegates work to choreographers, start those nodes through the pipeline and never from your own shell, and read the per-task summary before reporting what a run did.
 14. Use dispat's own commands for pipeline logic before writing anything. Do not add a TypeScript, JavaScript, Python or shell helper, a custom CI action or any other separate tool to list packages, find the changed ones, loop over packages, spaces or groups, test an environment variable or a file, or call a script: `dispat run`, `dispat for`, `dispat if` and `dispat exec` already do these. See [Use dispat before writing a helper](#use-dispat-before-writing-a-helper).
+15. Commit a change to dispat's own configuration as `chore`, so that it releases nothing. Splitting a large configuration by ownership, moving settings between files and similar reorganization change no package: never write `fix(*)`, `fix:` or `feat:` for them. See [Commit configuration changes as chore](#commit-configuration-changes-as-chore).
 
 ## Release through CI/CD
 
@@ -681,6 +682,30 @@ rollback. Current dispat implements the polyrepository profile as planning and r
 its published message grammar. It does not execute `rollback(scope)` or accept the adapter/rollback configuration.
 Do not use those specification-only examples as runtime commands; the parser can treat the directive as an unknown
 type without withdrawing anything.
+
+### Commit configuration changes as chore
+
+A change to dispat configuration maintains the release setup. It is not a change to any package and must not move a
+package's version. This covers splitting one large `dispat.yaml` into files by ownership (one per team, space or
+package), moving settings between the root file and package files, extracting shared settings into a file that others
+extend, and renaming or regrouping scripts. Commit such work as `chore`, which carries bump `none`:
+
+```text
+chore: split the release configuration by ownership
+```
+
+Do not write `fix(*)` for it. The `*` scope addresses every package in the workspace, so one commit that only moved
+configuration gives every package a patch release and a changelog entry for a change none of them contains. An
+unscoped `fix:` or `feat:` is wrong for the same reason: a package's own configuration file sits in its folder, so
+file ownership selects that package and bumps it. Add no propagation marker and no `Release-As` footer either.
+
+Use the non-releasing type the repository's parser settings give for maintenance when they rename or remap `chore`.
+Validate the message with `dispat diagnostics`, and compare `dispat status` before and after the commit: the package
+set, versions and channels must be the same. A plan that differs means the reorganization changed the effective
+configuration, so correct the configuration instead of accepting the new plan.
+
+When the operator wants a package released together with a configuration change, that is separate release intent:
+confirm it and write it as its own unit.
 
 ### Choose when dependents release
 
