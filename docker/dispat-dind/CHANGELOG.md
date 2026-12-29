@@ -1,5 +1,12 @@
 # Changelog
 
+## docker/dispat-dind/v1.11.0-rc.21 (2026-12-29)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.22): 1.11.0-rc.21 -> 1.11.0-rc.22
+
+
 ## docker/dispat-dind/v1.11.0-rc.20 (2026-12-29)
 
 ### Dependencies
