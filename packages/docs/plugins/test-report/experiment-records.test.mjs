@@ -10,6 +10,7 @@ import {promisify} from 'node:util';
 import {gunzipSync} from 'node:zlib';
 import {compareRelease, fetchRelease, releaseClient} from '../experiment-records/download.mjs';
 import {prepare, ready, seal, stageCampaign} from '../experiment-records/producer.mjs';
+import {publicVerdict} from '../experiment-records/public-record.mjs';
 import {archiveName, campaigns, manifestName, releaseTag} from '../experiment-records/records.mjs';
 
 const cli = fileURLToPath(new URL('../experiment-records/cli.mjs', import.meta.url));
@@ -254,4 +255,59 @@ test('resumes sealed measurements and complete publications without invoking pub
   await seal(fresh, initial);
   assert.equal(await compareRelease(api.client, initial, path.join(fresh, 'assets')), true);
   assert.equal(api.requests.every((request) => request.method === 'GET'), true);
+});
+
+// Two analysis entries of the timing-six-dispat cell from the candidate
+// release experiments of run 52604562881, with the nominal-work inputs cut
+// down to two packages.
+const measuredAnalysis = [
+  {
+    id: 'nominal-work', formula: 'W_nom = sum_i d_i',
+    inputs: {
+      'core:build': {source: 'measurement', pointer: '/graph/vertices/4/durationInputs'},
+      'core:publish': {source: 'measurement', pointer: '/graph/vertices/5/durationInputs'},
+      'ui:build': {source: 'measurement', pointer: '/graph/vertices/10/durationInputs'},
+      'ui:publish': {source: 'measurement', pointer: '/graph/vertices/11/durationInputs'},
+    },
+    value: 2.5597592849999997, unit: 'nominal-seconds', status: 'computed', reasons: [],
+    model: 'descriptive', clockMethod: 'nominal-seconds',
+  },
+  {
+    id: 'nominal-critical-path', formula: 'F_i = d_i + max_{j -> i} F_j; L_nom = max_i F_i',
+    inputs: {E: {source: 'measurement', pointer: '/graph/edges'}, d: {source: 'measurement', pointer: '/graph/vertices'}},
+    value: 1.1722559819999998, unit: 'nominal-seconds', status: 'computed', reasons: [],
+    model: 'descriptive', clockMethod: 'nominal-seconds', criticalPath: ['core:build', 'ui:build', 'ui:publish'],
+  },
+];
+
+function measuredVerdict(inputs) {
+  const analysis = inputs === undefined ? measuredAnalysis : [{...measuredAnalysis[0], inputs}];
+  return {experiment: 'timing', tool: 'dispat', scenario: 'six', passed: true, executionMeasurement: {analysis}};
+}
+
+test('keeps task ids of the form package:stage as entry names', () => {
+  const inputs = {
+    'core:build': {source: 'measurement', pointer: '/graph/vertices/0/durationInputs'},
+    'leaf01:publish': {source: 'measurement', pointer: '/graph/vertices/1/durationInputs'},
+    '@scope/chain3:publish': {source: 'measurement', pointer: '/graph/vertices/2/durationInputs'},
+    'app:readExperiments': {source: 'measurement', pointer: '/graph/vertices/3/durationInputs'},
+  };
+  assert.deepEqual(publicVerdict(measuredVerdict(inputs)).executionMeasurement.analysis[0].inputs, inputs);
+});
+
+test('projects a measured release record whose analysis names tasks', () => {
+  const clean = publicVerdict({...measuredVerdict(), rawLog: 'stays local'});
+  assert.deepEqual(clean, measuredVerdict());
+});
+
+test('still refuses entry names that look like paths, URLs or credentials', () => {
+  for (const name of [
+    'C:/Users/build/output', 'C:\\Users\\build', 'c:/tmp', 'https://host.example/build', 'http://host.example',
+    'https://user:secret@host.example/x', 'file:///etc/passwd', 'urn:sha256:abc', 'core:build/x', 'core:build:extra',
+    'core:', ':build', 'core:1build', '/tmp/core:build', 'packages/../core:build', 'ghp_example:build',
+    'github_pat_example:build', 'user@host.example:/srv/repo', 'core build',
+  ]) {
+    assert.throws(() => publicVerdict(measuredVerdict({[name]: {source: 'measurement', pointer: '/graph/vertices'}})),
+      /an experiment public record contains an invalid entry name/, name);
+  }
 });
