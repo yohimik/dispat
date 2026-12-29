@@ -1,5 +1,54 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.15 (2026-12-29)
+
+### Fixes
+
+- state when a fleet release can publish twice ([7e99521](https://github.com/yohimik/dispat/commit/7e99521d0089d026ab6727e713c0d823e3cd493b)) (by yohimik, GPT-6)
+  Explain how visible receipts and release tags protect verified retries.
+  Document the stale checkout and pre-receipt stop cases and the recovery
+  checks operators can use before clearing a stranded lock.
+
+- qualify the fleet lock refusal list ([8557fd7](https://github.com/yohimik/dispat/commit/8557fd7a1c200b59a10a36d97333ae6954481e8d)) (by yohimik, GPT-6)
+  A refused lock acquisition lists repositories whose remote confirmed its
+  lock. A remote that could not be read may still hold one. Ask readers to
+  check unreachable remotes when they become available before retrying.
+
+- make the control-repository example release from a CI checkout ([2365b22](https://github.com/yohimik/dispat/commit/2365b2243d2d491860494a4539813ef3c27d65ee)) (by yohimik, Claude Opus 5.5)
+  The example control file on the control-repository page and in
+  dispat.example.control.yaml gave the sources that inherit the control's
+  commit policy no branch to push on, so a CI checkout, where every source
+  is detached, was refused with E337. The control's commit policy now
+  names branch: main.
+
+  The fleet pages now say what a release does: record settings and the
+  branch guard are checked for the whole fleet before the first package
+  publishes, tag-only sources push their tags, commit hooks run per
+  repository around the records they name, and a refused fleet lock lists
+  every repository whose remote holds one.
+
+- explain the admission warning after restart ([90f302f](https://github.com/yohimik/dispat/commit/90f302fd00183c5a41710593addc82b17050caf8)) (by yohimik, GPT-6)
+  Describe the warning's first-node lifetime and the elapsed lower bound
+  shown after a restart when the earlier activity time is unavailable.
+
+- show the hero carousel controls from the first paint ([9fe11a8](https://github.com/yohimik/dispat/commit/9fe11a81568d2567731ed8cd7dcfec1f720931b6)) (by yohimik, GPT-6)
+  Use the browser's motion and scripting preferences to show usable
+  controls in the served page. Carry early button presses into hydration
+  once and keep rotation suspended until the carousel takes over.
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.20): 1.11.0-rc.19 -> 1.11.0-rc.20
+- [cli](https://github.com/yohimik/dispat/releases/tag/packages/cli/v1.11.0-rc.19): 1.11.0-rc.18 -> 1.11.0-rc.19
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.19): 1.11.0-rc.18 -> 1.11.0-rc.19
+
+### Authors
+
+- yohimik
+- GPT-6
+- Claude Opus 5.5
+
+
 ## packages/docs/v1.11.0-rc.14 (2026-12-27)
 
 ### Fixes
