@@ -130,4 +130,20 @@ if printf '%s\n' "$flags" | grep -q '^--cache-'; then
   echo 'local docs measurement received Actions cache flags' >&2
   exit 1
 fi
+
+# Report and fragment assembly can read the Go layers exported by repo-checks.
+for entry in test-report:report export-badge:badge \
+  "collect-fragment:test-fragment-\$DISPAT_TEST_LANE" test-fragment-merge:test-fragments; do
+  script=${entry%%:*}
+  scope=${entry#*:}
+  assert_cache_settings "$script" "$root/dispat.yaml" \
+    "cacheFrom: [\"type=gha,scope=$scope\", \"type=gha,scope=repo-checks\"]
+cacheTo: [\"type=gha,scope=$scope,mode=min\"]"
+done
+assert_cache_settings repo-checks "$root/tools/dispat.yaml" \
+  'cacheFrom: ["type=gha,scope=repo-checks"]
+cacheTo: ["type=gha,scope=repo-checks,mode=max"]'
+assert_cache_settings chain-tests "$root/dispat.yaml" \
+  'cacheFrom: ["type=gha,scope=chain"]
+cacheTo: ["type=gha,scope=chain,mode=max"]'
 echo 'Docker cache layout passed'

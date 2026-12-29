@@ -61,8 +61,8 @@ runtimes:
         dockerfile: Dockerfile.gotest
         target: report-export
         args: {TEST_COMMIT: $TEST_COMMIT, COMMIT: $TEST_COMMIT}
-        cacheFrom: ["type=gha,scope=report"]
-        cacheTo: ["type=gha,scope=report,mode=max"]
+        cacheFrom: ["type=gha,scope=report", "type=gha,scope=repo-checks"]
+        cacheTo: ["type=gha,scope=report,mode=min"]
         output: {type: local, destination: packages/docs/data}
     export-badge:
       build:
@@ -70,8 +70,8 @@ runtimes:
         dockerfile: Dockerfile.gotest
         target: badge-export
         args: {TEST_COMMIT: $TEST_COMMIT}
-        cacheFrom: ["type=gha,scope=badge"]
-        cacheTo: ["type=gha,scope=badge,mode=max"]
+        cacheFrom: ["type=gha,scope=badge", "type=gha,scope=repo-checks"]
+        cacheTo: ["type=gha,scope=badge,mode=min"]
         output: {type: local, destination: coverage}
     collect-fragment:
       build:
@@ -79,8 +79,8 @@ runtimes:
         dockerfile: Dockerfile.gotest
         target: test-fragment-export
         args: {TEST_COMMIT: $TEST_COMMIT, TEST_LANE: $DISPAT_TEST_LANE, TEST_REQUIRE_ALL: $DISPAT_TEST_REQUIRE_ALL}
-        cacheFrom: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE"]
-        cacheTo: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE,mode=max"]
+        cacheFrom: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE", "type=gha,scope=repo-checks"]
+        cacheTo: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE,mode=min"]
         output: {type: local, destination: coverage-fragment}
     chain-tests:
       build:
@@ -95,8 +95,8 @@ runtimes:
         dockerfile: Dockerfile.gotest
         target: test-fragments-export
         args: {TEST_COMMIT: $TEST_COMMIT, TEST_REQUIRE_ALL: $DISPAT_TEST_REQUIRE_ALL}
-        cacheFrom: ["type=gha,scope=test-fragments"]
-        cacheTo: ["type=gha,scope=test-fragments,mode=max"]
+        cacheFrom: ["type=gha,scope=test-fragments", "type=gha,scope=repo-checks"]
+        cacheTo: ["type=gha,scope=test-fragments,mode=min"]
         output: {type: local, destination: coverage}
 scripts:
   # Go lock sync is shared by both Go spaces. It runs as a build of the shared
