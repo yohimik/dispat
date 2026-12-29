@@ -87,6 +87,17 @@ func (r *pendingRecord) all() []journaledTransaction {
 
 func (r *pendingRecord) nonce() uint64 { return r.current.tx.Nonce() }
 
+func (r *pendingRecord) candidate(hash common.Hash) *types.Transaction {
+	if r != nil {
+		for _, j := range r.all() {
+			if j.tx.Hash() == hash {
+				return j.tx
+			}
+		}
+	}
+	return nil
+}
+
 // owner is the journaled transaction of the operation, if any.
 func (r *pendingRecord) owner(p payment) *journaledTransaction {
 	for _, j := range r.all() {
@@ -365,7 +376,7 @@ func replacementFees(old, market fees, gas uint64, ceiling *big.Int) (fees, bool
 
 // reprice signs the transaction again at the same nonce, recipient, value, input and gas limit with fees that
 // replace it, or returns nil when the gas ceiling leaves no valid replacement.
-func (c *Client) reprice(ctx context.Context, old *types.Transaction, key *ecdsa.PrivateKey) (*types.Transaction, error) {
+func (c *Client) reprice(ctx context.Context, old *types.Transaction, key *ecdsa.PrivateKey, ceiling *big.Int) (*types.Transaction, error) {
 	market, err := c.marketFees(ctx, old)
 	if err != nil {
 		return nil, err
@@ -373,7 +384,7 @@ func (c *Client) reprice(ctx context.Context, old *types.Transaction, key *ecdsa
 	var data types.TxData
 	switch old.Type() {
 	case types.LegacyTxType:
-		next, ok := replacementFees(fees{old.GasPrice(), old.GasPrice()}, market, old.Gas(), c.cfg.MaximumGasWei)
+		next, ok := replacementFees(fees{old.GasPrice(), old.GasPrice()}, market, old.Gas(), ceiling)
 		if !ok {
 			return nil, nil
 		}
@@ -382,7 +393,7 @@ func (c *Client) reprice(ctx context.Context, old *types.Transaction, key *ecdsa
 		if head, err := c.rpc.HeaderByNumber(ctx, nil); err == nil && head.BaseFee != nil {
 			market.feeCap = new(big.Int).Add(new(big.Int).Mul(head.BaseFee, big.NewInt(baseFeeHeadroomMultiplier)), market.tip)
 		}
-		next, ok := replacementFees(fees{old.GasFeeCap(), old.GasTipCap()}, market, old.Gas(), c.cfg.MaximumGasWei)
+		next, ok := replacementFees(fees{old.GasFeeCap(), old.GasTipCap()}, market, old.Gas(), ceiling)
 		if !ok {
 			return nil, nil
 		}
@@ -530,6 +541,7 @@ func (c *Client) dropPending(record *pendingRecord, confirmed uint64, mined *jou
 		}
 		event.Msg(droppedRecordMessage)
 	}
+	c.discardSpendingScopes(record.path, nil)
 	return nil
 }
 
@@ -570,7 +582,12 @@ func (c *Client) keepSettled(record *pendingRecord, mined journaledTransaction, 
 // known. A replacement the gas ceiling or the budget refuses is not sent: the transaction waits.
 func (c *Client) replace(ctx context.Context, record *pendingRecord, key *ecdsa.PrivateKey) error {
 	old := record.current.tx
-	next, err := c.reprice(ctx, old, key)
+	scope, err := c.pendingSpendingScope(record, old)
+	if err != nil {
+		c.cfg.Log.Warn().Err(err).Str("transaction", old.Hash().Hex()).Uint64("nonce", old.Nonce()).Msg(unaffordableMessage)
+		return nil
+	}
+	next, err := c.reprice(ctx, old, key, c.spendingGasCap(scope))
 	if err != nil {
 		// Without the market's price nothing is replaced: the transaction waits as it is.
 		c.cfg.Log.Debug().AnErr("cause", endpointCause(err)).Str("transaction", old.Hash().Hex()).Msg(unaffordableMessage)
@@ -580,12 +597,31 @@ func (c *Client) replace(ctx context.Context, record *pendingRecord, key *ecdsa.
 		c.cfg.Log.Warn().Str("transaction", old.Hash().Hex()).Uint64("nonce", old.Nonce()).Str("feeCapWei", old.GasFeeCap().String()).Msg(unaffordableMessage)
 		return nil
 	}
-	if err := c.reserve(ctx, record.path, transactionCharge(next), record); err != nil {
+	nextScope := scope
+	if previous := record.candidate(next.Hash()); previous != nil {
+		nextScope, err = c.existingSpendingScope(record, previous, scope)
+		if err != nil {
+			c.cfg.Log.Warn().Err(err).Str("transaction", old.Hash().Hex()).Uint64("nonce", old.Nonce()).Msg(unaffordableMessage)
+			return nil
+		}
+	}
+	if err := writeSpendingScope(record.path, old.Hash(), scope); err != nil {
+		return err
+	}
+	charge := transactionCharge(next)
+	charge.LastNonce.Anchor = old.Hash()
+	if err := c.reserveSpending(record.path, charge, record, scope); err != nil {
 		c.cfg.Log.Warn().Err(err).Str("transaction", old.Hash().Hex()).Uint64("nonce", old.Nonce()).Msg(unaffordableMessage)
 		return nil
 	}
+	if err := writeSpendingScope(record.path, next.Hash(), nextScope); err != nil {
+		return err
+	}
 	if err := c.journalOver(record, next); err != nil {
 		return err
+	}
+	if scope == nil {
+		c.cfg.Log.Warn().Str("transaction", old.Hash().Hex()).Msg(unbudgetedReplacementMessage)
 	}
 	c.cfg.Log.Warn().Str("transaction", old.Hash().Hex()).Str("replacement", next.Hash().Hex()).Uint64("nonce", next.Nonce()).
 		Str("feeCapWei", old.GasFeeCap().String()).Str("replacementFeeCapWei", next.GasFeeCap().String()).Msg(replacedRecordMessage)

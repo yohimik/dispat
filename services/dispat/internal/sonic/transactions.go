@@ -125,6 +125,7 @@ func (c *Client) send(ctx context.Context, p payment) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	c.discardSpendingScopes(path, record)
 	var over *pendingRecord
 	if record != nil {
 		outcome := c.recoverPending(ctx, record, sender, key, p, settled)
@@ -175,7 +176,23 @@ func (c *Client) signAndSend(ctx context.Context, s signing) (string, error) {
 	if ceiling.Cmp(c.cfg.MaximumGasWei) > 0 {
 		return "", errors.New(gasCapError)
 	}
-	if err = c.reserve(ctx, s.path, transactionCharge(tx), s.over); err != nil {
+	scope, err := c.signingScope(ctx)
+	if err != nil {
+		return "", err
+	}
+	if previous := s.over.candidate(tx.Hash()); previous != nil {
+		scope, err = c.existingSpendingScope(s.over, previous, scope)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := c.preserveLegacySpendingScope(s.over, scope); err != nil {
+		return "", err
+	}
+	if err := c.reserveSpending(s.path, transactionCharge(tx), s.over, scope); err != nil {
+		return "", err
+	}
+	if err := writeSpendingScope(s.path, tx.Hash(), scope); err != nil {
 		return "", err
 	}
 	record := s.over

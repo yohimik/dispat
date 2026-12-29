@@ -23,6 +23,8 @@ const (
 // invalidSpendingJournal refuses a budget journal that cannot be read back.
 const invalidSpendingJournal = "Sonic spending journal is invalid"
 
+const spendingBudgetSuffix = ".budget"
+
 type spendingKey struct{}
 type spendingLimit struct {
 	scope     string
@@ -56,19 +58,13 @@ func (total expenditure) chargeAt(record *pendingRecord) *nonceCharge {
 		return nil
 	}
 	if last := total.LastNonce; last != nil {
-		if last.Nonce == record.nonce() {
-			for _, candidate := range record.all() {
-				if candidate.tx.Hash() == last.Anchor {
-					return last
-				}
-			}
+		if last.Nonce == record.nonce() && record.candidate(last.Anchor) != nil {
+			return last
 		}
 		return nil
 	}
-	for _, candidate := range record.all() {
-		if candidate.tx.Hash() == total.LastTransaction {
-			return transactionCharge(candidate.tx).LastNonce
-		}
+	if candidate := record.candidate(total.LastTransaction); candidate != nil {
+		return transactionCharge(candidate).LastNonce
 	}
 	return nil
 }
@@ -96,30 +92,50 @@ func WithBudget(ctx context.Context, scope string, rewardWei *big.Int) context.C
 // Keep those ceilings in the budget file because it is written before the
 // pending journal and can survive a crash that leaves older signed bytes there.
 func (c *Client) reserve(ctx context.Context, path string, charge expenditure, record *pendingRecord) error {
-	limit, ok := ctx.Value(spendingKey{}).(spendingLimit)
-	if !ok {
+	limit, err := c.signingScope(ctx)
+	if err != nil {
+		return err
+	}
+	return c.reserveSpending(path, charge, record, limit)
+}
+
+func budgetFilename(path string, scope common.Hash) string {
+	return path + "." + scope.Hex() + spendingBudgetSuffix
+}
+
+func readSpendingBudget(filename string) (expenditure, error) {
+	var total expenditure
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return total, err
+	}
+	if json.Unmarshal(data, &total) != nil || !total.hasValidTotals() {
+		return total, errors.New(invalidSpendingJournal)
+	}
+	return total, nil
+}
+
+func (c *Client) reserveSpending(path string, charge expenditure, record *pendingRecord, limit *spendingScope) error {
+	if limit == nil {
 		return nil
 	}
-	if limit.scope == "" {
-		return errors.New(unscopedSpendingError)
-	}
 	addsReward := charge.Reward.Sign() > 0
-	if record != nil {
-		// The current bytes bind the charge to this pending history even if
-		// signing succeeds and the process exits before journaling the replacement.
-		charge.LastNonce.Anchor = record.current.tx.Hash()
-	}
-	filename := path + "." + crypto.Keccak256Hash([]byte(limit.scope)).Hex() + ".budget"
-	data, err := os.ReadFile(filename)
+	filename := budgetFilename(path, limit.Budget)
+	total, err := readSpendingBudget(filename)
 	if err == nil {
-		var total expenditure
-		if json.Unmarshal(data, &total) != nil || !total.hasValidTotals() {
+		if candidate := record.candidate(limit.Transaction); candidate != nil &&
+			(total.Gas.Cmp(gasCeiling(candidate)) < 0 || total.Reward.Cmp(candidate.Value()) < 0) {
 			return errors.New(invalidSpendingJournal)
 		}
 		if total.LastTransaction == charge.LastTransaction {
 			return nil
 		}
 		if prior := total.chargeAt(record); prior != nil {
+			// Use a candidate already reserved in this scope to retain the ceilings if
+			// the process exits before journaling the next signed bytes.
+			if charge.LastNonce.Anchor == charge.LastTransaction {
+				charge.LastNonce.Anchor = prior.Anchor
+			}
 			charge.LastNonce.Gas = maxBig(charge.Gas, prior.Gas)
 			charge.LastNonce.Reward = maxBig(charge.Reward, prior.Reward)
 			total.Gas = maxBig(new(big.Int).Sub(total.Gas, prior.Gas), new(big.Int))
@@ -131,18 +147,23 @@ func (c *Client) reserve(ctx context.Context, path string, charge expenditure, r
 		charge.Reward = new(big.Int).Add(charge.Reward, total.Reward)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	} else if limit.Transaction != (common.Hash{}) {
+		return errors.New(invalidSpendingJournal)
 	}
-	if charge.Gas.Cmp(c.cfg.MaximumGasWei) > 0 {
+	if charge.Gas.Cmp(c.spendingGasCap(limit)) > 0 {
 		return errors.New(gasCapError)
 	}
-	if addsReward && (limit.rewardWei == nil || charge.Reward.Cmp(limit.rewardWei) > 0) {
+	if addsReward && (limit.RewardWei == nil || charge.Reward.Cmp(limit.RewardWei) > 0) {
 		return errors.New(fundingAboveBudgetError)
 	}
 	encoded, err := json.Marshal(charge)
 	if err != nil {
 		return err
 	}
-	return fsx.WriteFileAtomic(filename, encoded, 0600)
+	if err := fsx.WriteFileAtomic(filename, encoded, 0600); err != nil {
+		return err
+	}
+	return syncJournal(filename)
 }
 
 // RewardSpent is what the signer has paid in rewards and bonds under a budget scope, as the spending journal
@@ -156,7 +177,7 @@ func (c *Client) RewardSpent(scope string) (*big.Int, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path + "." + crypto.Keccak256Hash([]byte(scope)).Hex() + ".budget")
+	data, err := os.ReadFile(budgetFilename(path, crypto.Keccak256Hash([]byte(scope))))
 	if errors.Is(err, os.ErrNotExist) {
 		return new(big.Int), nil
 	}
