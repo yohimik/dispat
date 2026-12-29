@@ -38,7 +38,7 @@ type runRetirer interface {
 func (r *runner) runRetirement(ctx context.Context, operator runRetirer, log zerolog.Logger) int {
 	run := (*r.o.retirementRunIDs)[0]
 	if err := operator.RetireRun(ctx, run); err != nil {
-		log.Warn().Err(err).Str("run", run).Msg("run retirement was refused")
+		log.Error().Err(err).Str("run", run).Msg("run retirement was refused")
 		return 1
 	}
 	return 0

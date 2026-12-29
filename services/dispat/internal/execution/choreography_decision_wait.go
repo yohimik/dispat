@@ -438,8 +438,7 @@ func (w *decisionWaits) waited(wait decisionWait) time.Duration {
 // noteDecisionFailure opens or extends the wait of the failure's task when
 // the failure is one of the store or of the coordination repository
 // (isDecisionStoreFailure), for a task of the run's graph. The first failure
-// of a wait is warned of, unless the store refused the write, which the
-// definitive stop has already warned of; every later one is logged at debug.
+// of a wait is logged at warning and every later one at debug.
 func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 	if b.tasks[failure.key.task] == nil || !isDecisionStoreFailure(failure.ctx, failure.err) {
 		return
@@ -458,15 +457,11 @@ func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 	if !isKept {
 		return
 	}
-	event := b.log.Debug()
-	message := decisionWaitRepeatedLogMessage
+	level, message := zerolog.DebugLevel, decisionWaitRepeatedLogMessage
 	if isOpened {
-		message = decisionWaitOpenedLogMessage
-		if !gitx.IsObjectStoreRefusal(failure.err) {
-			event = b.log.Warn()
-		}
+		level, message = zerolog.WarnLevel, decisionWaitOpenedLogMessage
 	}
-	event.Err(failure.err).Str(ChoreographyTaskLogField, failure.key.task).Str(ChoreographyWorkerLogField, failure.node).
+	b.log.WithLevel(level).Err(failure.err).Str(ChoreographyTaskLogField, failure.key.task).Str(ChoreographyWorkerLogField, failure.node).
 		Str(decisionWaitKindLogField, string(failure.key.kind)).Str(decisionWaitStoreLogField, b.describeDecisionStore(failure.err)).
 		Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)).Int(decisionWaitFailuresLogField, wait.failures).
 		Dur(decisionWaitBoundLogField, b.decisionWaits.bound).Msg(message)
