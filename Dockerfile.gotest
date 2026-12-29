@@ -915,8 +915,6 @@ shellcheck -x -P SCRIPTDIR -s sh "$@"
 sh lib/cache-test.sh
 sh lib/recovery-test.sh
 sh lib/npm-shim-test.sh
-cd /src
-sh scripts/cache-test.sh /src
 EOF
 
 # The harness's own tests beyond the shell: the fixture each protocol builds
@@ -945,6 +943,7 @@ RUN git config --global user.email experiments@dispat.dev \
 # by Dockerfile.gotest.dockerignore, which names every config for this reason.
 RUN --mount=type=bind,target=/repo <<'EOF'
 set -eu
+sh /src/scripts/cache-test.sh /repo
 python3 scripts/lint-config-scripts.py --self-test
 cd /repo
 set --

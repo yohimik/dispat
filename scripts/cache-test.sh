@@ -64,6 +64,33 @@ done
 stage runner | grep -q '^COPY --from=tools-production ' ||
   { echo 'runner does not take the tooling from tools-production' >&2; exit 1; }
 
+assert_cache_settings() {
+  actual=$(awk -v script="    $1:" '
+    /^    [^ ]/ { selected = ($0 == script) }
+    selected && /^        cache(From|To): / {
+      sub(/^        /, "")
+      print
+    }
+  ' "$2")
+  if [ "$actual" != "$3" ]; then
+    printf '%s\n' "$2: $1 cache settings were:" "$actual" >&2
+    exit 1
+  fi
+}
+
+# Both combined entrypoints assemble the existing normal and race results.
+# Keep the leaf writes at full depth so a fresh builder can read those stages.
+combined_imports='cacheFrom: ["type=gha,scope=gotest-integration-normal", "type=gha,scope=gotest-integration-race"]'
+assert_cache_settings tests:integration "$root/services/dispat/dispat.yaml" "$combined_imports"
+assert_cache_settings tests "$root/tests/integration/dispat.yaml" "$combined_imports"
+for lane in normal race; do
+  lane_script=test:integration
+  [ "$lane" = race ] && lane_script=test:race
+  assert_cache_settings "$lane_script" "$root/tests/integration/dispat.yaml" \
+    "cacheFrom: [\"type=gha,scope=gotest-integration-$lane\"]
+cacheTo: [\"type=gha,scope=gotest-integration-$lane,mode=max\"]"
+done
+
 flags=$(GITHUB_ACTIONS=true GITHUB_SHA=commit sh "$root/scripts/buildx-cache.sh" measured gotest-a gotest-b)
 case "$flags" in
   *'--build-arg TEST_COMMIT=commit'*'--cache-from type=gha,scope=measured'*'--cache-from type=gha,scope=gotest-a'*'--cache-from type=gha,scope=gotest-b'*'--cache-to type=gha,scope=measured,mode=max'*) ;;

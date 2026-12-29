@@ -234,6 +234,5 @@ runtimes:
         dockerfile: ../../Dockerfile.gotest
         target: export-integration
         args: {TEST_COMMIT: $TEST_COMMIT}
-        cacheFrom: ["type=gha,scope=gotest-integration"]
-        cacheTo: ["type=gha,scope=gotest-integration,mode=max"]
+        cacheFrom: ["type=gha,scope=gotest-integration-normal", "type=gha,scope=gotest-integration-race"]
         output: {type: local, destination: ../../coverage}
