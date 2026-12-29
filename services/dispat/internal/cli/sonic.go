@@ -14,8 +14,10 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -115,7 +117,10 @@ func runSonicCommand(ctx context.Context, inv sonicInvocation, cfg *config.File,
 		}
 		hash, err := client.Fund(sonic.WithBudget(ctx, job.Run, maximum), job.ID, amount)
 		if err == nil {
-			log.Info().Str("transaction", hash).Str("amount", params[1]).Msg("Sonic escrow funded")
+			logbridge.FromZerolog(log).Info("Sonic escrow funded",
+				logger.Str("transaction", hash),
+				logger.Str("amount", params[1]),
+			)
 		}
 		return err
 	}
@@ -140,14 +145,20 @@ func runSonicCommand(ctx context.Context, inv sonicInvocation, cfg *config.File,
 			if err != nil {
 				return err
 			}
-			log.Info().Str("transaction", hash).Str("job", job.ID).Msg("Sonic financial deadline reconciled")
+			logbridge.FromZerolog(log).Info("Sonic financial deadline reconciled",
+				logger.Str("transaction", hash),
+				logger.Str("job", job.ID),
+			)
 		case "cancelled", "expired", "silenced":
 		default:
 			return errors.New("Sonic settlement already accepted")
 		}
 		hash, err := client.Refund(ctx, job.ID)
 		if err == nil {
-			log.Info().Str("transaction", hash).Str("job", job.ID).Msg("Sonic contribution credited to sponsor")
+			logbridge.FromZerolog(log).Info("Sonic contribution credited to sponsor",
+				logger.Str("transaction", hash),
+				logger.Str("job", job.ID),
+			)
 		}
 		return err
 	case sonicJobsCommand, sonicStatusCommand:
@@ -166,14 +177,22 @@ func runSonicCommand(ctx context.Context, inv sonicInvocation, cfg *config.File,
 		for _, job := range jobs {
 			logSonicJob(log, job)
 		}
-		log.Info().Int("jobs", len(jobs)).Msg("Recent Sonic marketplace jobs")
+		logbridge.FromZerolog(log).Info("Recent Sonic marketplace jobs",
+			logger.Int("jobs", len(jobs)),
+		)
 		return nil
 	case sonicBalanceCommand, sonicEarningsCommand, sonicReputationCommand:
 		account, err := client.Account(ctx, value)
 		if err != nil {
 			return err
 		}
-		log.Info().Str("wallet", account.Address).Str("credit", sonic.FormatAmount(account.CreditWei)).Uint8("minerScore", account.MinerScore).Uint64("completedTasks", account.CompletedTasks).Uint8("clientScore", account.ClientScore).Msg("Sonic account")
+		logbridge.FromZerolog(log).Info("Sonic account",
+			logger.Str("wallet", account.Address),
+			logger.Str("credit", sonic.FormatAmount(account.CreditWei)),
+			logger.Uint64("minerScore", uint64(account.MinerScore)),
+			logger.Uint64("completedTasks", account.CompletedTasks),
+			logger.Uint64("clientScore", uint64(account.ClientScore)),
+		)
 		return nil
 	case sonicWithdrawCommand:
 		if value == "" && command == sonicMinerCommand {
@@ -181,7 +200,9 @@ func runSonicCommand(ctx context.Context, inv sonicInvocation, cfg *config.File,
 		}
 		hash, err := client.Withdraw(ctx, value)
 		if err == nil {
-			log.Info().Str("transaction", hash).Msg("Sonic withdrawal confirmed")
+			logbridge.FromZerolog(log).Info("Sonic withdrawal confirmed",
+				logger.Str("transaction", hash),
+			)
 		}
 		return err
 	}
@@ -228,7 +249,15 @@ func sonicOptions(cfg *config.File, project *public.MarketplaceConfig, command s
 }
 
 func logSonicJob(log zerolog.Logger, job sonic.Job) {
-	log.Info().Str("job", job.ID).Str("client", job.Client).Str("status", job.Status).Str("gross", sonic.FormatAmount(job.RewardWei)).Uint64("timeoutSeconds", job.TimeoutSeconds).Uint8("minReputation", job.MinimumReputation).Uint8("matches", job.Matches).Msg("Sonic marketplace offer")
+	logbridge.FromZerolog(log).Info("Sonic marketplace offer",
+		logger.Str("job", job.ID),
+		logger.Str("client", job.Client),
+		logger.Str("status", job.Status),
+		logger.Str("gross", sonic.FormatAmount(job.RewardWei)),
+		logger.Uint64("timeoutSeconds", job.TimeoutSeconds),
+		logger.Uint64("minReputation", uint64(job.MinimumReputation)),
+		logger.Uint64("matches", uint64(job.Matches)),
+	)
 }
 
 func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog.Logger) error {
@@ -273,7 +302,12 @@ func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog
 	for rank, payout := range quote.RankedWei {
 		ranked[rank] = sonic.FormatAmount(payout)
 	}
-	event := log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Str("trustMode", trustMode)
+	fields := []logger.Field{
+		logger.Str("gross", sonic.FormatAmount(gross)),
+		logger.Str("commission", sonic.FormatAmount(quote.CommissionWei)),
+		logger.Strs("rankedPayments", ranked),
+		logger.Str("trustMode", trustMode),
+	}
 	if trustMode == bondedTrustMode && matches > 1 {
 		bonded, err := mining.ParseBonded(project.Bonded)
 		if err != nil {
@@ -283,9 +317,9 @@ func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog
 		if err != nil {
 			return err
 		}
-		event = event.Strs("stakeLocks", formatAmounts(locks.LockWei)).Strs("silentCharges", formatAmounts(locks.SilentChargeWei))
+		fields = append(fields, logger.Strs("stakeLocks", formatAmounts(locks.LockWei)), logger.Strs("silentCharges", formatAmounts(locks.SilentChargeWei)))
 	}
-	event.Msg("Sonic estimate before gas for a single successful job")
+	logbridge.FromZerolog(log).Info("Sonic estimate before gas for a single successful job", fields...)
 	return nil
 }
 

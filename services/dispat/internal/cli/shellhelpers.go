@@ -3,7 +3,10 @@ package cli
 import (
 	"github.com/rs/zerolog"
 
+	"fmt"
 	"github.com/yohimik/dispat/services/dispat/internal/app"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // Flag-value grammar for the two shell helpers, kept beside the other
@@ -24,13 +27,15 @@ import (
 func parseBranches(lead app.Condition, o *options, usage func(string), log zerolog.Logger) ([]app.Branch, bool) {
 	thens, elifs := *o.ifThen, *o.ifElif
 	if len(thens) == 0 {
-		log.Error().Msg("if needs at least one --then: the script the condition runs")
+		logbridge.FromZerolog(log).Error("if needs at least one --then: the script the condition runs")
 		usage(cmdIf)
 		return nil, false
 	}
 	if len(thens) != len(elifs)+1 {
-		log.Error().Int("conditions", len(elifs)+1).Int("then", len(thens)).
-			Msg("every condition needs its own --then: one for the leading condition and one for each --elif")
+		logbridge.FromZerolog(log).Error("every condition needs its own --then: one for the leading condition and one for each --elif",
+			logger.Int("conditions", len(elifs)+1),
+			logger.Int("then", len(thens)),
+		)
 		usage(cmdIf)
 		return nil, false
 	}
@@ -39,7 +44,9 @@ func parseBranches(lead app.Condition, o *options, usage func(string), log zerol
 	for i, spec := range elifs {
 		c, err := app.ParseCondition(spec)
 		if err != nil {
-			log.Error().Err(err).Msg("invalid condition")
+			logbridge.FromZerolog(log).Error("invalid condition",
+				logger.Err(err),
+			)
 			return nil, false
 		}
 		branches = append(branches, app.Branch{Cond: c, Script: thens[i+1]})
@@ -55,7 +62,9 @@ func execSubject(o *options, log zerolog.Logger) (app.Location, bool) {
 	}
 	subj, err := app.ParseSubject(*o.execFor)
 	if err != nil {
-		log.Error().Err(err).Msg("invalid --for")
+		logbridge.FromZerolog(log).Error("invalid --for",
+			logger.Err(err),
+		)
 		return app.LocationRoot(), false
 	}
 	return subj, true
@@ -69,7 +78,9 @@ func execScriptFrom(o *options, log zerolog.Logger) (*app.Location, bool) {
 	}
 	from, err := app.ParseSubject(*o.execScriptFrom)
 	if err != nil {
-		log.Error().Err(err).Msg("invalid --script-from")
+		logbridge.FromZerolog(log).Error("invalid --script-from",
+			logger.Err(err),
+		)
 		return nil, false
 	}
 	return &from, true
@@ -84,7 +95,9 @@ func helperIn(o *options, log zerolog.Logger) (*app.Location, bool) {
 	}
 	in, err := app.ParseLocation(*o.helperIn)
 	if err != nil {
-		log.Error().Err(err).Msg("invalid --in")
+		logbridge.FromZerolog(log).Error("invalid --in",
+			logger.Err(err),
+		)
 		return nil, false
 	}
 	return &in, true
@@ -101,14 +114,22 @@ func helperIn(o *options, log zerolog.Logger) (*app.Location, bool) {
 // read. Guessing here would refuse an invocation that is about to be correct.
 func checkExecEnv(o *options, subj app.Location, usage func(string), log zerolog.Logger) bool {
 	if !app.IsValidEnvScope(*o.execEnv) {
-		log.Error().Str("env", *o.execEnv).Msgf("unknown --env value (want %s, %s or %s)",
-			app.EnvScopeStatic, app.EnvScopeDispat, app.EnvScopeBoth)
+		if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelError) {
+			bridge.Error(fmt.Sprintf("unknown --env value (want %s, %s or %s)",
+				app.EnvScopeStatic, app.EnvScopeDispat, app.EnvScopeBoth),
+				logger.Str("env", *o.execEnv),
+			)
+		}
 		return false
 	}
 	if app.IsPlanNeeded(*o.execEnv) && subj.IsDeferred() && !subj.IsPackage() {
-		log.Error().Str("env", *o.execEnv).Msgf(
-			"--env %s needs a package: the DISPAT_* variables describe one package's release, so name it with --for pkg:<name>",
-			*o.execEnv)
+		if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelError) {
+			bridge.Error(fmt.Sprintf(
+				"--env %s needs a package: the DISPAT_* variables describe one package's release, so name it with --for pkg:<name>",
+				*o.execEnv),
+				logger.Str("env", *o.execEnv),
+			)
+		}
 		usage(cmdExec)
 		return false
 	}

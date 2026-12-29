@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -26,7 +28,7 @@ func (r *runner) validateRetirementRun() (int, bool) {
 			return 0, false
 		}
 	}
-	r.boot.Error().Msg(retireRunIDError)
+	logbridge.FromZerolog(r.boot).Error(retireRunIDError)
 	r.usage(cmdRecover)
 	return 2, true
 }
@@ -38,7 +40,10 @@ type runRetirer interface {
 func (r *runner) runRetirement(ctx context.Context, operator runRetirer, log zerolog.Logger) int {
 	run := (*r.o.retirementRunIDs)[0]
 	if err := operator.RetireRun(ctx, run); err != nil {
-		log.Error().Err(err).Str("run", run).Msg("run retirement was refused")
+		logbridge.FromZerolog(log).Error("run retirement was refused",
+			logger.Err(err),
+			logger.Str("run", run),
+		)
 		return 1
 	}
 	return 0

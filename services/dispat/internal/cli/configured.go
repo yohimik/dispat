@@ -7,7 +7,9 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/app"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // configuredCommand holds the resolved inputs shared by configuration-aware
@@ -34,23 +36,30 @@ func (r *runner) logConfiguration(command configuredCommand) {
 	// nothing — a `$ref` that resolved to an empty fragment, a `spaces` object
 	// under a key nobody meant — is otherwise a run that finds no work and
 	// explains itself no further.
+	bridge := logbridge.FromZerolog(log)
 	scale := configScaleOf(cfg)
-	log.Debug().
-		Str("config", cfgPath).
-		Str("root", resolvedRoot).
-		Bool("explicitConfig", r.fs.Changed("config")).
-		Int("configFiles", len(cfg.SourceFiles)).
-		Int("spaces", len(cfg.Spaces)).
-		Int("packageEntries", scale.packageEntries).
-		Int("scripts", scale.scripts).
-		Int("webhooks", scale.webhooks).
-		Msg("configuration loaded")
+	if bridge.IsEnabled(logger.LevelDebug) {
+		bridge.Debug("configuration loaded",
+			logger.Str("config", cfgPath),
+			logger.Str("root", resolvedRoot),
+			logger.Bool("explicitConfig", r.fs.Changed("config")),
+			logger.Int("configFiles", len(cfg.SourceFiles)),
+			logger.Int("spaces", len(cfg.Spaces)),
+			logger.Int("packageEntries", scale.packageEntries),
+			logger.Int("scripts", scale.scripts),
+			logger.Int("webhooks", scale.webhooks),
+		)
+	}
 	// Which files a configuration was actually made of is only interesting
 	// once it is made of more than one, and then it is the first question:
 	// a `$ref` naming the wrong fragment looks exactly like a key nobody
 	// wrote.
 	for _, file := range cfg.SourceFiles {
-		log.Trace().Str("file", file).Msg("configuration file read")
+		if bridge.IsEnabled(logger.LevelTrace) {
+			bridge.Trace("configuration file read",
+				logger.Str("file", file),
+			)
+		}
 	}
 }
 
@@ -77,7 +86,9 @@ func (r *runner) runConfiguredIf(ctx context.Context, command configuredCommand)
 	if r.ifIn != nil {
 		var err error
 		if dir, err = a.ResolveDir(*r.ifIn, dir); err != nil {
-			log.Error().Err(err).Msg("invalid --in")
+			logbridge.FromZerolog(log).Error("invalid --in",
+				logger.Err(err),
+			)
 			return 1
 		}
 	}
@@ -89,7 +100,7 @@ func (r *runner) runConfiguredIf(ctx context.Context, command configuredCommand)
 		// invocation folder narrows the selection needs the resolved root.
 		if *r.o.consumers && len(*r.o.pkgFilter)+len(*r.o.spaceFilter)+len(*r.o.groupFilter) == 0 &&
 			sameDir(r.resolveHelperDir(), resolvedRoot) {
-			log.Error().Msg("--consumers expands what the changes reach and cannot change the answer when everything is selected; add --package, --space or --group, or run from inside a package folder")
+			logbridge.FromZerolog(log).Error("--consumers expands what the changes reach and cannot change the answer when everything is selected; add --package, --space or --group, or run from inside a package folder")
 			r.usage(cmdIf)
 			return 2
 		}
@@ -98,12 +109,18 @@ func (r *runner) runConfiguredIf(ctx context.Context, command configuredCommand)
 		names, err := a.ChangedSelection(ctx, app.WindowOptions{
 			Filter: sel, Since: *r.o.since, Consumers: *r.o.consumers})
 		if err != nil {
-			log.Error().Err(err).Msg("cannot evaluate --changed")
+			logbridge.FromZerolog(log).Error("cannot evaluate --changed",
+				logger.Err(err),
+			)
 			return 1
 		}
 		r.ifBranches[0].Cond = app.ResolvedCondition("--changed", len(names) > 0)
-		log.Debug().Strs("packages", names).Bool("held", len(names) > 0).
-			Msg("changed selection resolved")
+		if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelDebug) {
+			bridge.Debug("changed selection resolved",
+				logger.Strs("packages", names),
+				logger.Bool("held", len(names) > 0),
+			)
+		}
 	}
 	return r.runIfIn(dir)
 }
@@ -119,7 +136,9 @@ func (r *runner) runConfiguredFor(ctx context.Context, command configuredCommand
 	if r.forIn != nil {
 		var err error
 		if dir, err = a.ResolveDir(*r.forIn, dir); err != nil {
-			log.Error().Err(err).Msg("invalid --in")
+			logbridge.FromZerolog(log).Error("invalid --in",
+				logger.Err(err),
+			)
 			return 1
 		}
 	}
@@ -135,7 +154,9 @@ func (r *runner) runConfiguredFor(ctx context.Context, command configuredCommand
 		if items, err = a.ForItems(ctx, app.ForSelection{Domain: r.forDomain,
 			Window: app.WindowOptions{Filter: sel, Since: *r.o.since, Consumers: *r.o.consumers},
 		}); err != nil {
-			log.Error().Err(err).Msg("cannot resolve what to iterate over")
+			logbridge.FromZerolog(log).Error("cannot resolve what to iterate over",
+				logger.Err(err),
+			)
 			return 1
 		}
 	}

@@ -14,8 +14,10 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The bonded open market's commands: `dispat miner stake|juror|pool|case ...` and
@@ -146,7 +148,13 @@ func runBonded(ctx context.Context, inv sonicInvocation, cfg *config.File, proje
 		return err
 	}
 	defer desk.Close()
-	log.Debug().Str("command", command).Str("group", group).Strs("words", words).Msg("bonded command")
+	if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelDebug) {
+		bridge.Debug("bonded command",
+			logger.Str("command", command),
+			logger.Str("group", group),
+			logger.Strs("words", words),
+		)
+	}
 	switch group {
 	case bondedStakeGroup:
 		return runStake(ctx, desk, words, log)
@@ -186,7 +194,9 @@ func parsePositiveAmount(raw string) (*big.Int, error) {
 
 func logSent(log zerolog.Logger, hash string, err error, message string) error {
 	if err == nil {
-		log.Info().Str("transaction", hash).Msg(message)
+		logbridge.FromZerolog(log).Info(message,
+			logger.Str("transaction", hash),
+		)
 	}
 	return err
 }
@@ -216,17 +226,24 @@ func runStake(ctx context.Context, desk *mining.Desk, words []string, log zerolo
 	if err != nil {
 		return err
 	}
-	event := log.Info().Str("wallet", status.Address).Str("free", sonic.FormatAmount(status.FreeWei)).Str("locked", sonic.FormatAmount(status.LockedWei)).
-		Str("unbonding", sonic.FormatAmount(status.UnbondingWei)).Str("credits", sonic.FormatAmount(status.CreditWei)).Str("jurorBond", sonic.FormatAmount(status.JurorBondWei)).
-		Str("seatLocked", sonic.FormatAmount(status.SeatLockedWei)).Str("unbondingDelay", (time.Duration(status.UnbondingSeconds)*time.Second).String()).
-		Str("releasingBond", sonic.FormatAmount(status.ReleasingWei))
+	fields := []logger.Field{
+		logger.Str("wallet", status.Address),
+		logger.Str("free", sonic.FormatAmount(status.FreeWei)),
+		logger.Str("locked", sonic.FormatAmount(status.LockedWei)),
+		logger.Str("unbonding", sonic.FormatAmount(status.UnbondingWei)),
+		logger.Str("credits", sonic.FormatAmount(status.CreditWei)),
+		logger.Str("jurorBond", sonic.FormatAmount(status.JurorBondWei)),
+		logger.Str("seatLocked", sonic.FormatAmount(status.SeatLockedWei)),
+		logger.Str("unbondingDelay", (time.Duration(status.UnbondingSeconds) * time.Second).String()),
+		logger.Str("releasingBond", sonic.FormatAmount(status.ReleasingWei)),
+	}
 	if status.UnbondingWei.Sign() > 0 {
-		event = event.Time("unbondsAt", time.Unix(int64(status.UnbondingAt), 0).UTC())
+		fields = append(fields, logger.Time("unbondsAt", time.Unix(int64(status.UnbondingAt), 0).UTC()))
 	}
 	if status.ReleasingWei.Sign() > 0 {
-		event = event.Time("releaseAt", time.Unix(int64(status.ReleaseAt), 0).UTC())
+		fields = append(fields, logger.Time("releaseAt", time.Unix(int64(status.ReleaseAt), 0).UTC()))
 	}
-	event.Msg("Sonic stake")
+	logbridge.FromZerolog(log).Info("Sonic stake", fields...)
 	return nil
 }
 
@@ -278,17 +295,35 @@ func runJuror(ctx context.Context, desk *mining.Desk, words []string, reward str
 	held := 0
 	for _, current := range report.Cases {
 		held += current.Seats
-		log.Info().Str("job", current.JobID).Str("phase", mining.PhaseName(current.Phase)).Uint8("round", current.Round).Int("seats", current.Seats).
-			Bool("voteJournaled", current.HasVote).Str("seatLock", sonic.FormatAmount(current.SeatLockWei)).Msg("open jury case")
+		logbridge.FromZerolog(log).Info("open jury case",
+			logger.Str("job", current.JobID),
+			logger.Str("phase", mining.PhaseName(current.Phase)),
+			logger.Uint64("round", uint64(current.Round)),
+			logger.Int("seats", current.Seats),
+			logger.Bool("voteJournaled", current.HasVote),
+			logger.Str("seatLock", sonic.FormatAmount(current.SeatLockWei)),
+		)
 	}
 	if report.Stake.ReleasingWei.Sign() > 0 {
-		log.Info().Str("releasingBond", sonic.FormatAmount(report.Stake.ReleasingWei)).Time("releaseAt", time.Unix(int64(report.Stake.ReleaseAt), 0).UTC()).
-			Msg("juror bond releasing: seats of jobs created before the cut can still lock it")
+		logbridge.FromZerolog(log).Info("juror bond releasing: seats of jobs created before the cut can still lock it",
+			logger.Str("releasingBond", sonic.FormatAmount(report.Stake.ReleasingWei)),
+			logger.Time("releaseAt", time.Unix(int64(report.Stake.ReleaseAt), 0).UTC()),
+		)
 	}
 	warnJurorSlack(report.Stake.JurorBondWei, gross, log)
-	log.Info().Str("reward", sonic.FormatAmount(gross)).Str("jurorBond", sonic.FormatAmount(report.Stake.JurorBondWei)).Str("seatLock", sonic.FormatAmount(report.SeatLockWei)).
-		Uint64("tickets", report.Tickets).Str("seatLocked", sonic.FormatAmount(report.Stake.SeatLockedWei)).Int("openCases", len(report.Cases)).Int("seatsHeld", held).
-		Uint64("scannedBlocks", report.ScannedBlocks).Int("seatsVoted", report.Voted).Int("seatsSeated", report.Seats).Str("turnout", turnoutMeaning).Msg("juror position")
+	logbridge.FromZerolog(log).Info("juror position",
+		logger.Str("reward", sonic.FormatAmount(gross)),
+		logger.Str("jurorBond", sonic.FormatAmount(report.Stake.JurorBondWei)),
+		logger.Str("seatLock", sonic.FormatAmount(report.SeatLockWei)),
+		logger.Uint64("tickets", report.Tickets),
+		logger.Str("seatLocked", sonic.FormatAmount(report.Stake.SeatLockedWei)),
+		logger.Int("openCases", len(report.Cases)),
+		logger.Int("seatsHeld", held),
+		logger.Uint64("scannedBlocks", report.ScannedBlocks),
+		logger.Int("seatsVoted", report.Voted),
+		logger.Int("seatsSeated", report.Seats),
+		logger.Str("turnout", turnoutMeaning),
+	)
 	return nil
 }
 
@@ -299,8 +334,14 @@ func warnJurorSlack(bond, gross *big.Int, log zerolog.Logger) {
 	if bond.Cmp(slack) == 0 || slack.Cmp(floor) >= 0 {
 		return
 	}
-	log.Warn().Str("jurorBond", sonic.FormatAmount(bond)).Str("reward", sonic.FormatAmount(gross)).Str("slack", sonic.FormatAmount(slack)).Str("claimFloor", sonic.FormatAmount(floor)).
-		Msgf(jurorSlackWarningFormat, sonic.FormatAmount(bond), sonic.FormatAmount(gross), sonic.FormatAmount(slack), sonic.FormatAmount(floor))
+	if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelWarn) {
+		bridge.Warn(fmt.Sprintf(jurorSlackWarningFormat, sonic.FormatAmount(bond), sonic.FormatAmount(gross), sonic.FormatAmount(slack), sonic.FormatAmount(floor)),
+			logger.Str("jurorBond", sonic.FormatAmount(bond)),
+			logger.Str("reward", sonic.FormatAmount(gross)),
+			logger.Str("slack", sonic.FormatAmount(slack)),
+			logger.Str("claimFloor", sonic.FormatAmount(floor)),
+		)
+	}
 }
 
 // logRelease tells a juror whose bond was cut when the cut can be released.
@@ -310,8 +351,10 @@ func logRelease(ctx context.Context, desk *mining.Desk, log zerolog.Logger) erro
 		return err
 	}
 	if status.ReleasingWei.Sign() > 0 {
-		log.Info().Str("releasingBond", sonic.FormatAmount(status.ReleasingWei)).Time("releaseAt", time.Unix(int64(status.ReleaseAt), 0).UTC()).
-			Msg("juror bond releasing: seats of jobs created before the cut can still lock it; dispat miner juror release returns it after releaseAt")
+		logbridge.FromZerolog(log).Info("juror bond releasing: seats of jobs created before the cut can still lock it; dispat miner juror release returns it after releaseAt",
+			logger.Str("releasingBond", sonic.FormatAmount(status.ReleasingWei)),
+			logger.Time("releaseAt", time.Unix(int64(status.ReleaseAt), 0).UTC()),
+		)
 	}
 	return nil
 }
@@ -326,18 +369,31 @@ func runVerify(ctx context.Context, desk *mining.Desk, log zerolog.Logger) error
 	for _, check := range checks {
 		if !check.IsPassed {
 			failed = append(failed, check.Name)
-			log.Error().Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", false).Str("problem", check.Problem).Msg("deployment check")
+			logbridge.FromZerolog(log).Error("deployment check",
+				logger.Str("check", check.Name),
+				logger.Str("expected", check.Expected),
+				logger.Str("found", check.Found),
+				logger.Bool("passed", false),
+				logger.Str("problem", check.Problem),
+			)
 			continue
 		}
-		log.Info().Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", true).Msg("deployment check")
+		logbridge.FromZerolog(log).Info("deployment check",
+			logger.Str("check", check.Name),
+			logger.Str("expected", check.Expected),
+			logger.Str("found", check.Found),
+			logger.Bool("passed", true),
+		)
 	}
 	if sonic.IsRuntimeBuildTreasuryPaid(checks) {
-		log.Info().Msg(sonic.BuildTreasuryPaidMessage)
+		logbridge.FromZerolog(log).Info(sonic.BuildTreasuryPaidMessage)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf(deploymentFailedFormat, len(failed), len(checks), strings.Join(failed, ", "))
 	}
-	log.Info().Int("checks", len(checks)).Msg("the bonded market's deployment matches this build")
+	logbridge.FromZerolog(log).Info("the bonded market's deployment matches this build",
+		logger.Int("checks", len(checks)),
+	)
 	return nil
 }
 
@@ -375,12 +431,21 @@ func runPool(ctx context.Context, desk *mining.Desk, request poolRequest, cfg *c
 	case !report.IsDeep():
 		verdict = "shallow, accepted by allowShallowPool"
 	}
-	log.Info().Str("seatLock", sonic.FormatAmount(report.SeatLockWei)).Uint64("tickets", report.Tickets).Uint64("otherTickets", report.Other).
-		Uint64("frozenBlock", report.FrozenBlock).Uint64("agedBlock", report.AgedBlock).
-		Uint64("largestWallet", report.Largest).Int("wallets", report.Wallets).Int("seatsVoted", report.Voted).
-		Int("seatsSeated", report.Seats).Str("turnout", turnoutMeaning).Str("verdict", verdict).Msg("juror pool")
+	logbridge.FromZerolog(log).Info("juror pool",
+		logger.Str("seatLock", sonic.FormatAmount(report.SeatLockWei)),
+		logger.Uint64("tickets", report.Tickets),
+		logger.Uint64("otherTickets", report.Other),
+		logger.Uint64("frozenBlock", report.FrozenBlock),
+		logger.Uint64("agedBlock", report.AgedBlock),
+		logger.Uint64("largestWallet", report.Largest),
+		logger.Int("wallets", report.Wallets),
+		logger.Int("seatsVoted", report.Voted),
+		logger.Int("seatsSeated", report.Seats),
+		logger.Str("turnout", turnoutMeaning),
+		logger.Str("verdict", verdict),
+	)
 	if check == nil && report.Seats == 0 {
-		log.Warn().Msg("no jury has sat yet: the pool's online share is assumed, not measured")
+		logbridge.FromZerolog(log).Warn("no jury has sat yet: the pool's online share is assumed, not measured")
 	}
 	return check
 }
@@ -396,7 +461,10 @@ func runCase(ctx context.Context, desk *mining.Desk, words []string, log zerolog
 	case caseClaimSeat:
 		tickets, err := desk.ClaimSeats(ctx, id, log)
 		if err == nil {
-			log.Info().Interface("tickets", tickets).Int("seats", len(tickets)).Msg("jury seats claimed")
+			logbridge.FromZerolog(log).Info("jury seats claimed",
+				logger.Any("tickets", tickets),
+				logger.Int("seats", len(tickets)),
+			)
 		}
 		return err
 	case caseNext:
@@ -405,10 +473,12 @@ func runCase(ctx context.Context, desk *mining.Desk, words []string, log zerolog
 			return err
 		}
 		if step == "" {
-			log.Info().Msg("no step of this bonded job is due now")
+			logbridge.FromZerolog(log).Info("no step of this bonded job is due now")
 			return nil
 		}
-		log.Info().Str("step", step).Msg("bonded job moved on")
+		logbridge.FromZerolog(log).Info("bonded job moved on",
+			logger.Str("step", step),
+		)
 		return nil
 	case caseVote:
 		var digest string
@@ -454,28 +524,46 @@ func logCase(ctx context.Context, desk *mining.Desk, id string, log zerolog.Logg
 		return err
 	}
 	unix := func(at uint64) time.Time { return time.Unix(int64(at), 0).UTC() }
-	event := log.Info().Str("status", report.Job.Status).Str("gross", sonic.FormatAmount(report.Job.RewardWei)).Bool("bonded", report.Job.Bonded).
-		Hex("paid", report.Job.Result[:]).Uint64("head", report.Head).Str("next", report.Next)
+	fields := []logger.Field{
+		logger.Str("status", report.Job.Status),
+		logger.Str("gross", sonic.FormatAmount(report.Job.RewardWei)),
+		logger.Bool("bonded", report.Job.Bonded),
+		logger.Hex("paid", report.Job.Result[:]),
+		logger.Uint64("head", report.Head),
+		logger.Str("next", report.Next),
+	}
 	if report.ChallengeEnd != 0 {
-		event = event.Time("challengeEnd", unix(report.ChallengeEnd))
+		fields = append(fields, logger.Time("challengeEnd", unix(report.ChallengeEnd)))
 	}
 	if report.HasCase {
-		event = event.Str("phase", mining.PhaseName(report.Case.Phase)).Uint8("round", report.Case.Round).Uint64("seedBlock", report.Round.DrawBlock).
-			Int("seats", len(report.Seats)).Bool("unseated", report.Round.IsUnseated).Str("fee", sonic.FormatAmount(report.Case.Fee)).Hex("verdict", report.Case.Verdict[:])
+		fields = append(fields,
+			logger.Str("phase", mining.PhaseName(report.Case.Phase)),
+			logger.Uint64("round", uint64(report.Case.Round)),
+			logger.Uint64("seedBlock", report.Round.DrawBlock),
+			logger.Int("seats", len(report.Seats)),
+			logger.Bool("unseated", report.Round.IsUnseated),
+			logger.Str("fee", sonic.FormatAmount(report.Case.Fee)),
+			logger.Hex("verdict", report.Case.Verdict[:]),
+		)
 		for name, at := range map[string]uint64{"claimEnd": report.Round.ClaimEnd, "commitEnd": report.Round.CommitEnd, "revealEnd": report.Round.RevealEnd, "appealEnd": report.Case.AppealEnd} {
 			if at != 0 {
-				event = event.Time(name, unix(at))
+				fields = append(fields, logger.Time(name, unix(at)))
 			}
 		}
 	}
-	event.Msg("bonded job")
+	logbridge.FromZerolog(log).Info("bonded job", fields...)
 	seats, err := desk.SeatOutcomes(ctx, report)
 	if err != nil {
 		return err
 	}
 	for _, seat := range seats {
-		log.Info().Uint8("round", seat.Round).Str("juror", seat.Juror).Str("vote", seat.Vote).Str("outcome", seat.Outcome).
-			Bool("decidingRound", seat.IsDecidingSeat).Msg("jury seat")
+		logbridge.FromZerolog(log).Info("jury seat",
+			logger.Uint64("round", uint64(seat.Round)),
+			logger.Str("juror", seat.Juror),
+			logger.Str("vote", seat.Vote),
+			logger.Str("outcome", seat.Outcome),
+			logger.Bool("decidingRound", seat.IsDecidingSeat),
+		)
 	}
 	return nil
 }

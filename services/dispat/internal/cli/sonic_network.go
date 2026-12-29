@@ -7,6 +7,8 @@ import (
 
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -53,17 +55,20 @@ func logSonicNetwork(log zerolog.Logger, cfg *config.File, cmd string) {
 		return
 	}
 	if selection.IsOverridden {
-		log.Warn().Str("network", selection.Name).Str("configured", selection.ConfiguredName).Msg(sonicNetworkOverrideMessage)
+		logbridge.FromZerolog(log).Warn(sonicNetworkOverrideMessage,
+			logger.Str("network", selection.Name),
+			logger.Str("configured", selection.ConfiguredName),
+		)
 	}
-	sonicNetworkEvent(log, selection).Msg(sonicNetworkLogMessage)
+	logbridge.FromZerolog(log).Info(sonicNetworkLogMessage, sonicNetworkFields(selection)...)
 }
 
-func sonicNetworkEvent(log zerolog.Logger, selection public.SonicNetworkSelection) *zerolog.Event {
-	event := log.Info().Str("block", selection.Block)
+func sonicNetworkFields(selection public.SonicNetworkSelection) []logger.Field {
+	fields := []logger.Field{logger.Str("block", selection.Block)}
 	if selection.IsNamed() {
-		event = event.Str("network", selection.Name)
+		fields = append(fields, logger.Str("network", selection.Name))
 	}
-	return event.Uint64("chainId", selection.ChainID).Str("marketplace", selection.Marketplace)
+	return append(fields, logger.Uint64("chainId", selection.ChainID), logger.Str("marketplace", selection.Marketplace))
 }
 
 // logRunSonicNetwork names the network a release or a run opens marketplace jobs on. --network on one that opens
@@ -75,7 +80,9 @@ func logRunSonicNetwork(log zerolog.Logger, cfg *config.File, cmd string, reques
 		return
 	}
 	if request.isRequested {
-		log.Warn().Msgf(unusedSonicNetworkWarningFormat, request.name)
+		if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelWarn) {
+			bridge.Warn(fmt.Sprintf(unusedSonicNetworkWarningFormat, request.name))
+		}
 	}
 }
 

@@ -23,6 +23,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/subosito/gotenv"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // defaultEnvFile is what an invocation reads when --env-file names nothing.
@@ -71,21 +73,35 @@ func loadEnvFiles(paths []string, log zerolog.Logger) error {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys) // one file, one order, whatever the map iteration says
+	bridge := logbridge.FromZerolog(log)
 	added, kept := 0, 0
 	for _, key := range keys {
 		if _, set := os.LookupEnv(key); set {
-			log.Trace().Str("key", key).Msg("the environment already sets this variable")
+			if bridge.IsEnabled(logger.LevelTrace) {
+				bridge.Trace("the environment already sets this variable",
+					logger.Str("key", key),
+				)
+			}
 			kept++
 			continue
 		}
 		if err := os.Setenv(key, merged[key]); err != nil {
 			return fmt.Errorf("setting %s: %w", key, err)
 		}
-		log.Trace().Str("key", key).Msg("variable added from an environment file")
+		if bridge.IsEnabled(logger.LevelTrace) {
+			bridge.Trace("variable added from an environment file",
+				logger.Str("key", key),
+			)
+		}
 		added++
 	}
-	log.Debug().Strs("files", read).Int("added", added).Int("kept", kept).
-		Msg("environment files read")
+	if bridge.IsEnabled(logger.LevelDebug) {
+		bridge.Debug("environment files read",
+			logger.Strs("files", read),
+			logger.Int("added", added),
+			logger.Int("kept", kept),
+		)
+	}
 	return nil
 }
 

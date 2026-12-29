@@ -22,7 +22,9 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/pkg/writer"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const computeDockerAction = "docker"
@@ -177,7 +179,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	if positional := fs.Args(); len(positional) > 0 && positional[0] == "worker" {
 		log := newLogger(orDefault(*o.logLevel, "info"), orDefault(*o.logFormat, "pretty"), stderr)
-		log.Error().Msg("dispat worker was removed; use dispat choreographer to serve tasks, or dispat run worker to run a script named worker")
+		logbridge.FromZerolog(log).Error("dispat worker was removed; use dispat choreographer to serve tasks, or dispat run worker to run a script named worker")
 		return 2
 	}
 	if err := applyNestedWorkspace(fs, o); err != nil {
@@ -225,7 +227,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// failure goes to the bootstrap logger, like every other pre-config
 	// refusal.
 	if err := loadEnvFiles(*o.envFiles, r.logger()); err != nil {
-		r.boot.Error().Err(err).Msg("cannot read an environment file")
+		logbridge.FromZerolog(r.boot).Error("cannot read an environment file",
+			logger.Err(err),
+		)
 		return 1
 	}
 
@@ -540,8 +544,9 @@ func parseInvocation(rest []string, dash int, usage func(string), log zerolog.Lo
 	if len(rest) == 0 {
 		if len(forwarded) > 0 {
 			// `dispat -- something`: no command to forward to.
-			log.Error().Strs("args", forwarded).
-				Msg("arguments after `--` need a command that forwards them: run or exec")
+			logbridge.FromZerolog(log).Error("arguments after `--` need a command that forwards them: run or exec",
+				logger.Strs("args", forwarded),
+			)
 			return inv, true
 		}
 		return inv, false
@@ -555,8 +560,11 @@ func parseInvocation(rest []string, dash int, usage func(string), log zerolog.Lo
 		forwarded = nil
 	}
 	if len(forwarded) > 0 && !forwardsArgs(inv.cmd) {
-		log.Error().Strs("args", forwarded).
-			Msgf("%s does not forward arguments; only run and exec pass what follows `--` to a script", inv.cmd)
+		if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelError) {
+			bridge.Error(fmt.Sprintf("%s does not forward arguments; only run and exec pass what follows `--` to a script", inv.cmd),
+				logger.Strs("args", forwarded),
+			)
+		}
 		usage(commandWord(rest))
 		return inv, true
 	}
@@ -578,18 +586,20 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 			return false
 		}
 		if len(rest) > 1 {
-			log.Error().Strs("args", rest[1:]).Msg("unexpected arguments")
+			logbridge.FromZerolog(log).Error("unexpected arguments",
+				logger.Strs("args", rest[1:]),
+			)
 			return true
 		}
 	case cmdRecover:
 		if len(rest) != 2 || rest[1] != retireRunAction {
-			log.Error().Msg(retireRunUsageError)
+			logbridge.FromZerolog(log).Error(retireRunUsageError)
 			usage(inv.cmd)
 			return true
 		}
 	case cmdDiagnostics:
 		if len(rest) != 2 {
-			log.Error().Msg("diagnostics requires exactly one commit-message argument")
+			logbridge.FromZerolog(log).Error("diagnostics requires exactly one commit-message argument")
 			usage(inv.cmd)
 			return true
 		}
@@ -598,7 +608,7 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		if len(rest) < 2 || (rest[1] == "parse" && len(rest) != 3) ||
 			(rest[1] == "build" && len(rest) != 5) ||
 			(rest[1] != "parse" && rest[1] != "build") {
-			log.Error().Msg("semver takes parse <version> or build <major> <minor> <patch>")
+			logbridge.FromZerolog(log).Error("semver takes parse <version> or build <major> <minor> <patch>")
 			usage(inv.cmd)
 			return true
 		}
@@ -607,8 +617,9 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		// One repository, or none: a rollback restores what is already
 		// installed and has no releases to read, so it takes --as instead.
 		if len(rest) > 2 {
-			log.Error().Strs("args", rest[2:]).
-				Msg("install takes one repository: dispat install https://github.com/owner/repo")
+			logbridge.FromZerolog(log).Error("install takes one repository: dispat install https://github.com/owner/repo",
+				logger.Strs("args", rest[2:]),
+			)
 			usage(inv.cmd)
 			return true
 		}
@@ -617,7 +628,7 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		}
 	case cmdRun:
 		if len(rest) != 2 {
-			log.Error().Msg("run requires exactly one argument: the script name (select packages with --package, --space or --group; pass arguments to the script after `--`)")
+			logbridge.FromZerolog(log).Error("run requires exactly one argument: the script name (select packages with --package, --space or --group; pass arguments to the script after `--`)")
 			usage(inv.cmd)
 			return true
 		}
@@ -627,7 +638,9 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		// from a flag instead (--changed, --file, --dir); whether one source
 		// actually spoke is the if phase's own check.
 		if len(rest) > 2 {
-			log.Error().Strs("args", rest[2:]).Msg("if takes at most one argument: the condition (or none, with --changed, --file or --dir)")
+			logbridge.FromZerolog(log).Error("if takes at most one argument: the condition (or none, with --changed, --file or --dir)",
+				logger.Strs("args", rest[2:]),
+			)
 			usage(inv.cmd)
 			return true
 		}
@@ -641,15 +654,18 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		inv.items = rest[1:]
 	case cmdExec:
 		if len(rest) != 2 {
-			log.Error().Msg("exec requires exactly one argument: the script name (choose the subject with --for pkg:<name>, space:<name>, root or cwd; pass arguments to the script after `--`)")
+			logbridge.FromZerolog(log).Error("exec requires exactly one argument: the script name (choose the subject with --for pkg:<name>, space:<name>, root or cwd; pass arguments to the script after `--`)")
 			usage(inv.cmd)
 			return true
 		}
 		inv.script = rest[1]
 	case cmdPreview, cmdChangelog, cmdAutoversion, cmdAutowriter, cmdAutoreplacer, cmdCommit, cmdGithub:
 		if len(rest) > 1 {
-			log.Error().Strs("args", rest[1:]).
-				Msgf("%s takes no arguments (select packages with --package, --space or --group)", inv.cmd)
+			if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelError) {
+				bridge.Error(fmt.Sprintf("%s takes no arguments (select packages with --package, --space or --group)", inv.cmd),
+					logger.Strs("args", rest[1:]),
+				)
+			}
 			usage(inv.cmd)
 			return true
 		}
@@ -657,7 +673,7 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		return inv.readTrigger(rest, usage, log)
 	case cmdScanner:
 		if len(rest) > 2 {
-			log.Error().Msg("scanner takes at most one argument: the folder to scan")
+			logbridge.FromZerolog(log).Error("scanner takes at most one argument: the folder to scan")
 			usage(inv.cmd)
 			return true
 		}
@@ -666,14 +682,14 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		}
 	case cmdWriter:
 		if len(rest) < 2 {
-			log.Error().Msg("writer requires at least one manifest file to edit")
+			logbridge.FromZerolog(log).Error("writer requires at least one manifest file to edit")
 			usage(inv.cmd)
 			return true
 		}
 		inv.paths = rest[1:]
 	case cmdReplacer:
 		if len(rest) < 2 {
-			log.Error().Msg("replacer requires at least one file to edit")
+			logbridge.FromZerolog(log).Error("replacer requires at least one file to edit")
 			usage(inv.cmd)
 			return true
 		}
@@ -683,7 +699,9 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 		// `dispat run lint`. A name nothing defines still fails cleanly
 		// later, which also catches command typos.
 		if len(rest) > 1 {
-			log.Error().Strs("args", rest[1:]).Msg("unexpected arguments")
+			logbridge.FromZerolog(log).Error("unexpected arguments",
+				logger.Strs("args", rest[1:]),
+			)
 			usage(cmdRun) // the shorthand's own help, not the program's
 			return true
 		}
@@ -697,14 +715,15 @@ func (inv *invocation) readPositionals(rest []string, usage func(string), log ze
 // its 0-100 value. It reports whether the command line is unusable.
 func (inv *invocation) readTrigger(rest []string, usage func(string), log zerolog.Logger) (bad bool) {
 	if len(rest) < 2 {
-		log.Error().Msg("trigger requires an event: trigger <event> [message], or trigger progress <0-100> [message]")
+		logbridge.FromZerolog(log).Error("trigger requires an event: trigger <event> [message], or trigger progress <0-100> [message]")
 		usage(inv.cmd)
 		return true
 	}
 	word := rest[1]
 	if !public.IsWebhookScriptWord(word) {
-		log.Error().Str("event", word).
-			Msg("a triggered event is one word: a letter, then letters, digits, dashes or underscores")
+		logbridge.FromZerolog(log).Error("a triggered event is one word: a letter, then letters, digits, dashes or underscores",
+			logger.Str("event", word),
+		)
 		usage(inv.cmd)
 		return true
 	}
@@ -712,13 +731,15 @@ func (inv *invocation) readTrigger(rest []string, usage func(string), log zerolo
 	args := rest[2:]
 	if word == "progress" {
 		if len(rest) < 3 {
-			log.Error().Msg("trigger progress requires its value: trigger progress <0-100> [message]")
+			logbridge.FromZerolog(log).Error("trigger progress requires its value: trigger progress <0-100> [message]")
 			usage(inv.cmd)
 			return true
 		}
 		pct, err := strconv.Atoi(rest[2])
 		if err != nil || pct < 0 || pct > 100 {
-			log.Error().Str("value", rest[2]).Msg("trigger progress wants a whole number between 0 and 100")
+			logbridge.FromZerolog(log).Error("trigger progress wants a whole number between 0 and 100",
+				logger.Str("value", rest[2]),
+			)
 			usage(inv.cmd)
 			return true
 		}
@@ -804,7 +825,9 @@ type writeRequest struct {
 func parseWriteRequest(cmd string, o *options, usage func(string), log zerolog.Logger) (writeRequest, bool) {
 	edits, links, err := parseEditSpecs(*o.wrSet, *o.wrLink)
 	if err != nil {
-		log.Error().Err(err).Msg("invalid edit")
+		logbridge.FromZerolog(log).Error("invalid edit",
+			logger.Err(err),
+		)
 		return writeRequest{}, false
 	}
 	derived := cmd == cmdAutowriter && (*o.wrSetLocal || *o.wrLinkLocal || *o.wrUnlinkLocal)
@@ -814,7 +837,9 @@ func parseWriteRequest(cmd string, o *options, usage func(string), log zerolog.L
 		build = *o.wrSetBuild
 	}
 	if *o.wrSetVersion == "" && build == "" && len(edits) == 0 && len(links) == 0 && !derived && !drop {
-		log.Error().Msgf("%s needs something to write: --set-version, --set or --link", cmd)
+		if bridge := logbridge.FromZerolog(log); bridge.IsEnabled(logger.LevelError) {
+			bridge.Error(fmt.Sprintf("%s needs something to write: --set-version, --set or --link", cmd))
+		}
 		usage(cmd)
 		return writeRequest{}, false
 	}
