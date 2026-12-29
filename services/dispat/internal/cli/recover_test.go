@@ -72,5 +72,5 @@ func TestRetireRunCLIInvokesOperatorWithExactRunAndLogsRefusal(t *testing.T) {
 	require.Equal(t, 1, r.runRetirement(ctx, operator, logger))
 	require.Contains(t, logs.String(), runs[0])
 	require.Contains(t, logs.String(), operator.err.Error())
-	require.Contains(t, logs.String(), `"level":"warn"`)
+	require.Contains(t, logs.String(), `"level":"error"`)
 }

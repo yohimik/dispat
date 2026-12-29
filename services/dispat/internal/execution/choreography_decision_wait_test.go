@@ -409,8 +409,8 @@ func TestDecisionWaitAndTheDefinitiveStopEndTheRunOnce(t *testing.T) {
 		assert.Empty(t, fixture.lines(t, undecidedDecisionLogMessage), "one stop, one error")
 		opened := fixture.lines(t, decisionWaitOpenedLogMessage)
 		require.Len(t, opened, 1)
-		assert.Equal(t, zerolog.LevelDebugValue, opened[0][zerolog.LevelFieldName],
-			"a refusal is warned of once, by the definitive stop")
+		assert.Equal(t, zerolog.LevelWarnValue, opened[0][zerolog.LevelFieldName],
+			"an object-store refusal opens the wait at warning")
 	})
 	t.Run("one refusal, then silence", func(t *testing.T) {
 		refusal := newUnstoredDecisionStoreRefusal()

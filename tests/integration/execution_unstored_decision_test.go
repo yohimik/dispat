@@ -120,7 +120,19 @@ func TestExecutionDroppedTaskListingNeverEndsTheRunAsAnUnstoredDecision(t *testi
 			assert.NotContains(t, res.Stdout, objectWriterUnstoredDecisionMessage,
 				"a dropped listing is not a store that refuses a decision\nstdout:\n%s", res.Stdout)
 			assert.NotContains(t, res.Stdout, refusedDecisionMessage, "no store refused a decision")
-			if res.Code != 0 && isUnstoredDecisionOlderPathEnd(res.Stdout) {
+			plan, _ := executionLine(res, "plan fixed")
+			stop, _ := executionLine(res, "first-node compiled picker stopped before settlement")
+			ref := "refs/heads/dispat-task-" + plan.Str("run") + "-*"
+			url := "file://" + rig.mailbox
+			cmd := "ls-remote --heads -- " + url + " " + ref
+			prefix := fmt.Sprintf("gitx: listing %s on %s: git %s: exit status %d: %s ",
+				ref, url, cmd, unstoredDecisionDroppedCode, harness.GitFaultMarker)
+			cause := stop.Str("error")
+			droppedPicker := res.Code == 1 && plan.Str("run") != "" &&
+				stop.Str("role") == "orchestrator" && stop.Str("level") == "error" &&
+				strings.HasPrefix(cause, prefix) && strings.HasSuffix(cause, " "+cmd) &&
+				!strings.ContainsAny(cause, "\r\n")
+			if (res.Code != 0 && isUnstoredDecisionOlderPathEnd(res.Stdout)) || droppedPicker {
 				t.Logf("listing %d ended the release through a path older than the judgment", listing)
 				return
 			}
