@@ -1,5 +1,34 @@
 # Changelog
 
+## specs/agent-guide/v1.11.0-rc.13 (2026-12-29)
+
+### Fixes
+
+- clarify release ordering in the agent guide ([06387c2](https://github.com/yohimik/dispat/commit/06387c2b85ee09059bd74184c95f153d56e1fa04)) (by yohimik, GPT-6.2 Sol)
+  The guide treated two build wait settings alike and omitted the Go
+  tag publication path. Explain the distinct build timing and the
+  publication requirements for consumers that fetch during a release.
+
+- tell agents to commit configuration changes as chore ([6137349](https://github.com/yohimik/dispat/commit/6137349450355d5289673714cca59526e6398fb3)) (by yohimik, Claude Fable 5.2)
+  An agent working from the guide split a large dispat configuration by
+  ownership and committed it as fix(*). The wildcard scope addresses every
+  package, so a commit that only moved configuration asked for a release
+  of the whole workspace.
+
+  The guide now has a working rule and a section for it: a change to
+  dispat configuration, such as splitting a file by ownership or moving
+  settings between files, is committed as chore and must leave every
+  package's version where it was. The section says why fix(*) and an
+  unscoped fix or feat are wrong for it, and asks for the plan to be
+  compared before and after the commit.
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+- Claude Fable 5.2
+
+
 ## specs/agent-guide/v1.11.0-rc.12 (2026-12-28)
 
 ### Fixes
