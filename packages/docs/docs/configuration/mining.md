@@ -501,22 +501,27 @@ are kept beside the pending file as `.pending.replaced-<hash>`.
   commitment on chain.
 - **The client detects that the candidate's fee is too low.** It can replace the candidate at the same nonce
   and logs both hashes. A legacy replacement raises the gas price. A dynamic-fee replacement raises both the
-  total fee cap and the priority fee cap. The bump must be at least one tenth and fit within the configured gas
-  limit and the operation's budget. A low priority fee can keep a transaction waiting even when its total fee
-  cap is high. The replacement can still wait for inclusion if fees change.
+  total fee cap and the priority fee cap. The bump must be at least one tenth. It uses the original
+  transaction's budget even when another job triggers recovery, and must fit both the original and the current
+  gas limits. For older journals without the companion record, the client uses a unique matching reservation
+  and the current gas limit. If the original transaction had no budget, the client warns with the original
+  hash and can still bump within the transaction gas limit without charging a budget. A low priority fee can
+  keep a transaction waiting even when its total fee cap is high. The replacement can still wait for
+  inclusion if fees change.
 
 Each budget scope reserves the highest gas ceiling and the highest payment value it authorized at the pending
 nonce. A cheaper replacement keeps those reservations because an earlier transaction can still be mined.
 
 If the command reports `Sonic transaction <hash> is unresolved` or names a different pending transaction, keep
-the pending, replaced and settled files together. Record the hashes, check the signer's nonce and each receipt
+the whole signer journal directory, including hidden `.spending-<pending filename>.<transaction hash>`
+companions and `<pending filename>.<scope hash>.budget` files. Record the hashes, check the signer's nonce and each receipt
 through a trusted endpoint that retains transaction history, and check the operation's effect on the account
 or job. An unresolved hash can mean the endpoint could not answer or the transaction is still waiting. Once the
 endpoint responds reliably, retry the same operation with the same journal if it still needs reconciliation.
 If recovery reports that the replacement cannot fit within the gas limits, the existing signed candidates
 remain eligible. Check the fee and budget before retrying.
 
-If the client reports an invalid journal, stop all processes using that signer and preserve the signed files
+If the client reports an invalid journal, stop all processes using that signer and preserve the whole directory
 before investigating the signer, chain ID, and nonce. Removing only the pending file can cause the client to
 discard its replaced files on the next operation.
 
