@@ -96,4 +96,38 @@ case "$flags" in
   *'--build-arg TEST_COMMIT=commit'*'--cache-from type=gha,scope=measured'*'--cache-from type=gha,scope=gotest-a'*'--cache-from type=gha,scope=gotest-b'*'--cache-to type=gha,scope=measured,mode=max'*) ;;
   *) echo "aggregate cache flags are incomplete: $flags" >&2; exit 1 ;;
 esac
+# Exercise the actual docs script's Docker arguments with its tool replaced.
+record_measured_args() (
+  cd "$root/packages/docs"
+  {
+    cat <<'EOF'
+docker() { printf '%s\n' "$@"; exit 0; }
+EOF
+    awk '
+      /^  test-report: \|$/ { selected = 1; next }
+      selected && /^  [^ ]/ { exit }
+      selected { sub(/^    /, ""); print }
+    ' dispat.yaml
+  } | GITHUB_ACTIONS="$1" GITHUB_SHA=commit sh -e
+)
+flags=$(record_measured_args true)
+writers=$(printf '%s\n' "$flags" | awk '/^--cache-to$/ { getline; print }')
+readers=$(printf '%s\n' "$flags" | awk '/^--cache-from$/ { getline; print }' | LC_ALL=C sort)
+expected_readers=$(
+  {
+    printf 'type=gha,scope=%s\n' measured gotest-integration gotest-integration-normal gotest-integration-race
+    for module in ccme config manifest models scanner writer tools dispat; do
+      printf 'type=gha,scope=gotest-%s\ntype=gha,scope=gotest-%s-race\n' "$module" "$module"
+    done
+  } | LC_ALL=C sort
+)
+if [ "$writers" != 'type=gha,scope=measured,mode=min' ] || [ "$readers" != "$expected_readers" ]; then
+  printf '%s\n' 'docs measurement cache imports or final-stage export differ' "$flags" >&2
+  exit 1
+fi
+flags=$(record_measured_args false)
+if printf '%s\n' "$flags" | grep -q '^--cache-'; then
+  echo 'local docs measurement received Actions cache flags' >&2
+  exit 1
+fi
 echo 'Docker cache layout passed'

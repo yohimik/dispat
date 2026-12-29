@@ -122,16 +122,23 @@ scripts:
     if [ -n "${DISPAT_DOCS_BUILDER:-}" ]; then
       set -- --builder "$DISPAT_DOCS_BUILDER"
     fi
+    cache_flags=$(sh ../../scripts/buildx-cache.sh measured \
+      gotest-ccme gotest-config gotest-manifest gotest-models \
+      gotest-scanner gotest-writer gotest-tools gotest-dispat \
+      gotest-integration-normal gotest-integration-race \
+      gotest-ccme-race gotest-config-race gotest-manifest-race \
+      gotest-models-race gotest-scanner-race gotest-writer-race \
+      gotest-tools-race gotest-dispat-race gotest-integration)
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+      case "$cache_flags" in
+        *' --cache-to '*',mode=max') cache_flags="${cache_flags%mode=max}mode=min" ;;
+        *) echo 'measured build is missing its full-depth cache export argument' >&2; exit 1 ;;
+      esac
+    fi
     docker buildx build "$@" --file ../../Dockerfile.gotest --target measured-export \
       --build-arg COMMIT="$commit" \
       --build-arg COVERAGE_MINIMUM="${DISPAT_COVERAGE_MINIMUM:-95}" \
-      $(sh ../../scripts/buildx-cache.sh measured \
-        gotest-ccme gotest-config gotest-manifest gotest-models \
-        gotest-scanner gotest-writer gotest-tools gotest-dispat \
-        gotest-integration-normal gotest-integration-race \
-        gotest-ccme-race gotest-config-race gotest-manifest-race \
-        gotest-models-race gotest-scanner-race gotest-writer-race \
-        gotest-tools-race gotest-dispat-race gotest-integration) \
+      $cache_flags \
       --output type=local,dest=data ../..
     echo "REPORT_BENCHMARKS=$(tr '\n' ' ' < data/benchmarked.txt)" >> "$DISPAT_OUTPUT"
     echo "REPORT_COMMIT=$commit" >> "$DISPAT_OUTPUT"
