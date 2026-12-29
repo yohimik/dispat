@@ -256,18 +256,14 @@ scripts:
   # written in that channel's notes.yaml and template.html; crier reads the
   # version as ANNOUNCE_NEW_VERSION (render.data: env:ANNOUNCE_).
   #
-  # Discord and LinkedIn get the card as it is, cover first. Instagram gets the
-  # same pages in the feed and in the stories, and the first of them is the
-  # cover held for sixteen seconds under the channel's music: the one way a
-  # soundtrack reaches Instagram. That is four crier calls, all with one seed
-  # (the version's cksum), so every picture and the clip draw the same accents
-  # and the same anthem. The card renders once to find its cover; the clip is
-  # that page encoded with the music; the feed post opens with the clip and
-  # the story pass posts it first; the pages behind them are the card laid out
-  # without its cover (ANNOUNCE_NOCOVER), because the clip already is the
-  # cover. Every call runs whatever the one before it did, so one refused post
-  # does not keep the others from going out, and the stage fails at the end if
-  # any of them did.
+  # Discord and LinkedIn are the current destinations and get the whole card,
+  # cover first. If announce/publish.yaml enables Instagram, the stage also
+  # posts a cover clip with the channel's music, as the feed's lead video and
+  # the first story, followed by the notes pages. Those pages are rendered
+  # without the cover (ANNOUNCE_NOCOVER) because the clip already shows it.
+  # All calls use the version's cksum to pick the same accents and anthem.
+  # One refused post does not stop the other configured posts, and the stage
+  # fails at the end if any of them failed.
   #
   # Nothing is posted unless the run asks for it with ANNOUNCE, which the
   # release workflow sets when it has the platforms' secrets; a release or
@@ -297,6 +293,14 @@ scripts:
     }
     failed=0
     run publish --publish-instagram-enabled=false || failed=1
+    if ! awk '
+      /^instagram:[[:space:]]*($|#)/ { instagram = 1; next }
+      /^[^[:space:]#]/ { instagram = 0 }
+      instagram && /^  enabled:[[:space:]]*true[[:space:]]*($|#)/ { enabled = 1 }
+      END { exit !enabled }
+    ' announce/publish.yaml; then
+      exit "$failed"
+    fi
     mkdir "$work/pages" "$work/frames"
     if run render --render-format png --render-output "$work/pages/page.png"; then
       cover=$work/pages/page-1.png; [ -f "$cover" ] || cover=$work/pages/page.png
