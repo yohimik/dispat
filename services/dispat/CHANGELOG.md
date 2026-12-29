@@ -1,5 +1,71 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.21 (2026-12-29)
+
+### Fixes
+
+- log recovery and decision wait failures ([fe21468](https://github.com/yohimik/dispat/commit/fe2146879302bdfe98fa8406fe54ec4d2be79574)) (by yohimik, GPT-6)
+  Log refused retirements before exit and warn on the first failure opening
+  a decision wait. Keep repeat failures at debug.
+
+- restore the signed pickup deadline in claim receipts ([6986db3](https://github.com/yohimik/dispat/commit/6986db334b4a6621da2a1049db02a2059a70d04a)) (by yohimik, GPT-6)
+  Copy the pickup deadline from the accepted ledger event during
+  receipt lookup. A warm lookup and a restarted store now return the
+  same claim receipt as the original acceptance.
+
+- preserve local refs during release ancestry checks ([18ccd94](https://github.com/yohimik/dispat/commit/18ccd9430fd3663be2ac6303f0734329afa7125f)) (by yohimik, GPT-6)
+  Use an empty fetch refmap when importing the exact remote release
+  branch for proof. An explicit source ref alone can advance the
+  configured remote's tracking refs even when ancestry is refused.
+
+- classify unsettled publication errors ([c44c15d](https://github.com/yohimik/dispat/commit/c44c15d385d1ff6d36f77c99014033e045d75a91)) (by yohimik, GPT-6)
+  Expose publication-unknown on the E228 error returned after an
+  unsettled destination request. Preserve the existing code and cause
+  when the release joins and wraps the error.
+
+- retain uncertain receives after a refused retry ([dc0cb7e](https://github.com/yohimik/dispat/commit/dc0cb7e46931f20acc555d35a83704881cc5cb45)) (by yohimik, GPT-6)
+  A definitive refusal ends the retry, while an earlier receive may still
+  win its exact ledger lease. Preserve that ordering evidence for waits
+  recorded before the signed head advances.
+
+  Keep bounded evidence at the outstanding frontier and retain each
+  wait's own snapshot through confirmation. A later old-head observation
+  can still order durability for waits already open.
+
+- prove dependency order across unresolved pushes ([e4615ab](https://github.com/yohimik/dispat/commit/e4615abee463ef15a3f7e8ab55d1d073391d561e)) (by yohimik, GPT-6)
+  Record the exact uncertain ledger transaction with each new decision
+  wait. A later readback alone cannot place its durability after that wait.
+
+  An authoritative old ledger position observed during a wait supplies the
+  missing order. Keep any later wait and other exact records independent.
+
+- settle decision waits from signed stale dependencies ([2b994e8](https://github.com/yohimik/dispat/commit/2b994e8d4b95ef965464574f8ee591c8c2cd5f03)) (by yohimik, GPT-6)
+  Retain the exact bound Claim or continuation alongside each failed
+  decision. Use the confirmed ledger to retire only waits whose first
+  overtaking task dependency became durable after the recorded failure.
+
+  Rearm the remaining waits at their existing deadlines and keep ordinary
+  receipt lookup and anonymous cancellations on their existing paths.
+
+- report exact settlement and fleet lock cleanup results ([f6c8361](https://github.com/yohimik/dispat/commit/f6c8361544ba35efa3f3f477609aecf2cb61ad4d)) (by yohimik, GPT-6)
+  Report the decision wait's resolution once, after all pending failures of
+  its kind settle. Name confirmed settlement repairs, the cutoff behind
+  unclaimed-task expiry and transfers of held-ahead claim charges.
+
+  Count fleet lock cleanups that succeeded and retain cleanup errors beside
+  the original E336 acquisition refusal.
+
+- disarm decision waits when input invalidation lands ([eec0372](https://github.com/yohimik/dispat/commit/eec0372e61e374b6514d2faf5f757a1cb13e190e)) (by yohimik, GPT-6)
+  Signed input invalidation fences admission even if the follow-up stop write
+  fails. Retire the decision timer at that fence. If the broker cannot write
+  a stop and continues serving, keep its wait and log both store errors.
+
+### Authors
+
+- yohimik
+- GPT-6
+
+
 ## services/dispat/v1.11.0-rc.20 (2026-12-28)
 
 ### Fixes
