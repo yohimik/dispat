@@ -45,7 +45,8 @@ func (c *CompiledTaskGraph) PreparePreparedTaskFrame(taskID string,
 		MergeOutputs(&visible, state.PredecessorOutputs[parent])
 	}
 	template.Release = &visible
-	template.Env = computedReleaseEnv(&visible, state.WorkspaceVars, nil, template.Stage)
+	template.Env = computedReleaseEnv(&visible, state.WorkspaceVars,
+		liveProviderUpdates(vertex.pkg, c.framePlan, nil), template.Stage)
 	return template, nil
 }
 
