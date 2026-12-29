@@ -16,18 +16,19 @@ import (
 	"sync/atomic"
 
 	"github.com/rs/zerolog"
-
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	lib "github.com/yohimik/kit/pkg/config"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // bootLog is where the loader's events go. Nil until the CLI hands over its
 // boot logger.
-var bootLog atomic.Pointer[zerolog.Logger]
+var bootLog atomic.Pointer[logger.Logger]
 
 // UseLogger points the loader's events at the CLI's boot logger, which is the
 // one that exists while the configuration is still being found and read: the
 // configured logger is built from the file this is about to load.
-func UseLogger(l zerolog.Logger) { bootLog.Store(&l) }
+func UseLogger(l zerolog.Logger) { bootLog.Store(logbridge.FromZerolog(l)) }
 
 // bootLogger is the kit/pkg/config Loggerx over whatever UseLogger last stored.
 type bootLogger struct{}
@@ -37,52 +38,52 @@ func (bootLogger) Enabled(level lib.Level) bool {
 	if l == nil {
 		return false
 	}
-	z := zerologLevel(level)
-	return z >= l.GetLevel() && z != zerolog.Disabled
+	return l.IsEnabled(bootLogLevel(level))
 }
+
+const bootLogInlineFieldCount = 8
 
 func (bootLogger) Log(level lib.Level, event string, fields ...lib.Field) {
 	l := bootLog.Load()
-	if l == nil {
+	logLevel := bootLogLevel(level)
+	if l == nil || !l.IsEnabled(logLevel) {
 		return
 	}
-	e := l.WithLevel(zerologLevel(level))
-	if e == nil {
-		return
+	var inlineFields [bootLogInlineFieldCount]logger.Field
+	eventFields := inlineFields[:0]
+	for _, field := range fields {
+		eventFields = append(eventFields, bootLogField(field))
 	}
-	for _, f := range fields {
-		switch f.Kind() {
-		case lib.KindString:
-			e = e.Str(f.Key, f.Text())
-		case lib.KindInt:
-			e = e.Int64(f.Key, f.Number())
-		case lib.KindBool:
-			e = e.Bool(f.Key, f.Flag())
-		case lib.KindError:
-			e = e.AnErr(f.Key, f.Cause())
-		default:
-			e = e.Interface(f.Key, f.Value())
-		}
-	}
-	e.Msg(event)
+	l.Log(logLevel, event, eventFields...)
 }
 
-// zerologLevel maps the library's levels onto zerolog's. They are the same
-// five, in the same order. An explicit switch keeps the mapping readable
-// without depending on either package's numeric values; unknown levels use
-// debug until their meaning is defined here.
-func zerologLevel(level lib.Level) zerolog.Level {
+func bootLogField(field lib.Field) logger.Field {
+	switch field.Kind() {
+	case lib.KindString:
+		return logger.Str(field.Key, field.Text())
+	case lib.KindInt:
+		return logger.Int64(field.Key, field.Number())
+	case lib.KindBool:
+		return logger.Bool(field.Key, field.Flag())
+	case lib.KindError:
+		return logger.NamedErr(field.Key, field.Cause())
+	}
+	return logger.Any(field.Key, field.Value())
+}
+
+// Unknown config levels retain the boot logger's debug fallback.
+func bootLogLevel(level lib.Level) logger.Level {
 	switch level {
 	case lib.LevelTrace:
-		return zerolog.TraceLevel
+		return logger.LevelTrace
 	case lib.LevelDebug:
-		return zerolog.DebugLevel
+		return logger.LevelDebug
 	case lib.LevelInfo:
-		return zerolog.InfoLevel
+		return logger.LevelInfo
 	case lib.LevelWarn:
-		return zerolog.WarnLevel
+		return logger.LevelWarn
 	case lib.LevelError:
-		return zerolog.ErrorLevel
+		return logger.LevelError
 	}
-	return zerolog.DebugLevel
+	return logger.LevelDebug
 }
