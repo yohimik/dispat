@@ -435,7 +435,7 @@ Keep three layers of evidence:
 | Package checks | After version and lockfile reconciliation | Exercise the inputs the release actually uses. |
 | Artifact smoke checks | After build and before publish, in `flow.test` | Exercise the exact files that will be published. |
 
-Under `isBuildWaitingPublish: false` or `{build: none}`, a consumer that a provider's failure would withhold anyway (it is in the plan only because of that provider, or the provider is a blocking provider of it) runs its version stage over the provider's planned version before the provider publishes, and builds after the provider's build. If the provider then fails, the consumer is withheld with `W194` and nothing it built ships. A consumer at the repository root, or in a folder that holds or lies in another package's folder, waits for the provider's record instead. A consumer step that resolves the provider from a registry, such as a lockfile regenerated in `syncLock`, runs before the provider exists there and fails: set `isBuildWaitingPublish: {build: publish}` on that provider. With `logLevel: debug`, each consumer's version stage logs whether it started before the provider's record and why.
+Under `isBuildWaitingPublish: false` or `{build: none}`, a consumer that a provider's failure would withhold anyway (it is in the plan only because of that provider, or the provider is a blocking provider of it) can run its version stage over the provider's planned version before the provider publishes. Under `false` the consumer's build waits for the provider's build. Under `{build: none}` the builds can run independently. If the provider then fails, the consumer is withheld with `W194` and nothing it built ships. A consumer at the repository root, or in a folder that holds or lies in another package's folder, waits for the provider's record instead. If a consumer's `syncLock`, build, or test must fetch the new provider version, verify that the release graph includes the dependency edge and set `isBuildWaitingPublish: {build: publish}` (or `true`) on the provider. With `logLevel: debug`, each consumer's version stage logs whether it started before the provider's record and why.
 
 Signing and version reconciliation may change manifests, dependency ranges, replacement text, generated files, and lockfiles after the pre-release suite. Put checks that require the final reconciled inputs in `flow.beforeBuild` or later. `flow.postVersion` runs before lockfile synchronization and cannot validate the final installation.
 
@@ -450,13 +450,34 @@ immutable upload into a failed package leg before dispat can write its native re
 succeeds, return success immediately so dispat can write its native release records. Forward the command's stdout and
 stderr at their proper severity, and propagate a nonzero publication exit.
 
-dispat's record commands may follow the publication command in the same stage, because they cannot fail it by
-default. `dispat changelog` and `dispat github` exit 0 when they cannot write their record: they log it as an error
+dispat's record commands may follow a separate package upload in the same stage. `dispat changelog` and
+`dispat github` exit 0 by default when they cannot write their record: they log it as an error
 under `E222` and close with a warning naming every package whose record is missing, which a later
 `dispat github --since all` or `dispat changelog --since all` writes. Do not pass `--ignore-errors=false` after a
 publication. `dispat commit --tag --push` is the one record that still exits 1, because a version without its tag is
 released again by the next run. Run `dispat changelog` before it when the entry belongs in the tagged commit, and
 `dispat github` after it.
+
+### Publish Go modules that consumers fetch in the same release
+
+A Go module is published by pushing its module version tag. When a consumer needs that tag during the same release,
+have the established CI/CD workflow publish the provider through `flow.publish: [changelog, commit]`. Define
+`changelog` as `dispat changelog --ignore-errors=false` and `commit` as `dispat commit --tag --push`. The strict
+changelog step can stop the release before the tag is pushed. Match the tag prefix to the module directory so Go can
+find the version. Declare the consumer's dependency on the provider in the release graph and set
+`isBuildWaitingPublish: true` on the provider so the consumer can fetch the tag when its rewritten requirements take
+effect. Finalization comes too late for that same-run fetch. For modules whose tags are needed only after the
+release, native release records can publish the tags.
+
+Configure `autoVersion.syncLock` to run `go mod tidy` in each releasing module's own directory after version
+reconciliation, including modules outside `go.work`. It refreshes `go.mod` and `go.sum` for the versions that ship.
+Use `GOWORK=off` for this step and release checks that must resolve published versions, and remove temporary local
+`replace` directives before these steps. Use `go.work` for checkout-level testing when the project defines a
+workspace. For npm packages and container images, the registry upload is the publication boundary. Apply the
+provider publication wait where a consumer fetches that upload during the release. See this repository's
+[Go library flow](../../pkg/dispat.yaml) and [shared scripts](../../dispat.yaml).
+
+### Verify publication after the publish stage
 
 The publish stage is irreversible: once the publication command succeeds, the version exists at its destination
 whatever happens next. Some registries also answer an upload before the version can be read back. npm reports a
