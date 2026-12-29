@@ -1,5 +1,59 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.16 (2026-12-29)
+
+### Fixes
+
+- correct ecosystem release examples ([b18a080](https://github.com/yohimik/dispat/commit/b18a080776e3272f462a8907815250224b10087b)) (by yohimik, GPT-6.2 Sol)
+  The examples left gaps in package versioning, dependency resolution,
+  and release checks. Update the paired examples to show which commands
+  belong in each stage and which inputs they use.
+
+- document same-run go module publication ([2dc2f98](https://github.com/yohimik/dispat/commit/2dc2f98890fc1945f33eac1d7c3e0771601528b6)) (by yohimik, GPT-6.2 Sol)
+  Go consumers need the provider's new tag during lockfile refresh and
+  testing. Show when to push that tag, how to set the publication wait,
+  and how to reconcile each module's dependencies after version updates.
+
+- preserve the run hooks heading anchor ([783ca1c](https://github.com/yohimik/dispat/commit/783ca1c30305ff99d48ef65021d55d3e66e6fdf9)) (by yohimik, GPT-6)
+  Give the renamed heading its existing fragment identifier so links
+  from webhooks and release steps still reach the same section.
+
+- explain signed dependency decision recovery ([69cc507](https://github.com/yohimik/dispat/commit/69cc507615bde48a7ca750d6b22c8b4efde188a8)) (by yohimik, GPT-6)
+  Distinguish receipt-based resolution from a signed dependency that
+  makes the exact waiting proposal stale. State the durable ordering
+  requirement and identify the partial and final dependency logs.
+
+- explain recovery from conflicting settlements ([088a68a](https://github.com/yohimik/dispat/commit/088a68a7500142bf09fcbcdd8e95ee0092306b63)) (by yohimik, GPT-6)
+  Scope prerequisite advice to prerequisite failures. Preserve the
+  signed evidence and investigate conflicting entries before retrying
+  when settlement replay stops or a node quarantines the run.
+
+- clarify decision wait and settlement diagnostics ([43b94f7](https://github.com/yohimik/dispat/commit/43b94f77fad2ee9e76f293d35d8fd1302a0d9605)) (by yohimik, GPT-6)
+  Keep a later failure pending when a delayed receipt resolves only
+  part of a wait. Document local E228, describe native diagnostic
+  classification, and cover conflicting repeats beyond pickups.
+
+- align failure and recovery references with dispat ([7ed98cb](https://github.com/yohimik/dispat/commit/7ed98cbfb187c05c8cdf63b8274c895461423864)) (by yohimik, GPT-6)
+  Describe the admission and decision wait bounds, completed lock
+  cleanup and receipt recovery. Document the retirement command and
+  its exact lock proof, fleet hook order and the diagnostic categories.
+
+- expand release hashtags outside Discord ([1f1a313](https://github.com/yohimik/dispat/commit/1f1a313e39b3b9019ff26c503eeed3df3854bfab)) (by yohimik, GPT-6)
+
+- render version-seeded comic covers for RC and stable announcements ([75a502d](https://github.com/yohimik/dispat/commit/75a502dbdb1e030e97b6f0671fcd82184b1a4abf)) (by yohimik, GPT-6)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.21): 1.11.0-rc.20 -> 1.11.0-rc.21
+- [cli](https://github.com/yohimik/dispat/releases/tag/packages/cli/v1.11.0-rc.20): 1.11.0-rc.19 -> 1.11.0-rc.20
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.20): 1.11.0-rc.19 -> 1.11.0-rc.20
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+
+
 ## packages/docs/v1.11.0-rc.15 (2026-12-29)
 
 ### Fixes
