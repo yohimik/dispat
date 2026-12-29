@@ -107,25 +107,25 @@ func TestExecutionBuildOutputsLadder(t *testing.T) {
 	res := r.StatusOK("--log-level", "debug")
 
 	core := executionResolvedPackage(t, res, "core")
-	assert.Equal(t, []string{"lib/esm"}, executionResolvedList(t, core, "buildOutputs"),
+	assert.Equal(t, []string{"lib/esm"}, executionResolvedList(t, core, "buildArtifacts"),
 		"the package folder's own file is the nearest statement about the package")
 	assert.Equal(t, []string{"darwin/arm64"}, executionResolvedList(t, core, "buildPlatforms"),
 		"the two keys travel the ladder independently")
 
 	plain := executionResolvedPackage(t, res, "plain")
-	assert.Equal(t, []string{"out"}, executionResolvedList(t, plain, "buildOutputs"),
+	assert.Equal(t, []string{"out"}, executionResolvedList(t, plain, "buildArtifacts"),
 		"the space folder's file outranks the root file's space entry")
 	assert.Equal(t, []string{"linux/amd64"}, executionResolvedList(t, plain, "buildPlatforms"),
 		"and says nothing about the key it did not state")
 
 	utils := executionResolvedPackage(t, res, "utils")
-	assert.Empty(t, executionResolvedList(t, utils, "buildOutputs"),
+	assert.Empty(t, executionResolvedList(t, utils, "buildArtifacts"),
 		"an explicit empty list opts the package out of what it would inherit")
 	assert.Equal(t, []string{"linux/amd64"}, executionResolvedList(t, utils, "buildPlatforms"),
 		"opting out of the outputs says nothing about where the build may run")
 
 	tool := executionResolvedPackage(t, res, "tool")
-	assert.Equal(t, []string{"dist"}, executionResolvedList(t, tool, "buildOutputs"),
+	assert.Equal(t, []string{"dist"}, executionResolvedList(t, tool, "buildArtifacts"),
 		"a standalone package is its own space and inherits the repository default")
 
 	assert.Empty(t, r.TagList(), "status releases nothing")
@@ -186,9 +186,9 @@ func TestExecutionOverlappingBuildOutputsFailPreflight(t *testing.T) {
 		r := executionNestedOutputsRepo(t, []string{"dist"}, []string{"dist"})
 		res := r.StatusOK("--log-level", "debug")
 		assert.Equal(t, []string{"dist"},
-			executionResolvedList(t, executionResolvedPackage(t, res, "core"), "buildOutputs"))
+			executionResolvedList(t, executionResolvedPackage(t, res, "core"), "buildArtifacts"))
 		assert.Equal(t, []string{"dist"},
-			executionResolvedList(t, executionResolvedPackage(t, res, "plugin"), "buildOutputs"),
+			executionResolvedList(t, executionResolvedPackage(t, res, "plugin"), "buildArtifacts"),
 			"one name in two package folders is two folders")
 	})
 }
@@ -219,7 +219,7 @@ func executionRootPlatforms(platforms ...string) func(*models.File) {
 func TestExecutionBuildOutputRefusals(t *testing.T) {
 	for name, row := range map[string]executionBuildRefusal{
 		"an empty path": {
-			executionRootOutputs(""), "buildOutputs: an empty path names no build output"},
+			executionRootOutputs(""), "buildArtifacts: an empty path names no build artifact"},
 		"a path holding a NUL byte": {
 			executionRootOutputs("dist\x00"), "NUL byte"},
 		"a path written with backslashes": {
@@ -239,11 +239,11 @@ func TestExecutionBuildOutputRefusals(t *testing.T) {
 		"a path reaching repository metadata deeper down": {
 			executionRootOutputs("dist/.GIT"), "repository metadata"},
 		"one root written twice": {
-			executionRootOutputs("dist", "dist/"), "one build output root"},
+			executionRootOutputs("dist", "dist/"), "one build artifact root"},
 		"a root inside another root": {
-			executionRootOutputs("dist", "dist/assets"), "one build output root"},
+			executionRootOutputs("dist", "dist/assets"), "one build artifact root"},
 		"two spellings of one root": {
-			executionRootOutputs("dist", "DIST"), "one build output root"},
+			executionRootOutputs("dist", "DIST"), "one build artifact root"},
 		"a platform with no architecture": {
 			executionRootPlatforms("linux"), "is not a platform"},
 		"a platform with a third half": {
@@ -257,7 +257,7 @@ func TestExecutionBuildOutputRefusals(t *testing.T) {
 				libs := cfg.Spaces["libs"]
 				libs.BuildOutputs = []string{"../dist"}
 				cfg.Spaces["libs"] = libs
-			}, `space "libs": buildOutputs`},
+			}, `space "libs": buildArtifacts`},
 		"a package entry's own list": {
 			func(cfg *models.File) {
 				cfg.Packages = map[string]models.PackageConfig{"core": {BuildPlatforms: []string{"linux"}}}
@@ -308,7 +308,7 @@ func TestExecutionBuildKeysAreAbsentFromAnOrdinaryRun(t *testing.T) {
 	r.Commit("feat(core): bootstrap")
 	res := r.StatusOK("--log-level", "debug")
 	resolved := executionResolvedPackage(t, res, "core")
-	for _, field := range []string{"buildOutputs", "buildPlatforms"} {
+	for _, field := range []string{"buildArtifacts", "buildPlatforms"} {
 		_, isStated := resolved[field]
 		assert.False(t, isStated, "a package nobody declared %s for names no %s", field, field)
 	}

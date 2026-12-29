@@ -620,9 +620,9 @@ func TestExecutionOutputInstallPermissionFailureCanRetry(t *testing.T) {
 			assert.Contains(t, failed.Stdout+failed.Stderr, "permission denied",
 				"the refused install reached the destination filesystem")
 			if tc.isExistingRootMoveBlocked {
-				assert.Contains(t, failed.Stdout+failed.Stderr, "moving the previous build output root aside")
+				assert.Contains(t, failed.Stdout+failed.Stderr, "moving the previous build artifact root aside")
 			} else {
-				assert.Contains(t, failed.Stdout+failed.Stderr, "installing the build output root z-assets/nested")
+				assert.Contains(t, failed.Stdout+failed.Stderr, "installing the build artifact root z-assets/nested")
 			}
 			assert.Equal(t, "old\n", readRepoFile(t, rig.repo, "packages/assets/a-dist/old.txt"))
 			assert.NoFileExists(t, rig.repo.Path("packages", "assets", "a-dist", "new.txt"))
@@ -1545,7 +1545,7 @@ func TestExecutionRetiredUnsignedOutputReplyCannotPassV3Probe(t *testing.T) {
 
 	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	requireExecutionRefusal(t, res, executionRefusalCode, executionConfigurationCategory)
-	_, isAdmitted := executionLine(res, "outputs admitted")
+	_, isAdmitted := executionLine(res, "artifacts admitted")
 	assert.False(t, isAdmitted, "nothing the unsigned answer described was admitted")
 	assert.Zero(t, buildRuns(rig.repo), "no command ran")
 	assert.Empty(t, rig.repo.TagList(), "and nothing was published")

@@ -114,13 +114,13 @@ func TestInstallErrorsStagingRefusesBeforeAnyByteIsRead(t *testing.T) {
 				require.NoError(t, os.WriteFile(staging, nil, installErrorsOpenMode))
 			}},
 		{name: "folder of the output cannot be made", entry: installErrorsEntry(installErrorsPath, "a"), oid: installErrorsOID,
-			want: "preparing the folder of a staged build output",
+			want: "preparing the folder of a staged build artifact",
 			setup: func(t *testing.T, staging string) {
 				require.NoError(t, os.Chmod(staging, installErrorsReadOnly))
 				t.Cleanup(func() { _ = os.Chmod(staging, installErrorsOpenMode) })
 			}},
 		{name: "output already staged", entry: installErrorsEntry("app.bin", "a"), oid: installErrorsOID,
-			want: "writing a staged build output",
+			want: "writing a staged build artifact",
 			setup: func(t *testing.T, staging string) {
 				require.NoError(t, os.WriteFile(filepath.Join(staging, "app.bin"), nil, installErrorsOpenMode))
 			}},
@@ -153,12 +153,12 @@ func TestInstallErrorsSymlinkStagingNamesTheFailedStep(t *testing.T) {
 			setup: func(t *testing.T, staging string) {
 				require.NoError(t, os.WriteFile(filepath.Join(staging, installErrorsRoot), nil, installErrorsOpenMode))
 			}},
-		{name: "folder of the link cannot be made", want: "preparing the folder of a staged build output",
+		{name: "folder of the link cannot be made", want: "preparing the folder of a staged build artifact",
 			setup: func(t *testing.T, staging string) {
 				require.NoError(t, os.Chmod(staging, installErrorsReadOnly))
 				t.Cleanup(func() { _ = os.Chmod(staging, installErrorsOpenMode) })
 			}},
-		{name: "link already staged", want: "writing a staged build output link",
+		{name: "link already staged", want: "writing a staged build artifact link",
 			setup: func(t *testing.T, staging string) {
 				require.NoError(t, os.MkdirAll(filepath.Join(staging, installErrorsRoot, "link"), installErrorsOpenMode))
 			}},

@@ -401,13 +401,13 @@ func TestExecutionRunOutputsMergeIntoTheOrchestratorsCheckout(t *testing.T) {
 	assert.NoFileExists(t, rig.repo.Path("coverage", "quiet.out"))
 	outcomes := executionTaskOutcomes(res)
 	require.Contains(t, outcomes, "quiet", "stdout:\n%s", res.Stdout)
-	assert.Equal(t, "admitted", outcomes["quiet"].Str("outputs"), "a root the script did not write is an empty set")
+	assert.Equal(t, "admitted", outcomes["quiet"].Str("artifacts"), "a root the script did not write is an empty set")
 	assert.Nil(t, outcomes["quiet"]["files"])
-	assert.Equal(t, "admitted", outcomes["core"].Str("outputs"))
+	assert.Equal(t, "admitted", outcomes["core"].Str("artifacts"))
 	assert.EqualValues(t, 2, outcomes["core"]["files"])
 	merged := 0
 	for _, event := range executionEvents(res) {
-		if event.Str("message") == "outputs merged" {
+		if event.Str("message") == "artifacts merged" {
 			merged++
 		}
 	}
@@ -439,7 +439,7 @@ func TestExecutionRunOutputsConflictLeavesNeitherFile(t *testing.T) {
 	res := rig.sweep(nil)
 
 	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-	rejected, isRejected := executionLine(res, "outputs rejected")
+	rejected, isRejected := executionLine(res, "artifacts rejected")
 	require.True(t, isRejected, "stdout:\n%s", res.Stdout)
 	assert.Equal(t, "path-conflict", rejected.Str("reason"))
 	assert.Equal(t, executionIntegrityCode, rejected.Code())
@@ -457,9 +457,9 @@ func TestExecutionRunOutputsConflictLeavesNeitherFile(t *testing.T) {
 	}
 	assert.Equal(t, "core\n", readRepoFile(t, rig.repo, "coverage/core.out"), "the undisputed set is merged")
 	outcomes := executionTaskOutcomes(res)
-	assert.Equal(t, "rejected", outcomes["api"].Str("outputs"))
-	assert.Equal(t, "rejected", outcomes["web"].Str("outputs"))
-	assert.Equal(t, "admitted", outcomes["core"].Str("outputs"))
+	assert.Equal(t, "rejected", outcomes["api"].Str("artifacts"))
+	assert.Equal(t, "rejected", outcomes["web"].Str("artifacts"))
+	assert.Equal(t, "admitted", outcomes["core"].Str("artifacts"))
 	stopAll(t, workers)
 }
 
@@ -486,7 +486,7 @@ func TestExecutionRunOutputsConfigRefusals(t *testing.T) {
 				cfg.BuildOutputs = []string{"dist"}
 				cfg.RunOutputs = map[string][]string{"tests": {"packages/core/dist"}}
 			},
-			want: `overlaps the build output "dist" of package "core"`},
+			want: `overlaps the build artifact "dist" of package "core"`},
 		"a root holding a NUL byte": {
 			adjust: func(cfg *models.File) { cfg.RunOutputs = map[string][]string{"tests": {"coverage\x00"}} },
 			want:   "NUL byte"},
@@ -787,9 +787,9 @@ esac`
 			res := rig.sweep(nil)
 
 			require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-			rejected, isRejected := executionLine(res, "outputs rejected")
+			rejected, isRejected := executionLine(res, "artifacts rejected")
 			require.True(t, isRejected, "stdout:\n%s", res.Stdout)
-			failure, isFailureLogged := executionLine(res, "run outputs could not be merged")
+			failure, isFailureLogged := executionLine(res, "run artifacts could not be merged")
 			require.True(t, isFailureLogged, "the failed sweep must report its cause")
 			assert.Equal(t, "error", failure.Str("level"))
 			assert.NotEmpty(t, failure.Str("error"))
@@ -804,7 +804,7 @@ esac`
 				"the earlier file was restored when the later destination failed")
 			assert.Empty(t, asideLeftoverNames(t, rig.repo.Path("coverage")))
 			assert.FileExists(t, rig.repo.Path("coverage", "api.out"), "independent sets still merge")
-			assert.Equal(t, "rejected", executionTaskOutcomes(res)["core"].Str("outputs"))
+			assert.Equal(t, "rejected", executionTaskOutcomes(res)["core"].Str("artifacts"))
 
 			repair()
 			retried := rig.sweep(nil)

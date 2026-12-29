@@ -141,7 +141,7 @@ func TestBuildKeyRefusals(t *testing.T) {
 		cfg  File
 		want string
 	}{
-		"an empty path":                  {buildKeysAt([]string{""}, nil), "names no build output"},
+		"an empty path":                  {buildKeysAt([]string{""}, nil), "names no build artifact"},
 		"a path holding a NUL byte":      {buildKeysAt([]string{"dist\x00"}, nil), "NUL byte"},
 		"a path written with backslash":  {buildKeysAt([]string{`dist\assets`}, nil), "slash-separated"},
 		"a path naming a drive":          {buildKeysAt([]string{"C:/dist"}, nil), "colon"},
@@ -155,11 +155,11 @@ func TestBuildKeyRefusals(t *testing.T) {
 		"a path holding repository metadata deeper down": {
 			buildKeysAt([]string{"dist/.GIT"}, nil), "repository metadata"},
 		"the same root written twice": {
-			buildKeysAt([]string{"dist", "dist/"}, nil), "one build output root"},
+			buildKeysAt([]string{"dist", "dist/"}, nil), "one build artifact root"},
 		"a root inside another root": {
-			buildKeysAt([]string{"dist", "dist/assets"}, nil), "one build output root"},
+			buildKeysAt([]string{"dist", "dist/assets"}, nil), "one build artifact root"},
 		"two spellings of one root": {
-			buildKeysAt([]string{"dist", "DIST"}, nil), "one build output root"},
+			buildKeysAt([]string{"dist", "DIST"}, nil), "one build artifact root"},
 		"a platform with no architecture": {
 			buildKeysAt(nil, []string{"linux"}), "is not a platform"},
 		"a platform with a third half": {
@@ -190,7 +190,7 @@ func TestBuildKeysAreRefusedAtEveryLevel(t *testing.T) {
 		withLibs(&cfg, func(s *SpaceConfig) { s.BuildOutputs = []string{"../dist"} })
 		err := refuseBuildConfig(t, cfg, "pkgs/core")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), `space "libs": buildOutputs`)
+		assert.Contains(t, err.Error(), `space "libs": buildArtifacts`)
 		assert.Equal(t, DiagnosticExecution, DiagnosticCode(err))
 	})
 

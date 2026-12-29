@@ -29,14 +29,14 @@ func TestExecutionReleasedLogFormatsGolden(t *testing.T) {
 	const json = `{"level":"trace","branch":"dispat-worker-node-20261225-snapshot-abc","commit":"abcd","time":"2026-12-25T10:20:30.1234567Z","message":"coordination branch inspected"}
 {"level":"trace","branch":"dispat-worker-node-20261225-snapshot-abc","commit":"abcd","kind":"snapshot","time":"2026-12-25T10:20:30.1234567Z","message":"transport branch skipped"}
 {"level":"info","run":"test-run","distributionMode":"compilation","late":true,"time":"2026-12-25T10:20:30.1234567Z","message":"choreographer joined run"}
-{"level":"debug","run":"test-run","task":"core:1:","worker":"peer","error":"context canceled","time":"2026-12-25T10:20:30.1234567Z","message":"output admission interrupted"}
-{"level":"warn","run":"test-run","task":"core:1:","worker":"peer","reason":"fixture-reason","code":"E227","category":"io-integrity","time":"2026-12-25T10:20:30.1234567Z","message":"outputs rejected"}
+{"level":"debug","run":"test-run","task":"core:1:","worker":"peer","error":"context canceled","time":"2026-12-25T10:20:30.1234567Z","message":"artifact admission interrupted"}
+{"level":"warn","run":"test-run","task":"core:1:","worker":"peer","reason":"fixture-reason","code":"E227","category":"io-integrity","time":"2026-12-25T10:20:30.1234567Z","message":"artifacts rejected"}
 `
 	const human = `10:20:30 TRC coordination branch inspected branch=dispat-worker-node-20261225-snapshot-abc commit=abcd
 10:20:30 TRC transport branch skipped branch=dispat-worker-node-20261225-snapshot-abc commit=abcd kind=snapshot
 10:20:30 INF choreographer joined run distributionMode=compilation late=true run=test-run
-10:20:30 DBG output admission interrupted error="context canceled" run=test-run task=core:1: worker=peer
-10:20:30 WRN outputs rejected category=io-integrity code=E227 reason=fixture-reason run=test-run task=core:1: worker=peer
+10:20:30 DBG artifact admission interrupted error="context canceled" run=test-run task=core:1: worker=peer
+10:20:30 WRN artifacts rejected category=io-integrity code=E227 reason=fixture-reason run=test-run task=core:1: worker=peer
 `
 	for _, format := range []struct {
 		name string

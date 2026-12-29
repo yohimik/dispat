@@ -107,7 +107,7 @@ func TestTheSummaryTellsTheFiveOutcomesApart(t *testing.T) {
 
 	lines := decodeSummaryLines(t, out.String())
 	require.Len(t, lines, 8, "five tasks, one blocked package, the totals and the metrics")
-	assert.Equal(t, "admitted", lines[0]["outputs"])
+	assert.Equal(t, "admitted", lines[0]["artifacts"])
 	assert.Equal(t, "build-a", lines[0]["worker"])
 	assert.Equal(t, false, lines[0]["here"])
 	assert.Equal(t, float64(4096), lines[0]["bytes"])

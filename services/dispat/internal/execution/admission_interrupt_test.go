@@ -14,7 +14,7 @@ import (
 
 // outputsRejectedMessage is the warning every refused output set is logged
 // with, and that no interrupted admission may write.
-const outputsRejectedMessage = "outputs rejected"
+const outputsRejectedMessage = "artifacts rejected"
 
 // requireInterruptedNotRejected holds an admission that a cancellation
 // stopped to the cancellation: a debug line that says so, and nothing said

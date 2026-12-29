@@ -847,7 +847,7 @@ func TestHooksRefuseAMalformedExport(t *testing.T) {
 		want     string
 	}{
 		{name: "a line that is not NAME=value", script: `echo 'this line exports nothing' >> "$DISPAT_OUTPUT"`,
-			want: "DISPAT_OUTPUT line 1"},
+			want: "DISPAT_ARTIFACT line 1"},
 		{name: "a name inside the reserved namespace", script: `echo "DISPAT_VERSION=9.9.9" >> "$DISPAT_OUTPUT"`,
 			want: "DISPAT_VERSION=9.9.9"},
 		{name: "a line with no name at all", script: `echo "=orphaned" >> "$DISPAT_OUTPUT"`, want: "=orphaned"},

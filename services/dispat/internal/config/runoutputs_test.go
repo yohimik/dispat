@@ -65,7 +65,7 @@ func TestRunOutputsShapeRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			err := refuseBuildConfig(t, runOutputsAt(row.roots...), "pkgs/core")
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), `runOutputs["tests"]`)
+			assert.Contains(t, err.Error(), `runArtifacts["tests"]`)
 			assert.Contains(t, err.Error(), row.want)
 			assert.Equal(t, DiagnosticExecution, DiagnosticCode(err))
 		})
@@ -146,10 +146,10 @@ func TestRunOutputRootsStayClearOfPackagesAndBuildOutputs(t *testing.T) {
 			roots: []string{"PKGS/core"}, want: `is or holds the folder of package "core"`},
 		"a package's build output root": {
 			roots: []string{"pkgs/core/dist"}, buildOutputs: []string{"dist"},
-			want: `overlaps the build output "dist" of package "core"`},
+			want: `overlaps the build artifact "dist" of package "core"`},
 		"a folder inside a build output root": {
 			roots: []string{"pkgs/core/dist/coverage"}, buildOutputs: []string{"dist"},
-			want: `overlaps the build output "dist" of package "core"`},
+			want: `overlaps the build artifact "dist" of package "core"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := runOutputsAt(row.roots...)

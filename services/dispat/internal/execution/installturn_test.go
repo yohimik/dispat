@@ -232,7 +232,7 @@ func TestInterruptedAdmissionRejectsNothing(t *testing.T) {
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.NotContains(t, err.Error(), "cannot be used")
-			assert.NotContains(t, admissions.log.String(), "outputs rejected")
+			assert.NotContains(t, admissions.log.String(), "artifacts rejected")
 			assert.NotContains(t, admissions.log.String(), CodeIntegrity)
 			assert.True(t, outcome.OutputAdmissionRejected, "the signed settlement offers no consumer an unverified set")
 			assert.Nil(t, admissions.coordinator.outputs.find("core"))
@@ -249,7 +249,7 @@ func TestInterruptedAdmissionRejectsNothing(t *testing.T) {
 		err := admissions.admit(ctx, produced)
 
 		assert.Equal(t, ReasonOutputDigest, OutputFaultReason(err))
-		assert.Contains(t, admissions.log.String(), "outputs rejected")
+		assert.Contains(t, admissions.log.String(), "artifacts rejected")
 	})
 }
 

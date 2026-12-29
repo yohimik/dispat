@@ -26,7 +26,7 @@ func TestExecutionFleetRunOutputsRefuseASourcePackageFolder(t *testing.T) {
 
 	refused := control.Status()
 	require.NotZero(t, refused.Code, "a sweep must not merge into the source package\nstdout:\n%s", refused.Stdout)
-	assert.Contains(t, diagnosticText(refused), `runOutputs["tests"]`)
+	assert.Contains(t, diagnosticText(refused), `runArtifacts["tests"]`)
 	assert.Contains(t, diagnosticText(refused), `folder of package "core"`)
 	assert.Empty(t, plannedPackages(refused), "composition refuses before planning any release")
 	assert.Equal(t, controlBefore, control.Git("rev-parse", "HEAD"))

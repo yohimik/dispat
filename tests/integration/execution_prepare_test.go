@@ -268,7 +268,7 @@ func TestExecutionUnselectedProviderIsPreparedNotReleased(t *testing.T) {
 	require.Len(t, reports, 1, "the run reports what it built and did not release\nstdout:\n%s", res.Stdout)
 	assert.Equal(t, "assets", reports[0].Package())
 	assert.Equal(t, "completed", reports[0].Str("computation"))
-	assert.Equal(t, "admitted", reports[0].Str("outputs"))
+	assert.Equal(t, "admitted", reports[0].Str("artifacts"))
 	assert.Equal(t, "none", reports[0].Str("publication"))
 	assert.NotEmpty(t, rig.branches(), "signed prepared task and ledger refs remain for recovery")
 	stopAll(t, workers)
@@ -320,7 +320,7 @@ func TestExecutionPreparedProviderFailureBlocksItsConsumers(t *testing.T) {
 	reports := executionPreparedReports(res)
 	require.Len(t, reports, 1)
 	assert.Equal(t, "failed", reports[0].Str("computation"))
-	assert.Equal(t, "none", reports[0].Str("outputs"))
+	assert.Equal(t, "none", reports[0].Str("artifacts"))
 }
 
 // TestExecutionDevDependencyOutputReachesConsumer is conformance vector 22a: a

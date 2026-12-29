@@ -61,7 +61,7 @@ func TestAdmittedOutputsNameTheWorkerOnlyWhenItIsAnotherNode(t *testing.T) {
 
 			var admitted map[string]any
 			for _, line := range strings.Split(out.String(), "\n") {
-				if strings.Contains(line, `"message":"outputs admitted"`) {
+				if strings.Contains(line, `"message":"artifacts admitted"`) {
 					require.NoError(t, json.Unmarshal([]byte(line), &admitted))
 				}
 			}
