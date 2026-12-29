@@ -163,40 +163,86 @@ export async function ready(directory, version, campaign) {
   return Boolean(plan.retained[campaign] || await readSealed(directory, version));
 }
 
-export async function stageCampaign({directory, version, campaign, source, image, startedAt, endedAt, expectedCells}) {
-  const plan = await loadPlan(directory, version);
+function candidateCellIdentities(campaign, cellList, repetitions) {
+  if (!campaigns.includes(campaign)) throw new Error('unknown experiment campaign');
+  if (campaign === 'builds' && (!Number.isSafeInteger(repetitions) || repetitions < 1)) {
+    throw new Error('invalid build campaign repetition count');
+  }
+  return cellList.split(/\r?\n/).flatMap((line, index) => {
+    if (!line.trim()) return [];
+    const parts = line.trim().split(/\s+/);
+    if (parts.length !== 2 && !(campaign === 'release' && parts.length === 3)) {
+      throw new Error(`${campaign}: invalid cell list line ${index + 1}`);
+    }
+    const [first, second, scenario] = parts;
+    if (campaign === 'release') return [(scenario ? [first, scenario, second] : [first, second]).join('-')];
+    const identity = `${first}:${second}`;
+    if (campaign === 'modes') return [identity];
+    return Array.from({length: repetitions}, (_, index) => `${identity}:${index + 1}`);
+  });
+}
+
+function campaignRecordError(error, campaign, cell, field) {
+  let detail = error.message;
+  if (error instanceof SyntaxError) detail = 'invalid JSON';
+  else if (error.code) detail = 'could not read the record';
+  return new Error(`${campaign}/${cell} ${field}: ${detail}`);
+}
+
+async function projectCampaign({campaign, source, expectedCells}) {
   const cells = (await fs.readdir(source, {withFileTypes: true})).filter((entry) => entry.isDirectory() &&
     entry.name !== 'execution-measurements').map((entry) => entry.name).sort();
   const expected = [...expectedCells].sort();
+  if (!expected.length) throw new Error(`${campaign}: campaign cell list is empty`);
+  if (new Set(expected).size !== expected.length) throw new Error(`${campaign}: duplicate expected cell identity`);
   const measured = [];
   const records = [];
   for (const name of cells) {
-    const original = await readJSON(path.join(source, name, 'verdict.json'));
-    const verdict = publicVerdict(original);
+    let original;
+    let verdict;
+    try {
+      original = await readJSON(path.join(source, name, 'verdict.json'));
+      verdict = publicVerdict(original);
+    } catch (error) {
+      throw campaignRecordError(error, campaign, name, 'verdict');
+    }
     if (campaign === 'release') measured.push(name);
     if (campaign === 'modes') measured.push(`${original.modes?.cell?.name}:${original.tool}`);
     if (campaign === 'builds') {
       const build = original.llvm ?? original.linuxKernel;
       measured.push(`${original.tool}:${build?.mode}:${build?.repetition ?? 1}`);
     }
-    if (verdict.tool === 'dispat' && verdict.passed !== true) throw new Error(`failed dispat cell ${name}`);
+    if (verdict?.tool === 'dispat' && verdict.passed !== true) throw new Error(`failed dispat cell ${name}`);
     let observation = null;
     try {
       observation = publicLastObservation(await fs.readFile(path.join(source, name, 'observations.jsonl'), 'utf8'));
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT') throw campaignRecordError(error, campaign, name, 'observation');
     }
     records.push({name, verdict, observation});
   }
-  if (!expected.length || JSON.stringify(measured.sort()) !== JSON.stringify(expected)) {
+  if (new Set(measured).size !== measured.length) throw new Error(`${campaign}: duplicate measured cell identity`);
+  if (JSON.stringify(measured.sort()) !== JSON.stringify(expected)) {
     throw new Error(`${campaign}: measured cells differ from the campaign's cell list`);
   }
   const data = packArchive(campaign, records);
-  const archive = archiveName(campaign);
-  const record = {...plan.facts, archive, bytes: data.length, sha256: digest(data),
+  const record = {archive: archiveName(campaign), bytes: data.length, sha256: digest(data), cells};
+  unpackArchive(campaign, record, data);
+  return {data, record};
+}
+
+export async function checkCandidateCampaign({campaign, source, cellList, repetitions = 1}) {
+  const expectedCells = candidateCellIdentities(campaign, cellList, repetitions);
+  const {record} = await projectCampaign({campaign, source, expectedCells});
+  return record;
+}
+
+export async function stageCampaign({directory, version, campaign, source, image, startedAt, endedAt, expectedCells}) {
+  const plan = await loadPlan(directory, version);
+  const {data, record: {archive, bytes, sha256, cells}} = await projectCampaign({campaign, source, expectedCells});
+  const record = {...plan.facts, archive, bytes, sha256,
     inputSha256: plan.hashes[campaign], experimentsImageId: image, harnessCommit: plan.harnessCommit,
     tools: plan.tools, cells, startedAt, endedAt, measuredIn: version};
-  unpackArchive(campaign, record, data);
   await fs.writeFile(path.join(directory, assetsDirectory, archive), data);
   await fs.mkdir(path.join(directory, measuredDirectory), {recursive: true});
   await writeJSON(path.join(directory, measuredDirectory, `${campaign}.json`), record);

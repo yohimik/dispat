@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {compareRelease, fetchRelease, installRecords, MissingRelease, releaseClient} from './download.mjs';
-import {prepare, ready, seal, stageCampaign} from './producer.mjs';
+import {checkCandidateCampaign, prepare, ready, seal, stageCampaign} from './producer.mjs';
 
 async function readDocs(client, [version, documentedAlpineVersion, destination, manifest, output]) {
   const bundle = await fetchRelease(client, version);
@@ -21,6 +21,17 @@ async function readDocs(client, [version, documentedAlpineVersion, destination, 
 }
 
 async function main(mode, args) {
+  if (mode === 'check-candidate') {
+    const [campaign, source, cellListFile, repetitions] = args;
+    if (args.length < 3 || args.length > 4 || (repetitions !== undefined && campaign !== 'builds')) {
+      throw new Error('usage: check-candidate <campaign> <record-directory> <cell-list-file> [build-repetitions]');
+    }
+    const cellList = await fs.readFile(cellListFile, 'utf8');
+    const record = await checkCandidateCampaign({campaign, source, cellList,
+      repetitions: repetitions === undefined ? undefined : Number(repetitions)});
+    console.log(`Projected ${record.cells.length} candidate ${campaign} cells (SHA-256 ${record.sha256}).`);
+    return;
+  }
   const client = releaseClient(process.env.EXPERIMENTS_RELEASE_API);
   switch (mode) {
     case 'docs':
@@ -66,6 +77,7 @@ async function main(mode, args) {
 
 const [, , mode, ...args] = process.argv;
 main(mode, args).catch((error) => {
-  console.error(`Experiments release ${args[0] ?? '(unspecified)'}: ${error.message}. Check the exact release and repair its experiment assets before retrying.`);
+  if (mode === 'check-candidate') console.error(`Candidate experiments: ${error.message}`);
+  else console.error(`Experiments release ${args[0] ?? '(unspecified)'}: ${error.message}. Check the exact release and repair its experiment assets before retrying.`);
   process.exitCode = 1;
 });
