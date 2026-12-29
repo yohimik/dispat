@@ -2061,6 +2061,7 @@ func (r *run) settleAdmission(ctx context.Context, tc *taskCtx, res *Result) adm
 				logger.Str("failedStage", r.plans[t.pkg].stage(failed).Name))
 			return admission{}
 		}
+		tc.updates = liveProviderUpdates(t.pkg, r.plan, r.results)
 		return admission{isAdmitted: true}
 	}
 	if res.Status != StatusPending { // failed or skipped at an earlier stage
