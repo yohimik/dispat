@@ -712,7 +712,12 @@ jobs:
     needs: release
     if: ${{ !cancelled() && needs.release.outputs.npm-released == 'true' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The bound has to outlast the wait for a runner as well as the work: a
+    # macos-15 job that queued for fifteen minutes was cancelled before it
+    # ever started, three attempts in a row, while the same release's other
+    # macOS arm64 job waited ten minutes and passed. The work itself is
+    # bounded by the two step limits below.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
