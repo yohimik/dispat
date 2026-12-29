@@ -1357,6 +1357,7 @@ These cases repeat conformance vectors of CCME §28.8 in the interpretation and 
 
 | Test | Claim proven |
 |------|--------------|
+| `TestReleaseDocsAnnouncesThePublishedDispatVersion` | The docs announcement stage runs the configured script after the local deploy and calls a recording stand-in once with the released dispat version, its RC configuration folder, the version-derived seed and the publish arguments. |
 | `TestFlowConstraintMovesABuiltInStage` | `announce: {after: build}` beside `publish: {after: build}` runs the announce frame after the build and before the publish, unordered with the test stage, and there it gates: a failing announce fails the package before anything is published or tagged, and the failure names the `announce` stage. |
 | `TestFlowUserStageRunsWithHooksAndExports` | A stage the flow defines runs under its own name between the build and the publish, its `before<Name>` and `post<Name>` hooks report their names around it and before the publish frame, it reads the build's export and hands its own to the publish under its own source, and its log lines carry the label the flow gave it. |
 | `TestFlowConflictsAreRefusedBeforeAnyWork` | A cycle or a stage named under both `before` and `after` (`E231`), a constraint naming an undefined stage (`E230`) and a `parallel` pair related by the graph (`E232`) each exit 1 with the code, package and entry named, from the release, from `status` and from `dispat run`, with no tag and no script run. |
