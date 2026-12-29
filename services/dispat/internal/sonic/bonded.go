@@ -27,6 +27,7 @@ const (
 	dutyJournalSuffix     = ".duty"
 	exposureJournalSuffix = ".exposure"
 	invalidExposureRecord = "Sonic miner exposure record is invalid"
+	invalidSeatLockError  = "Sonic jury seat lock must be positive"
 	invalidVoteRecord     = "Sonic juror vote record is invalid"
 	bondedContractsError  = "Sonic marketplace did not return valid stake and jury addresses"
 	changedVoteError      = "Sonic juror vote for this round was already journaled with another digest"
@@ -429,6 +430,9 @@ func TicketKey(seed, id [32]byte, round uint8, juror common.Address, ticket uint
 // can sit. Tickets come from the bond before the job was created, never more than the signer still bonds; an
 // appeal leaves out the tickets that sat in the first round (DispatJury.claimSeat).
 func (c *Client) BestTickets(ctx context.Context, id [32]byte, round uint8, seatLockWei *big.Int, seats int) ([]uint64, error) {
+	if seatLockWei == nil || seatLockWei.Sign() <= 0 {
+		return nil, errors.New(invalidSeatLockError)
+	}
 	current, err := c.Case(ctx, id)
 	if err != nil {
 		return nil, err
@@ -442,7 +446,7 @@ func (c *Client) BestTickets(ctx context.Context, id [32]byte, round uint8, seat
 		return nil, err
 	}
 	bond, err := c.BondBefore(ctx, "", current.CreatedBlock)
-	if err != nil || seatLockWei == nil || seatLockWei.Sign() <= 0 {
+	if err != nil {
 		return nil, err
 	}
 	// DispatJury.claimSeat: tickets = min(bond before the job, lockable bond); a cut after the job's creation is
