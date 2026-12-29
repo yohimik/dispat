@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -38,6 +39,8 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/kit/pkg/logger"
 )
+
+const preparedMergeAbortTimeout = 30 * time.Second
 
 // receiptBatchMinimumCount is the fewest receipts removed with one atomic
 // push; a single receipt is removed by the push that settles it alone.
@@ -560,6 +563,17 @@ func (a *App) resumePreparedReleases(ctx context.Context, remote, head string, r
 		}
 		if mergeErr := a.git.MergeRemote(ctx, remote, branch,
 			mergeMessage(remote, branch, head, tags)); mergeErr != nil {
+			var conflict *gitx.MergeConflict
+			if errors.As(mergeErr, &conflict) {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), preparedMergeAbortTimeout)
+				abortErr := a.git.AbortMerge(cleanupCtx)
+				cancel()
+				if abortErr != nil {
+					logbridge.FromZerolog(a.log).Warn("could not abort the prepared release merge",
+						logger.Err(abortErr),
+					)
+				}
+			}
 			return false, fmt.Errorf("prepared release's remote branch moved and could not be merged: %w", mergeErr)
 		}
 	}
