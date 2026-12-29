@@ -293,6 +293,10 @@ func TestNPMDistributionGatesDocsOnPublishedCLI(t *testing.T) {
 	cfg := npmDistributionConfig()
 	cfg.Dependencies = nil
 	cfg.Initials["docs"] = "1.10.0"
+	cfg.Initials["experiments"] = "0.0.0"
+	cfg.Packages = map[string]models.PackageConfig{
+		"experiments": {Path: "tests/experiments"},
+	}
 	r.WriteConfigModel(cfg)
 	_, source, _, ok := runtime.Caller(0)
 	require.True(t, ok)
@@ -333,7 +337,20 @@ flow:
 			r.WriteFile("packages/"+name+"/dispat.yaml", "scripts:\n  build: echo build\n  publish: echo publish\n")
 		}
 	}
-	r.Commit("fix(cli,docs,infra,dispat-alpine): order publication")
+	experiments, err := os.ReadFile(filepath.Join(filepath.Dir(source), "..", "experiments", "dispat.yaml"))
+	require.NoError(t, err)
+	experimentPolicy, _, found := strings.Cut(string(experiments), "\nscripts:")
+	require.True(t, found)
+	r.WriteFile("tests/experiments/dispat.yaml", experimentPolicy+`
+scripts:
+  prepare-experiment-records: test ! -f ../../fail-experiments
+  verify-experiment-records: test -s ../../published/experiments
+  publish-experiment-records: mkdir -p ../../published && printf '%s' "$DISPAT_NEW_VERSION" > ../../published/experiments
+flow:
+  build: prepare-experiment-records
+  publish: publish-experiment-records
+`)
+	r.Commit("fix(cli,docs,infra,dispat-alpine,experiments): order publication")
 	r.WriteFile("fail-npm", "fail\n")
 	res := r.Release()
 	require.NotZero(t, res.Code)
