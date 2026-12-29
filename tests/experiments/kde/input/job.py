@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 from control import alter_archive, reference, reject, shadow_config
 from mirror import start, PROJECT
 from provider import MANIFEST, digest, entries, prepare, verify
-from witness import CONFIG, observe
+from witness import CONFIG, ProviderPrefixMismatch, observe
 
 INPUTS = Path("/inputs")
 JOB = Path("/job")
@@ -94,8 +94,6 @@ def main(project, cache, control=None):
     info, overlay = None, None
     manifest = PROVIDER_DIR / MANIFEST
     if provider:
-        if not shutil.which("strace"):
-            raise ValueError("strace unavailable in the pinned image")
         info = read(manifest)
         metadata = lock["jobs"][provider]["providerMetadata"]
         allowed = lock["sources"][provider]["revision"]
@@ -143,7 +141,6 @@ def main(project, cache, control=None):
         config_name = CONFIG[provider]
         shadow = shadow_config(JOB, config_name)
         args.append(f"--extra-cmake-args=-D{config_name}_DIR={shadow}")
-        env.update(K2_SHADOW_NAME=config_name, K2_SHADOW_PATH=str(shadow), K2_PROVIDER_PREFIX=str(out))
     hits_before, misses_before = 0, 0
     if cache == "warm":
         env.pop("CCACHE_DISABLE", None)
@@ -156,9 +153,6 @@ def main(project, cache, control=None):
         hits_before, misses_before = cache_stats(env)
     else:
         env["CCACHE_DISABLE"] = "1"
-    if provider:
-        args = ["strace", "-ff", "-qq", "-s", "4096", "-e", "trace=execve,open,openat",
-                "-o", str(JOB / "strace"), *args]
     real_cmake = shutil.which("cmake", path=env.get("PATH"))
     if not real_cmake:
         raise ValueError("cmake is absent from the pinned image")
@@ -167,13 +161,7 @@ def main(project, cache, control=None):
     before = time.monotonic_ns()
     try:
         with (JOB / "builder.log").open("w") as log:
-            finished = subprocess.run(args, cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT)
-            if control == "shadowed":
-                selection = JOB / "shadow-selection.json"
-                if finished.returncode and selection.exists() and read(selection)["selected"] == str(shadow.resolve()):
-                    reject(JOB, project, control, "configure-selected-shadow-provider")
-                raise ValueError("CMake did not prove the shadow-selection rejection")
-            finished.check_returncode()
+            subprocess.run(args, cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
         after = time.monotonic_ns()
     finally:
         server.shutdown()
@@ -197,13 +185,23 @@ def main(project, cache, control=None):
         sys.path.insert(0, str(SCRIPTS))
         from components import EnvironmentHandler
         test_env = EnvironmentHandler.generateFor(installPrefix=str(out), configuration=None)
-        method = observe(provider, source, JOB, info["files"], test_env, cache)
+        witness_started = time.monotonic_ns()
+        try:
+            method = observe(provider, source, JOB, info["files"], test_env)
+        except ProviderPrefixMismatch as mismatch:
+            if control == "shadowed" and status == "passed" and mismatch.selected == shadow.resolve():
+                reject(JOB, project, control, "configure-selected-shadow-provider")
+            raise
+        if control == "shadowed":
+            raise ValueError("normal witness accepted the shadow control")
+        witness_ended = time.monotonic_ns()
         manifest_digest = digest(manifest)
         write(JOB / "witness.json", dict(consumer=project, providerManifestSha256=manifest_digest,
               servedArchiveSha256=digest(archive), installedManifestSha256=manifest_digest,
               configure="passed", compileHeader="passed", linkLibrary="passed",
               runtimeLibrary="passed", runtimeMethod=method))
-        result.update(witnessPassed=True, witnessPath="witness.json")
+        result.update(witnessPassed=True, witnessPath="witness.json",
+                      witnessStartedNs=witness_started, witnessEndedNs=witness_ended)
     else:
         stage = source / "_staging" / str(out).lstrip("/")
         output = JOB / "kde-install"

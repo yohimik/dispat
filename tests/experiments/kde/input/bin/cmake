@@ -8,23 +8,6 @@ import time
 
 args = sys.argv[1:]
 command = [os.environ["K2_REAL_CMAKE"], *args]
-if "--trace-expand" in args and "K2_SHADOW_NAME" in os.environ:
-    result = subprocess.run(command)
-    if result.returncode:
-        sys.exit(result.returncode)
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from witness import ProviderPrefixMismatch, verify_config_location
-
-    shadow = Path(os.environ["K2_SHADOW_PATH"]).resolve()
-    expected = Path(os.environ["K2_PROVIDER_PREFIX"])
-    try:
-        verify_config_location(Path("CMakeCache.txt"), os.environ["K2_SHADOW_NAME"], expected)
-    except ProviderPrefixMismatch as mismatch:
-        if mismatch.selected == shadow:
-            with Path("/job/shadow-selection.json").open("x") as stream:
-                json.dump({"selected": str(mismatch.selected)}, stream)
-            sys.exit(3)
-    sys.exit(4)
 if len(args) != 4 or args[0] != "--build" or args[2:] != ["-j", "8"]:
     os.execv(command[0], command)
 started = time.monotonic_ns()
