@@ -22,7 +22,9 @@ import (
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/kit/pkg/clock"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // errSelfUpdateWithoutClock is SelfUpdate's refusal of options with no Clock.
@@ -72,13 +74,17 @@ func SelfUpdate(ctx context.Context, opts SelfUpdateOptions) (pending bool, err 
 	}
 	if opts.Build.Origin == selfupdate.OriginDev {
 		err := errors.New("this is a local build, with no released version to compare against")
-		opts.Log.Error().Err(err).Msg("self-update is for release binaries")
+		logbridge.FromZerolog(opts.Log).Error("self-update is for release binaries",
+			logger.Err(err),
+		)
 		return false, err
 	}
 
 	rel, err := resolve(ctx, opts)
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("self-update failed")
+		logbridge.FromZerolog(opts.Log).Error("self-update failed",
+			logger.Err(err),
+		)
 		return false, err
 	}
 	change := isBinaryChange(opts, rel)
@@ -134,8 +140,10 @@ func isBinaryChange(opts SelfUpdateOptions, rel selfupdate.Release) bool {
 // reportUpToDate says the running binary is already the release selected.
 func reportUpToDate(opts SelfUpdateOptions, rel selfupdate.Release) {
 	if opts.JSON {
-		opts.Log.Info().Str("version", opts.Build.Version).Str("latest", rel.Version.String()).
-			Msg("already on the latest release")
+		logbridge.FromZerolog(opts.Log).Info("already on the latest release",
+			logger.Str("version", opts.Build.Version),
+			logger.Str("latest", rel.Version.String()),
+		)
 		return
 	}
 	fmt.Fprintf(opts.Out, "dispat %s is already the latest release (%s)\n", opts.Build.Version, rel.Tag)
@@ -151,7 +159,9 @@ func installRelease(ctx context.Context, opts SelfUpdateOptions, rel selfupdate.
 	if opts.Build.Origin == selfupdate.OriginGoInstall {
 		err := fmt.Errorf("this dispat was installed with go install; update it with: %s",
 			selfupdate.GoInstallCommand)
-		opts.Log.Error().Err(err).Msg("self-update cannot replace a go install build")
+		logbridge.FromZerolog(opts.Log).Error("self-update cannot replace a go install build",
+			logger.Err(err),
+		)
 		return "", "", err
 	}
 
@@ -159,7 +169,9 @@ func installRelease(ctx context.Context, opts SelfUpdateOptions, rel selfupdate.
 	if !ok {
 		err := fmt.Errorf("%s carries no %s: it has %s", rel.Tag,
 			selfupdate.AssetName(opts.GOOS, opts.GOARCH), strings.Join(rel.AssetNames(), ", "))
-		opts.Log.Error().Err(err).Msg("no binary for this platform")
+		logbridge.FromZerolog(opts.Log).Error("no binary for this platform",
+			logger.Err(err),
+		)
 		return "", "", err
 	}
 
@@ -174,12 +186,16 @@ func installRelease(ctx context.Context, opts SelfUpdateOptions, rel selfupdate.
 	})
 	backup, err := installer.Install(ctx, asset)
 	if errors.Is(err, selfupdate.ErrPreviousBackupCleanup) {
-		opts.Log.Warn().Err(err).Str("backup", backup).
-			Msg("update installed, but the older rollback copy could not be cleaned up")
+		logbridge.FromZerolog(opts.Log).Warn("update installed, but the older rollback copy could not be cleaned up",
+			logger.Err(err),
+			logger.Str("backup", backup),
+		)
 		err = nil
 	}
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("self-update failed")
+		logbridge.FromZerolog(opts.Log).Error("self-update failed",
+			logger.Err(err),
+		)
 		return "", "", err
 	}
 	exe, exeErr := selfupdate.Executable()
@@ -188,7 +204,9 @@ func installRelease(ctx context.Context, opts SelfUpdateOptions, rel selfupdate.
 		// this report cannot say where the binary lives, and telling the user
 		// it was installed "at " nowhere would be a lie.
 		exe = ""
-		opts.Log.Warn().Err(exeErr).Msg("installed, but the binary's own path cannot be resolved")
+		logbridge.FromZerolog(opts.Log).Warn("installed, but the binary's own path cannot be resolved",
+			logger.Err(exeErr),
+		)
 	}
 	return exe, backup, nil
 }
@@ -205,11 +223,15 @@ type installedUpdate struct {
 // as the report otherwise.
 func reportInstalled(opts SelfUpdateOptions, u installedUpdate) {
 	if opts.JSON {
-		ev := opts.Log.Info().Str("version", u.rel.Version.String()).Str("tag", u.rel.Tag)
-		if u.exe != "" {
-			ev = ev.Str("path", u.exe)
+		log := logbridge.FromZerolog(opts.Log)
+		if log.IsEnabled(logger.LevelInfo) {
+			fields := []logger.Field{logger.Str("version", u.rel.Version.String()), logger.Str("tag", u.rel.Tag)}
+			if u.exe != "" {
+				fields = append(fields, logger.Str("path", u.exe))
+			}
+			fields = append(fields, logger.Str("backup", u.backup))
+			log.Info("update installed", appendNotesFields(fields, opts, u.rel, u.notes)...)
 		}
-		ev.Str("backup", u.backup).Func(notesFields(opts, u.rel, u.notes)).Msg("update installed")
 		return
 	}
 	if u.exe != "" {
@@ -237,37 +259,47 @@ func reportInstalled(opts SelfUpdateOptions, u installedUpdate) {
 // answer, which is why the warning below is a warning and not an error: the
 // update itself is unaffected either way.
 func readNotes(opts SelfUpdateOptions, rel selfupdate.Release) selfupdate.Notes {
-	opts.Log.Debug().Str("tag", rel.Tag).Int("bytes", len(rel.Body)).
-		Msg("self-update: release notes fetched")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("self-update: release notes fetched",
+			logger.Str("tag", rel.Tag),
+			logger.Int("bytes", len(rel.Body)),
+		)
+	}
 	notes := selfupdate.ParseNotes(rel.Body)
 	if notes.IsEmpty() {
-		opts.Log.Warn().Str("tag", rel.Tag).
-			Msg("the release carries no notes dispat can read; linking the changelog instead")
+		logbridge.FromZerolog(opts.Log).Warn("the release carries no notes dispat can read; linking the changelog instead",
+			logger.Str("tag", rel.Tag),
+		)
 		return notes
 	}
-	opts.Log.Debug().Str("tag", rel.Tag).Int("sections", len(notes.Sections)).
-		Int("items", notes.Items()).Bool("truncated", notes.Truncated).
-		Msg("self-update: release notes parsed")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("self-update: release notes parsed",
+			logger.Str("tag", rel.Tag),
+			logger.Int("sections", len(notes.Sections)),
+			logger.Int("items", notes.Items()),
+			logger.Bool("truncated", notes.Truncated),
+		)
+	}
 	return notes
 }
 
-// notesFields adds what changed to a JSON event: the rendered notes, when
+// appendNotesFields adds what changed to a JSON event: the rendered notes, when
 // there are any, and the changelog link either way. The same two things the
 // report prints, as fields, so a machine reading the log learns what a person
 // reading the terminal does.
-func notesFields(opts SelfUpdateOptions, rel selfupdate.Release, notes selfupdate.Notes) func(*zerolog.Event) {
-	return func(ev *zerolog.Event) {
-		if body := notes.Render(rel.Version.String()); body != "" {
-			ev.Str("notes", body)
-		}
-		if url := opts.Source.ChangelogURL(rel); url != "" {
-			ev.Str("changelog", url)
-		}
+func appendNotesFields(fields []logger.Field, opts SelfUpdateOptions, rel selfupdate.Release,
+	notes selfupdate.Notes) []logger.Field {
+	if body := notes.Render(rel.Version.String()); body != "" {
+		fields = append(fields, logger.Str("notes", body))
 	}
+	if url := opts.Source.ChangelogURL(rel); url != "" {
+		fields = append(fields, logger.Str("changelog", url))
+	}
+	return fields
 }
 
 // writeNotes prints what changed and where the rest of it is. It is the
-// report's half of the pair; JSON runs take notesFields instead, and both
+// report's half of the pair; JSON runs use appendNotesFields instead, and both
 // callers have already chosen between the two before reaching here.
 //
 // A release with nothing readable still gets its link, because "here is where
@@ -302,9 +334,16 @@ func resolve(ctx context.Context, opts SelfUpdateOptions) (selfupdate.Release, e
 func report(opts SelfUpdateOptions, rel selfupdate.Release, notes selfupdate.Notes, change bool) {
 	latest := rel.Version.String()
 	if opts.JSON {
-		opts.Log.Info().Str("version", opts.Build.Version).Str("latest", latest).
-			Str("tag", rel.Tag).Bool("pending", change).
-			Func(notesFields(opts, rel, notes)).Msg("update check")
+		log := logbridge.FromZerolog(opts.Log)
+		if log.IsEnabled(logger.LevelInfo) {
+			fields := []logger.Field{
+				logger.Str("version", opts.Build.Version),
+				logger.Str("latest", latest),
+				logger.Str("tag", rel.Tag),
+				logger.Bool("pending", change),
+			}
+			log.Info("update check", appendNotesFields(fields, opts, rel, notes)...)
+		}
 		return
 	}
 	fmt.Fprintf(opts.Out, "current   dispat %s (%s)\n", opts.Build.Version,
@@ -342,7 +381,9 @@ func reportBackupSlot(opts SelfUpdateOptions) {
 		return
 	}
 	if opts.JSON {
-		opts.Log.Warn().Err(blocked).Msg("the update cannot be installed until the backup's place is cleared")
+		logbridge.FromZerolog(opts.Log).Warn("the update cannot be installed until the backup's place is cleared",
+			logger.Err(blocked),
+		)
 		return
 	}
 	fmt.Fprintf(opts.Out, "\nself-update cannot install it yet: %v\n", blocked)
@@ -352,25 +393,34 @@ func reportBackupSlot(opts SelfUpdateOptions) {
 func rollback(ctx context.Context, opts SelfUpdateOptions) (bool, error) {
 	exe, err := selfupdate.Executable()
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("self-update failed")
+		logbridge.FromZerolog(opts.Log).Error("self-update failed",
+			logger.Err(err),
+		)
 		return false, err
 	}
 	if opts.Check {
 		version, err := selfupdate.BackupVersion(ctx, opts.Clock, exe)
 		if errors.Is(err, selfupdate.ErrNoBackup) {
 			if opts.JSON {
-				opts.Log.Info().Bool("pending", false).Msg("no backup to roll back to")
+				logbridge.FromZerolog(opts.Log).Info("no backup to roll back to",
+					logger.Bool("pending", false),
+				)
 			} else {
 				fmt.Fprintln(opts.Out, "there is no backup to roll back to")
 			}
 			return false, nil
 		}
 		if err != nil {
-			opts.Log.Error().Err(err).Msg("the backup cannot be used")
+			logbridge.FromZerolog(opts.Log).Error("the backup cannot be used",
+				logger.Err(err),
+			)
 			return false, err
 		}
 		if opts.JSON {
-			opts.Log.Info().Str("backup", version).Bool("pending", true).Msg("a backup is available")
+			logbridge.FromZerolog(opts.Log).Info("a backup is available",
+				logger.Str("backup", version),
+				logger.Bool("pending", true),
+			)
 		} else {
 			fmt.Fprintf(opts.Out, "the backup at %s is dispat %s\n", selfupdate.BackupPath(exe), version)
 			fmt.Fprintln(opts.Out, "\nrestore it with: dispat self-update --rollback")
@@ -384,11 +434,17 @@ func rollback(ctx context.Context, opts SelfUpdateOptions) (bool, error) {
 			err = fmt.Errorf("%w; a backup is kept for a week after an update, "+
 				"and any version can be installed with --release <version>", err)
 		}
-		opts.Log.Error().Err(err).Msg("rollback failed")
+		logbridge.FromZerolog(opts.Log).Error("rollback failed",
+			logger.Err(err),
+		)
 		return false, err
 	}
 	if opts.JSON {
-		opts.Log.Info().Str("from", from).Str("version", to).Str("path", exe).Msg("rolled back")
+		logbridge.FromZerolog(opts.Log).Info("rolled back",
+			logger.Str("from", from),
+			logger.Str("version", to),
+			logger.Str("path", exe),
+		)
 		return false, nil
 	}
 	fmt.Fprintf(opts.Out, "rolled back to dispat %s at %s\n", to, exe)

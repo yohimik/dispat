@@ -14,7 +14,9 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -116,23 +118,34 @@ func (c *changeSet) add(ch change) {
 func (a *App) Compute(ctx context.Context, cfgPath string, opts ComputeOptions) (int, error) {
 	topology, err := NormalizeComputeTopology(opts.Topology)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot compute the fleet topology")
+		logbridge.FromZerolog(a.log).Error("cannot compute the fleet topology",
+			logger.Err(err),
+		)
 		return 0, err
 	}
 	if topology == ComputeTopologyStar && !a.workspace.IsLinked() {
 		err := errors.New("star topology requires a linked fleet with a named entry repository")
-		a.log.Error().Err(err).Str("topology", topology).Msg("cannot compute the fleet topology")
+		logbridge.FromZerolog(a.log).Error("cannot compute the fleet topology",
+			logger.Err(err),
+			logger.Str("topology", topology),
+		)
 		return 0, err
 	}
 	if a.workspace.IsLinked() {
-		a.log.Debug().Str("topology", topology).Msg("computing repository link topology")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("computing repository link topology",
+				logger.Str("topology", topology),
+			)
+		}
 	}
 	// Packages only, deliberately without Discover's dependency validation: a
 	// stale edge naming a deleted package must reach diffEdges as a removal
 	// suggestion, not abort the one command able to fix it.
 	found := a.discovery()
 	if found.err != nil {
-		a.log.Error().Err(found.err).Msg("package discovery failed")
+		logbridge.FromZerolog(a.log).Error("package discovery failed",
+			logger.Err(found.err),
+		)
 		return 0, found.err
 	}
 	pkgs, declared := found.packages, found.declared
@@ -142,7 +155,9 @@ func (a *App) Compute(ctx context.Context, cfgPath string, opts ComputeOptions) 
 	}
 	sel, err := a.selectPackages(a.discoveredWorkspace(pkgs), opts.Filter)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot compute the dependency graph")
+		logbridge.FromZerolog(a.log).Error("cannot compute the dependency graph",
+			logger.Err(err),
+		)
 		return 0, err
 	}
 	// Every package is scanned whatever the filter says — see ComputeOptions
@@ -193,7 +208,10 @@ func (a *App) Compute(ctx context.Context, cfgPath string, opts ComputeOptions) 
 	// not.
 	sugs.links, err = a.suggestLinks(topology)
 	if err != nil {
-		a.log.Error().Err(err).Str("topology", topology).Msg("cannot compute the fleet topology")
+		logbridge.FromZerolog(a.log).Error("cannot compute the fleet topology",
+			logger.Err(err),
+			logger.Str("topology", topology),
+		)
 		return 0, err
 	}
 
@@ -219,7 +237,9 @@ func (a *App) Compute(ctx context.Context, cfgPath string, opts ComputeOptions) 
 	}
 	apply, err := a.selectSuggestions(sugs, opts, out)
 	if err != nil {
-		a.log.Error().Err(err).Msg("reading the compute selection failed")
+		logbridge.FromZerolog(a.log).Error("reading the compute selection failed",
+			logger.Err(err),
+		)
 		return sugs.len(), err
 	}
 	if apply.len() == 0 {
@@ -240,7 +260,9 @@ func (a *App) Compute(ctx context.Context, cfgPath string, opts ComputeOptions) 
 		// the next edge discovered through its new checkout.
 		links, err := a.suggestLinks(topology)
 		if err != nil {
-			a.log.Error().Err(err).Msg(computeRemainingLinksLogMessage)
+			logbridge.FromZerolog(a.log).Error(computeRemainingLinksLogMessage,
+				logger.Err(err),
+			)
 			return remaining, err
 		}
 		remaining += len(links) - (len(sugs.links) - len(apply.links))
@@ -251,7 +273,9 @@ func (a *App) Compute(ctx context.Context, cfgPath string, opts ComputeOptions) 
 			}
 			if !opts.Interactive {
 				err := fmt.Errorf(computeIncompleteRepairErrorFormat, len(links))
-				a.log.Error().Err(err).Msg(computeIncompleteRepairLogMessage)
+				logbridge.FromZerolog(a.log).Error(computeIncompleteRepairLogMessage,
+					logger.Err(err),
+				)
 				return remaining, err
 			}
 		}
@@ -276,7 +300,10 @@ func (a *App) scanPackages(ctx context.Context, pkgs []*model.Package) []scanned
 	for _, p := range pkgs {
 		mans, err := a.scan.Scan(ctx, p.Dir)
 		if err != nil {
-			a.log.Warn().Err(err).Str("package", p.Name).Msg("some manifests failed to parse")
+			logbridge.FromZerolog(a.log).Warn("some manifests failed to parse",
+				logger.Err(err),
+				logger.Str("package", p.Name),
+			)
 		}
 		scanned = append(scanned, scannedPackage{pkg: p, mans: mans})
 	}
@@ -394,11 +421,15 @@ func (a *App) applySuggestions(ctx context.Context, options applySuggestionsOpti
 	} {
 		err := collect()
 		if errors.Is(err, config.ErrRefEdit) || errors.Is(err, config.ErrMultiRefEdit) {
-			a.log.Error().Err(err).Msg("cannot rewrite a key a $ref composes")
+			logbridge.FromZerolog(a.log).Error("cannot rewrite a key a $ref composes",
+				logger.Err(err),
+			)
 			return err
 		}
 		if err != nil {
-			a.log.Error().Err(err).Msg("reading the config failed")
+			logbridge.FromZerolog(a.log).Error("reading the config failed",
+				logger.Err(err),
+			)
 			return err
 		}
 	}
@@ -430,11 +461,15 @@ func (a *App) applySuggestions(ctx context.Context, options applySuggestionsOpti
 				}
 				fmt.Fprintf(out, "\n# paste over the %s in %s:\n%s", what, display, snippet)
 			}
-			a.log.Error().Err(err).Msg("cannot edit a TOML config in place")
+			logbridge.FromZerolog(a.log).Error("cannot edit a TOML config in place",
+				logger.Err(err),
+			)
 			return err
 		}
 		if err != nil {
-			a.log.Error().Err(err).Msg("rendering the config edit failed")
+			logbridge.FromZerolog(a.log).Error("rendering the config edit failed",
+				logger.Err(err),
+			)
 			return err
 		}
 		prepared = append(prepared, p)
@@ -447,9 +482,12 @@ func (a *App) applySuggestions(ctx context.Context, options applySuggestionsOpti
 			// Rendering was validated above, so this is the disk refusing the
 			// write; the files already rewritten are named so the user knows
 			// which ones changed and where their pre-edit copies sit.
-			a.log.Error().Err(err).Str("file", displays[i]).
-				Strs("alreadyRewritten", edited).Str("backupSuffix", config.BackupSuffix).
-				Msg("writing the config failed")
+			logbridge.FromZerolog(a.log).Error("writing the config failed",
+				logger.Err(err),
+				logger.Str("file", displays[i]),
+				logger.Strs("alreadyRewritten", edited),
+				logger.Str("backupSuffix", config.BackupSuffix),
+			)
 			return err
 		}
 		edited = append(edited, displays[i])

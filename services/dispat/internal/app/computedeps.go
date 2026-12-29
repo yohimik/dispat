@@ -9,8 +9,10 @@ import (
 	"github.com/yohimik/dispat/pkg/scanner"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The dependency half of compute: manifest declarations in, `dependencies`
@@ -155,9 +157,10 @@ func (a *App) detectEdges(scanned []scannedPackage) ([]detectedEdge, map[string]
 	// W220, no edges by that name.
 	byName, ambiguous := scanner.NameIndex(owners)
 	for _, name := range ambiguous {
-		a.log.Warn().Str("code", plan.CodeAmbiguousManifestName).
-			Str("name", name).
-			Msg("two packages declare the same manifest name; no edges derived from it")
+		logbridge.FromZerolog(a.log).Warn("two packages declare the same manifest name; no edges derived from it",
+			logger.Str("code", plan.CodeAmbiguousManifestName),
+			logger.Str("name", name),
+		)
 	}
 
 	var edges []detectedEdge
@@ -175,8 +178,12 @@ func (a *App) detectEdges(scanned []scannedPackage) ([]detectedEdge, map[string]
 				// An edge Discover would refuse is not worth suggesting: a
 				// releasable package cannot follow a versioning-none provider.
 				if unversioned[provider] && !unversioned[s.pkg.Name] {
-					a.log.Debug().Str("package", s.pkg.Name).Str("provider", provider).
-						Msg("manifest edge skipped: the provider has versioning \"none\"")
+					if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+						log.Debug("manifest edge skipped: the provider has versioning \"none\"",
+							logger.Str("package", s.pkg.Name),
+							logger.Str("provider", provider),
+						)
+					}
 					continue
 				}
 				rng := d.Range
@@ -257,16 +264,23 @@ func (a *App) diffEdges(detected []detectedEdge, hasManifest, known map[string]b
 		// the scanner cannot disprove that declaration. A missing consumer
 		// still makes the edge stale, and present providers use normal rules.
 		if d.External && known[d.Consumer] && !known[d.Provider] {
-			a.log.Debug().Str("consumer", d.Consumer).Str("provider", d.Provider).
-				Msg("preserving external dependency outside the workspace")
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("preserving external dependency outside the workspace",
+					logger.Str("consumer", d.Consumer),
+					logger.Str("provider", d.Provider),
+				)
+			}
 			continue
 		}
 		// A roster peer this checkout cannot walk into yet has packages
 		// discovery never saw, so a provider missing here is not proved
 		// gone: on a fresh fleet it is the package the proposed link brings.
 		if len(unlinked) > 0 && !d.Keep && known[d.Consumer] && !known[d.Provider] {
-			a.log.Info().Str("consumer", d.Consumer).Str("provider", d.Provider).Strs("peers", unlinked).
-				Msg("keeping a dependency whose provider may belong to a roster peer this checkout does not link yet; run dispat compute again once the fleet is linked")
+			logbridge.FromZerolog(a.log).Info("keeping a dependency whose provider may belong to a roster peer this checkout does not link yet; run dispat compute again once the fleet is linked",
+				logger.Str("consumer", d.Consumer),
+				logger.Str("provider", d.Provider),
+				logger.Strs("peers", unlinked),
+			)
 			continue
 		}
 		// An unparseable declared kind is reachable here (compute skips

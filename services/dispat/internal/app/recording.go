@@ -27,6 +27,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // recordingGrace is how long the durable records of a run may still take
@@ -113,8 +115,11 @@ func newRecordHooks(recordCtx, observerCtx context.Context) (recordHooks, func()
 func (h recordHooks) run(hooks *runHooks, name string, refs []string) {
 	if h.ctx.Err() != nil || h.observer.Err() != nil {
 		if len(refs) > 0 {
-			hooks.log.Debug().Str("hook", name).
-				Msg("cancelled: skipping record hook while the native record completes")
+			if log := appLogAt(hooks.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("cancelled: skipping record hook while the native record completes",
+					logger.Str("hook", name),
+				)
+			}
 		}
 		return
 	}

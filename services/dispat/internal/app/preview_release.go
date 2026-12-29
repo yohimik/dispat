@@ -17,8 +17,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // LatestRelease is the --version value naming the newest release of the
@@ -74,7 +76,9 @@ type releaseInventory struct {
 func (a *App) previewRelease(ctx context.Context, opts PreviewOptions) (PreviewResult, error) {
 	released, err := a.resolvePreviewedRelease(ctx, opts)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot preview")
+		logbridge.FromZerolog(a.log).Error("cannot preview",
+			logger.Err(err),
+		)
 		return PreviewResult{}, err
 	}
 	pl, err := a.planAtRelease(ctx, released)
@@ -83,18 +87,26 @@ func (a *App) previewRelease(ctx context.Context, opts PreviewOptions) (PreviewR
 	}
 	a.printDiagnostics(pl)
 	if pl.IsFatal() {
-		a.log.Error().Str("tag", released.tag.Name).
-			Msg("refusing to preview: the repository cannot produce a correct plan at the release's commit")
+		logbridge.FromZerolog(a.log).Error("refusing to preview: the repository cannot produce a correct plan at the release's commit",
+			logger.Str("tag", released.tag.Name),
+		)
 		return PreviewResult{}, errors.New("no correct plan exists")
 	}
 	rel, err := a.alignPreviewedRelease(pl, released)
 	if err != nil {
-		a.log.Error().Err(err).Str("package", released.pkg.Name).Str("tag", released.tag.Name).Msg("cannot preview")
+		logbridge.FromZerolog(a.log).Error("cannot preview",
+			logger.Err(err),
+			logger.Str("package", released.pkg.Name),
+			logger.Str("tag", released.tag.Name),
+		)
 		return PreviewResult{}, err
 	}
 	date, err := a.git.TagDate(ctx, released.tag.Name)
 	if err != nil {
-		a.log.Error().Err(err).Str("tag", released.tag.Name).Msg("cannot preview")
+		logbridge.FromZerolog(a.log).Error("cannot preview",
+			logger.Err(err),
+			logger.Str("tag", released.tag.Name),
+		)
 		return PreviewResult{}, err
 	}
 	header := changelog.RenderEntryHeader(rel, date.UTC(), changelog.SpecFormat(rel.Pkg.Changelog.Format))
@@ -151,9 +163,14 @@ func (a *App) resolvePreviewedRelease(ctx context.Context, opts PreviewOptions) 
 	if err != nil {
 		return previewedRelease{}, err
 	}
-	a.log.Debug().Str("package", released.pkg.Name).Str("tag", released.tag.Name).
-		Str("commit", released.tag.Commit).Strs("masked", released.masked).
-		Msg("previewing a past release")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("previewing a past release",
+			logger.Str("package", released.pkg.Name),
+			logger.Str("tag", released.tag.Name),
+			logger.Str("commit", released.tag.Commit),
+			logger.Strs("masked", released.masked),
+		)
+	}
 	return released, nil
 }
 
@@ -444,19 +461,27 @@ func (a *App) planAtRelease(ctx context.Context, released previewedRelease) (*pl
 	opts.IgnoredTags = append(opts.IgnoredTags, released.masked...)
 	scratch, err := os.MkdirTemp("", "dispat-preview-")
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot create the folder the release's history is read from")
+		logbridge.FromZerolog(a.log).Error("cannot create the folder the release's history is read from",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	head := filepath.Join(scratch, "head")
 	defer a.removeHistoryWorktree(ctx, scratch, head)
 	if err := a.git.AddHistoryWorktree(ctx, head, released.tag.Commit); err != nil {
-		a.log.Error().Err(err).Str("tag", released.tag.Name).Msg("cannot read the history at the release's commit")
+		logbridge.FromZerolog(a.log).Error("cannot read the history at the release's commit",
+			logger.Err(err),
+			logger.Str("tag", released.tag.Name),
+		)
 		return nil, err
 	}
 	history := &gitx.LocalGitx{Dir: head, Log: a.log}
 	pl, err := plan.Compute(ctx, history, opts)
 	if err != nil {
-		a.log.Error().Err(err).Str("tag", released.tag.Name).Msg("planning failed")
+		logbridge.FromZerolog(a.log).Error("planning failed",
+			logger.Err(err),
+			logger.Str("tag", released.tag.Name),
+		)
 		return nil, err
 	}
 	return pl, nil
@@ -470,12 +495,17 @@ func (a *App) removeHistoryWorktree(ctx context.Context, scratch, head string) {
 	defer cancel()
 	if _, err := os.Stat(head); err == nil {
 		if err := a.git.RemoveWorktree(gitx.WithRemovalOrder(cleanupCtx, gitx.RemovalOfHistory), head); err != nil {
-			a.log.Warn().Err(err).Str("path", head).
-				Msg("the preview's history worktree was not removed; git worktree prune forgets it")
+			logbridge.FromZerolog(a.log).Warn("the preview's history worktree was not removed; git worktree prune forgets it",
+				logger.Err(err),
+				logger.Str("path", head),
+			)
 		}
 	}
 	if err := os.RemoveAll(scratch); err != nil {
-		a.log.Warn().Err(err).Str("path", scratch).Msg("the preview's scratch folder was not removed")
+		logbridge.FromZerolog(a.log).Warn("the preview's scratch folder was not removed",
+			logger.Err(err),
+			logger.Str("path", scratch),
+		)
 	}
 }
 
@@ -490,10 +520,13 @@ func (a *App) alignPreviewedRelease(pl *plan.Plan, released previewedRelease) (*
 			"the configuration may have changed since that release", released.tag.Name, released.pkg.Name)
 	}
 	if rel.Next.Compare(released.tag.Version) != 0 {
-		a.log.Warn().Str("package", rel.Pkg.Name).Str("tag", released.tag.Name).
-			Str("planned", rel.Next.String()).Str("released", released.tag.Version.String()).
-			Msg("the plan at the release's commit computes another version; " +
-				"the notes are rendered under the released one and may differ from what the release wrote")
+		logbridge.FromZerolog(a.log).Warn("the plan at the release's commit computes another version; "+
+			"the notes are rendered under the released one and may differ from what the release wrote",
+			logger.Str("package", rel.Pkg.Name),
+			logger.Str("tag", released.tag.Name),
+			logger.Str("planned", rel.Next.String()),
+			logger.Str("released", released.tag.Version.String()),
+		)
 		rel.Next = released.tag.Version
 		rel.Channel = channelOfVersion(released.tag.Version)
 	}

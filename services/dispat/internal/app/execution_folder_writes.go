@@ -31,8 +31,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -70,7 +72,10 @@ func (r *relevantInputs) FolderRestorationStarted(ctx context.Context, rel *plan
 	}
 	restored, err := git.RevertDirContents(ctx, rel.Pkg.Dir)
 	if err != nil {
-		r.app.log.Warn().Err(err).Str("package", rel.Pkg.Name).Msg(folderRestorationUnregistered)
+		logbridge.FromZerolog(r.app.log).Warn(folderRestorationUnregistered,
+			logger.Err(err),
+			logger.Str("package", rel.Pkg.Name),
+		)
 		return
 	}
 	id := r.coordinator.OpenFolderRegistration(execution.FolderRegistrationRequest{Package: rel.Pkg.Name,
@@ -81,7 +86,10 @@ func (r *relevantInputs) FolderRestorationStarted(ctx context.Context, rel *plan
 		contents[path] = execution.FolderContent{Mode: content.Mode, Object: content.Object}
 	}
 	if err := r.coordinator.RegisterFolderContents(id, contents); err != nil {
-		r.app.log.Warn().Err(err).Str("package", rel.Pkg.Name).Msg(folderRestorationUnregistered)
+		logbridge.FromZerolog(r.app.log).Warn(folderRestorationUnregistered,
+			logger.Err(err),
+			logger.Str("package", rel.Pkg.Name),
+		)
 	}
 	r.mu.Lock()
 	r.restorations[rel.Pkg.Name] = id
@@ -157,19 +165,30 @@ type nativeStepRegistration struct {
 func (n *nativeStepRegistration) RegisterNativeWrite(ctx context.Context, path string, data []byte, _ os.FileMode) {
 	relative := relativeRepositoryPath(n.root, path)
 	if !isUnderAnyFolder(relative, []string{n.folder}) {
-		n.inputs.app.log.Debug().Str("package", n.rel.Pkg.Name).Str("path", relative).Msg(nativeWriteOutsideFolderLogText)
+		if log := appLogAt(n.inputs.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(nativeWriteOutsideFolderLogText,
+				logger.Str("package", n.rel.Pkg.Name),
+				logger.Str("path", relative),
+			)
+		}
 		return
 	}
 	object, err := n.git.HashBlobAt(ctx, relative, data)
 	if err != nil {
-		n.inputs.app.log.Warn().Err(err).Str("package", n.rel.Pkg.Name).Str("path", relative).
-			Msg(nativeWriteUnregisteredLogText)
+		logbridge.FromZerolog(n.inputs.app.log).Warn(nativeWriteUnregisteredLogText,
+			logger.Err(err),
+			logger.Str("package", n.rel.Pkg.Name),
+			logger.Str("path", relative),
+		)
 		return
 	}
 	if err := n.inputs.coordinator.RegisterFolderContents(n.id, map[string]execution.FolderContent{
 		relative: {Object: object}}); err != nil {
-		n.inputs.app.log.Warn().Err(err).Str("package", n.rel.Pkg.Name).Str("path", relative).
-			Msg(nativeWriteUnregisteredLogText)
+		logbridge.FromZerolog(n.inputs.app.log).Warn(nativeWriteUnregisteredLogText,
+			logger.Err(err),
+			logger.Str("package", n.rel.Pkg.Name),
+			logger.Str("path", relative),
+		)
 	}
 }
 
@@ -273,9 +292,13 @@ func (r *relevantInputs) filterTrustedFolderWrites(ctx context.Context,
 		}
 	}
 	if len(admitted) != compiledRelevantNoPaths {
-		r.app.log.Debug().Str("package", check.Release.Pkg.Name).
-			Strs(trustedFolderWriteWritersLogKey, formatFolderWriters(writers)).
-			Strs(trustedFolderWritePathsLogKey, admitted).Msg(trustedFolderWriteAdmittedText)
+		if log := appLogAt(r.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(trustedFolderWriteAdmittedText,
+				logger.Str("package", check.Release.Pkg.Name),
+				logger.Strs(trustedFolderWriteWritersLogKey, formatFolderWriters(writers)),
+				logger.Strs(trustedFolderWritePathsLogKey, admitted),
+			)
+		}
 	}
 	return foreign, nil
 }

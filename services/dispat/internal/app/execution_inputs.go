@@ -46,8 +46,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // codeLockLost is the code dispat already reports a lost or unusable release
@@ -159,7 +161,11 @@ func (a *App) checkLockOwnership(ctx context.Context, rel *plan.Release) error {
 		}
 		return a.refusePublication(rel, err)
 	}
-	a.log.Trace().Str("package", rel.Pkg.Name).Msg("the release lock is still held")
+	if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace("the release lock is still held",
+			logger.Str("package", rel.Pkg.Name),
+		)
+	}
 	return nil
 }
 
@@ -169,13 +175,13 @@ func (a *App) refusePublication(rel *plan.Release, err error) error {
 	refusal := execution.NewIdentifiedDiagnostic(
 		execution.Identity{Run: a.runID, Task: rel.Pkg.Name + ":publish"},
 		codeLockLost, execution.CategoryNativeRecordingOrLock, "%w", err)
-	event := a.logError(refusal).Str("package", rel.Pkg.Name)
+	fields := append(appErrorFields(refusal), logger.Str("package", rel.Pkg.Name))
 	if errors.Is(err, release.ErrLockLost) {
 		// The lock on the remote is another run's now, or nobody's: the one
 		// remedy that must not be given is the one for a stranded lock.
-		event = event.Str("remedy", release.LockLostRemedy)
+		fields = append(fields, logger.Str("remedy", release.LockLostRemedy))
 	}
-	event.Msg("publication not authorized")
+	logbridge.FromZerolog(a.log).Error("publication not authorized", fields...)
 	return refusal
 }
 
@@ -242,8 +248,11 @@ func (r *relevantInputs) checkRelevantInputs(ctx context.Context, rel *plan.Rele
 	}
 	planned := r.app.plannedHeads[rel.Pkg.Repository]
 	if head == planned {
-		r.app.log.Trace().Str("package", rel.Pkg.Name).
-			Msg("the repository is still at the planned head, so no input can have changed")
+		if log := appLogAt(r.app.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace("the repository is still at the planned head, so no input can have changed",
+				logger.Str("package", rel.Pkg.Name),
+			)
+		}
 		return nil
 	}
 	changed, err := r.resolveChangedInputs(ctx, git, root, rel, head)
@@ -251,8 +260,12 @@ func (r *relevantInputs) checkRelevantInputs(ctx context.Context, rel *plan.Rele
 		return r.refuse(rel, err)
 	}
 	if len(changed) == compiledRelevantNoPaths {
-		r.app.log.Debug().Str("package", rel.Pkg.Name).Str("head", head).
-			Msg("the repository moved, and nothing this package was built from moved with it")
+		if log := appLogAt(r.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the repository moved, and nothing this package was built from moved with it",
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("head", head),
+			)
+		}
 		return nil
 	}
 	if r.coordinator != nil && r.coordinator.GraphRootOID != compiledRelevantNoIdentity {
@@ -279,7 +292,12 @@ func (r *relevantInputs) checkRelevantInputs(ctx context.Context, rel *plan.Rele
 func (r *relevantInputs) checkCompiledRelevantInputs(ctx context.Context, check compiledRelevantInputCheck) error {
 	git, root, rel := check.Git, check.Root, check.Release
 	if len(check.Running) != compiledRelevantNoPaths {
-		r.app.log.Trace().Str("package", rel.Pkg.Name).Strs("running", check.Running).Msg(overlappedRunningLogText)
+		if log := appLogAt(r.app.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(overlappedRunningLogText,
+				logger.Str("package", rel.Pkg.Name),
+				logger.Strs("running", check.Running),
+			)
+		}
 	}
 	var captured string
 	err := r.checkCompiledRelevantInputsWithCapture(ctx, compiledRelevantInputCaptureCheck{
@@ -501,13 +519,21 @@ func (r *relevantInputs) resolveNativeFrameChecks(check release.NativeFrameCheck
 			continue
 		}
 		if check.IsPublicationStarted != nil && check.IsPublicationStarted(name) {
-			r.app.log.Trace().Str(nativeFrameCheckPackageLogKey, name).Str(nativeFrameCheckStageLogKey, check.Stage).
-				Msg(nativeFramePublishedSkipLogText)
+			if log := appLogAt(r.app.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+				log.Trace(nativeFramePublishedSkipLogText,
+					logger.Str(nativeFrameCheckPackageLogKey, name),
+					logger.Str(nativeFrameCheckStageLogKey, check.Stage),
+				)
+			}
 			continue
 		}
 		if check.IsSettled != nil && check.IsSettled(name) {
-			r.app.log.Trace().Str(nativeFrameCheckPackageLogKey, name).Str(nativeFrameCheckStageLogKey, check.Stage).
-				Msg(nativeFrameSettledSkipLogText)
+			if log := appLogAt(r.app.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+				log.Trace(nativeFrameSettledSkipLogText,
+					logger.Str(nativeFrameCheckPackageLogKey, name),
+					logger.Str(nativeFrameCheckStageLogKey, check.Stage),
+				)
+			}
 			continue
 		}
 		checked = append(checked, rel)
@@ -763,7 +789,7 @@ func (r *relevantInputs) refuse(rel *plan.Release, err error) error {
 	refusal := execution.NewIdentifiedDiagnostic(
 		execution.Identity{Run: r.app.runID, Task: rel.Pkg.Name + ":publish"},
 		execution.CodeIntegrity, execution.CategoryIntegrity, "%w", err)
-	r.app.logError(refusal).Str("package", rel.Pkg.Name).Msg("publication withheld")
+	r.app.logError("publication withheld", refusal, logger.Str("package", rel.Pkg.Name))
 	return refusal
 }
 
@@ -799,7 +825,11 @@ func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Rele
 	before, isChecked := r.checked[rel.Pkg.Name]
 	r.mu.Unlock()
 	if !isChecked || r.coordinator == nil {
-		r.app.log.Debug().Str("package", rel.Pkg.Name).Msg(overlappedNoCheckLogText)
+		if log := appLogAt(r.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(overlappedNoCheckLogText,
+				logger.Str("package", rel.Pkg.Name),
+			)
+		}
 		return nil
 	}
 	git, root := r.resolveOwner(rel)
@@ -850,6 +880,6 @@ func (r *relevantInputs) reportInputChanged(rel *plan.Release, err error) error 
 	changed := execution.NewIdentifiedDiagnostic(
 		execution.Identity{Run: r.app.runID, Task: rel.Pkg.Name + ":publish"},
 		execution.CodePublicationInputChanged, execution.CategoryIntegrity, "%w", err)
-	r.app.logError(changed).Str("package", rel.Pkg.Name).Msg(overlappedInputChangedLogText)
+	r.app.logError(overlappedInputChangedLogText, changed, logger.Str("package", rel.Pkg.Name))
 	return changed
 }

@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
@@ -37,7 +38,7 @@ func (a *App) recordKnownPublishedWhileUnsettled(ctx context.Context, recording 
 	if !isAnyReleasePublished(recording.results) {
 		return nil
 	}
-	a.log.Warn().Msg(releaseUnsettledRecordingLogText)
+	logbridge.FromZerolog(a.log).Warn(releaseUnsettledRecordingLogText)
 	recordCtx, stopRecording := context.WithTimeout(context.WithoutCancel(ctx), release.RecordTimeout)
 	defer stopRecording()
 	crit := &criticals{}

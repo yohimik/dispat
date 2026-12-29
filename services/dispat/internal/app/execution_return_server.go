@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 type runReturnServer struct {
@@ -30,7 +31,11 @@ type runReturnServer struct {
 // not keep out of the task commands it starts.
 func (s *runReturnServer) logInheritance(log zerolog.Logger) {
 	if s.inheritanceErr != nil {
-		log.Debug().Err(s.inheritanceErr).Msg(runReturnInheritedListenerMessage)
+		if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(runReturnInheritedListenerMessage,
+				logger.Err(s.inheritanceErr),
+			)
+		}
 	}
 }
 

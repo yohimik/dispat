@@ -6,8 +6,10 @@ import (
 	"os"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 func (p *workspacePins) nativeScope() workspaceenv.NativeTransitionScope {
@@ -39,7 +41,10 @@ func (p *workspacePins) failNative(token, owner string) {
 		return
 	}
 	if err := workspaceenv.FailNativeTransition(p.nativeScope(), token, owner); err != nil {
-		p.log.Error().Err(err).Str("repository", owner).Msg("could not mark nested native record failed")
+		logbridge.FromZerolog(p.log).Error("could not mark nested native record failed",
+			logger.Err(err),
+			logger.Str("repository", owner),
+		)
 	}
 }
 

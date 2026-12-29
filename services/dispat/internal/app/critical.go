@@ -8,7 +8,9 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A critical is a failure that happens after the point of no return: a
@@ -38,13 +40,10 @@ type criticals struct {
 }
 
 // record logs one critical and keeps it. code is the diagnostic code, msg the
-// human sentence, and with adds the fields the event should carry.
-func (c *criticals) record(log zerolog.Logger, code string, err error, msg string, with func(*zerolog.Event) *zerolog.Event) {
-	ev := log.Error().Err(err).Str("code", code)
-	if with != nil {
-		ev = with(ev)
-	}
-	ev.Msg(msg)
+// human sentence, and fields are the details specific to this failure.
+func (c *criticals) record(log zerolog.Logger, code string, err error, msg string, fields ...logger.Field) {
+	details := []logger.Field{logger.Err(err), logger.Str("code", code)}
+	logbridge.FromZerolog(log).Error(msg, append(details, fields...)...)
 	if c == nil {
 		return
 	}

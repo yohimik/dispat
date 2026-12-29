@@ -3,7 +3,10 @@
 
 package app
 
-import "github.com/yohimik/dispat/services/dispat/internal/execution"
+import (
+	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/kit/pkg/logger"
+)
 
 const (
 	inputIdentityPinnedMessage        = "input identity is the pinned source snapshots"
@@ -27,13 +30,21 @@ func (a *App) logRunInputIdentity(coordinator *execution.Coordinator, specs []ex
 		return
 	}
 	if policy.IsInputIdentityPinned(specs) {
-		a.log.Debug().Str(execution.ChoreographyRunLogField, coordinator.Run).
-			Str(inputIdentityReasonLogField, inputIdentityPinnedReason).Msg(inputIdentityPinnedMessage)
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(inputIdentityPinnedMessage,
+				logger.Str(execution.ChoreographyRunLogField, coordinator.Run),
+				logger.Str(inputIdentityReasonLogField, inputIdentityPinnedReason),
+			)
+		}
 		return
 	}
 	writer, _ := execution.FindChoreographyNativeWriter(specs)
-	a.log.Debug().Str(execution.ChoreographyRunLogField, coordinator.Run).
-		Str(inputIdentityNativeWriterLogField, writer).Msg(inputIdentityPreparedMessage)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(inputIdentityPreparedMessage,
+			logger.Str(execution.ChoreographyRunLogField, coordinator.Run),
+			logger.Str(inputIdentityNativeWriterLogField, writer),
+		)
+	}
 }
 
 // bindSignedInputIdentity marks recomputed specs with the input identity the

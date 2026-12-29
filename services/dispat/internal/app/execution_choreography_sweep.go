@@ -6,6 +6,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // sweepReservationsSkippedMessage is the first node writing no reservation
@@ -105,7 +106,11 @@ func (a *App) sweepReservationDrafts(coordinator *execution.Coordinator, work *s
 		BuildCapacity: a.cfg.BuildConcurrency,
 	})
 	if err != nil {
-		a.log.Debug().Err(err).Msg(sweepReservationsSkippedMessage)
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(sweepReservationsSkippedMessage,
+				logger.Err(err),
+			)
+		}
 		return nil
 	}
 	applyChoreographyRetrySafety(specs, coordinator.JoinPolicy.RetryAfterUncertainAttempt)

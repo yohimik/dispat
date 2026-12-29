@@ -18,6 +18,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // AuthorCommit delegates an ordinary commit to Git while installing a
@@ -29,7 +30,9 @@ func (a *App) AuthorCommit(ctx context.Context, args []string, stdout, stderr io
 		return err
 	}
 	if options.dryRun {
-		a.log.Debug().Msg("delegating dry-run to git; no commit message was validated")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("delegating dry-run to git; no commit message was validated")
+		}
 		return a.runAuthorGit(ctx, args, stdout, stderr, "")
 	}
 
@@ -92,7 +95,11 @@ exec /bin/sh -c "$editor \"\$@\"" "$editor" "$@"
 	if err := fsx.WriteFileComplete(filepath.Join(proxy, "commit-msg"), []byte(script), 0o700); err != nil {
 		return err
 	}
-	a.log.Debug().Str("cleanup", cleanup).Msg("validating git commit message")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("validating git commit message",
+			logger.Str("cleanup", cleanup),
+		)
+	}
 	return a.runAuthorGit(ctx, args, stdout, stderr, proxy)
 }
 

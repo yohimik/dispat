@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -67,17 +69,17 @@ func (a *App) previewOverrides(pkg, scope string, overrides map[string]public.Ru
 }
 
 func (a *App) previewRuntime(pkg, scope string, names []string, selected runtimePreview) {
-	event := a.log.Info().Str("package", pkg).Str("runtime", selected.kind)
+	fields := []logger.Field{logger.Str("package", pkg), logger.Str("runtime", selected.kind)}
 	if len(names) == 1 {
-		event.Str(scope, names[0])
+		fields = append(fields, logger.Str(scope, names[0]))
 	} else if len(names) > 1 {
-		event.Strs(scope+"s", names)
+		fields = append(fields, logger.Strs(scope+"s", names))
 	}
 	if selected.build {
-		event.Bool("buildx", true)
+		fields = append(fields, logger.Bool("buildx", true))
 	}
 	if selected.image != "" {
-		event.Str("image", selected.image).Bool("pinned", strings.Contains(selected.image, dockerReferenceDelimiter))
+		fields = append(fields, logger.Str("image", selected.image), logger.Bool("pinned", strings.Contains(selected.image, dockerReferenceDelimiter)))
 	}
-	event.Msg(runtimePreviewMessage)
+	logbridge.FromZerolog(a.log).Info(runtimePreviewMessage, fields...)
 }

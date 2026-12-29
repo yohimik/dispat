@@ -32,10 +32,10 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/rs/zerolog"
-
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // syncSharedIncludes re-synchronizes the commit.include paths of a single
@@ -53,8 +53,9 @@ func (a *App) syncSharedIncludes(ctx, recordCtx context.Context, closing closing
 	}
 	includes := a.resolveIncludePaths()
 	exclusions := formatPublishedExclusions(closing.plan, closing.results)
-	a.log.Info().Strs("paths", a.cfg.Commit.Include).
-		Msg("re-synchronizing shared include paths without the versions that did not publish")
+	logbridge.FromZerolog(a.log).Info("re-synchronizing shared include paths without the versions that did not publish",
+		logger.Strs("paths", a.cfg.Commit.Include),
+	)
 	err := a.resyncIncludes(ctx, recordCtx, closing, includes, exclusions)
 	if err == nil {
 		return false
@@ -68,9 +69,9 @@ func (a *App) syncSharedIncludes(ctx, recordCtx context.Context, closing closing
 		"shared include paths could not be re-synchronized without the versions that did not publish, so the "+
 			"release commit leaves them out; run the syncLock scripts of the published packages, for example "+
 			"`dispat run <script> --package <package> --since all`, then commit the paths",
-		func(e *zerolog.Event) *zerolog.Event {
-			return e.Strs("paths", a.cfg.Commit.Include).Strs("packages", resolveSyncLockRuns(closing))
-		})
+		logger.Strs("paths", a.cfg.Commit.Include),
+		logger.Strs("packages", resolveSyncLockRuns(closing)),
+	)
 	return true
 }
 
@@ -119,8 +120,9 @@ func (a *App) resyncIncludes(ctx, recordCtx context.Context, closing closingReco
 func (a *App) rerunSyncLocks(ctx context.Context, closing closingRecord) error {
 	names := resolveSyncLockRuns(closing)
 	if len(names) == 0 {
-		a.log.Warn().Strs("paths", a.cfg.Commit.Include).
-			Msg("no published package ran syncLock scripts to regenerate the shared include paths, so they stay as HEAD has them")
+		logbridge.FromZerolog(a.log).Warn("no published package ran syncLock scripts to regenerate the shared include paths, so they stay as HEAD has them",
+			logger.Strs("paths", a.cfg.Commit.Include),
+		)
 		return nil
 	}
 	runner := a.packageRunner()
@@ -136,7 +138,7 @@ func (a *App) rerunSyncLocks(ctx context.Context, closing closingRecord) error {
 		if err := seq.RunDiscardingOutputs(ctx, name+":syncLock"); err != nil {
 			return fmt.Errorf("re-running the syncLock scripts of %s: %w", name, err)
 		}
-		log.Info().Msg("syncLock re-run for the shared include paths")
+		logbridge.FromZerolog(log).Info("syncLock re-run for the shared include paths")
 	}
 	return nil
 }

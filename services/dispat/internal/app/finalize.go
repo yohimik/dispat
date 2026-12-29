@@ -14,9 +14,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // runHooks executes the run-level hook sequences (beforeAll, postAll, the
@@ -52,7 +54,9 @@ func (h *runHooks) exec(ctx context.Context, name string, refs []string, failFas
 		return nil
 	}
 	log := h.log.With().Str("stage", name).Logger()
-	log.Debug().Msg("hook started")
+	if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("hook started")
+	}
 	computed := append(append([]string{}, h.env...), "DISPAT_STAGE="+name)
 	// A run hook executes at the repository root with no package in view, so
 	// only the top-level static env applies: no space or package layer has a
@@ -203,19 +207,21 @@ func (a *App) commitAndTag(ctx context.Context, fin finalizer, rc releaseCommit)
 		// Tagging still follows: the tags then point at each package's
 		// exported commit or at HEAD, which is where they would have pointed
 		// had there been no release commit to make.
-		fin.crit.record(a.log, plan.CodeCommitFailed, err, "release commit failed", nil)
+		fin.crit.record(a.log, plan.CodeCommitFailed, err, "release commit failed")
 	case committed:
-		a.log.Info().Str("commitMessage", msg).Msg("created release commit")
+		logbridge.FromZerolog(a.log).Info("created release commit",
+			logger.Str("commitMessage", msg),
+		)
 		fin.run("afterCommit", a.cfg.Run.AfterCommit)
 	default:
 		fin.run("afterCommit", a.cfg.Run.AfterCommit)
 	}
 	if err := a.prepareReleaseTags(ctx, rc.rels); err != nil {
-		fin.crit.record(a.log, plan.CodeTagFailed, err, "release tags could not be prepared", nil)
+		fin.crit.record(a.log, plan.CodeTagFailed, err, "release tags could not be prepared")
 		return false
 	}
 	if err := a.prepareDeferredTagIntents(ctx, rc.rels); err != nil {
-		fin.crit.record(a.log, plan.CodeTagFailed, err, deferredTagTargetsUnpreparedLogText, nil)
+		fin.crit.record(a.log, plan.CodeTagFailed, err, deferredTagTargetsUnpreparedLogText)
 		return deferredReleaseTagUnsettledState
 	}
 	isTagged := true
@@ -226,17 +232,17 @@ func (a *App) commitAndTag(ctx context.Context, fin finalizer, rc releaseCommit)
 			isTagged = false
 			// One package's tag failing says nothing about the next one's.
 			fin.crit.record(a.log, release.TagFailureCode(err), err, "tagging failed",
-				func(e *zerolog.Event) *zerolog.Event {
-					return e.Str("package", rel.Pkg.Name).Str("tag", rel.TagName())
-				})
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("tag", rel.TagName()),
+			)
 		} else if err := a.recordDeferredTagObject(ctx, rel); err != nil {
 			isTagged = deferredReleaseTagUnsettledState
-			fin.crit.record(a.log, plan.CodeTagFailed, err, deferredTagObjectUnrecordedLogText, nil)
+			fin.crit.record(a.log, plan.CodeTagFailed, err, deferredTagObjectUnrecordedLogText)
 		}
 	}
 	if isTagged {
 		if err := a.verifyPreparedTags(ctx, rc.rels); err != nil {
-			fin.crit.record(a.log, plan.CodeTagFailed, err, "release tag target differs from prepared target", nil)
+			fin.crit.record(a.log, plan.CodeTagFailed, err, "release tag target differs from prepared target")
 			isTagged = false
 		}
 	}
@@ -329,14 +335,19 @@ func (a *App) pushFinalized(ctx context.Context, remote string, rels []*plan.Rel
 		case gitx.RefMoved:
 			report.Replaced = append(report.Replaced, outcome.Name)
 		case gitx.RefAtOtherCommit:
-			a.log.Warn().Str("code", plan.CodeAliasTagFailed).Str("tag", outcome.Name).
-				Str("remote", gitx.RedactURL(remote)).Str("commit", outcome.Commit).
-				Msg("optional alias is held at another commit and was left there")
+			logbridge.FromZerolog(a.log).Warn("optional alias is held at another commit and was left there",
+				logger.Str("code", plan.CodeAliasTagFailed),
+				logger.Str("tag", outcome.Name),
+				logger.Str("remote", gitx.RedactURL(remote)),
+				logger.Str("commit", outcome.Commit),
+			)
 		}
 	}
 	if aliasErr != nil {
-		a.log.Warn().Err(aliasErr).Str("code", plan.CodeAliasTagFailed).
-			Msg("release tags reached the remote, but optional aliases did not")
+		logbridge.FromZerolog(a.log).Warn("release tags reached the remote, but optional aliases did not",
+			logger.Err(aliasErr),
+			logger.Str("code", plan.CodeAliasTagFailed),
+		)
 	}
 	return report, nil
 }
@@ -396,10 +407,13 @@ func (a *App) pushRelease(ctx context.Context, fin finalizer, rc releaseCommit) 
 		// nothing. The GitHub releases below still go out — they document the release, and
 		// withholding them would lose the second record too.
 		fin.crit.record(a.log, plan.CodePushFailed, err, "push failed",
-			func(e *zerolog.Event) *zerolog.Event { return e.Str("remote", gitx.RedactURL(fin.remote)) })
+			logger.Str("remote", gitx.RedactURL(fin.remote)),
+		)
 	} else {
-		a.log.Info().Str("remote", gitx.RedactURL(fin.remote)).
-			Strs("tags", gitx.ReleaseRefNames(rc.pushTags)).Msg("pushed release commit and tags")
+		logbridge.FromZerolog(a.log).Info("pushed release commit and tags",
+			logger.Str("remote", gitx.RedactURL(fin.remote)),
+			logger.Strs("tags", gitx.ReleaseRefNames(rc.pushTags)),
+		)
 		a.consumeReceipts(ctx, fin.remote, rc.rels, report)
 		fin.run("afterPush", a.cfg.Run.AfterPush)
 	}
@@ -419,7 +433,9 @@ func (a *App) recordGitHubReleases(ctx context.Context, fin finalizer, rels []*p
 		sha, shaErr = a.git.HeadSHA(ctx)
 	}
 	if shaErr != nil {
-		a.log.Warn().Err(shaErr).Msg("cannot resolve HEAD, github releases will omit the commit")
+		logbridge.FromZerolog(a.log).Warn("cannot resolve HEAD, github releases will omit the commit",
+			logger.Err(shaErr),
+		)
 	} else {
 		for _, gh := range fin.gh.all {
 			gh.CommitSHA = sha
@@ -431,7 +447,8 @@ func (a *App) recordGitHubReleases(ctx context.Context, fin finalizer, rels []*p
 	for _, rel := range rels {
 		if err := fin.gh.Record(ctx, rel); err != nil {
 			fin.crit.record(a.log, plan.CodeRecordFailed, err, "github release failed",
-				func(e *zerolog.Event) *zerolog.Event { return e.Str("package", rel.Pkg.Name) })
+				logger.Str("package", rel.Pkg.Name),
+			)
 		}
 	}
 }
@@ -498,18 +515,26 @@ func (a *App) mergeAndPush(ctx context.Context, fin finalizer, rels []*plan.Rele
 				"commits landed on %s/%s during the release and could not be merged with it: %w",
 				gitx.RedactURL(fin.remote), branch, err)
 		}
-		a.log.Warn().Str("code", plan.CodePushMerged).Str("remote", gitx.RedactURL(fin.remote)).Str("branch", branch).
-			Int("attempt", attempt).
-			Msg("pulled the branch during the release to sync changes that landed while it ran; " +
-				"the release tags point at the tree that was planned and the release commit was merged on top")
+		logbridge.FromZerolog(a.log).Warn("pulled the branch during the release to sync changes that landed while it ran; "+
+			"the release tags point at the tree that was planned and the release commit was merged on top",
+			logger.Str("code", plan.CodePushMerged),
+			logger.Str("remote", gitx.RedactURL(fin.remote)),
+			logger.Str("branch", branch),
+			logger.Int("attempt", attempt),
+		)
 		report, err = a.pushFinalized(ctx, fin.remote, rels, pushTags)
 		if !errors.Is(err, gitx.ErrRejected) || attempt >= mergeAttempts {
 			return report, release, err
 		}
 		// Somebody landed another commit while this was merging the last one.
 		// Round again, on the tip that now exists.
-		a.log.Debug().Str("remote", gitx.RedactURL(fin.remote)).Str("branch", branch).Int("attempt", attempt).
-			Msg("the branch moved again during the recovery; merging what arrived and pushing once more")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the branch moved again during the recovery; merging what arrived and pushing once more",
+				logger.Str("remote", gitx.RedactURL(fin.remote)),
+				logger.Str("branch", branch),
+				logger.Int("attempt", attempt),
+			)
+		}
 	}
 }
 
@@ -570,10 +595,14 @@ func (a *App) settleConflict(ctx context.Context, fin finalizer, rels []*plan.Re
 			gh.Note = "### Note\n\n" + note + "\n"
 		}
 	}
-	a.log.Warn().Str("code", plan.CodePushConflicted).Str("remote", gitx.RedactURL(fin.remote)).Str("branch", branch).
-		Strs("paths", paths).Str("keptAt", quarantine).
-		Msg("commits landed on the branch during the release and changed the same content; " +
-			"this release's side was kept and theirs was pushed to a branch of its own to be reconciled")
+	logbridge.FromZerolog(a.log).Warn("commits landed on the branch during the release and changed the same content; "+
+		"this release's side was kept and theirs was pushed to a branch of its own to be reconciled",
+		logger.Str("code", plan.CodePushConflicted),
+		logger.Str("remote", gitx.RedactURL(fin.remote)),
+		logger.Str("branch", branch),
+		logger.Strs("paths", paths),
+		logger.Str("keptAt", quarantine),
+	)
 	return nil
 }
 
@@ -691,12 +720,17 @@ func mergeMessage(remote, branch, release string, tags []string) string {
 // re-pointed.
 func (a *App) reportPush(report gitx.PushReport, remote string) {
 	for _, tag := range report.Skipped {
-		a.log.Warn().Str("code", plan.CodeTagExists).Str("tag", tag).Str("remote", gitx.RedactURL(remote)).
-			Msg("tag already exists on the remote at this release's commit, skipped")
+		logbridge.FromZerolog(a.log).Warn("tag already exists on the remote at this release's commit, skipped",
+			logger.Str("code", plan.CodeTagExists),
+			logger.Str("tag", tag),
+			logger.Str("remote", gitx.RedactURL(remote)),
+		)
 	}
 	for _, tag := range report.Replaced {
-		a.log.Warn().Str("tag", tag).Str("remote", gitx.RedactURL(remote)).
-			Msg("moving alias re-pointed on the remote")
+		logbridge.FromZerolog(a.log).Warn("moving alias re-pointed on the remote",
+			logger.Str("tag", tag),
+			logger.Str("remote", gitx.RedactURL(remote)),
+		)
 	}
 }
 
@@ -714,9 +748,9 @@ func (a *App) recordRecordConflicts(crit *criticals, report gitx.PushReport, rem
 		err := fmt.Errorf("%w: %s on %s is at %s, and this release's tag is not",
 			release.ErrTagAtOtherCommit, conflict.Name, gitx.RedactURL(remote), conflict.Commit)
 		crit.record(a.log, release.TagFailureCode(err), err, "the remote holds this release at another commit",
-			func(e *zerolog.Event) *zerolog.Event {
-				return e.Str("tag", conflict.Name).Str("remote", gitx.RedactURL(remote))
-			})
+			logger.Str("tag", conflict.Name),
+			logger.Str("remote", gitx.RedactURL(remote)),
+		)
 	}
 }
 
@@ -731,8 +765,10 @@ func (a *App) appendIncludeDirs(dirs []string, include []string) []string {
 	for _, p := range include {
 		full := filepath.Join(a.root, filepath.FromSlash(p))
 		if _, err := os.Stat(full); err != nil {
-			a.log.Warn().Str("code", plan.CodeCommitIncludeMissing).Str("path", p).
-				Msg("commit.include path does not exist, not staged")
+			logbridge.FromZerolog(a.log).Warn("commit.include path does not exist, not staged",
+				logger.Str("code", plan.CodeCommitIncludeMissing),
+				logger.Str("path", p),
+			)
 			continue
 		}
 		dirs = append(dirs, full)

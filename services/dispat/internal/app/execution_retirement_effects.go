@@ -11,6 +11,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -110,8 +111,13 @@ func (a *App) verifyRetirementEffect(ctx context.Context, q retirementEffectQuer
 	report := func(reason string) error {
 		return fmt.Errorf(retirementMissingNativeEvidence, q.spec.Task, destination, reason)
 	}
-	a.log.Debug().Str(execution.ChoreographyRunLogField, q.identity.Run).Str(execution.ChoreographyTaskLogField, q.spec.Task).
-		Str("destination", destination).Msg(retirementEffectReadMessage)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(retirementEffectReadMessage,
+			logger.Str(execution.ChoreographyRunLogField, q.identity.Run),
+			logger.Str(execution.ChoreographyTaskLogField, q.spec.Task),
+			logger.Str("destination", destination),
+		)
+	}
 	if len(q.claims) > retainedReleaseSinglePublicationCount {
 		return proof, report(retirementNativeAmbiguous)
 	}

@@ -26,6 +26,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // coordinationRemote is the remote a worker link with no endpoint reaches: its
@@ -75,9 +76,13 @@ func (a *App) resolveWorkerLinks(ctx context.Context, started runKind) error {
 		if worker.Endpoint != "" {
 			continue
 		}
-		a.log.Debug().Str("worker", worker.Name).Str("remote", gitx.RedactEndpoint(remote.name)).
-			Str("endpoint", gitx.RedactEndpoint(remote.url)).
-			Msg("worker link reaches the release remote")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("worker link reaches the release remote",
+				logger.Str("worker", worker.Name),
+				logger.Str("remote", gitx.RedactEndpoint(remote.name)),
+				logger.Str("endpoint", gitx.RedactEndpoint(remote.url)),
+			)
+		}
 	}
 	a.coordination = remote
 	return nil

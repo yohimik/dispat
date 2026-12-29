@@ -5,6 +5,7 @@ package app
 
 import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // backLinkPath is where the other half of a link lives inside the peer: the
@@ -19,8 +20,13 @@ func (a *App) backLinkPath(peerRoot, peer, linker string) string {
 	}
 	cfg, err := config.LoadPeerConfig(peerRoot)
 	if err != nil {
-		a.log.Debug().Err(err).Str("repository", peer).Str("peer", linker).
-			Msg("the peer's configuration cannot be read, so the other half of the link takes the default path")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the peer's configuration cannot be read, so the other half of the link takes the default path",
+				logger.Err(err),
+				logger.Str("repository", peer),
+				logger.Str("peer", linker),
+			)
+		}
 		return config.DefaultLinkPath(linker)
 	}
 	return resolveRepositoryLinkPath(&config.Repository{Name: peer, Config: cfg}, linker)

@@ -6,9 +6,11 @@ import (
 
 	public "github.com/yohimik/dispat/pkg/models"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/webhook"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // webhookDispatcher builds the routed dispatcher for one release run: the
@@ -73,7 +75,9 @@ func (a *App) newDispatcher(endpoints []webhook.Endpoint) *webhook.Dispatcher {
 func (a *App) Trigger(ctx context.Context, event string, progress *int, message string) error {
 	wh := a.triggerDispatcher()
 	if wh == nil {
-		a.log.Debug().Msg("no webhooks configured, nothing to trigger")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("no webhooks configured, nothing to trigger")
+		}
 		return nil
 	}
 	// Deliveries drain before the command returns (bounded by the flush
@@ -101,7 +105,9 @@ func (a *App) Trigger(ctx context.Context, event string, progress *int, message 
 func (a *App) triggerDispatcher() *webhook.Dispatcher {
 	pkgs, err := a.packages()
 	if err != nil {
-		a.log.Warn().Err(err).Msg("workspace discovery failed, only top-level webhooks are reachable")
+		logbridge.FromZerolog(a.log).Warn("workspace discovery failed, only top-level webhooks are reachable",
+			logger.Err(err),
+		)
 		endpoints := webhook.Resolve(a.cfg.Webhooks, a.log)
 		if len(endpoints) == 0 {
 			return nil

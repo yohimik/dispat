@@ -14,9 +14,11 @@ import (
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // `dispat autowriter` is `dispat writer` pointed at a selection instead of at
@@ -129,41 +131,52 @@ func (a *App) AutoWriter(ctx context.Context, opts AutoWriterOptions) error {
 	}
 	covered, err := a.coveredPackages(ctx, pl, opts.Window)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot rewrite the manifests")
+		logbridge.FromZerolog(a.log).Error("cannot rewrite the manifests",
+			logger.Err(err),
+		)
 		return err
 	}
 
 	work, err := a.newWriterWork(ctx, pl, covered, opts)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot rewrite the manifests")
+		logbridge.FromZerolog(a.log).Error("cannot rewrite the manifests",
+			logger.Err(err),
+		)
 		return err
 	}
 	if work.nothingToWrite() {
 		// --only-updated dropped every edit: this run updates none of the
 		// packages they name. A clean no-op, and the ordinary state of a CI job
 		// wired to run after every commit.
-		a.log.Info().Msg("no edit names a package this run updates, nothing to write")
+		logbridge.FromZerolog(a.log).Info("no edit names a package this run updates, nothing to write")
 		return nil
 	}
 	rep, drainErr := a.runSweep(ctx, pl, covered, work, sweepOptions{OnError: opts.OnError})
 
 	tally := work.tally()
 	if opts.JSON {
-		a.log.Info().Int("packages", rep.Resolved).
-			Int("applied", tally.applied).Int("skipped", tally.skipped).Int("missing", tally.missing).
-			Msg("autowriter complete")
+		logbridge.FromZerolog(a.log).Info("autowriter complete",
+			logger.Int("packages", rep.Resolved),
+			logger.Int("applied", tally.applied),
+			logger.Int("skipped", tally.skipped),
+			logger.Int("missing", tally.missing),
+		)
 	} else {
 		fmt.Fprintf(listing(opts.Out), "%d package(s): %d applied, %d skipped, %d missing\n",
 			rep.Resolved, tally.applied, tally.skipped, tally.missing)
 	}
 	if drainErr != nil {
-		a.log.Warn().Err(drainErr).Msg("autowriter interrupted")
+		logbridge.FromZerolog(a.log).Warn("autowriter interrupted",
+			logger.Err(drainErr),
+		)
 		return drainErr
 	}
 	if len(covered) > 0 && rep.Resolved == 0 {
 		err := fmt.Errorf("no covered package has a manifest this command can write (covered: %s)",
 			strings.Join(covered, ", "))
-		a.log.Error().Err(err).Msg("nothing to write")
+		logbridge.FromZerolog(a.log).Error("nothing to write",
+			logger.Err(err),
+		)
 		return err
 	}
 	if rep.Failed > 0 {
@@ -271,8 +284,11 @@ func (a *App) newWriterWork(ctx context.Context, pl *plan.Plan, covered []string
 		// not write it even when the filter drops the named one.
 		w.explicitSet[e.Name] = true
 		if opts.OnlyUpdated && !updating(pl, names[e.Name]) {
-			a.log.Debug().Str("dependency", e.Name).
-				Msg("edit dropped: it does not name a package this run updates")
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("edit dropped: it does not name a package this run updates",
+					logger.Str("dependency", e.Name),
+				)
+			}
 			continue
 		}
 		rng, err := w.expand(names, e.Name, e.Range)
@@ -286,8 +302,11 @@ func (a *App) newWriterWork(ctx context.Context, pl *plan.Plan, covered []string
 	for _, l := range opts.Links {
 		w.explicitLink[l.Name] = true
 		if opts.OnlyUpdated && !updating(pl, names[l.Name]) {
-			a.log.Debug().Str("dependency", l.Name).
-				Msg("link dropped: it does not name a package this run updates")
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("link dropped: it does not name a package this run updates",
+					logger.Str("dependency", l.Name),
+				)
+			}
 			continue
 		}
 		w.edits.Links = append(w.edits.Links, l)
@@ -307,11 +326,11 @@ func (a *App) newWriterWork(ctx context.Context, pl *plan.Plan, covered []string
 			}
 		}
 		if anyReleasable {
-			a.log.Warn().
-				Msg("local links must be removed before publishing; run autowriter --unlink-local first")
+			logbridge.FromZerolog(a.log).Warn("local links must be removed before publishing; run autowriter --unlink-local first")
 		} else {
-			a.log.Debug().
-				Msg("link warning suppressed: every covered package has versioning \"none\"")
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("link warning suppressed: every covered package has versioning \"none\"")
+			}
 		}
 	}
 	return w, nil
@@ -381,8 +400,11 @@ func (w *writerWork) resolve(ctx context.Context, rel *plan.Release) (task, erro
 		return nil, err
 	}
 	if len(mans) == 0 {
-		w.app.log.Debug().Str("package", rel.Pkg.Name).
-			Msg("no manifest here that this command can write, skipping")
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("no manifest here that this command can write, skipping",
+				logger.Str("package", rel.Pkg.Name),
+			)
+		}
 		return nil, nil
 	}
 	edits := w.edits
@@ -390,8 +412,11 @@ func (w *writerWork) resolve(ctx context.Context, rel *plan.Release) (task, erro
 		if strings.Contains(w.version, VersionPlaceholder) && !rel.IsReleasable() {
 			// A none package has no planned version to stamp; writing the
 			// zero one would put "0.0.0" into a manifest nobody versions.
-			w.app.log.Debug().Str("package", rel.Pkg.Name).
-				Msg("own-version write skipped: the package has versioning \"none\"")
+			if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("own-version write skipped: the package has versioning \"none\"",
+					logger.Str("package", rel.Pkg.Name),
+				)
+			}
 		} else {
 			edits.Version = strings.ReplaceAll(w.version, VersionPlaceholder, plannedVersion(rel))
 		}
@@ -424,8 +449,10 @@ func (w *writerWork) manifests(ctx context.Context, rel *plan.Release) ([]scanne
 		}
 		// A partial scan is reported but not fatal: the manifests that parsed
 		// are still written, which is how every other reader here treats it.
-		w.app.log.Warn().Err(err).Str("package", rel.Pkg.Name).
-			Msg("some manifests failed to parse")
+		logbridge.FromZerolog(w.app.log).Warn("some manifests failed to parse",
+			logger.Err(err),
+			logger.Str("package", rel.Pkg.Name),
+		)
 	}
 	out := make([]scanner.Manifest, 0, len(mans))
 	for _, m := range mans {
@@ -490,8 +517,11 @@ func (w *writerWork) write(ctx context.Context, rel *plan.Release, mans []scanne
 		path := filepath.Join(rel.Pkg.Dir, filepath.FromSlash(m.Path))
 		res, linkRes, err := one.apply(path)
 		if err != nil {
-			w.app.log.Error().Err(err).Str("package", rel.Pkg.Name).Str("manifest", m.Path).
-				Msg("manifest edit failed")
+			logbridge.FromZerolog(w.app.log).Error("manifest edit failed",
+				logger.Err(err),
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("manifest", m.Path),
+			)
 			errs = append(errs, err)
 			continue
 		}
@@ -595,7 +625,9 @@ func (w *writerWork) stale() error {
 	var stale int
 	for _, key := range w.requested {
 		if !w.landed[key] {
-			w.app.log.Error().Str("edit", key).Msg("edit matched no manifest")
+			logbridge.FromZerolog(w.app.log).Error("edit matched no manifest",
+				logger.Str("edit", key),
+			)
 			stale++
 		}
 	}
@@ -603,7 +635,9 @@ func (w *writerWork) stale() error {
 		return nil
 	}
 	err := fmt.Errorf("%d edit(s) matched no manifest", stale)
-	w.app.log.Error().Err(err).Msg("edits are not clean")
+	logbridge.FromZerolog(w.app.log).Error("edits are not clean",
+		logger.Err(err),
+	)
 	return err
 }
 

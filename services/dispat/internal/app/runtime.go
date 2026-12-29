@@ -9,8 +9,10 @@ import (
 
 	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -59,7 +61,12 @@ func (a *App) selectRunner(s runtimeSelection, host script.Runnerx) script.Runne
 		chosen = &public.Runtime{Type: public.RuntimeDocker}
 	}
 	if s.override != public.RuntimeOS && chosen != nil && chosen.Type == public.RuntimeDocker {
-		log.Debug().Str("script", s.script).Str("stage", s.stage).Msg("selected Docker runtime")
+		if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("selected Docker runtime",
+				logger.Str("script", s.script),
+				logger.Str("stage", s.stage),
+			)
+		}
 		root, shell := a.root, a.cfg.Shell
 		if isolated, ok := host.(*script.ShellRunner); ok && isolated.CheckoutRoot != "" {
 			root, shell = isolated.CheckoutRoot, isolated.Shell
@@ -70,9 +77,9 @@ func (a *App) selectRunner(s runtimeSelection, host script.Runnerx) script.Runne
 		return runtimeError{errors.New(nestedOSRuntimeError)}
 	}
 	if chosen == nil && s.override == "" {
-		a.legacyRuntimeWarning.Do(func() { log.Warn().Msg(legacyRuntimeWarning) })
+		a.legacyRuntimeWarning.Do(func() { logbridge.FromZerolog(log).Warn(legacyRuntimeWarning) })
 	} else {
-		a.osRuntimeWarning.Do(func() { log.Warn().Msg(osRuntimeWarning) })
+		a.osRuntimeWarning.Do(func() { logbridge.FromZerolog(log).Warn(osRuntimeWarning) })
 	}
 	return host
 }

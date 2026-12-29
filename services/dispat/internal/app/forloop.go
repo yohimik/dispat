@@ -8,7 +8,9 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // `dispat for`: the shell's own `for x in ...; do ...; done`, spelled so it
@@ -90,13 +92,17 @@ func RunFor(ctx context.Context, opts ForOptions) (int, error) {
 	if len(opts.Items) == 0 {
 		if opts.RequireItems {
 			err := errors.New("nothing to iterate over and --require-items is set")
-			opts.Log.Error().Err(err).Msg("refusing to run the loop")
+			logbridge.FromZerolog(opts.Log).Error("refusing to run the loop",
+				logger.Err(err),
+			)
 			return 1, err
 		}
 		// An empty list is an honest no-op, the same answer `for x in $EMPTY`
 		// gives: the loop ran, zero times. Debug, like every line the shell
 		// helpers speak: glue stays quiet unless it refuses.
-		opts.Log.Debug().Msg("nothing to iterate over, nothing to run")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("nothing to iterate over, nothing to run")
+		}
 		return 0, nil
 	}
 
@@ -113,14 +119,23 @@ func RunFor(ctx context.Context, opts ForOptions) (int, error) {
 		// interrupted loop still reaches its --on-failure — a cleanup exists for
 		// the run that did not finish, and Ctrl-C is that run.
 		if ctx.Err() != nil {
-			opts.Log.Debug().Int("index", i).Msg("the loop was cancelled, stopping")
+			if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("the loop was cancelled, stopping",
+					logger.Int("index", i),
+				)
+			}
 			if code == 0 {
 				code = 1
 			}
 			break
 		}
 		ran++
-		opts.Log.Debug().Int("index", i).Str("item", item.Value).Msg("running loop item")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("running loop item",
+				logger.Int("index", i),
+				logger.Str("item", item.Value),
+			)
+		}
 		itemCode, err := shellCall{
 			Runner: runner, Dir: opts.Dir, Scripts: opts.Scripts,
 			Env:    itemEnv(item, i, total),
@@ -137,18 +152,34 @@ func RunFor(ctx context.Context, opts ForOptions) (int, error) {
 			code = itemCode
 		}
 		if !opts.KeepGoing {
-			opts.Log.Debug().Int("index", i).Str("item", item.Value).Int("code", itemCode).
-				Msg("item failed, stopping the loop")
+			if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("item failed, stopping the loop",
+					logger.Int("index", i),
+					logger.Str("item", item.Value),
+					logger.Int("code", itemCode),
+				)
+			}
 			break
 		}
-		opts.Log.Debug().Int("index", i).Str("item", item.Value).Int("code", itemCode).
-			Msg("item failed, continuing")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("item failed, continuing",
+				logger.Int("index", i),
+				logger.Str("item", item.Value),
+				logger.Int("code", itemCode),
+			)
+		}
 	}
 	// items is the list's length and ran what the loop got through, which differ
 	// exactly when something stopped it early: a failure, or an interruption.
 	// Debug rather than info: a loop is glue like `if`, and glue in a pipeline
 	// must not add lines the summarised scripts did not write.
-	opts.Log.Debug().Int("items", total).Int("ran", ran).Int("failed", failed).Msg("loop finished")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("loop finished",
+			logger.Int("items", total),
+			logger.Int("ran", ran),
+			logger.Int("failed", failed),
+		)
+	}
 
 	if code == 0 || opts.OnFailure == "" {
 		return code, nil
@@ -158,7 +189,11 @@ func RunFor(ctx context.Context, opts ForOptions) (int, error) {
 	// --keep-going would fire as many times as the list is long. It survives
 	// whatever ended the loop, the same treatment every other failure script
 	// gets.
-	opts.Log.Debug().Int("code", code).Msg("the loop failed, running the failure script")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("the loop failed, running the failure script",
+			logger.Int("code", code),
+		)
+	}
 	return shellCall{
 		Runner: runner, Dir: opts.Dir, Scripts: []string{opts.OnFailure},
 		Stdout: opts.Stdout, Stderr: opts.Stderr, Log: opts.Log,

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const fatalChoreographyBindingLogMessage = "signed compiled task binding failed"
@@ -119,7 +121,9 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 		ClaimsAhead:     c.IsClaimAheadEnabled(),
 		ResolveBindings: resolveBindings,
 		OnFatalBinding: func(bindingErr error) {
-			c.Log.Error().Err(bindingErr).Msg(fatalChoreographyBindingLogMessage)
+			logbridge.FromZerolog(c.Log).Error(fatalChoreographyBindingLogMessage,
+				logger.Err(bindingErr),
+			)
 		},
 		OnClaimAccepted: func(spec execution.ChoreographyTaskSpec,
 			bindings execution.ChoreographyTaskBindings) {

@@ -12,10 +12,12 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // `dispat exec`: run one declared script, here, once. Unlike `dispat run` it
@@ -224,7 +226,9 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 	// folder and a cwd one is neither until the workspace has been read.
 	subject, err := a.ResolveSubject(opts.Subject, opts.Dir)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot run the script")
+		logbridge.FromZerolog(a.log).Error("cannot run the script",
+			logger.Err(err),
+		)
 		return 1, err
 	}
 	from := subject
@@ -233,20 +237,26 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 	// folder, and asking it twice would report the answer twice.
 	if opts.ScriptFrom != nil && *opts.ScriptFrom != opts.Subject {
 		if from, err = a.ResolveSubject(*opts.ScriptFrom, opts.Dir); err != nil {
-			a.log.Error().Err(err).Msg("cannot run the script")
+			logbridge.FromZerolog(a.log).Error("cannot run the script",
+				logger.Err(err),
+			)
 			return 1, err
 		}
 	}
 	dir := opts.Dir
 	if opts.In != nil {
 		if dir, err = a.ResolveDir(*opts.In, opts.Dir); err != nil {
-			a.log.Error().Err(err).Msg("cannot run the script")
+			logbridge.FromZerolog(a.log).Error("cannot run the script",
+				logger.Err(err),
+			)
 			return 1, err
 		}
 	}
 	commands, err := a.lookupScript(opts.Script, from, opts.Fallback)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot run the script")
+		logbridge.FromZerolog(a.log).Error("cannot run the script",
+			logger.Err(err),
+		)
 		return 1, err
 	}
 	env, err := a.execEnv(ctx, subject, opts.Env)
@@ -264,12 +274,19 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 	// A Docker client exit during preflight is not a script's exit status.
 	if runtime, ok := runner.(interface{ Validate(context.Context) error }); ok {
 		if err := runtime.Validate(ctx); err != nil {
-			log.Error().Err(err).Msg(execRuntimeError)
+			logbridge.FromZerolog(log).Error(execRuntimeError,
+				logger.Err(err),
+			)
 			return 1, err
 		}
 	}
-	log.Debug().Str("subject", subject.label()).Str("from", from.label()).
-		Str("dir", dir).Msg("running script")
+	if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("running script",
+			logger.Str("subject", subject.label()),
+			logger.Str("from", from.label()),
+			logger.Str("dir", dir),
+		)
+	}
 	return shellCall{
 		Runner: runner, Dir: dir, Scripts: script.AppendArgsToLast(commands, opts.Args), Env: env,
 		OnFailure: opts.OnFailure, Stdout: opts.Stdout, Stderr: opts.Stderr, Log: log,
@@ -296,10 +313,20 @@ func (a *App) ResolveSubject(loc Location, dir string) (Location, error) {
 	at := filter.Locate(dir, a.discoveredWorkspace(pkgs))
 	switch {
 	case at.Package != "":
-		a.log.Debug().Str("dir", dir).Str("subject", at.Package).Msg("current folder resolved to a package")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("current folder resolved to a package",
+				logger.Str("dir", dir),
+				logger.Str("subject", at.Package),
+			)
+		}
 		return LocationPackage(at.Package), nil
 	case at.Space != "":
-		a.log.Debug().Str("dir", dir).Str("subject", at.Space).Msg("current folder resolved to a space")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("current folder resolved to a space",
+				logger.Str("dir", dir),
+				logger.Str("subject", at.Space),
+			)
+		}
 		location := LocationSpace(at.Space)
 		spaces, err := a.resolveSpaces()
 		if err != nil {
@@ -326,7 +353,9 @@ func (a *App) ResolveSubject(loc Location, dir string) (Location, error) {
 		}
 		return location, nil
 	}
-	a.log.Info().Str("dir", dir).Msg("the current folder is in no package and no space, using the top level")
+	logbridge.FromZerolog(a.log).Info("the current folder is in no package and no space, using the top level",
+		logger.Str("dir", dir),
+	)
 	return LocationRoot(), nil
 }
 
@@ -383,7 +412,12 @@ func (a *App) ResolveDir(loc Location, dir string) (string, error) {
 	if out, err = checkDir(loc, out); err != nil {
 		return "", err
 	}
-	a.log.Debug().Str("in", loc.label()).Str("dir", out).Msg("working directory resolved")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("working directory resolved",
+			logger.Str("in", loc.label()),
+			logger.Str("dir", out),
+		)
+	}
 	return out, nil
 }
 
@@ -513,7 +547,9 @@ func (a *App) execEnv(ctx context.Context, subj Location, scope string) ([]strin
 	}
 	if subj.kind != kindPackage {
 		err := fmt.Errorf("--env %s needs a package: the DISPAT_* variables describe one package's release, and %s has no version of its own", scope, subj.label())
-		a.log.Error().Err(err).Msg("cannot build the environment")
+		logbridge.FromZerolog(a.log).Error("cannot build the environment",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	pl, err := a.stepPlan(ctx)
@@ -522,7 +558,9 @@ func (a *App) execEnv(ctx context.Context, subj Location, scope string) ([]strin
 	}
 	name, err := a.plannedPackage(pl, subj.name)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot build the environment")
+		logbridge.FromZerolog(a.log).Error("cannot build the environment",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	env := release.CommandEnv(pl, name, "exec", release.WorkspaceEnv(pl, a.log))
@@ -578,7 +616,9 @@ func (a *App) plannedPackage(pl *plan.Plan, name string) (string, error) {
 func (a *App) staticEnv(subj Location) ([]string, error) {
 	static, err := a.declaredEnv(subj)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot build the environment")
+		logbridge.FromZerolog(a.log).Error("cannot build the environment",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	// No computed set to protect here, so StaticEnv is doing the expansion

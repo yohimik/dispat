@@ -13,11 +13,13 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // Run script error policies: what a failing package does to its dependents
@@ -96,7 +98,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 			msg = note
 		}
 		err := errors.New(msg)
-		a.log.Error().Err(err).Msg("unknown run script")
+		logbridge.FromZerolog(a.log).Error("unknown run script",
+			logger.Err(err),
+		)
 		return err
 	}
 	if err := a.reconcilePriorFirstRun(ctx); err != nil {
@@ -142,7 +146,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 				safe = firstRunSafeRetirementState
 			}
 			if finishErr := a.finishFirstRunIdentity(safe); finishErr != nil {
-				a.logError(finishErr).Msg(sweepIdentityRetainedLogText)
+				a.logError(sweepIdentityRetainedLogText, finishErr)
 				runErr = errors.Join(runErr, finishErr)
 			}
 		}()
@@ -178,7 +182,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		return err
 	}
 	if pl.IsFatal() {
-		a.log.Error().Msg("refusing to run: the repository cannot produce a correct plan")
+		logbridge.FromZerolog(a.log).Error("refusing to run: the repository cannot produce a correct plan")
 		return errors.New("no correct plan exists")
 	}
 	if err := identity.await(); err != nil {
@@ -197,7 +201,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	}
 	sel, covered, err := a.coveredSelection(ctx, pl, opts.Window)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot run the script")
+		logbridge.FromZerolog(a.log).Error("cannot run the script",
+			logger.Err(err),
+		)
 		return err
 	}
 
@@ -263,7 +269,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	if returnChannel != nil {
 		defer func() {
 			if closeErr := returnChannel.close(); closeErr != nil {
-				a.log.Warn().Err(closeErr).Msg(returnChannelCloseFailureLogText)
+				logbridge.FromZerolog(a.log).Warn(returnChannelCloseFailureLogText,
+					logger.Err(closeErr),
+				)
 			}
 		}()
 	}
@@ -299,7 +307,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 			if stopCompiledPicker != nil {
 				stopErr := stopCompiledPicker()
 				if stopErr != nil {
-					a.log.Error().Err(stopErr).Msg(sweepPickerUnsettledLogText)
+					logbridge.FromZerolog(a.log).Error(sweepPickerUnsettledLogText,
+						logger.Err(stopErr),
+					)
 				}
 			}
 		}()
@@ -340,10 +350,16 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	}
 	mergeErr := a.finishSweepDispatch(mergeCtx, coordinator, pl, rep, started)
 
-	a.log.Info().Str("script", name).Int("ran", rep.Ran).Int("failed", rep.Failed).
-		Int("skipped", rep.Skipped).Msg("run finished")
+	logbridge.FromZerolog(a.log).Info("run finished",
+		logger.Str("script", name),
+		logger.Int("ran", rep.Ran),
+		logger.Int("failed", rep.Failed),
+		logger.Int("skipped", rep.Skipped),
+	)
 	if drainErr != nil {
-		a.log.Warn().Err(drainErr).Msg("run interrupted")
+		logbridge.FromZerolog(a.log).Warn("run interrupted",
+			logger.Err(drainErr),
+		)
 		return drainErr
 	}
 	// A selection that is empty to begin with is a clean no-op: nothing
@@ -372,11 +388,15 @@ func (a *App) reportNothingResolved(name string, sel filter.Result, covered []st
 	if sel.IsActive() {
 		err := fmt.Errorf("no selected package defines script %q (selected: %s)",
 			name, strings.Join(covered, ", "))
-		a.log.Error().Err(err).Msg("nothing to run")
+		logbridge.FromZerolog(a.log).Error("nothing to run",
+			logger.Err(err),
+		)
 		return err
 	}
-	a.log.Info().Str("script", name).Strs("covered", covered).
-		Msg("script resolves in no covered package, nothing to do")
+	logbridge.FromZerolog(a.log).Info("script resolves in no covered package, nothing to do",
+		logger.Str("script", name),
+		logger.Strs("covered", covered),
+	)
 	return nil
 }
 
@@ -507,13 +527,17 @@ func (w *scriptWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 	// space was built.
 	cmds, ok := rel.Pkg.Space.Script(w.name)
 	if !ok {
-		w.app.log.Debug().Str("package", pkg).Str("space", rel.Pkg.Space.Name).
-			Msgf("package does not define script %q, skipping", w.name)
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(fmt.Sprintf("package does not define script %q, skipping", w.name),
+				logger.Str("package", pkg),
+				logger.Str("space", rel.Pkg.Space.Name),
+			)
+		}
 		return nil, nil
 	}
 	return func(ctx context.Context) error {
 		log := w.app.log.With().Str("package", pkg).Str("stage", w.stage()).Logger()
-		log.Info().Msg("run script started")
+		logbridge.FromZerolog(log).Info("run script started")
 		selection := runtimeSelection{runtime: rel.Pkg.Space.Runtime, overrides: rel.Pkg.Space.Runtimes, script: w.name, override: w.runtime}
 		runner := w.app.selectRunner(selection, w.runner)
 		seq := release.Sequence{Runner: runner, Dir: rel.Pkg.Dir, Stage: w.stage(),

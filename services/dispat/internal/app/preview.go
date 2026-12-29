@@ -11,8 +11,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // PreviewOptions selects what a preview covers and which record bodies it
@@ -79,12 +81,14 @@ func (a *App) Preview(ctx context.Context, opts PreviewOptions) (PreviewResult, 
 	}
 	a.printDiagnostics(pl)
 	if pl.IsFatal() {
-		a.log.Error().Msg("refusing to preview: the repository cannot produce a correct plan")
+		logbridge.FromZerolog(a.log).Error("refusing to preview: the repository cannot produce a correct plan")
 		return PreviewResult{}, errors.New("no correct plan exists")
 	}
 	sel, err := a.selectPackages(a.planWorkspace(pl), opts.Filter)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot preview")
+		logbridge.FromZerolog(a.log).Error("cannot preview",
+			logger.Err(err),
+		)
 		return PreviewResult{}, err
 	}
 
@@ -152,9 +156,15 @@ func (a *App) renderPreviewNotes(rel *plan.Release, opts PreviewOptions, notes p
 	if len(blocks) == 0 {
 		return notes.header
 	}
-	a.log.Trace().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).
-		Str("channel", rel.Channel).Bool("changelog", wantChangelog).Bool("github", wantGitHub).
-		Msg("preview rendered")
+	if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace("preview rendered",
+			logger.Str("package", rel.Pkg.Name),
+			logger.Str("tag", rel.TagName()),
+			logger.Str("channel", rel.Channel),
+			logger.Bool("changelog", wantChangelog),
+			logger.Bool("github", wantGitHub),
+		)
+	}
 	return notes.header + "\n" + strings.Join(blocks, "\n")
 }
 

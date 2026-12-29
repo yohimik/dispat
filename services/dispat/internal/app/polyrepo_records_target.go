@@ -8,6 +8,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // resolveRepositoryRecords resolves source coordinates once per repository.
@@ -42,7 +43,13 @@ func (a *App) resolveRepositoryRecords(ctx context.Context, pkgs []*model.Packag
 			remotes[r.Name] = raw
 		}
 		owner, repo := githubCoordinates(raw, p.GitHub.APIURL)
-		a.log.Debug().Str("repository", r.Name).Str("owner", owner).Str("repo", repo).Msg("resolved source record destination")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("resolved source record destination",
+				logger.Str("repository", r.Name),
+				logger.Str("owner", owner),
+				logger.Str("repo", repo),
+			)
+		}
 		if p.GitHub.Owner == "" && p.GitHub.Repo == "" {
 			p.GitHub.Owner, p.GitHub.Repo = owner, repo
 		}

@@ -10,8 +10,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/graph"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The package sweep: the one graph-ordered execution every command that covers
@@ -199,7 +201,12 @@ func (a *App) runSweep(ctx context.Context, pl *plan.Plan, covered []string,
 		// order is shorter than another, so a serial sweep keeps its order,
 		// and signed observers all start at once.
 		sched.StartLongestPathFirst()
-		a.log.Debug().Str("stage", work.stage()).Int(sweepBudgetLogKey, budget).Msg(sweepLongestChainFirstLogText)
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(sweepLongestChainFirstLogText,
+				logger.Str("stage", work.stage()),
+				logger.Int(sweepBudgetLogKey, budget),
+			)
+		}
 	}
 	// One class, one budget: a sweep reuses the executor's pump, build weights
 	// included, so a heavyweight package occupies the slots it is worth here
@@ -307,7 +314,9 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 	// stops the one in flight from resolving and running, the same check the
 	// release executor makes at the top of its own task.
 	if ctx.Err() != nil {
-		log.Debug().Msg("run cancelled: package not started")
+		if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("run cancelled: package not started")
+		}
 		return
 	}
 	// What this package would do is asked before the cascade runs, so a package
@@ -315,7 +324,7 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 	t, err := s.work.resolve(ctx, s.covered[pkg])
 	if err != nil {
 		res.failed = true
-		annotateError(log.Error().Err(err), err).Msg("package failed")
+		logAppError(log, "package failed", err)
 		return
 	}
 	res.defined = t != nil
@@ -338,8 +347,9 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 				}
 			}
 			res.skipped, res.blockedBy = true, blocker
-			log.Warn().Str("blockedBy", blocker).
-				Msg("package skipped: a dependency failed or was skipped")
+			logbridge.FromZerolog(log).Warn("package skipped: a dependency failed or was skipped",
+				logger.Str("blockedBy", blocker),
+			)
 			return
 		}
 	}
@@ -356,7 +366,7 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 		}, s.slotWait)
 		if slotErr != nil {
 			res.failed = sweepTaskFailedState
-			annotateError(log.Error().Err(slotErr), slotErr).Msg(sweepCapacityUnavailableLogText)
+			logAppError(log, sweepCapacityUnavailableLogText, slotErr)
 			return
 		}
 	}
@@ -391,7 +401,7 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 		// A failure that names itself says so on the line: a script that
 		// exited non-zero carries nothing and is logged as it always was, and
 		// a task a node could not run carries its code, its class and the node.
-		annotateError(log.Error().Err(err), err).Msg("package failed")
+		logAppError(log, "package failed", err)
 		return
 	}
 	res.ran = true

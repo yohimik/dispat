@@ -28,8 +28,10 @@ import (
 	"fmt"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // resolvePreparedProviders answers, for one provider this run does not
@@ -78,12 +80,16 @@ func (a *App) resolvePreparedProviders(pl *plan.Plan) func(string) (*execution.P
 // claim being made.
 func (a *App) reportPreparedProviders(coordinator *execution.Coordinator) {
 	for _, record := range coordinator.PreparedRecords() {
-		event := a.log.Info().Str("package", record.Package).Str("task", record.Task).
-			Str("computation", record.Computation).Str("outputs", record.Outputs).
-			Str("publication", record.Publication)
-		if record.Node != "" && record.Node != a.sender.Node {
-			event = event.Str("worker", record.Node)
+		fields := []logger.Field{
+			logger.Str("package", record.Package),
+			logger.Str("task", record.Task),
+			logger.Str("computation", record.Computation),
+			logger.Str("outputs", record.Outputs),
+			logger.Str("publication", record.Publication),
 		}
-		event.Msg("provider prepared, not released")
+		if record.Node != "" && record.Node != a.sender.Node {
+			fields = append(fields, logger.Str("worker", record.Node))
+		}
+		logbridge.FromZerolog(a.log).Info("provider prepared, not released", fields...)
 	}
 }

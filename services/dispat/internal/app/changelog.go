@@ -6,8 +6,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // ChangelogOptions selects what Changelog covers and how it writes. The
@@ -80,7 +82,9 @@ func (o AuthorOptions) apply(f model.RecordFormat) model.RecordFormat {
 // here.
 func (a *App) Changelog(ctx context.Context, opts ChangelogOptions) error {
 	if err := opts.Authors.validate(); err != nil {
-		a.log.Error().Err(err).Msg("cannot write the changelog")
+		logbridge.FromZerolog(a.log).Error("cannot write the changelog",
+			logger.Err(err),
+		)
 		return err
 	}
 	env, err := a.wireStep(&opts.Window)
@@ -96,7 +100,9 @@ func (a *App) Changelog(ctx context.Context, opts ChangelogOptions) error {
 	}
 	covered, err := a.coveredPackages(ctx, pl, opts.Window)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot write the changelog")
+		logbridge.FromZerolog(a.log).Error("cannot write the changelog",
+			logger.Err(err),
+		)
 		return err
 	}
 	_, err = a.sweepStep(ctx, pl, covered, &changelogWork{app: a, opts: opts}, opts.OnError, "changelog")
@@ -151,8 +157,10 @@ func (w *changelogWork) resolve(_ context.Context, rel *plan.Release) (task, err
 			return config.WithDiagnostic(plan.CodeRecordFailed, fmt.Errorf("changelog write failed: %w", err))
 		}
 		if written { // RecordEntry logged the W226 skip itself otherwise
-			w.app.log.Info().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).
-				Msg("changelog written")
+			logbridge.FromZerolog(w.app.log).Info("changelog written",
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("tag", rel.TagName()),
+			)
 		}
 		return nil
 	}, nil

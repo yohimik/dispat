@@ -8,8 +8,10 @@ import (
 	"github.com/yohimik/dispat/pkg/ccme"
 
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The step commands' run wiring. A step command invoked from inside a running
@@ -133,8 +135,10 @@ func (e *runEnv) readReleasing() {
 func (a *App) wireStep(w *WindowOptions) (*runEnv, error) {
 	env, err := stepRunEnv()
 	if err != nil {
-		a.log.Error().Err(err).Str("code", plan.CodeStepUnalignable).
-			Msg("step invoked inside a run it cannot honor")
+		logbridge.FromZerolog(a.log).Error("step invoked inside a run it cannot honor",
+			logger.Err(err),
+			logger.Str("code", plan.CodeStepUnalignable),
+		)
 		return nil, err
 	}
 	if env == nil {
@@ -144,8 +148,13 @@ func (a *App) wireStep(w *WindowOptions) (*runEnv, error) {
 	if len(w.Filter.Packages)+len(w.Filter.Spaces)+len(w.Filter.Groups) == 0 {
 		w.Filter.Packages = []string{env.pkg}
 	}
-	a.log.Debug().Str("package", env.pkg).Str("tag", env.tag).
-		Str("version", env.next.String()).Msg("step wired to the run's environment")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("step wired to the run's environment",
+			logger.Str("package", env.pkg),
+			logger.Str("tag", env.tag),
+			logger.Str("version", env.next.String()),
+		)
+	}
 	return env, nil
 }
 
@@ -165,7 +174,11 @@ func (a *App) maskRunTags(env *runEnv) {
 	}
 	pkgs, err := a.packages()
 	if err != nil {
-		a.log.Debug().Err(err).Msg("cannot resolve packages to mask the run's tags")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("cannot resolve packages to mask the run's tags",
+				logger.Err(err),
+			)
+		}
 		return
 	}
 	byName := make(map[string]*model.Package, len(pkgs))
@@ -176,14 +189,22 @@ func (a *App) maskRunTags(env *runEnv) {
 		mask := func(packageName, tag string) {
 			p := byName[globx.Fold(packageName)]
 			if p == nil {
-				a.log.Debug().Str("package", packageName).Str("tag", tag).
-					Msg("cannot resolve package owner to mask the run's tag")
+				if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug("cannot resolve package owner to mask the run's tag",
+						logger.Str("package", packageName),
+						logger.Str("tag", tag),
+					)
+				}
 				return
 			}
 			repository := a.workspace.RepositoryForPackage(p)
 			if repository == nil {
-				a.log.Debug().Str("package", packageName).Str("tag", tag).
-					Msg("cannot resolve repository owner to mask the run's tag")
+				if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug("cannot resolve repository owner to mask the run's tag",
+						logger.Str("package", packageName),
+						logger.Str("tag", tag),
+					)
+				}
 				return
 			}
 			if a.ignoreTagsByRepository == nil {
@@ -222,21 +243,30 @@ func (a *App) alignStep(pl *plan.Plan, env *runEnv) error {
 	rel := pl.Releases[env.pkg]
 	if rel == nil || !rel.IsReleasing() {
 		err := fmt.Errorf("the run releases %s, but the step's own plan does not", env.pkg)
-		a.log.Error().Err(err).Str("code", plan.CodeStepUnalignable).Str("package", env.pkg).
-			Msg("step cannot align to the run, nothing written")
+		logbridge.FromZerolog(a.log).Error("step cannot align to the run, nothing written",
+			logger.Err(err),
+			logger.Str("code", plan.CodeStepUnalignable),
+			logger.Str("package", env.pkg),
+		)
 		return err
 	}
 	if rel.Next.String() != env.next.String() {
-		a.log.Warn().Str("code", plan.CodeStepAligned).Str("package", env.pkg).
-			Str("stepPlanned", rel.Next.String()).Str("run", env.next.String()).
-			Msg("step plan drifted from the run, aligned to the environment")
+		logbridge.FromZerolog(a.log).Warn("step plan drifted from the run, aligned to the environment",
+			logger.Str("code", plan.CodeStepAligned),
+			logger.Str("package", env.pkg),
+			logger.Str("stepPlanned", rel.Next.String()),
+			logger.Str("run", env.next.String()),
+		)
 		rel.Next = env.next
 		rel.Channel = channelOfVersion(env.next)
 	}
 	if rel.TagName() != env.tag {
 		err := fmt.Errorf("the aligned version renders tag %q where the run created %q", rel.TagName(), env.tag)
-		a.log.Error().Err(err).Str("code", plan.CodeStepUnalignable).Str("package", env.pkg).
-			Msg("step cannot align to the run, nothing written")
+		logbridge.FromZerolog(a.log).Error("step cannot align to the run, nothing written",
+			logger.Err(err),
+			logger.Str("code", plan.CodeStepUnalignable),
+			logger.Str("package", env.pkg),
+		)
 		return err
 	}
 	if env.updatesListed && !sameUpdates(rel.Updates, env.updates) {
@@ -245,9 +275,12 @@ func (a *App) alignStep(pl *plan.Plan, env *runEnv) error {
 		// baseline would misstate them — a provider dropped as "already
 		// released", or a groupmate reported one step past where the run
 		// put it.
-		a.log.Warn().Str("code", plan.CodeStepAligned).Str("package", env.pkg).
-			Str("stepPlanned", renderUpdates(rel.Updates)).Str("run", renderUpdates(env.updates)).
-			Msg("step plan's dependency updates drifted from the run, aligned to the environment")
+		logbridge.FromZerolog(a.log).Warn("step plan's dependency updates drifted from the run, aligned to the environment",
+			logger.Str("code", plan.CodeStepAligned),
+			logger.Str("package", env.pkg),
+			logger.Str("stepPlanned", renderUpdates(rel.Updates)),
+			logger.Str("run", renderUpdates(env.updates)),
+		)
 		rel.Updates = env.updates
 	}
 	return nil

@@ -19,8 +19,10 @@ import (
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // derives reports that this invocation asks for anything the manifests decide,
@@ -87,9 +89,14 @@ func (w *writerWork) provider(rel *plan.Release, m scanner.Manifest, d scanner.D
 		return "" // not a package of this workspace
 	}
 	if w.onlyUpdated && !updating(w.pl, provider) {
-		w.app.log.Debug().Str("package", rel.Pkg.Name).Str("manifest", m.Path).
-			Str("dependency", d.Name).Str("provider", provider).
-			Msg("derived edit dropped: this run does not update the provider")
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("derived edit dropped: this run does not update the provider",
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("manifest", m.Path),
+				logger.Str("dependency", d.Name),
+				logger.Str("provider", provider),
+			)
+		}
 		return ""
 	}
 	return provider
@@ -123,16 +130,26 @@ func (w *writerWork) derivedEdit(rel *plan.Release, m scanner.Manifest, d scanne
 		// A versioning "none" provider is never released and has no version to
 		// derive a range from, exactly as in auto-versioning. Linking its
 		// folder is a different request and stays available.
-		w.app.log.Debug().Str("package", rel.Pkg.Name).Str("manifest", m.Path).
-			Str("dependency", d.Name).Str("provider", provider).
-			Msg("derived edit dropped: the provider is never released and has no version")
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("derived edit dropped: the provider is never released and has no version",
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("manifest", m.Path),
+				logger.Str("dependency", d.Name),
+				logger.Str("provider", provider),
+			)
+		}
 		return writer.Edit{}, false
 	}
 	next := release.RangeText(w.rangePolicy, plannedVersion(w.pl.Releases[provider]), m.Ecosystem)
 	if next == d.Range {
-		w.app.log.Debug().Str("package", rel.Pkg.Name).Str("manifest", m.Path).
-			Str("dependency", d.Name).Str("range", d.Range).
-			Msg("derived edit dropped: the range already reads this way")
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("derived edit dropped: the range already reads this way",
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("manifest", m.Path),
+				logger.Str("dependency", d.Name),
+				logger.Str("range", d.Range),
+			)
+		}
 		return writer.Edit{}, false
 	}
 	return writer.Edit{Name: d.Name, Kind: d.Kind, Range: next}, true
@@ -174,8 +191,10 @@ func (w *writerWork) linkableFormat(pkg string, m scanner.Manifest) bool {
 	w.npmWarned[pkg] = true
 	w.mu.Unlock()
 	if !warned {
-		w.app.log.Warn().Str("package", pkg).Str("manifest", m.Path).
-			Msg("derived links skip package.json: npm refuses an override for a direct dependency unless the specs match exactly")
+		logbridge.FromZerolog(w.app.log).Warn("derived links skip package.json: npm refuses an override for a direct dependency unless the specs match exactly",
+			logger.Str("package", pkg),
+			logger.Str("manifest", m.Path),
+		)
 	}
 	return false
 }

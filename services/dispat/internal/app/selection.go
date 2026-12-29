@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The one selection path. Every command that can be pointed at a subset of the
@@ -59,8 +61,12 @@ func (a *App) spacePaths() map[string][]string {
 			absolute := absDir(filepath.Join(root, filepath.FromSlash(path)))
 			rel, err := filepath.Rel(base, absolute)
 			if err != nil {
-				a.log.Warn().Err(err).Str("space", name).Str("path", absolute).Str("root", base).
-					Msg("space folder cannot be named from the workspace root, so --space does not reach it")
+				logbridge.FromZerolog(a.log).Warn("space folder cannot be named from the workspace root, so --space does not reach it",
+					logger.Err(err),
+					logger.Str("space", name),
+					logger.Str("path", absolute),
+					logger.Str("root", base),
+				)
 				continue
 			}
 			paths[key] = append(paths[key], filepath.ToSlash(rel))
@@ -125,42 +131,57 @@ func (a *App) groupNames() []string {
 func (a *App) narrow(pl *plan.Plan, f filter.Filter) (plan.Narrowing, error) {
 	sel, err := a.selectPackages(a.planWorkspace(pl), f)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot narrow the release")
+		logbridge.FromZerolog(a.log).Error("cannot narrow the release",
+			logger.Err(err),
+		)
 		return plan.Narrowing{}, err
 	}
 	if !sel.IsActive() {
 		return plan.Narrowing{}, nil
 	}
 	n := pl.Narrow(sel.Names)
-	a.log.Info().Str("selection", sel.Description).Strs("releasing", n.Release).
-		Msg("release narrowed to the selection")
-	if a.log.Trace().Enabled() {
+	logbridge.FromZerolog(a.log).Info("release narrowed to the selection",
+		logger.Str("selection", sel.Description),
+		logger.Strs("releasing", n.Release),
+	)
+	if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
 		for _, w := range n.Withheld {
-			a.log.Trace().Str("package", w.Pkg).Strs("waitingFor", w.Waiting).
-				Msg("plan: narrowing withheld a package")
+			log.Trace("plan: narrowing withheld a package",
+				logger.Str("package", w.Pkg),
+				logger.Strs("waitingFor", w.Waiting),
+			)
 		}
 		for _, g := range n.Split {
-			a.log.Trace().Str("group", g.Name).Strs("releasing", g.Releasing).
-				Strs("leftBehind", g.LeftBehind).Msg("plan: narrowing split a group")
+			log.Trace("plan: narrowing split a group",
+				logger.Str("group", g.Name),
+				logger.Strs("releasing", g.Releasing),
+				logger.Strs("leftBehind", g.LeftBehind),
+			)
 		}
 	}
 	// A selected none package vanishes from the narrowed plan by design;
 	// saying why beats a silent drop when someone names one directly.
 	for _, name := range sel.Names {
 		if rel := pl.Releases[name]; rel != nil && !rel.IsReleasable() {
-			a.log.Info().Str("package", name).
-				Msg("package has versioning \"none\" and is never released")
+			logbridge.FromZerolog(a.log).Info("package has versioning \"none\" and is never released",
+				logger.Str("package", name),
+			)
 		}
 	}
 	for _, w := range n.Withheld {
-		a.log.Warn().Str("code", plan.CodeSelectionWithheld).Str("package", w.Pkg).
-			Strs("waitingFor", w.Waiting).
-			Msg("selected package cannot be released before its providers, leaving it for the next run")
+		logbridge.FromZerolog(a.log).Warn("selected package cannot be released before its providers, leaving it for the next run",
+			logger.Str("code", plan.CodeSelectionWithheld),
+			logger.Str("package", w.Pkg),
+			logger.Strs("waitingFor", w.Waiting),
+		)
 	}
 	for _, g := range n.Split {
-		a.log.Warn().Str("code", plan.CodeSelectionSplit).Str("group", g.Name).
-			Strs("releasing", g.Releasing).Strs("leftBehind", g.LeftBehind).
-			Msg("selection releases part of a versioning group; the rest catches up on the next run")
+		logbridge.FromZerolog(a.log).Warn("selection releases part of a versioning group; the rest catches up on the next run",
+			logger.Str("code", plan.CodeSelectionSplit),
+			logger.Str("group", g.Name),
+			logger.Strs("releasing", g.Releasing),
+			logger.Strs("leftBehind", g.LeftBehind),
+		)
 	}
 	return n, nil
 }
@@ -249,8 +270,11 @@ func (a *App) windowPackages(ctx context.Context, pl *plan.Plan, opts WindowOpti
 			continue
 		}
 		if !rel.IsReleasing() {
-			a.log.Debug().Str("package", name).
-				Msg("changed package joins the window without releasing (versioning: none)")
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("changed package joins the window without releasing (versioning: none)",
+					logger.Str("package", name),
+				)
+			}
 		}
 		window = append(window, name)
 	}
@@ -276,7 +300,9 @@ func (a *App) reportUncovered(sel filter.Result, covered []string, msg string) {
 	}
 	for _, name := range sel.Names {
 		if !kept[name] {
-			a.log.Info().Str("package", name).Msg(msg)
+			logbridge.FromZerolog(a.log).Info(msg,
+				logger.Str("package", name),
+			)
 		}
 	}
 }
@@ -445,8 +471,12 @@ func (a *App) selectPackages(ws filter.Workspace, f filter.Filter) (filter.Resul
 		return filter.Result{}, err
 	}
 	if res.IsActive() {
-		a.log.Debug().Str("selection", res.Description).Strs("packages", res.Names).
-			Msg("selection narrowed")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("selection narrowed",
+				logger.Str("selection", res.Description),
+				logger.Strs("packages", res.Names),
+			)
+		}
 	}
 	return res, nil
 }

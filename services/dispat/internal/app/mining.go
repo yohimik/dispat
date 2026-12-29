@@ -9,8 +9,10 @@ import (
 
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 func (a *App) mine(ctx context.Context, session *mining.Session, pl *plan.Plan, rel *plan.Release, selection runtimeSelection, commands []string, args ...string) (bool, error) {
@@ -53,7 +55,9 @@ func (a *App) mine(ctx context.Context, session *mining.Session, pl *plan.Plan, 
 	}
 	err := session.Execute(ctx, t)
 	if session.IsLocalFallback(*policy, err) {
-		a.log.Warn().Str("task", t.Name).Msg("no eligible miner claimed the assignment, falling back to the configured local runtime")
+		logbridge.FromZerolog(a.log).Warn("no eligible miner claimed the assignment, falling back to the configured local runtime",
+			logger.Str("task", t.Name),
+		)
 		return false, nil
 	}
 	return true, err

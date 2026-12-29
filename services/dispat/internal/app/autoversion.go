@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // AutoVersionOptions selects what AutoVersion covers and the policy it runs
@@ -77,7 +79,9 @@ func (a *App) AutoVersion(ctx context.Context, opts AutoVersionOptions) error {
 	}
 	covered, err := a.coveredPackages(ctx, pl, opts.Window)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot auto-version")
+		logbridge.FromZerolog(a.log).Error("cannot auto-version",
+			logger.Err(err),
+		)
 		return err
 	}
 
@@ -109,8 +113,11 @@ func (w *autoVersionWork) resolve(_ context.Context, rel *plan.Release) (task, e
 	}
 	av := w.policy(rel)
 	if av == nil {
-		w.app.log.Debug().Str("package", rel.Pkg.Name).
-			Msg("space has no autoVersion block, nothing to reconcile")
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("space has no autoVersion block, nothing to reconcile",
+				logger.Str("package", rel.Pkg.Name),
+			)
+		}
 		return nil, nil
 	}
 	return func(ctx context.Context) error {
@@ -131,8 +138,11 @@ func (w *autoVersionWork) needSyncLock(pl *plan.Plan, covered []string) []string
 			continue
 		}
 		if !w.versioner.IsChanged(name) && av.IsReconciling() {
-			w.app.log.Debug().Str("package", name).
-				Msg("syncLock: nothing was reconciled, nothing to regenerate")
+			if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("syncLock: nothing was reconciled, nothing to regenerate",
+					logger.Str("package", name),
+				)
+			}
 			continue
 		}
 		out = append(out, name)

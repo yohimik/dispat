@@ -20,6 +20,8 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -124,7 +126,9 @@ func (a *App) refuseStaleFleet(ctx context.Context) error {
 	}
 	stale, unverified := a.newWorkspaceRecorder().staleParticipants(ctx)
 	for _, err := range unverified {
-		a.log.Warn().Err(err).Msg(unverifiedFleetMessage)
+		logbridge.FromZerolog(a.log).Warn(unverifiedFleetMessage,
+			logger.Err(err),
+		)
 	}
 	if len(stale) == 0 {
 		return nil
@@ -135,6 +139,9 @@ func (a *App) refuseStaleFleet(ctx context.Context) error {
 	}
 	// Each stale link's own error carries the remedy sentence.
 	err := joinStale(stale)
-	a.log.Error().Err(err).Strs("repositories", names).Msg(staleFleetLogMessage)
+	logbridge.FromZerolog(a.log).Error(staleFleetLogMessage,
+		logger.Err(err),
+		logger.Strs("repositories", names),
+	)
 	return fmt.Errorf("%s: %w", staleFleetLogMessage, err)
 }

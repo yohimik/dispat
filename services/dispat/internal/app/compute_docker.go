@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -36,7 +38,9 @@ type imageResolver func(context.Context, string) (string, error)
 func (a *App) ComputeDocker(ctx context.Context, cfgPath string, opts ComputeOptions) (int, error) {
 	count, err := a.computeDocker(ctx, cfgPath, opts, script.ResolveDockerImage)
 	if err != nil {
-		a.log.Error().Err(err).Msg(dockerComputeError)
+		logbridge.FromZerolog(a.log).Error(dockerComputeError,
+			logger.Err(err),
+		)
 	}
 	return count, err
 }

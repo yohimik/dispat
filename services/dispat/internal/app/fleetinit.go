@@ -34,6 +34,8 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -114,7 +116,9 @@ func (s *fleetInitState) isReady(name string, round int) bool {
 func (a *App) InitFleetLinks(ctx context.Context, cfgPath string, out io.Writer) error {
 	if !a.workspace.IsLinked() {
 		err := errors.New(fleetInitNotLinkedErrorText)
-		a.log.Error().Err(err).Msg("cannot initialize fleet links")
+		logbridge.FromZerolog(a.log).Error("cannot initialize fleet links",
+			logger.Err(err),
+		)
 		return err
 	}
 	entry := a.workspace.EntryRepository()
@@ -124,12 +128,16 @@ func (a *App) InitFleetLinks(ctx context.Context, cfgPath string, out io.Writer)
 	for round := 0; ; round++ {
 		if round >= limit {
 			err := fmt.Errorf(fleetInitLimitErrorFormat, limit, config.FleetLinksInitCommand)
-			a.log.Error().Err(err).Msg("cannot initialize fleet links")
+			logbridge.FromZerolog(a.log).Error("cannot initialize fleet links",
+				logger.Err(err),
+			)
 			return err
 		}
 		changed, pending, err := a.initFleetRound(ctx, state, round, out)
 		if err != nil {
-			a.log.Error().Err(err).Msg("cannot initialize fleet links")
+			logbridge.FromZerolog(a.log).Error("cannot initialize fleet links",
+				logger.Err(err),
+			)
 			return err
 		}
 		if !pending {
@@ -141,7 +149,9 @@ func (a *App) InitFleetLinks(ctx context.Context, cfgPath string, out io.Writer)
 		fresh, err := config.ComposeWorkspaceForRepair(ctx, a.cfg, cfgPath, a.root, nil, nil, nil)
 		if err != nil {
 			wrapped := fmt.Errorf("reading the fleet again after initializing its links: %w", err)
-			a.log.Error().Err(wrapped).Msg("cannot initialize fleet links")
+			logbridge.FromZerolog(a.log).Error("cannot initialize fleet links",
+				logger.Err(wrapped),
+			)
 			return wrapped
 		}
 		if fresh == nil {
@@ -150,8 +160,11 @@ func (a *App) InitFleetLinks(ctx context.Context, cfgPath string, out io.Writer)
 		a.workspace = fresh
 	}
 	for _, finding := range a.workspace.LinkFindings() {
-		a.log.Warn().Str("code", finding.Code).Str("repository", finding.Repository).Str("peer", finding.Peer).
-			Msg(finding.Message)
+		logbridge.FromZerolog(a.log).Warn(finding.Message,
+			logger.Str("code", finding.Code),
+			logger.Str("repository", finding.Repository),
+			logger.Str("peer", finding.Peer),
+		)
 	}
 	fmt.Fprintf(out, "fleet links at their branch tips: %d initialized, %d updated, %d already current\n",
 		state.counts.initialized, state.counts.updated, state.counts.current)
@@ -213,7 +226,12 @@ func (a *App) bringLinkToTip(ctx context.Context, repository *config.Repository,
 	}
 	path := repository.GitlinkPath
 	git := &gitx.LocalGitx{Dir: repository.Root, Log: a.log}
-	a.log.Trace().Str("repository", repository.Name).Str("path", path).Msg("checking a fleet link before moving it")
+	if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace("checking a fleet link before moving it",
+			logger.Str("repository", repository.Name),
+			logger.Str("path", path),
+		)
+	}
 	dirty, err := git.UncommittedPaths(ctx)
 	if err != nil {
 		return false, fmt.Errorf(fleetInitReadErrorFormat, repository.Name, repository.Root, err)
@@ -249,13 +267,21 @@ func (a *App) bringLinkToTip(ctx context.Context, repository *config.Repository,
 		return false, fmt.Errorf(fleetInitMoveErrorFormat, linker.Name, path, err)
 	}
 	if after == before {
-		a.log.Debug().Str("repository", repository.Name).Str("revision", after).Msg("the fleet link is at its branch tip")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the fleet link is at its branch tip",
+				logger.Str("repository", repository.Name),
+				logger.Str("revision", after),
+			)
+		}
 		fmt.Fprintf(out, "current %s %s %s\n", linker.Name, path, shortFleetRevision(after))
 		counts.current++
 		return false, nil
 	}
-	a.log.Info().Str("repository", repository.Name).Str("from", before).Str("to", after).
-		Msg("moved the fleet link to its branch tip")
+	logbridge.FromZerolog(a.log).Info("moved the fleet link to its branch tip",
+		logger.Str("repository", repository.Name),
+		logger.Str("from", before),
+		logger.Str("to", after),
+	)
 	fmt.Fprintf(out, "updated %s %s %s -> %s\n", linker.Name, path, shortFleetRevision(before), shortFleetRevision(after))
 	counts.updated++
 	return true, nil
@@ -283,8 +309,11 @@ func (a *App) createFleetLink(ctx context.Context, state *fleetInitState, missin
 	if err := git.InitSubmodule(ctx, missing.path); err != nil {
 		return fmt.Errorf(fleetInitCreateErrorFormat, owner.Name, missing.path, err)
 	}
-	a.log.Info().Str("repository", owner.Name).Str("peer", missing.peer).Str("path", missing.path).
-		Msg("initialized the fleet link at its branch tip")
+	logbridge.FromZerolog(a.log).Info("initialized the fleet link at its branch tip",
+		logger.Str("repository", owner.Name),
+		logger.Str("peer", missing.peer),
+		logger.Str("path", missing.path),
+	)
 	fmt.Fprintf(out, "initialized %s %s\n", owner.Name, missing.path)
 	state.counts.initialized++
 	return nil
@@ -327,8 +356,13 @@ func (a *App) checkoutFleetBranch(ctx context.Context, repository *config.Reposi
 	if err := git.CheckoutDetached(ctx, tip); err != nil {
 		return false, fmt.Errorf(fleetInitMoveErrorFormat, repository.Linker, repository.GitlinkPath, err)
 	}
-	a.log.Debug().Str("repository", repository.Name).Str("branch", branch).Str("revision", tip).
-		Msg("checked the fleet link out at the tip of the branch the fleet states for it")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("checked the fleet link out at the tip of the branch the fleet states for it",
+			logger.Str("repository", repository.Name),
+			logger.Str("branch", branch),
+			logger.Str("revision", tip),
+		)
+	}
 	return true, nil
 }
 

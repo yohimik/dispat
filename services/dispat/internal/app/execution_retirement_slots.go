@@ -10,6 +10,8 @@ import (
 	"reflect"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -70,11 +72,17 @@ func (a *App) disposeRetirementSlots(ctx context.Context, q retirementSlotQuery)
 		if err := slots.DisposeRetirementLease(ctx, execution.NodeSlotRetirementDisposition{
 			Lease: lease, Claim: claimOID, Evidence: evidence,
 		}); err != nil {
-			a.log.Error().Str(execution.ChoreographyTaskLogField, lease.Intent.Task).Err(err).Msg(retirementSlotWriteFailure)
+			logbridge.FromZerolog(a.log).Error(retirementSlotWriteFailure,
+				logger.Str(execution.ChoreographyTaskLogField, lease.Intent.Task),
+				logger.Err(err),
+			)
 			return err
 		}
-		a.log.Info().Str(execution.ChoreographyRunLogField, q.identity.Run).
-			Str(execution.ChoreographyTaskLogField, lease.Intent.Task).Str("lease", lease.ID).Msg(retirementSlotDispositionLog)
+		logbridge.FromZerolog(a.log).Info(retirementSlotDispositionLog,
+			logger.Str(execution.ChoreographyRunLogField, q.identity.Run),
+			logger.Str(execution.ChoreographyTaskLogField, lease.Intent.Task),
+			logger.Str("lease", lease.ID),
+		)
 		return nil
 	}
 	if err := worker.RecoverHeldNodeSlotsForRetirement(ctx, q.identity.Run, dispose); err != nil {

@@ -25,7 +25,9 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // checkSweepPlacements refuses a sweep that names a task only a worker may run
@@ -50,7 +52,7 @@ func (a *App) checkSweepPlacements(work *scriptWork, covered []string) error {
 			"%s states runOnly %q for its build stage and this invocation has no worker link: "+
 				"its %s task may only run on a worker, and there is none to run it on",
 			rel.Pkg.Name, space.RunOnly.ResolveBuild(), work.stage())
-		a.logError(err).Str("script", work.name).Msg("cannot run the script")
+		a.logError("cannot run the script", err, logger.Str("script", work.name))
 		return err
 	}
 	return nil
@@ -255,7 +257,7 @@ func (w *scriptWork) resolvePlatforms(covered []string) []execution.PackagePlatf
 // reportSweepRefusal writes a sweep's preflight refusal where it is decided,
 // with the code, the class and the work it is about already on it.
 func (a *App) reportSweepRefusal(err error) error {
-	a.logError(err).Msg("cannot dispatch this sweep")
+	a.logError("cannot dispatch this sweep", err)
 	return err
 }
 
@@ -275,10 +277,12 @@ func (a *App) finishSweepDispatch(ctx context.Context, coordinator *execution.Co
 	if ctx.Err() == nil {
 		mergeErr = coordinator.MergeSweepOutputs(ctx)
 		if mergeErr != nil {
-			a.logError(mergeErr).Msg("run outputs could not be merged")
+			a.logError("run outputs could not be merged", mergeErr)
 		}
 	} else {
-		a.log.Warn().Str("run", a.runID).Msg("run outputs not merged: the sweep was interrupted")
+		logbridge.FromZerolog(a.log).Warn("run outputs not merged: the sweep was interrupted",
+			logger.Str("run", a.runID),
+		)
 	}
 	execution.RunSummary{
 		Run:              a.runID,

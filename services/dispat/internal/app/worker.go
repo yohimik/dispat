@@ -28,6 +28,8 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // WorkerOptions are the invocation's own settings, as opposed to the node's
@@ -113,7 +115,10 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 		return a.refuseToServe(err)
 	}
 	if state.LockFallback != nil {
-		a.log.Warn().Err(state.LockFallback).Str("dir", state.Dir).Msg(workerStateLockFallbackLogMessage)
+		logbridge.FromZerolog(a.log).Warn(workerStateLockFallbackLogMessage,
+			logger.Err(state.LockFallback),
+			logger.Str("dir", state.Dir),
+		)
 	}
 	// The lock is this node's claim on its own folder, so giving it back is
 	// reported rather than dropped: a lock left behind is taken over by the
@@ -121,7 +126,9 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 	// A lock another process has written since is left for that process.
 	defer func() {
 		if err := release(); err != nil {
-			a.log.Warn().Err(err).Msg("the worker state lock was not released")
+			logbridge.FromZerolog(a.log).Warn("the worker state lock was not released",
+				logger.Err(err),
+			)
 		}
 	}()
 	seen, err := execution.LoadSeenSet(state.Seen, time.Now())
@@ -238,8 +245,12 @@ func (a *App) resolveWorkerEndpoint(ctx context.Context, settings *config.Execut
 	}, remote); err != nil {
 		return "", err
 	}
-	a.log.Debug().Str("remote", gitx.RedactEndpoint(name)).Str("endpoint", gitx.RedactEndpoint(url)).
-		Msg("the worker reads its work from the repository it runs in")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("the worker reads its work from the repository it runs in",
+			logger.Str("remote", gitx.RedactEndpoint(name)),
+			logger.Str("endpoint", gitx.RedactEndpoint(url)),
+		)
+	}
 	return url, nil
 }
 
@@ -247,7 +258,7 @@ func (a *App) resolveWorkerEndpoint(ctx context.Context, settings *config.Execut
 // caller to return, exactly as the release path's own refusals are reported
 // where they are decided.
 func (a *App) refuseToServe(err error) error {
-	a.logError(err).Msg("cannot serve tasks")
+	a.logError("cannot serve tasks", err)
 	return err
 }
 

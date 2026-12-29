@@ -23,8 +23,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -116,8 +118,12 @@ func (w *workspaceRecorder) RecordDurably(ctx context.Context, rel *plan.Release
 	defer r.mu.Unlock()
 	ledger := w.receiptLedger(r, r.expectedHead)
 	if receipt, isHeld := ledger.findHeld(rel.TagName()); isHeld {
-		r.git.Log.Debug().Str("package", rel.Pkg.Name).Str("tag", receipt.Tag).
-			Msg("the publication receipt of an earlier run stands for this release")
+		if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the publication receipt of an earlier run stands for this release",
+				logger.Str("package", rel.Pkg.Name),
+				logger.Str("tag", receipt.Tag),
+			)
+		}
 		return nil
 	}
 	unlock, err := gitx.AcquireMutations(ctx, r.git)
@@ -139,8 +145,11 @@ func (w *workspaceRecorder) RecordDurably(ctx context.Context, rel *plan.Release
 		return fmt.Errorf(fleetReceiptHeldElsewhereErrorFormat, release.ErrTagAtOtherCommit, r.repo.Name,
 			rel.TagName(), gitx.RedactURL(r.remote()), outcome.Commit)
 	}
-	r.git.Log.Info().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).
-		Str("remote", gitx.RedactURL(r.remote())).Msg(fleetReceiptPushedLogText)
+	logbridge.FromZerolog(r.git.Log).Info(fleetReceiptPushedLogText,
+		logger.Str("package", rel.Pkg.Name),
+		logger.Str("tag", rel.TagName()),
+		logger.Str("remote", gitx.RedactURL(r.remote())),
+	)
 	return nil
 }
 
@@ -214,7 +223,11 @@ func (w *workspaceRecorder) pushRecord(ctx context.Context, r *repositoryRecord,
 		if readErr != nil || stored != "" {
 			return errors.Join(err, readErr)
 		}
-		r.git.Log.Debug().Str("tag", receipt.Tag).Msg("the receipt is gone from the remote already; pushing the record alone")
+		if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the receipt is gone from the remote already; pushing the record alone",
+				logger.Str("tag", receipt.Tag),
+			)
+		}
 		err = r.git.PushRelease(ctx, r.remote(), branch, tags, moving)
 	}
 	if err != nil {
@@ -231,12 +244,22 @@ func (w *workspaceRecorder) pushRecord(ctx context.Context, r *repositoryRecord,
 func (w *workspaceRecorder) dropSettledReceipt(ctx context.Context, r *repositoryRecord, receipt gitx.Receipt) {
 	w.findLedger(r.repo.Name).take(receipt.Tag)
 	if err := r.git.DeleteReceipt(ctx, "", receipt); err != nil {
-		r.git.Log.Warn().Err(err).Str("tag", receipt.Tag).Msg(fleetReceiptLocalRemovalFailureLogText)
+		logbridge.FromZerolog(r.git.Log).Warn(fleetReceiptLocalRemovalFailureLogText,
+			logger.Err(err),
+			logger.Str("tag", receipt.Tag),
+		)
 	}
 	if err := r.git.DeletePreparedRelease(ctx, receipt.Tag); err != nil {
-		r.git.Log.Warn().Err(err).Str("tag", receipt.Tag).Msg(fleetPreparedRemovalFailureLogText)
+		logbridge.FromZerolog(r.git.Log).Warn(fleetPreparedRemovalFailureLogText,
+			logger.Err(err),
+			logger.Str("tag", receipt.Tag),
+		)
 	}
-	r.git.Log.Debug().Str("tag", receipt.Tag).Msg(fleetReceiptRemovedLogText)
+	if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(fleetReceiptRemovedLogText,
+			logger.Str("tag", receipt.Tag),
+		)
+	}
 }
 
 // receiptOwner is the single-history settlement bound to one repository: its
@@ -360,7 +383,11 @@ func (w *workspaceRecorder) readReceipts(ctx context.Context, pl *plan.Plan) ([]
 		if err != nil {
 			return nil, false, err
 		}
-		r.git.Log.Debug().Int("receipts", len(receipts)).Msg(fleetReceiptsReadLogText)
+		if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(fleetReceiptsReadLogText,
+				logger.Int("receipts", len(receipts)),
+			)
+		}
 		ledger := w.receiptLedger(r, head)
 		rest, isResumed, err := w.resumePrepared(ctx, r, head, receipts)
 		if err != nil {
@@ -458,8 +485,12 @@ func (w *workspaceRecorder) resumeOne(ctx context.Context, r *repositoryRecord, 
 		return fmt.Errorf(fleetPreparedVerifyErrorFormat, name, receipt.Tag, marker.TagTarget, err)
 	}
 	w.dropSettledReceipt(ctx, r, receipt)
-	r.git.Log.Warn().Str("package", receipt.Package).Str("tag", receipt.Tag).Str("commit", marker.TagTarget).
-		Str("remote", gitx.RedactURL(r.remote())).Msg(fleetPreparedRecordedLogText)
+	logbridge.FromZerolog(r.git.Log).Warn(fleetPreparedRecordedLogText,
+		logger.Str("package", receipt.Package),
+		logger.Str("tag", receipt.Tag),
+		logger.Str("commit", marker.TagTarget),
+		logger.Str("remote", gitx.RedactURL(r.remote())),
+	)
 	return nil
 }
 
@@ -506,8 +537,12 @@ func (w *workspaceRecorder) refuseRecordedVersions(pl *plan.Plan) error {
 		}
 		err := config.WithDiagnostic("E335", fmt.Errorf(fleetRecordedVersionErrorFormat,
 			r.repo.Name, rel.TagName(), commit, pl.RepositoryHeads[r.repo.Name]))
-		r.git.Log.Error().Err(err).Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).
-			Str("code", "E335").Msg(fleetRecordedVersionLogText)
+		logbridge.FromZerolog(r.git.Log).Error(fleetRecordedVersionLogText,
+			logger.Err(err),
+			logger.Str("package", rel.Pkg.Name),
+			logger.Str("tag", rel.TagName()),
+			logger.Str("code", "E335"),
+		)
 		return err
 	}
 	return nil

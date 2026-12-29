@@ -25,7 +25,9 @@ import (
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // ScanOptions is one `dispat scanner` invocation.
@@ -172,7 +174,9 @@ type outcomeView[T any] struct {
 func ScanManifests(ctx context.Context, opts ScanOptions) error {
 	dir, err := existingDir(opts.Root, opts.Dir)
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("cannot scan the folder")
+		logbridge.FromZerolog(opts.Log).Error("cannot scan the folder",
+			logger.Err(err),
+		)
 		return err
 	}
 	out := listing(opts.Out)
@@ -180,7 +184,12 @@ func ScanManifests(ctx context.Context, opts ScanOptions) error {
 	if sc == nil {
 		sc = scanner.New()
 	}
-	opts.Log.Debug().Str("dir", dir).Bool("rootOnly", opts.RootOnly).Msg("scanning")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("scanning",
+			logger.Str("dir", dir),
+			logger.Bool("rootOnly", opts.RootOnly),
+		)
+	}
 
 	var mans []scanner.Manifest
 	if opts.RootOnly {
@@ -194,28 +203,42 @@ func ScanManifests(ctx context.Context, opts ScanOptions) error {
 	}
 	failed := unwrapJoined(err)
 	for _, e := range failed {
-		opts.Log.Warn().Err(e).Msg("manifest failed to parse")
+		logbridge.FromZerolog(opts.Log).Warn("manifest failed to parse",
+			logger.Err(e),
+		)
 	}
 
 	deps := 0
 	for _, m := range mans {
 		deps += len(m.Deps)
 		for _, entry := range m.Dropped {
-			opts.Log.Debug().Str("manifest", m.Path).Str("entry", entry).
-				Msg("declaration dropped")
+			if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("declaration dropped",
+					logger.Str("manifest", m.Path),
+					logger.Str("entry", entry),
+				)
+			}
 		}
 		if opts.JSON {
 			logManifest(opts.Log, m)
 			continue
 		}
-		opts.Log.Debug().Str("manifest", m.Path).Str("ecosystem", string(m.Ecosystem)).
-			Str("format", formatName(m.Path)).
-			Int("dependencies", len(m.Deps)).Msg("manifest read")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("manifest read",
+				logger.Str("manifest", m.Path),
+				logger.Str("ecosystem", string(m.Ecosystem)),
+				logger.Str("format", formatName(m.Path)),
+				logger.Int("dependencies", len(m.Deps)),
+			)
+		}
 		printManifest(out, m)
 	}
 	if opts.JSON {
-		opts.Log.Info().Int("manifests", len(mans)).Int("dependencies", deps).
-			Int("failed", len(failed)).Msg("scan complete")
+		logbridge.FromZerolog(opts.Log).Info("scan complete",
+			logger.Int("manifests", len(mans)),
+			logger.Int("dependencies", deps),
+			logger.Int("failed", len(failed)),
+		)
 	} else {
 		fmt.Fprintf(out, "%d manifest(s), %d dependency declaration(s)\n", len(mans), deps)
 	}
@@ -223,7 +246,9 @@ func ScanManifests(ctx context.Context, opts ScanOptions) error {
 	gateErr := verifyScan(opts, dir, mans)
 	if opts.Strict && len(failed) > 0 {
 		err := fmt.Errorf("%d manifest(s) failed to parse", len(failed))
-		opts.Log.Error().Err(err).Msg("scan is not clean")
+		logbridge.FromZerolog(opts.Log).Error("scan is not clean",
+			logger.Err(err),
+		)
 		return errors.Join(err, gateErr)
 	}
 	return gateErr
@@ -247,7 +272,10 @@ func verifyScan(opts ScanOptions, dir string, mans []scanner.Manifest) error {
 			}
 			links, err := w.Links(filepath.Join(dir, filepath.FromSlash(m.Path)))
 			if err != nil {
-				opts.Log.Error().Err(err).Str("manifest", m.Path).Msg("cannot read the link directives")
+				logbridge.FromZerolog(opts.Log).Error("cannot read the link directives",
+					logger.Err(err),
+					logger.Str("manifest", m.Path),
+				)
 				errs = append(errs, err)
 				continue
 			}
@@ -256,16 +284,21 @@ func verifyScan(opts ScanOptions, dir string, mans []scanner.Manifest) error {
 				continue
 			}
 			for _, l := range links {
-				opts.Log.Error().Str("code", plan.CodeLinkPresent).
-					Str("manifest", m.Path).Str("dependency", l.Name).Str("path", l.Path).
-					Msg("local link present")
+				logbridge.FromZerolog(opts.Log).Error("local link present",
+					logger.Str("code", plan.CodeLinkPresent),
+					logger.Str("manifest", m.Path),
+					logger.Str("dependency", l.Name),
+					logger.Str("path", l.Path),
+				)
 			}
 		}
 		if opts.VerifyUnlinked && present > 0 {
 			errs = append(errs, fmt.Errorf("%d local link(s) present", present))
 		}
 		if opts.VerifyLinked && present == 0 {
-			opts.Log.Error().Str("code", plan.CodeLinkAbsent).Msg("no local link present")
+			logbridge.FromZerolog(opts.Log).Error("no local link present",
+				logger.Str("code", plan.CodeLinkAbsent),
+			)
 			errs = append(errs, errors.New("no local link present"))
 		}
 	}
@@ -277,10 +310,13 @@ func verifyScan(opts ScanOptions, dir string, mans []scanner.Manifest) error {
 					continue
 				}
 				matched++
-				opts.Log.Error().Str("code", plan.CodeRangeForbidden).
-					Str("manifest", m.Path).Str("dependency", d.Name).
-					Str("range", d.Range).Str("pattern", pattern).
-					Msg("forbidden range")
+				logbridge.FromZerolog(opts.Log).Error("forbidden range",
+					logger.Str("code", plan.CodeRangeForbidden),
+					logger.Str("manifest", m.Path),
+					logger.Str("dependency", d.Name),
+					logger.Str("range", d.Range),
+					logger.Str("pattern", pattern),
+				)
 			}
 		}
 		if matched > 0 {
@@ -297,8 +333,10 @@ func verifyScan(opts ScanOptions, dir string, mans []scanner.Manifest) error {
 			}
 		}
 		if !found {
-			opts.Log.Error().Str("code", plan.CodeRangeMissing).Str("pattern", pattern).
-				Msg("required range missing")
+			logbridge.FromZerolog(opts.Log).Error("required range missing",
+				logger.Str("code", plan.CodeRangeMissing),
+				logger.Str("pattern", pattern),
+			)
 			errs = append(errs, fmt.Errorf("no declared range matches %q", pattern))
 		}
 	}
@@ -349,27 +387,29 @@ func logManifest(log zerolog.Logger, m scanner.Manifest) {
 			Kind: d.Kind.String(), Name: d.Name, Range: d.Range, LocalPath: d.LocalPath,
 		})
 	}
-	ev := log.Info().
-		Str("path", m.Path).
-		Str("ecosystem", string(m.Ecosystem)).
+	fields := []logger.Field{
+		logger.Str("path", m.Path),
+		logger.Str("ecosystem", string(m.Ecosystem)),
 		// The format beside the ecosystem, because one engine owns several:
 		// knowing a manifest was godot rather than npm is a different answer
 		// from knowing it was the export presets rather than the project file.
-		Str("format", formatName(m.Path)).
-		Bool("root", m.Root)
+		logger.Str("format", formatName(m.Path)),
+		logger.Bool("root", m.Root),
+	}
 	if m.Name != "" {
-		ev = ev.Str("name", m.Name)
+		fields = append(fields, logger.Str("name", m.Name))
 	}
 	if m.Version != "" {
-		ev = ev.Str("version", m.Version)
+		fields = append(fields, logger.Str("version", m.Version))
 	}
 	if m.BuildNumber != "" {
-		ev = ev.Str("buildNumber", m.BuildNumber)
+		fields = append(fields, logger.Str("buildNumber", m.BuildNumber))
 	}
 	if len(m.Dropped) > 0 {
-		ev = ev.Strs("dropped", m.Dropped)
+		fields = append(fields, logger.Strs("dropped", m.Dropped))
 	}
-	ev.Interface("deps", deps).Msg("manifest")
+	fields = append(fields, logger.Any("deps", deps))
+	logbridge.FromZerolog(log).Info("manifest", fields...)
 }
 
 // WriteManifests applies the requested edits to each named manifest: the
@@ -392,11 +432,18 @@ func WriteManifests(ctx context.Context, opts WriteOptions) error {
 			return err
 		}
 		path := filepath.Join(opts.Root, filepath.FromSlash(rel))
-		opts.Log.Debug().Str("manifest", rel).Str("format", formatName(rel)).
-			Msg("editing manifest")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("editing manifest",
+				logger.Str("manifest", rel),
+				logger.Str("format", formatName(rel)),
+			)
+		}
 		res, linkRes, err := edit.apply(path)
 		if err != nil {
-			opts.Log.Error().Err(err).Str("manifest", rel).Msg("manifest edit failed")
+			logbridge.FromZerolog(opts.Log).Error("manifest edit failed",
+				logger.Err(err),
+				logger.Str("manifest", rel),
+			)
 			errs = append(errs, err)
 			continue
 		}
@@ -408,8 +455,10 @@ func WriteManifests(ctx context.Context, opts WriteOptions) error {
 			// error and was already returned above, so this is the narrower
 			// case, and the message names both readings because the writer
 			// deliberately reports them the same way.
-			opts.Log.Warn().Str("manifest", rel).Str("build", opts.Build).
-				Msg("build counter not written: the manifest declares none, or it already reads this value")
+			logbridge.FromZerolog(opts.Log).Warn("build counter not written: the manifest declares none, or it already reads this value",
+				logger.Str("manifest", rel),
+				logger.Str("build", opts.Build),
+			)
 		}
 		applied += len(res.Applied) + len(linkRes.Applied)
 		skipped += len(res.Skipped) + len(linkRes.Skipped)
@@ -422,9 +471,12 @@ func WriteManifests(ctx context.Context, opts WriteOptions) error {
 	}
 
 	if opts.JSON {
-		opts.Log.Info().Int("manifests", len(opts.Paths)).
-			Int("applied", applied).Int("skipped", skipped).Int("missing", missing).
-			Msg("write complete")
+		logbridge.FromZerolog(opts.Log).Info("write complete",
+			logger.Int("manifests", len(opts.Paths)),
+			logger.Int("applied", applied),
+			logger.Int("skipped", skipped),
+			logger.Int("missing", missing),
+		)
 	} else {
 		fmt.Fprintf(out, "%d manifest(s): %d applied, %d skipped, %d missing\n",
 			len(opts.Paths), applied, skipped, missing)
@@ -436,7 +488,9 @@ func WriteManifests(ctx context.Context, opts WriteOptions) error {
 	}
 	if opts.Strict && missing > 0 {
 		err := fmt.Errorf("%d edit(s) target a dependency the manifest does not declare", missing)
-		opts.Log.Error().Err(err).Msg("edits are not clean")
+		logbridge.FromZerolog(opts.Log).Error("edits are not clean",
+			logger.Err(err),
+		)
 		return err
 	}
 	return nil
@@ -555,10 +609,17 @@ func ReplaceFiles(ctx context.Context, opts ReplaceOptions) error {
 			return err
 		}
 		path := filepath.Join(opts.Root, filepath.FromSlash(rel))
-		opts.Log.Debug().Str("file", rel).Msg("replacing in file")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("replacing in file",
+				logger.Str("file", rel),
+			)
+		}
 		res, err := w.Replace(path, opts.Replacements)
 		if err != nil {
-			opts.Log.Error().Err(err).Str("file", rel).Msg("replace failed")
+			logbridge.FromZerolog(opts.Log).Error("replace failed",
+				logger.Err(err),
+				logger.Str("file", rel),
+			)
 			errs = append(errs, err)
 			continue
 		}
@@ -580,9 +641,13 @@ func ReplaceFiles(ctx context.Context, opts ReplaceOptions) error {
 	}
 
 	if opts.JSON {
-		opts.Log.Info().Int("files", len(opts.Paths)).Int("occurrences", occurrences).
-			Int("applied", applied).Int("skipped", skipped).Int("missing", missing).
-			Msg("replace complete")
+		logbridge.FromZerolog(opts.Log).Info("replace complete",
+			logger.Int("files", len(opts.Paths)),
+			logger.Int("occurrences", occurrences),
+			logger.Int("applied", applied),
+			logger.Int("skipped", skipped),
+			logger.Int("missing", missing),
+		)
 	} else {
 		fmt.Fprintf(out, "%d file(s), %d occurrence(s): %d applied, %d skipped, %d missing\n",
 			len(opts.Paths), occurrences, applied, skipped, missing)
@@ -596,13 +661,17 @@ func ReplaceFiles(ctx context.Context, opts ReplaceOptions) error {
 		var stale int
 		for _, s := range opts.Replacements {
 			if !found[s] {
-				opts.Log.Error().Str("find", s.Find).Msg("replacement matched nothing")
+				logbridge.FromZerolog(opts.Log).Error("replacement matched nothing",
+					logger.Str("find", s.Find),
+				)
 				stale++
 			}
 		}
 		if stale > 0 {
 			err := fmt.Errorf("%d replacement(s) matched nothing", stale)
-			opts.Log.Error().Err(err).Msg("replacements are not clean")
+			logbridge.FromZerolog(opts.Log).Error("replacements are not clean",
+				logger.Err(err),
+			)
 			return err
 		}
 	}
@@ -634,15 +703,15 @@ func logReplace(log zerolog.Logger, rel string, res writer.ReplaceResult) {
 	if len(res.Applied) > 0 {
 		msg = "file updated"
 	}
-	log.Info().
-		Str("path", rel).
-		Int("occurrences", res.Count).
-		Interface("replacements", outcomeView[replacementView]{
+	logbridge.FromZerolog(log).Info(msg,
+		logger.Str("path", rel),
+		logger.Int("occurrences", res.Count),
+		logger.Any("replacements", outcomeView[replacementView]{
 			Applied: replacementViews(res.Applied),
 			Skipped: replacementViews(res.Skipped),
 			Missing: replacementViews(res.Missing),
-		}).
-		Msg(msg)
+		}),
+	)
 }
 
 func replacementViews(reps []writer.Replacement) []replacementView {
@@ -699,21 +768,21 @@ func logWrite(log zerolog.Logger, rel string, res writer.Result, linkRes writer.
 	if changed {
 		msg = "manifest updated"
 	}
-	log.Info().
-		Str("path", rel).
-		Bool("versionWritten", res.VersionWritten).
-		Bool("buildWritten", res.BuildWritten).
-		Interface("edits", outcomeView[editView]{
+	logbridge.FromZerolog(log).Info(msg,
+		logger.Str("path", rel),
+		logger.Bool("versionWritten", res.VersionWritten),
+		logger.Bool("buildWritten", res.BuildWritten),
+		logger.Any("edits", outcomeView[editView]{
 			Applied: editViews(res.Applied),
 			Skipped: editViews(res.Skipped),
 			Missing: editViews(res.Missing),
-		}).
-		Interface("links", outcomeView[linkView]{
+		}),
+		logger.Any("links", outcomeView[linkView]{
 			Applied: linkViews(linkRes.Applied),
 			Skipped: linkViews(linkRes.Skipped),
 			Missing: linkViews(linkRes.Missing),
-		}).
-		Msg(msg)
+		}),
+	)
 }
 
 func editViews(edits []writer.Edit) []editView {

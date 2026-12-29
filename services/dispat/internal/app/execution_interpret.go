@@ -11,8 +11,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -168,12 +170,14 @@ func (a *App) openInterpretedRun(opening interpretedRunOpening) execution.Prepar
 			return nil, err
 		}
 		binding := options.Bootstrap.ChoreographyRunBinding
-		a.log.Info().Str(execution.ChoreographyRunLogField, binding.Run).
-			Str(choreographyPlanDigestLogField, binding.PlanDigest).
-			Str(choreographyGraphDigestLogField, binding.GraphDigest).
-			Int(choreographyTasksLogField, len(run.Tasks)).
-			Bool(choreographyMaterializedLogField, opening.IsMaterialized).
-			Dur(execution.ChoreographyTookLogField, time.Since(started)).Msg(choreographyPlanDerivedMessage)
+		logbridge.FromZerolog(a.log).Info(choreographyPlanDerivedMessage,
+			logger.Str(execution.ChoreographyRunLogField, binding.Run),
+			logger.Str(choreographyPlanDigestLogField, binding.PlanDigest),
+			logger.Str(choreographyGraphDigestLogField, binding.GraphDigest),
+			logger.Int(choreographyTasksLogField, len(run.Tasks)),
+			logger.Bool(choreographyMaterializedLogField, opening.IsMaterialized),
+			logger.Duration(execution.ChoreographyTookLogField, time.Since(started)),
+		)
 		return run, nil
 	}
 }

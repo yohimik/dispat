@@ -16,8 +16,10 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The baseline half of compute: the version a package's manifests declare,
@@ -66,8 +68,9 @@ func (a *App) suggestInitials(ctx context.Context, scanned []scannedPackage, sel
 		return nil, true
 	}
 	if err := a.checkGit(); err != nil {
-		a.log.Warn().Err(err).
-			Msg("skipping version baselines: compute reads release tags to tell a first release from a released package")
+		logbridge.FromZerolog(a.log).Warn("skipping version baselines: compute reads release tags to tell a first release from a released package",
+			logger.Err(err),
+		)
 		return nil, false
 	}
 	return a.unreleased(ctx, candidates), true
@@ -131,9 +134,13 @@ func (a *App) pickManifestVersion(s scannedPackage) (manifestBaseline, bool) {
 			}
 			v, err := ccme.ParseVersion(m.Version)
 			if err != nil {
-				a.log.Debug().Str("package", s.pkg.Name).Str("manifest", m.Path).
-					Str("version", m.Version).
-					Msg("declared version is not a semantic version; no baseline derived from it")
+				if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug("declared version is not a semantic version; no baseline derived from it",
+						logger.Str("package", s.pkg.Name),
+						logger.Str("manifest", m.Path),
+						logger.Str("version", m.Version),
+					)
+				}
 				continue
 			}
 			if !slices.Contains(seen, v.String()) {
@@ -151,13 +158,19 @@ func (a *App) pickManifestVersion(s scannedPackage) (manifestBaseline, bool) {
 		case len(seen) == 0:
 			continue // this rank says nothing; ask the next one
 		case len(seen) > 1:
-			a.log.Warn().Str("code", plan.CodeAmbiguousManifestVersion).
-				Str("package", s.pkg.Name).Strs("versions", seen).
-				Msg("manifests declare different versions for one package; no baseline derived from them")
+			logbridge.FromZerolog(a.log).Warn("manifests declare different versions for one package; no baseline derived from them",
+				logger.Str("code", plan.CodeAmbiguousManifestVersion),
+				logger.Str("package", s.pkg.Name),
+				logger.Strs("versions", seen),
+			)
 			return manifestBaseline{}, false
 		case found.version.IsPrerelease():
-			a.log.Debug().Str("package", s.pkg.Name).Str("version", found.version.String()).
-				Msg("declared version is a prerelease; no baseline derived from it")
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("declared version is a prerelease; no baseline derived from it",
+					logger.Str("package", s.pkg.Name),
+					logger.Str("version", found.version.String()),
+				)
+			}
 			return manifestBaseline{}, false
 		case found.version.Major == 0 && found.version.Minor == 0 && found.version.Patch == 0:
 			return manifestBaseline{}, false // 0.0.0 is the default baseline
@@ -178,8 +191,10 @@ func (a *App) unreleased(ctx context.Context, candidates []manifestBaseline) []i
 	var out []initialSuggestion
 	for i, c := range candidates {
 		if errs[i] != nil {
-			a.log.Warn().Err(errs[i]).Str("package", c.pkg.Name).
-				Msg("cannot read the release tags; no baseline suggested")
+			logbridge.FromZerolog(a.log).Warn("cannot read the release tags; no baseline suggested",
+				logger.Err(errs[i]),
+				logger.Str("package", c.pkg.Name),
+			)
 			continue
 		}
 		if reasons[i] == "" {
@@ -269,7 +284,11 @@ func (r *repositoryBaseline) tagsFor(ctx context.Context, pkg *model.Package) (g
 func (a *App) baselineRepositories(ctx context.Context, candidates []manifestBaseline) map[string]*repositoryBaseline {
 	owned := make(map[string][]*model.Package)
 	if pkgs, err := a.packages(); err != nil {
-		a.log.Debug().Err(err).Msg("cannot read the workspace's alias tags; reading every tag as a release")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("cannot read the workspace's alias tags; reading every tag as a release",
+				logger.Err(err),
+			)
+		}
 	} else {
 		for _, p := range pkgs {
 			owned[p.Repository] = append(owned[p.Repository], p)
@@ -287,8 +306,12 @@ func (a *App) baselineRepositories(ctx context.Context, candidates []manifestBas
 			}
 			_, headErr := git.HeadSHA(ctx)
 			if headErr != nil {
-				a.log.Debug().Err(headErr).Str("repository", name).
-					Msg("no commit to read release tags from; every package is a first release")
+				if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug("no commit to read release tags from; every package is a first release",
+						logger.Err(headErr),
+						logger.Str("repository", name),
+					)
+				}
 			}
 			repo = &repositoryBaseline{
 				git: git, aliases: plan.NewAliasFilter(owned[name]), empty: headErr != nil,

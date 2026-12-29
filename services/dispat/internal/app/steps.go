@@ -7,8 +7,10 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The standalone step commands — changelog, autoversion, autowriter, commit,
@@ -33,7 +35,7 @@ func (a *App) stepPlan(ctx context.Context) (*plan.Plan, error) {
 	}
 	a.printDiagnostics(pl)
 	if pl.IsFatal() {
-		a.log.Error().Msg("refusing to run: the repository cannot produce a correct plan")
+		logbridge.FromZerolog(a.log).Error("refusing to run: the repository cannot produce a correct plan")
 		return nil, fmt.Errorf("no correct plan exists")
 	}
 	return pl, nil
@@ -49,7 +51,9 @@ func (a *App) sweepStep(ctx context.Context, pl *plan.Plan, covered []string,
 	rep, drainErr := a.runSweep(ctx, pl, covered, work, sweepOptions{OnError: onError})
 	a.logStepSummary(work.stage(), headline, rep)
 	if drainErr != nil {
-		a.log.Warn().Err(drainErr).Msg(headline + " interrupted")
+		logbridge.FromZerolog(a.log).Warn(headline+" interrupted",
+			logger.Err(drainErr),
+		)
 		return rep, drainErr
 	}
 	if rep.Failed > 0 {
@@ -68,17 +72,25 @@ var errPackagesFailed = errors.New("package work failed")
 // an operator repairs later, and the per-package errors may be far above.
 func (a *App) logStepSummary(stage, headline string, rep sweepReport) {
 	if rep.Failed == 0 {
-		a.log.Info().Str("stage", stage).Int("ran", rep.Ran).
-			Int("failed", rep.Failed).Int("skipped", rep.Skipped).Msg(headline + " finished")
+		logbridge.FromZerolog(a.log).Info(headline+" finished",
+			logger.Str("stage", stage),
+			logger.Int("ran", rep.Ran),
+			logger.Int("failed", rep.Failed),
+			logger.Int("skipped", rep.Skipped),
+		)
 		return
 	}
-	event := a.log.Warn().Str("stage", stage).Int("ran", rep.Ran).
-		Int("failed", rep.Failed).Int("skipped", rep.Skipped).
-		Strs("failedPackages", rep.FailedPackages)
-	if len(rep.SkippedBy) > 0 {
-		event = event.Strs("skippedPackages", slices.Sorted(maps.Keys(rep.SkippedBy)))
+	fields := []logger.Field{
+		logger.Str("stage", stage),
+		logger.Int("ran", rep.Ran),
+		logger.Int("failed", rep.Failed),
+		logger.Int("skipped", rep.Skipped),
+		logger.Strs("failedPackages", rep.FailedPackages),
 	}
-	event.Msg(headline + " finished with failures")
+	if len(rep.SkippedBy) > 0 {
+		fields = append(fields, logger.Strs("skippedPackages", slices.Sorted(maps.Keys(rep.SkippedBy))))
+	}
+	logbridge.FromZerolog(a.log).Warn(headline+" finished with failures", fields...)
 }
 
 // forgiveRecordFailures applies a record command's --ignore-errors. A
@@ -92,7 +104,7 @@ func (a *App) forgiveRecordFailures(err error, isIgnoringErrors bool, headline s
 	if !isIgnoringErrors || !errors.Is(err, errPackagesFailed) {
 		return err
 	}
-	a.log.Info().Msg(headline + ": exiting 0 under --ignore-errors; --ignore-errors=false fails the command instead")
+	logbridge.FromZerolog(a.log).Info(headline + ": exiting 0 under --ignore-errors; --ignore-errors=false fails the command instead")
 	return nil
 }
 
@@ -103,7 +115,9 @@ func (a *App) forgiveRecordFailures(err error, isIgnoringErrors bool, headline s
 // need it; a package whose space has no such scripts is stepped over.
 func (a *App) syncLock(ctx context.Context, pl *plan.Plan, pkgs []string) error {
 	if len(pkgs) == 0 {
-		a.log.Debug().Msg("syncLock: nothing was rewritten, nothing to regenerate")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("syncLock: nothing was rewritten, nothing to regenerate")
+		}
 		return nil
 	}
 	wsVars := release.WorkspaceEnv(pl, a.log)
@@ -122,10 +136,12 @@ func (a *App) syncLock(ctx context.Context, pl *plan.Plan, pkgs []string) error 
 			Commands: av.SyncLock, Env: release.CommandEnv(pl, name, "syncLock", wsVars),
 			Log: log, FailFast: true}
 		if err := seq.RunDiscardingOutputs(ctx, name+":syncLock"); err != nil {
-			log.Error().Err(err).Msg("syncLock failed")
+			logbridge.FromZerolog(log).Error("syncLock failed",
+				logger.Err(err),
+			)
 			return err
 		}
-		log.Info().Msg("syncLock succeeded")
+		logbridge.FromZerolog(log).Info("syncLock succeeded")
 	}
 	return nil
 }
@@ -138,6 +154,8 @@ func (a *App) releasing(rel *plan.Release) bool {
 	if rel.IsReleasing() {
 		return true
 	}
-	a.log.Info().Str("package", rel.Pkg.Name).Msg("package is not releasing, nothing to do")
+	logbridge.FromZerolog(a.log).Info("package is not releasing, nothing to do",
+		logger.Str("package", rel.Pkg.Name),
+	)
 	return false
 }

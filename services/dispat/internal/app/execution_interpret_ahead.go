@@ -36,6 +36,8 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -109,14 +111,22 @@ func (p *interpretedPlansAhead) Start(ctx context.Context, options execution.Int
 		return
 	}
 	if len(p.runs) >= interpretedPlansAheadMaximum {
-		p.app.log.Debug().Str(interpretedAheadRunLogField, run).Int(interpretedAheadHeldLogField, len(p.runs)).
-			Msg(interpretedAheadFullMessage)
+		if log := appLogAt(p.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(interpretedAheadFullMessage,
+				logger.Str(interpretedAheadRunLogField, run),
+				logger.Int(interpretedAheadHeldLogField, len(p.runs)),
+			)
+		}
 		return
 	}
 	derivationCtx, cancel := context.WithCancel(ctx)
 	ahead := &interpretedPlanAhead{options: options, ctx: derivationCtx, cancel: cancel, done: make(chan struct{})}
 	p.runs[run] = ahead
-	p.app.log.Debug().Str(interpretedAheadRunLogField, run).Msg(interpretedAheadStartedMessage)
+	if log := appLogAt(p.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(interpretedAheadStartedMessage,
+			logger.Str(interpretedAheadRunLogField, run),
+		)
+	}
 	p.running.Go(func() {
 		// The derivation's own context ends with it, whether a join takes
 		// the plan or the derivation is discarded, and before done is
@@ -128,12 +138,21 @@ func (p *interpretedPlansAhead) Start(ctx context.Context, options execution.Int
 		planning.Log, planning.Clock, planning.MaxPackBytes = p.app.log, p.app.clk, formatTransferLimits(p.app.cfg.Execution).MaxPackBytes
 		ahead.plan, ahead.graphDigest, ahead.err = derivePeerSweep(derivationCtx, planning)
 		if ahead.err != nil {
-			p.app.log.Trace().Err(ahead.err).Str(interpretedAheadRunLogField, run).
-				Dur(interpretedAheadTookLogField, time.Since(started)).Msg(interpretedAheadEndedMessage)
+			if log := appLogAt(p.app.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+				log.Trace(interpretedAheadEndedMessage,
+					logger.Err(ahead.err),
+					logger.Str(interpretedAheadRunLogField, run),
+					logger.Duration(interpretedAheadTookLogField, time.Since(started)),
+				)
+			}
 			return
 		}
-		p.app.log.Trace().Str(interpretedAheadRunLogField, run).
-			Dur(interpretedAheadTookLogField, time.Since(started)).Msg(interpretedAheadDerivedMessage)
+		if log := appLogAt(p.app.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(interpretedAheadDerivedMessage,
+				logger.Str(interpretedAheadRunLogField, run),
+				logger.Duration(interpretedAheadTookLogField, time.Since(started)),
+			)
+		}
 	})
 }
 
@@ -151,8 +170,12 @@ func (p *interpretedPlansAhead) take(ctx context.Context, options execution.Inte
 	}
 	if differs := ahead.findDifference(options); differs != interpretedAheadSame {
 		p.discard(run, ahead)
-		p.app.log.Debug().Str(interpretedAheadRunLogField, run).
-			Str(interpretedAheadReasonLogField, differs).Msg(interpretedAheadRedoneMessage)
+		if log := appLogAt(p.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(interpretedAheadRedoneMessage,
+				logger.Str(interpretedAheadRunLogField, run),
+				logger.Str(interpretedAheadReasonLogField, differs),
+			)
+		}
 		return nil, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -168,18 +191,32 @@ func (p *interpretedPlansAhead) take(ctx context.Context, options execution.Inte
 	if execution.IsInterpretedMismatch(ahead.err) {
 		// The same verified bootstrap gives the same pinned inputs, so the
 		// join's own derivation would differ from the signed run the same way.
-		p.app.log.Debug().Err(ahead.err).Str(interpretedAheadRunLogField, run).Msg(interpretedAheadMismatchMessage)
+		if log := appLogAt(p.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(interpretedAheadMismatchMessage,
+				logger.Err(ahead.err),
+				logger.Str(interpretedAheadRunLogField, run),
+			)
+		}
 		return nil, ahead.err
 	}
 	if ahead.err != nil {
-		p.app.log.Debug().Err(ahead.err).Str(interpretedAheadRunLogField, run).
-			Str(interpretedAheadReasonLogField, interpretedAheadFailed).Msg(interpretedAheadRedoneMessage)
+		if log := appLogAt(p.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(interpretedAheadRedoneMessage,
+				logger.Err(ahead.err),
+				logger.Str(interpretedAheadRunLogField, run),
+				logger.Str(interpretedAheadReasonLogField, interpretedAheadFailed),
+			)
+		}
 		return nil, nil
 	}
 	if err := checkPeerSweepGraph(ahead.graphDigest, options.Carrier.SemanticGraphDigest); err != nil {
 		return nil, errors.Join(err, ahead.plan.close())
 	}
-	p.app.log.Debug().Str(interpretedAheadRunLogField, run).Msg(interpretedAheadTakenMessage)
+	if log := appLogAt(p.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(interpretedAheadTakenMessage,
+			logger.Str(interpretedAheadRunLogField, run),
+		)
+	}
 	return ahead.plan, nil
 }
 
@@ -234,9 +271,16 @@ func (p *interpretedPlansAhead) discard(run string, ahead *interpretedPlanAhead)
 			return
 		}
 		if err := ahead.plan.close(); err != nil {
-			p.app.log.Warn().Err(err).Str(interpretedAheadRunLogField, run).Msg(interpretedAheadRetainedMessage)
+			logbridge.FromZerolog(p.app.log).Warn(interpretedAheadRetainedMessage,
+				logger.Err(err),
+				logger.Str(interpretedAheadRunLogField, run),
+			)
 			return
 		}
-		p.app.log.Trace().Str(interpretedAheadRunLogField, run).Msg(interpretedAheadDiscardedMessage)
+		if log := appLogAt(p.app.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(interpretedAheadDiscardedMessage,
+				logger.Str(interpretedAheadRunLogField, run),
+			)
+		}
 	})
 }

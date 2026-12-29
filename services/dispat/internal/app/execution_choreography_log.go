@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -52,12 +54,20 @@ func (a *App) logChoreographyGraphInitialized(c *execution.Coordinator,
 		segments[task.Task] = task.HybridSegment
 	}
 	a.choreographySegments = segments
-	a.log.Info().Str(execution.ChoreographyRunLogField, c.Run).Int(choreographyTasksLogField, len(tasks)).
-		Int(choreographyRefsLogField, refs).Dur(execution.ChoreographyTookLogField, took).
-		Msg(choreographyGraphInitializedMessage)
+	logbridge.FromZerolog(a.log).Info(choreographyGraphInitializedMessage,
+		logger.Str(execution.ChoreographyRunLogField, c.Run),
+		logger.Int(choreographyTasksLogField, len(tasks)),
+		logger.Int(choreographyRefsLogField, refs),
+		logger.Duration(execution.ChoreographyTookLogField, took),
+	)
 	if len(segments) != choreographyNoEntriesCount {
-		a.log.Debug().Str(execution.ChoreographyRunLogField, c.Run).Int(choreographyCompiledLogField, compiled).
-			Int(choreographyInterpretedLogField, interpreted).Msg(choreographyHybridPartitionMessage)
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(choreographyHybridPartitionMessage,
+				logger.Str(execution.ChoreographyRunLogField, c.Run),
+				logger.Int(choreographyCompiledLogField, compiled),
+				logger.Int(choreographyInterpretedLogField, interpreted),
+			)
+		}
 	}
 }
 
@@ -70,7 +80,11 @@ func (a *App) logChoreographyRunStarted(c *execution.Coordinator) {
 			late++
 		}
 	}
-	a.log.Info().Str(execution.ChoreographyRunLogField, c.Run).Str(execution.ChoreographyModeLogField, c.Mode).
-		Int(choreographyNodesLogField, len(c.ChoreographyNodes())).Int(choreographyLateJoinLogField, late).
-		Int(choreographyMaxAttemptsLogField, c.JoinPolicy.MaxAttempts).Msg(choreographyRunStartedMessage)
+	logbridge.FromZerolog(a.log).Info(choreographyRunStartedMessage,
+		logger.Str(execution.ChoreographyRunLogField, c.Run),
+		logger.Str(execution.ChoreographyModeLogField, c.Mode),
+		logger.Int(choreographyNodesLogField, len(c.ChoreographyNodes())),
+		logger.Int(choreographyLateJoinLogField, late),
+		logger.Int(choreographyMaxAttemptsLogField, c.JoinPolicy.MaxAttempts),
+	)
 }

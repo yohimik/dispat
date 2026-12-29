@@ -20,7 +20,9 @@ import (
 
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // recordFixedPlan names the plan this run will execute and says so once, at
@@ -43,22 +45,21 @@ func (a *App) recordFixedPlan(ctx context.Context, computed *plan.Plan, opts Rel
 		failure := execution.NewDiagnostic(
 			execution.CodeConfiguration, execution.CategoryConfiguration,
 			"the plan this run would dispatch could not be named: %w", err)
-		a.logError(failure).Msg("cannot fix the plan for distributed execution")
+		a.logError("cannot fix the plan for distributed execution", failure)
 		return failure
 	}
 	// Remembered for the coordinator, which states it in every assignment: the
 	// digest is the plan's name, and computing it twice would be two chances
 	// to name two different plans.
 	a.planDigest = digest
-	event := a.log.Info().Str("planDigest", digest).
-		Str(execution.ChoreographyModeLogField, effectiveDistributionMode(mode))
+	fields := []logger.Field{logger.Str("planDigest", digest), logger.Str(execution.ChoreographyModeLogField, effectiveDistributionMode(mode))}
 	if a.runID != "" {
 		// A release names the run beside the plan, because the two together
 		// are what an assignment is bound to. `status` fixes the same plan and
 		// starts no run, so it has nothing to name here.
-		event = event.Str("run", a.runID)
+		fields = append(fields, logger.Str("run", a.runID))
 	}
-	event.Msg("plan fixed")
+	logbridge.FromZerolog(a.log).Info("plan fixed", fields...)
 	return nil
 }
 

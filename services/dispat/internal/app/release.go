@@ -24,11 +24,13 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
 	"github.com/yohimik/dispat/services/dispat/internal/github"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"github.com/yohimik/dispat/services/dispat/internal/webhook"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const releasePlanningSourceSnapshotFailureMessage = "the release has no authenticated planning-source snapshot"
@@ -140,7 +142,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 			safe = firstRunSafeRetirementState
 		}
 		if finishErr := a.finishFirstRunIdentity(safe); finishErr != nil {
-			a.logError(finishErr).Msg(firstRunRetainedLogText)
+			a.logError(firstRunRetainedLogText, finishErr)
 			runErr = errors.Join(runErr, finishErr)
 		}
 	}()
@@ -156,12 +158,12 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	cleanup = &releaseCleanup{unlock: unlock, BeforeUnlock: a.requireChoreographyQuiescent}
 	defer func() {
 		if cleanupErr := cleanup.finish(); cleanupErr != nil {
-			a.logError(cleanupErr).Msg(releaseCleanupRetainedLogText)
+			a.logError(releaseCleanupRetainedLogText, cleanupErr)
 		}
 	}()
 	beforePlanning, err := a.capturePrePlanningSources(ctx)
 	if err != nil {
-		a.logError(err).Msg(releasePlanningSourceSnapshotFailureMessage)
+		a.logError(releasePlanningSourceSnapshotFailureMessage, err)
 		return nil, a.reportPreflightFailure(err)
 	}
 	if beforePlanning != nil {
@@ -197,7 +199,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 		if provider, consumer, found := release.PublishReadinessDependency(pl); found {
 			err := config.WithDiagnostic(config.DiagnosticExecution,
 				fmt.Errorf(releaseDeferredPublishReadinessErrorFormat, consumer, provider, provider))
-			a.logError(err).Msg(releaseBeforeEffectsRefusalLogText)
+			a.logError(releaseBeforeEffectsRefusalLogText, err)
 			return nil, err
 		}
 	}
@@ -255,7 +257,9 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	if returnChannel != nil {
 		defer func() {
 			if closeErr := returnChannel.close(); closeErr != nil {
-				a.log.Warn().Err(closeErr).Msg(returnChannelCloseFailureLogText)
+				logbridge.FromZerolog(a.log).Warn(returnChannelCloseFailureLogText,
+					logger.Err(closeErr),
+				)
 			}
 		}()
 	}
@@ -281,7 +285,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 		// The pool passed: from here the run owns one poller per endpoint, and
 		// the deferred close above stops them before it deletes the refs.
 		if err := a.openDispatch(ctx, coordinator, pl); err != nil {
-			a.logError(err).Msg("execution inputs could not be prepared")
+			a.logError("execution inputs could not be prepared", err)
 			return nil, err
 		}
 	}
@@ -305,7 +309,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 			ReturnChannel: returnChannel,
 		})
 		if err != nil {
-			a.logError(err).Msg("execution task branches could not be initialized")
+			a.logError("execution task branches could not be initialized", err)
 			return nil, err
 		}
 	}
@@ -388,7 +392,9 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 				if stopCompiledPicker != nil {
 					stopErr := stopCompiledPicker()
 					if stopErr != nil {
-						a.log.Error().Err(stopErr).Msg(releasePickerUnsettledLogText)
+						logbridge.FromZerolog(a.log).Error(releasePickerUnsettledLogText,
+							logger.Err(stopErr),
+						)
 					}
 				}
 			}()
@@ -416,7 +422,9 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	var stopErr error
 	if stopCompiledPicker != nil {
 		if stopErr = stopCompiledPicker(); stopErr != nil {
-			a.log.Error().Err(stopErr).Msg(releasePickerUnsettledLogText)
+			logbridge.FromZerolog(a.log).Error(releasePickerUnsettledLogText,
+				logger.Err(stopErr),
+			)
 		}
 		stopCompiledPicker = nil
 	}
@@ -434,7 +442,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 		a.reportPreparedProviders(coordinator)
 	}
 	if err != nil && ctx.Err() == nil && isAnyReleasePublished(results) {
-		a.log.Warn().Msg(releaseStoppedRecordingLogText)
+		logbridge.FromZerolog(a.log).Warn(releaseStoppedRecordingLogText)
 	}
 	return a.completeRelease(ctx, pl, results, hooks, gh, fleet, cleanup.finish, wh, start, err)
 }
@@ -444,11 +452,13 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 // on a raw `git tag`.
 func (a *App) checkReleaseEntry(ctx context.Context) error {
 	if err := a.checkGit(); err != nil {
-		a.log.Error().Err(err).Msg("cannot start release")
+		logbridge.FromZerolog(a.log).Error("cannot start release",
+			logger.Err(err),
+		)
 		return err
 	}
 	if err := a.checkPushBranch(ctx); err != nil {
-		a.logError(err).Msg("refusing to release")
+		a.logError("refusing to release", err)
 		return err
 	}
 	// Who may start this release, and whether a run that delegates work could
@@ -581,23 +591,23 @@ func (a *App) releaseRunner(fleet *workspaceRecorder) script.Runnerx {
 // default level. Selection fields appear only when a selection was in force,
 // so an unfiltered run's line reads as one word of intent.
 func (a *App) logReleaseStarted(opts ReleaseOptions) {
-	ev := a.log.Info().Str("root", a.root)
+	fields := []logger.Field{logger.Str("root", a.root)}
 	if len(opts.Filter.Packages) > 0 {
-		ev = ev.Strs("packages", opts.Filter.Packages)
+		fields = append(fields, logger.Strs("packages", opts.Filter.Packages))
 	}
 	if len(opts.Filter.Spaces) > 0 {
-		ev = ev.Strs("spaces", opts.Filter.Spaces)
+		fields = append(fields, logger.Strs("spaces", opts.Filter.Spaces))
 	}
 	if len(opts.Filter.Groups) > 0 {
-		ev = ev.Strs("groups", opts.Filter.Groups)
+		fields = append(fields, logger.Strs("groups", opts.Filter.Groups))
 	}
 	if opts.Strict {
-		ev = ev.Bool("strict", true)
+		fields = append(fields, logger.Bool("strict", true))
 	}
 	if opts.RequireRelease {
-		ev = ev.Bool("requireRelease", true)
+		fields = append(fields, logger.Bool("requireRelease", true))
 	}
-	ev.Msg("release started")
+	logbridge.FromZerolog(a.log).Info("release started", fields...)
 }
 
 // acquireReleaseLocks takes the release lock of every participating repository
@@ -634,8 +644,12 @@ func (a *App) acquireReleaseLocks(ctx context.Context) (*workspaceRecorder, func
 	}
 	lockRemote, resolveErr := lockDestination(ctx, a.git, a.pushRemote(), a.log)
 	if resolveErr != nil {
-		a.log.Error().Err(resolveErr).Str("code", "E336").Str("tag", release.LockTagName).
-			Str("remote", gitx.RedactURL(a.pushRemote())).Msg("unable to create the release lock tag")
+		logbridge.FromZerolog(a.log).Error("unable to create the release lock tag",
+			logger.Err(resolveErr),
+			logger.Str("code", "E336"),
+			logger.Str("tag", release.LockTagName),
+			logger.Str("remote", gitx.RedactURL(a.pushRemote())),
+		)
 		return nil, nil, config.WithDiagnostic("E336",
 			fmt.Errorf("resolve release-lock push destination: %w", resolveErr))
 	}
@@ -646,9 +660,13 @@ func (a *App) acquireReleaseLocks(ctx context.Context) (*workspaceRecorder, func
 		}
 	}
 	if err := lock.Acquire(ctx); err != nil {
-		a.log.Error().Err(err).Str("code", "E336").Str("tag", release.LockTagName).
-			Str("remote", gitx.RedactURL(a.pushRemote())).
-			Str("remedy", release.LockRemedy).Msg("unable to create the release lock tag")
+		logbridge.FromZerolog(a.log).Error("unable to create the release lock tag",
+			logger.Err(err),
+			logger.Str("code", "E336"),
+			logger.Str("tag", release.LockTagName),
+			logger.Str("remote", gitx.RedactURL(a.pushRemote())),
+			logger.Str("remedy", release.LockRemedy),
+		)
 		return nil, nil, err
 	}
 	// Kept for the distributed run that has to ask later whether it still owns
@@ -678,7 +696,10 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 	if fleet == nil && a.isRecordPushing() && a.cfg.Commit.IsVerifyEnabled() {
 		remote := a.pushRemote()
 		if err := a.git.VerifyRemote(ctx, remote); err != nil {
-			a.log.Error().Err(err).Str("remote", gitx.RedactURL(remote)).Msg("git remote verification failed")
+			logbridge.FromZerolog(a.log).Error("git remote verification failed",
+				logger.Err(err),
+				logger.Str("remote", gitx.RedactURL(remote)),
+			)
 			return nil, err
 		}
 		// Under the same flag as the reachability check, and for the same
@@ -687,27 +708,31 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 		if err := a.checkNotBehind(ctx, remote); err != nil {
 			isPrepared, preparedErr := a.hasPreparedRemoteReceipt(ctx, remote)
 			if preparedErr != nil || !isPrepared {
-				a.log.Error().Err(err).Str("remote", gitx.RedactURL(remote)).Msg("refusing to release")
+				logbridge.FromZerolog(a.log).Error("refusing to release",
+					logger.Err(err),
+					logger.Str("remote", gitx.RedactURL(remote)),
+				)
 				return nil, errors.Join(err, preparedErr)
 			}
-			a.log.Warn().Str("remote", gitx.RedactURL(remote)).
-				Msg("the branch moved after a prepared release; receipt recovery must merge it before any new work")
+			logbridge.FromZerolog(a.log).Warn("the branch moved after a prepared release; receipt recovery must merge it before any new work",
+				logger.Str("remote", gitx.RedactURL(remote)),
+			)
 		}
 	}
 	if fleet != nil {
 		// The same check, made of every participating repository that pushes,
 		// because a fleet plans from every one of their tags.
 		if err := fleet.verifyParticipants(ctx); err != nil {
-			a.logError(err).Msg("source repository verification failed")
+			a.logError("source repository verification failed", err)
 			return nil, err
 		}
 		packages, err := a.packages()
 		if err != nil {
-			a.logError(err).Msg("package discovery failed")
+			a.logError("package discovery failed", err)
 			return nil, err
 		}
 		if err := fleet.captureSnapshot(ctx, packages); err != nil {
-			a.logError(err).Msg("unable to capture fixed fleet snapshot")
+			a.logError("unable to capture fixed fleet snapshot", err)
 			return nil, err
 		}
 	}
@@ -718,12 +743,12 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 	// plan built from records that have moved on is wrong rather than late
 	// (CCME §13.2).
 	if err := a.compareReleaseRecords(ctx, fleet); err != nil {
-		a.logError(err).Msg("refusing to release")
+		a.logError("refusing to release", err)
 		return nil, err
 	}
 	planningRefs, err := a.capturePlanningRefs(ctx, fleet)
 	if err != nil {
-		a.logError(err).Msg(releasePlanningRefsFailureMessage)
+		a.logError(releasePlanningRefsFailureMessage, err)
 		return nil, a.reportPreflightFailure(err)
 	}
 
@@ -740,7 +765,7 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 	}
 	pl, err := selected(ctx, opts)
 	if err != nil {
-		a.logError(err).Msg(releasePinnedPlanFailureMessage)
+		a.logError(releasePinnedPlanFailureMessage, err)
 		return nil, err
 	}
 	if fleet != nil {
@@ -775,7 +800,7 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 		pl, err = fleet.settleReceipts(ctx, opts, pl, replan)
 	}
 	if err != nil {
-		a.logError(err).Msg("publication receipts could not be settled")
+		a.logError("publication receipts could not be settled", err)
 		return nil, err
 	}
 	if pl != beforeSettlement && a.cfg.Execution.IsDistributed() {
@@ -805,7 +830,9 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 		}
 	}
 	if blocked := a.releaseBlocked(pl); blocked != "" {
-		a.log.Error().Str("reason", blocked).Msg("refusing to release")
+		logbridge.FromZerolog(a.log).Error("refusing to release",
+			logger.Str("reason", blocked),
+		)
 		return nil, errors.New(blocked)
 	}
 	// The branch guard fires before any GitHub verification or hook: a run on
@@ -818,7 +845,9 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 		return pl, nil
 	}
 	if err := a.checkBranchAllowed(ctx); err != nil {
-		a.log.Error().Err(err).Msg("refusing to release")
+		logbridge.FromZerolog(a.log).Error("refusing to release",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	return pl, nil
@@ -828,7 +857,7 @@ func (a *App) planUnderLock(ctx context.Context, opts ReleaseOptions, fleet *wor
 // and opens the run's live pin context, returning the context's cleanup.
 func (a *App) prepareFleetRelease(ctx context.Context, pl *plan.Plan, fleet *workspaceRecorder) (func(), error) {
 	if err := fleet.prepare(ctx, pl); err != nil {
-		a.logError(err).Msg("refusing to release source repositories")
+		a.logError("refusing to release source repositories", err)
 		return nil, err
 	}
 	cleanupPins, err := fleet.pins.start(
@@ -837,7 +866,7 @@ func (a *App) prepareFleetRelease(ctx context.Context, pl *plan.Plan, fleet *wor
 	if err != nil {
 		err = config.WithDiagnostic(config.DiagnosticRepositoryInvalid,
 			fmt.Errorf("E330: creating live workspace pin context: %w", err))
-		a.logError(err).Msg("refusing to release source repositories")
+		a.logError("refusing to release source repositories", err)
 		return nil, err
 	}
 	return cleanupPins, nil
@@ -873,7 +902,10 @@ func (a *App) refuseDirtyReleasePaths(ctx context.Context, pl *plan.Plan, fleet 
 	}
 	if len(dirty) > 0 {
 		err := fmt.Errorf("release paths have pre-existing local changes (%s); commit, stash, or move them before releasing", strings.Join(dirty, ", "))
-		a.log.Error().Err(err).Strs("paths", dirty).Msg("refusing to release")
+		logbridge.FromZerolog(a.log).Error("refusing to release",
+			logger.Err(err),
+			logger.Strs("paths", dirty),
+		)
 		return err
 	}
 	return nil
@@ -885,7 +917,9 @@ func (a *App) verifiedGitHubDispatch(ctx context.Context, pl *plan.Plan) (*ghDis
 	gh := a.githubDispatch(pl)
 	for _, r := range gh.all {
 		if err := r.Verify(ctx); err != nil {
-			a.log.Error().Err(err).Msg("github verification failed")
+			logbridge.FromZerolog(a.log).Error("github verification failed",
+				logger.Err(err),
+			)
 			return nil, err
 		}
 	}
@@ -900,7 +934,9 @@ func (a *App) verifiedGitHubDispatch(ctx context.Context, pl *plan.Plan) (*ghDis
 // repository the plan was computed from.
 func (a *App) runGatingHooks(ctx context.Context, hooks *runHooks, fleet *workspaceRecorder) error {
 	if err := hooks.runGating(ctx, "beforeAll", a.cfg.Run.BeforeAll); err != nil {
-		a.log.Error().Err(err).Msg("beforeAll hook failed, refusing to release")
+		logbridge.FromZerolog(a.log).Error("beforeAll hook failed, refusing to release",
+			logger.Err(err),
+		)
 		return err
 	}
 	if fleet == nil {
@@ -914,14 +950,16 @@ func (a *App) runGatingHooks(ctx context.Context, hooks *runHooks, fleet *worksp
 		if owner.repo.Imported && !owner.repo.Entry {
 			if err := owner.hooks.runGating(ctx, "beforeAll", owner.repo.Config.Run.BeforeAll); err != nil {
 				err = fmt.Errorf("repository %s beforeAll hook failed: %w", owner.repo.Name, err)
-				a.log.Error().Err(err).Str("repository", owner.repo.Name).
-					Msg("beforeAll hook failed, refusing to release")
+				logbridge.FromZerolog(a.log).Error("beforeAll hook failed, refusing to release",
+					logger.Err(err),
+					logger.Str("repository", owner.repo.Name),
+				)
 				return err
 			}
 		}
 	}
 	if err := fleet.verifySnapshot(ctx, nil); err != nil {
-		a.logError(err).Msg("repository changed during beforeAll hooks")
+		a.logError("repository changed during beforeAll hooks", err)
 		return err
 	}
 	return nil
@@ -979,7 +1017,9 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 			}
 		}
 		if coordinator == nil && a.cfg.Execution.IsPublicationOverlapAllowed() {
-			a.log.Debug().Msg(releasePublishOverlapLocalLogText)
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(releasePublishOverlapLocalLogText)
+			}
 		}
 		executor.BeforePublish = a.composePrePublishCheck(nil, inputs)
 		if inputs != nil {
@@ -1023,7 +1063,9 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 func (a *App) resolvePublishLanes(fleet *workspaceRecorder) *release.OwnerLanes {
 	if fleet != nil || a.workspace != nil || !a.cfg.Execution.IsPublicationOverlapAllowed() {
 		if a.cfg.Execution.IsPublicationOverlapAllowed() {
-			a.log.Debug().Msg(releasePublishOverlapFleetLogText)
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(releasePublishOverlapFleetLogText)
+			}
 		}
 		return nil
 	}
@@ -1131,7 +1173,7 @@ func (a *App) recordCompletedReleases(ctx context.Context, closing closingRecord
 	closing.hooks.env = release.RunEnv(closing.plan, closing.results, a.log)
 	a.runPostAll(ctx, closing.hooks, closing.fleet)
 	if ctx.Err() != nil {
-		a.log.Warn().Msg("interrupted: skipping run hooks, recording completed releases")
+		logbridge.FromZerolog(a.log).Warn("interrupted: skipping run hooks, recording completed releases")
 	}
 	if closing.fleet == nil {
 		isIncludeWithheld := a.syncSharedIncludes(ctx, recordCtx, closing, crit)
@@ -1145,7 +1187,7 @@ func (a *App) recordCompletedReleases(ctx context.Context, closing closingRecord
 	a.reportOwedAfterPublication(recordCtx,
 		publicationOutcome{plan: closing.plan, results: closing.results, fleet: closing.fleet}, crit)
 	if cause := context.Cause(recordCtx); errors.Is(cause, errRecordingGraceElapsed) {
-		crit.record(a.log, plan.CodeCommitFailed, cause, "recording completed releases timed out after interruption", nil)
+		crit.record(a.log, plan.CodeCommitFailed, cause, "recording completed releases timed out after interruption")
 	}
 }
 
@@ -1269,7 +1311,11 @@ func (d *ghDispatch) Record(ctx context.Context, rel *plan.Release) error {
 	// latter already warned once, at resolution.
 	gh := d.byPkg[rel.Pkg.Name]
 	if gh == nil {
-		d.log.Debug().Str("package", rel.Pkg.Name).Msg("github release disabled by config")
+		if log := appLogAt(d.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("github release disabled by config",
+				logger.Str("package", rel.Pkg.Name),
+			)
+		}
 		return nil
 	}
 	return gh.Record(ctx, rel)
@@ -1295,7 +1341,10 @@ func (a *App) githubDispatch(pl *plan.Plan) *ghDispatch {
 		if !seen {
 			var err error
 			if gh, err = githubReleaser(a.clk, spec, a.log); err != nil {
-				a.log.Warn().Err(err).Str("package", name).Msg("github releases disabled")
+				logbridge.FromZerolog(a.log).Warn("github releases disabled",
+					logger.Err(err),
+					logger.Str("package", name),
+				)
 			} else {
 				gh.Root = a.root
 				d.all = append(d.all, gh)

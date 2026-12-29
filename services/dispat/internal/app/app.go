@@ -28,9 +28,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // App holds everything one run needs: the monorepo root, its validated
@@ -262,18 +264,24 @@ func (a *App) Status(ctx context.Context, opts ReleaseOptions) error {
 	}
 	a.previewRuntimes(pl)
 	if a.cfg.Execution != nil {
-		a.log.Info().Bool(configuredExecutionRunOnLogField, a.cfg.Execution.IsRunOnRequested()).Msg(configuredExecutionLogMessage)
+		logbridge.FromZerolog(a.log).Info(configuredExecutionLogMessage,
+			logger.Bool(configuredExecutionRunOnLogField, a.cfg.Execution.IsRunOnRequested()),
+		)
 	}
 	if blocked := a.releaseBlocked(pl); blocked != "" {
 		if pl.IsFatal() {
 			// No correct plan exists: the one case status itself fails on.
-			a.log.Error().Str("reason", blocked).Msg("refusing to release")
+			logbridge.FromZerolog(a.log).Error("refusing to release",
+				logger.Str("reason", blocked),
+			)
 			return errors.New(blocked)
 		}
 		// A release would refuse, but showing the plan is this command's job
 		// and the plan shown is correct — so status reports the refusal at
 		// warning level and still exits 0.
-		a.log.Warn().Str("reason", blocked).Msg("a release would be refused")
+		logbridge.FromZerolog(a.log).Warn("a release would be refused",
+			logger.Str("reason", blocked),
+		)
 	}
 	return nil
 }
@@ -325,7 +333,9 @@ func (a *App) selectedPlan(ctx context.Context, opts ReleaseOptions) (*plan.Plan
 	}
 	if opts.Strict && !narrowing.IsClean() {
 		err := errors.New("the selection cannot be released as it stands and --strict is set")
-		a.log.Error().Err(err).Msg("refusing to release")
+		logbridge.FromZerolog(a.log).Error("refusing to release",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	// The same placement, for the same reason: --require-release is a refusal
@@ -334,12 +344,14 @@ func (a *App) selectedPlan(ctx context.Context, opts ReleaseOptions) (*plan.Plan
 	// plan exists" outranks "nothing to release", and a fatal plan exits 1
 	// where this refusal exits 3.
 	if opts.RequireRelease && !pl.IsFatal() && len(pl.Releasing()) == 0 {
-		a.log.Error().Err(ErrNothingToRelease).Msg("refusing to release")
+		logbridge.FromZerolog(a.log).Error("refusing to release",
+			logger.Err(ErrNothingToRelease),
+		)
 		return nil, ErrNothingToRelease
 	}
 	if !pl.IsFatal() {
 		if err := release.ValidateExecutionGraph(pl); err != nil {
-			a.logError(err).Msg("refusing unrealizable execution plan")
+			a.logError("refusing unrealizable execution plan", err)
 			return nil, err
 		}
 	}
@@ -386,7 +398,7 @@ func (a *App) planOptions(ctx context.Context) (plan.Options, error) {
 		err = config.CheckStageGraphs(found.packages)
 	}
 	if err != nil {
-		a.logError(err).Msg("package discovery failed")
+		a.logError("package discovery failed", err)
 		return plan.Options{}, err
 	}
 	pkgs, excluded := found.packages, found.excluded
@@ -395,7 +407,9 @@ func (a *App) planOptions(ctx context.Context) (plan.Options, error) {
 		// hands out the discovered ones unresolved.
 		pkgs = clonePackages(pkgs)
 		if err := a.resolveRepositoryRecords(ctx, pkgs); err != nil {
-			a.log.Error().Err(err).Msg("repository record targets could not be resolved")
+			logbridge.FromZerolog(a.log).Error("repository record targets could not be resolved",
+				logger.Err(err),
+			)
 			return plan.Options{}, err
 		}
 	}
@@ -454,85 +468,92 @@ func clonePackages(pkgs []*model.Package) []*model.Package {
 // more edges than packages and the interesting one is usually a single edge
 // somebody is looking for.
 func (a *App) logWorkspace(pkgs []*model.Package, deps []model.Dependency, excluded []config.ExcludedDir) {
-	if !a.log.Debug().Enabled() {
-		return
-	}
-	// The folders .dispatexclude dropped, said out loud: an excluded folder
-	// is otherwise mentioned nowhere, and "why is my package missing" is the
-	// question this line exists for.
-	for _, e := range excluded {
-		a.log.Debug().Str("space", e.Space).Str("folder", e.Name).
-			Msg("package folder excluded by " + config.DispatexcludeName)
-	}
-	names := make([]string, 0, len(a.cfg.Spaces))
-	for name := range a.cfg.Spaces {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		sc := a.cfg.Spaces[name]
-		ev := a.log.Debug().Str("space", name).Strs("paths", sc.Path)
-		if sc.Versioning != "" {
-			ev = ev.Str("versioning", sc.Versioning)
+	log := appLogAt(a.log, logger.LevelDebug)
+	if log.IsEnabled(logger.LevelDebug) {
+		// The folders .dispatexclude dropped, said out loud: an excluded folder
+		// is otherwise mentioned nowhere, and "why is my package missing" is the
+		// question this line exists for.
+		for _, e := range excluded {
+			log.Debug("package folder excluded by "+config.DispatexcludeName,
+				logger.Str("space", e.Space),
+				logger.Str("folder", e.Name),
+			)
 		}
-		ev.Msg("space resolved")
-	}
-	for _, p := range pkgs {
-		ev := a.log.Debug().Str("package", p.Name).Str("scope", p.ScopeDir())
-		if s := p.Space; s != nil {
-			// The versioning group rather than the space name: they are the
-			// same thing until configuration joins spaces together, and when
-			// they differ the group is the one that decides the version.
-			ev = ev.Str("space", s.Name).Str("versioning", string(s.Versioning))
-			if g := p.VersionGroupName(); g != "" && g != s.Name {
-				ev = ev.Str("versionGroup", g)
+		names := make([]string, 0, len(a.cfg.Spaces))
+		for name := range a.cfg.Spaces {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			sc := a.cfg.Spaces[name]
+			fields := []logger.Field{logger.Str("space", name), logger.Strs("paths", sc.Path)}
+			if sc.Versioning != "" {
+				fields = append(fields, logger.Str("versioning", sc.Versioning))
 			}
-			// The other two axes, named only where they are not the default,
-			// so the ordinary group's line stays the line it always was.
-			if s.CounterSharing.IsIndependent() {
-				ev = ev.Str("counter", string(s.CounterSharing))
+			log.Debug("space resolved", fields...)
+		}
+		for _, p := range pkgs {
+			fields := []logger.Field{logger.Str("package", p.Name), logger.Str("scope", p.ScopeDir())}
+			if s := p.Space; s != nil {
+				// The versioning group rather than the space name: they are the
+				// same thing until configuration joins spaces together, and when
+				// they differ the group is the one that decides the version.
+				fields = append(fields, logger.Str("space", s.Name), logger.Str("versioning", string(s.Versioning)))
+				if g := p.VersionGroupName(); g != "" && g != s.Name {
+					fields = append(fields, logger.Str("versionGroup", g))
+				}
+				// The other two axes, named only where they are not the default,
+				// so the ordinary group's line stays the line it always was.
+				if s.CounterSharing.IsIndependent() {
+					fields = append(fields, logger.Str("counter", string(s.CounterSharing)))
+				}
+				if s.ChannelSharing.IsIndependent() {
+					fields = append(fields, logger.Str("channels", string(s.ChannelSharing)))
+				}
+				// What the package's build is declared to produce and where it may
+				// run, named only when something declared them, so the line a
+				// workspace without them writes is the line it always wrote. It is
+				// the one place a reader can check what the ladder resolved to
+				// without starting a release.
+				if len(s.BuildOutputs) > 0 {
+					fields = append(fields, logger.Strs("buildOutputs", s.BuildOutputs))
+				}
+				if len(s.BuildPlatforms) > 0 {
+					fields = append(fields, logger.Strs("buildPlatforms", s.BuildPlatforms))
+				}
+				// What the package's space imposes on the consumers of its
+				// packages, named only where it is not the relation every space
+				// has by default, so the line a workspace that never states the
+				// key writes is the line it always wrote.
+				if relation := s.ProviderRelation; !relation.IsDefault() {
+					fields = append(fields, logger.Str("providerRelation", string(relation.Build)),
+						logger.Bool("providerBlocking", relation.IsBlocking))
+				}
+				// Where the package's two delegable stages may be placed, on the
+				// same terms: named only when a level stated it, and as the pair
+				// it resolved to rather than as the shape the file wrote, since
+				// what a reader is checking is what the ladder came to.
+				if s.RunOnly != nil {
+					fields = append(fields, logger.Strs("runOnly", []string{s.RunOnly.ResolveBuild(), s.RunOnly.ResolvePublish()}))
+				}
 			}
-			if s.ChannelSharing.IsIndependent() {
-				ev = ev.Str("channels", string(s.ChannelSharing))
+			if len(p.Ignore) > 0 {
+				fields = append(fields, logger.Int("ignoreLevels", len(p.Ignore)))
 			}
-			// What the package's build is declared to produce and where it may
-			// run, named only when something declared them, so the line a
-			// workspace without them writes is the line it always wrote. It is
-			// the one place a reader can check what the ladder resolved to
-			// without starting a release.
-			if len(s.BuildOutputs) > 0 {
-				ev = ev.Strs("buildOutputs", s.BuildOutputs)
-			}
-			if len(s.BuildPlatforms) > 0 {
-				ev = ev.Strs("buildPlatforms", s.BuildPlatforms)
-			}
-			// What the package's space imposes on the consumers of its
-			// packages, named only where it is not the relation every space
-			// has by default, so the line a workspace that never states the
-			// key writes is the line it always wrote.
-			if relation := s.ProviderRelation; !relation.IsDefault() {
-				ev = ev.Str("providerRelation", string(relation.Build)).
-					Bool("providerBlocking", relation.IsBlocking)
-			}
-			// Where the package's two delegable stages may be placed, on the
-			// same terms: named only when a level stated it, and as the pair
-			// it resolved to rather than as the shape the file wrote, since
-			// what a reader is checking is what the ladder came to.
-			if s.RunOnly != nil {
-				ev = ev.Strs("runOnly", []string{s.RunOnly.ResolveBuild(), s.RunOnly.ResolvePublish()})
+			log.Debug("package resolved", fields...)
+		}
+		if len(deps) == 0 {
+			return
+		}
+		if log.IsEnabled(logger.LevelTrace) {
+			for _, d := range deps {
+				log.Trace("dependency edge",
+					logger.Str("consumer", d.Consumer),
+					logger.Str("provider", d.Provider),
+					logger.Str("kind", string(d.Kind)),
+				)
 			}
 		}
-		if len(p.Ignore) > 0 {
-			ev = ev.Int("ignoreLevels", len(p.Ignore))
-		}
-		ev.Msg("package resolved")
-	}
-	for _, d := range deps {
-		a.log.Trace().
-			Str("consumer", d.Consumer).
-			Str("provider", d.Provider).
-			Str("kind", string(d.Kind)).
-			Msg("dependency edge")
 	}
 }
 
@@ -544,7 +565,9 @@ func (a *App) plan(ctx context.Context) (*plan.Plan, error) {
 	// planFromMaterialization installs its own exact heads after this pass.
 	a.plannedHeads = nil
 	if err := a.checkGit(); err != nil {
-		a.log.Error().Err(err).Msg("git prerequisites missing")
+		logbridge.FromZerolog(a.log).Error("git prerequisites missing",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	opts, err := a.planOptions(ctx)
@@ -555,29 +578,34 @@ func (a *App) plan(ctx context.Context) (*plan.Plan, error) {
 	// Capture workload counts only when they will be logged. Large fleets can
 	// then distinguish repeated history reads from graph work without paying
 	// for diagnostic counters during ordinary releases.
-	work := a.log.Debug()
+	work := appLogAt(a.log, logger.LevelDebug)
 	var started time.Time
-	if work.Enabled() {
+	if work.IsEnabled(logger.LevelDebug) {
 		opts.HistoryStats = &plan.HistoryStats{}
 		started = time.Now()
 	}
 	pl, err := plan.Compute(ctx, a.git, opts)
-	if s := opts.HistoryStats; s != nil {
-		work.Dur("elapsed", time.Since(started)).Err(err).
-			Int64("tagInventories", s.TagInventories.Load()).
-			Int64("commitWindows", s.CommitWindows.Load()).
-			Int64("uniqueCommits", s.UniqueCommits.Load()).
-			Int64("canonicalBytes", s.CanonicalBytes.Load()).
-			Int64("windowCommitRefs", s.WindowCommitRefs.Load()).
-			Int64("ancestryLookups", s.AncestryLookups.Load()).
-			Int64("controlSnapshotRuns", s.ControlSnapshotRuns.Load()).
-			Int64("persistentLinkNodes", s.PersistentLinkNodes.Load()).
-			Int64("reachabilityEdges", s.ReachabilityEdges.Load()).
-			Int64("channelFrontierEntries", s.ChannelFrontierEntries.Load()).
-			Int64("linkReads", s.LinkReads.Load()).Msg("planning workload")
+	if s := opts.HistoryStats; s != nil && work.IsEnabled(logger.LevelDebug) {
+		work.Debug("planning workload",
+			logger.Duration("elapsed", time.Since(started)),
+			logger.Err(err),
+			logger.Int64("tagInventories", s.TagInventories.Load()),
+			logger.Int64("commitWindows", s.CommitWindows.Load()),
+			logger.Int64("uniqueCommits", s.UniqueCommits.Load()),
+			logger.Int64("canonicalBytes", s.CanonicalBytes.Load()),
+			logger.Int64("windowCommitRefs", s.WindowCommitRefs.Load()),
+			logger.Int64("ancestryLookups", s.AncestryLookups.Load()),
+			logger.Int64("controlSnapshotRuns", s.ControlSnapshotRuns.Load()),
+			logger.Int64("persistentLinkNodes", s.PersistentLinkNodes.Load()),
+			logger.Int64("reachabilityEdges", s.ReachabilityEdges.Load()),
+			logger.Int64("channelFrontierEntries", s.ChannelFrontierEntries.Load()),
+			logger.Int64("linkReads", s.LinkReads.Load()),
+		)
 	}
 	if err != nil {
-		a.log.Error().Err(err).Msg("planning failed")
+		logbridge.FromZerolog(a.log).Error("planning failed",
+			logger.Err(err),
+		)
 		return nil, err
 	}
 	return pl, nil
@@ -637,7 +665,9 @@ func (a *App) initialVersions(pkgs []*model.Package) map[string]ccme.Version {
 	// Sorted, so the warnings do not follow the map's iteration order.
 	sort.Strings(unmatched)
 	for _, key := range unmatched {
-		a.log.Warn().Str("package", key).Msg("initials entry matches no discovered package, ignoring")
+		logbridge.FromZerolog(a.log).Warn("initials entry matches no discovered package, ignoring",
+			logger.Str("package", key),
+		)
 	}
 	return out
 }

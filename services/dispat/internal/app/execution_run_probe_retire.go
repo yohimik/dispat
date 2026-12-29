@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -35,7 +37,9 @@ func (a *App) retireOverRunProbes(ctx context.Context, identity firstRunIdentity
 	log := a.log.With().Str(retainedRunProbeRetireRunLogField, identity.Run).Logger()
 	signer, err := execution.NewSigner(os.Getenv(settings.SecretEnv))
 	if err != nil {
-		log.Warn().Err(err).Msg(retainedRunProbeRetireSkippedMessage)
+		logbridge.FromZerolog(log).Warn(retainedRunProbeRetireSkippedMessage,
+			logger.Err(err),
+		)
 		return
 	}
 	limits := formatTransferLimits(settings)
@@ -43,12 +47,15 @@ func (a *App) retireOverRunProbes(ctx context.Context, identity firstRunIdentity
 	bootstrap, err := local.ReadChoreographyBootstrap(ctx, identity.BootstrapOID,
 		int64(limits.MaxManifestBytes), limits.MaxPackBytes)
 	if err != nil {
-		log.Warn().Err(err).Msg(retainedRunProbeRetireSkippedMessage)
+		logbridge.FromZerolog(log).Warn(retainedRunProbeRetireSkippedMessage,
+			logger.Err(err),
+		)
 		return
 	}
 	if bootstrap.Run != identity.Run {
-		log.Warn().Str(retainedRunProbeRetireBootstrapRunLogField, bootstrap.Run).
-			Msg(retainedRunProbeRetireOtherRunMessage)
+		logbridge.FromZerolog(log).Warn(retainedRunProbeRetireOtherRunMessage,
+			logger.Str(retainedRunProbeRetireBootstrapRunLogField, bootstrap.Run),
+		)
 		return
 	}
 	nodes := make([]string, 0, len(bootstrap.JoinPolicy.Authorized))
@@ -61,6 +68,8 @@ func (a *App) retireOverRunProbes(ctx context.Context, identity firstRunIdentity
 	if _, err := execution.RetireOverRunProbes(retireCtx, execution.OverRunProbes{Mailbox: mailbox,
 		Run: identity.Run, BootstrapOID: identity.BootstrapOID, Nodes: nodes,
 		MaxDocumentBytes: int64(limits.MaxManifestBytes)}); err != nil {
-		log.Warn().Err(err).Msg(retainedRunProbeRetireFailedMessage)
+		logbridge.FromZerolog(log).Warn(retainedRunProbeRetireFailedMessage,
+			logger.Err(err),
+		)
 	}
 }

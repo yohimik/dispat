@@ -10,6 +10,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // reopenActiveFirstRunIdentity takes the same OS ownership on a retained run
@@ -129,11 +130,19 @@ func (a *App) prepareFirstRunIdentityAhead(ctx context.Context, endpoint, listen
 		defer close(ahead.done)
 		ahead.err = a.prepareFirstRunIdentity(ctx, endpoint, listen)
 		if ahead.err != nil {
-			a.log.Trace().Err(ahead.err).Dur(firstRunIdentityTookLogField, time.Since(started)).
-				Msg(firstRunIdentityRefusedMessage)
+			if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+				log.Trace(firstRunIdentityRefusedMessage,
+					logger.Err(ahead.err),
+					logger.Duration(firstRunIdentityTookLogField, time.Since(started)),
+				)
+			}
 			return
 		}
-		a.log.Trace().Dur(firstRunIdentityTookLogField, time.Since(started)).Msg(firstRunIdentityPreparedMessage)
+		if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(firstRunIdentityPreparedMessage,
+				logger.Duration(firstRunIdentityTookLogField, time.Since(started)),
+			)
+		}
 	}()
 	return ahead
 }

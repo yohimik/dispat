@@ -12,9 +12,11 @@ import (
 	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -51,7 +53,9 @@ func (p runtimePins) pin(ctx context.Context, selected public.Runtime) (public.R
 			return selected, err
 		}
 		p.images[image] = pinned
-		p.log.Warn().Str("image", pinned).Msg(runtimePinnedWarning)
+		logbridge.FromZerolog(p.log).Warn(runtimePinnedWarning,
+			logger.Str("image", pinned),
+		)
 	}
 	if !strings.HasPrefix(pinned, image+dockerReferenceDelimiter) || script.ValidateDockerPin(pinned) != nil {
 		return selected, errors.New(invalidRuntimePinError)

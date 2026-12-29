@@ -11,6 +11,8 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // codeLockDisabled reports the explicit unsafe lock bypass.
@@ -30,9 +32,11 @@ const codeLockDisabled = "W331"
 // identities. A single repository has no such identity, so it names itself by
 // the root the run was given, which is what a reader has to recognise it by.
 func warnLockDisabled(log zerolog.Logger, repositories []string, isByConfig bool) {
-	log.Warn().Str("code", codeLockDisabled).Strs("repositories", repositories).
-		Strs("setting", lockBypassSettings(isByConfig)).
-		Msg("UNSAFE: releasing without the release lock; a concurrent release of these repositories cannot be prevented")
+	logbridge.FromZerolog(log).Warn("UNSAFE: releasing without the release lock; a concurrent release of these repositories cannot be prevented",
+		logger.Str("code", codeLockDisabled),
+		logger.Strs("repositories", repositories),
+		logger.Strs("setting", lockBypassSettings(isByConfig)),
+	)
 }
 
 // lockBypassSettings names the settings that switched the lock off, which is
@@ -119,10 +123,11 @@ func (a *App) isLockBypassIgnored(repository *config.Repository) bool {
 // W331: that code names repositories releasing WITHOUT their lock, and these
 // release with it.
 func warnLockBypassIgnored(log zerolog.Logger, repositories []string) {
-	log.Warn().Strs("repositories", repositories).
-		Strs("setting", []string{"unsafeDisableLock"}).
-		Msg("ignored: a source's own unsafeDisableLock does not switch its lock off in an orchestrated fleet; " +
-			"only the control configuration or " + lockDisableEnv + " can, so these repositories are locked")
+	logbridge.FromZerolog(log).Warn("ignored: a source's own unsafeDisableLock does not switch its lock off in an orchestrated fleet; "+
+		"only the control configuration or "+lockDisableEnv+" can, so these repositories are locked",
+		logger.Strs("repositories", repositories),
+		logger.Strs("setting", []string{"unsafeDisableLock"}),
+	)
 }
 
 // lockDisabledByEnv reads the environment kill switch. Only a value that
@@ -186,7 +191,11 @@ func lockDestination(ctx context.Context, git lockDestinationResolver, remote st
 	if errors.Is(err, gitx.ErrAmbiguousPushDestination) {
 		return "", err
 	}
-	log.Debug().Err(err).Str("remote", gitx.RedactURL(remote)).
-		Msg("the release lock uses the configured remote as written")
+	if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("the release lock uses the configured remote as written",
+			logger.Err(err),
+			logger.Str("remote", gitx.RedactURL(remote)),
+		)
+	}
 	return remote, nil
 }

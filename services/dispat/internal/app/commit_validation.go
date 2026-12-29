@@ -8,6 +8,8 @@ import (
 	"fmt"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // ErrInvalidCommitMessage identifies a proposed commit message that the
@@ -43,33 +45,42 @@ func (a *App) ValidateCommitMessage(message []byte) error {
 	if err != nil {
 		// Configuration loading normally proves this before App is built. Keep
 		// the boundary defensive for callers that construct a File directly.
-		a.log.Error().Err(err).Msg("cannot configure commit-message validator")
+		logbridge.FromZerolog(a.log).Error("cannot configure commit-message validator",
+			logger.Err(err),
+		)
 		return fmt.Errorf("configure commit-message validator: %w", err)
 	}
 
 	result, _ := parser.Parse(string(message))
 	for _, diagnostic := range result.Diagnostics {
-		event := a.log.Warn()
+		level := logger.LevelWarn
 		if diagnostic.IsError() {
-			event = a.log.Error()
+			level = logger.LevelError
 		}
-		event = event.
-			Str("code", diagnostic.Code).
-			Int("line", diagnostic.Position.Line).
-			Int("column", diagnostic.Position.Column)
+		fields := []logger.Field{
+			logger.Str("code", diagnostic.Code),
+			logger.Int("line", diagnostic.Position.Line),
+			logger.Int("column", diagnostic.Position.Column),
+		}
 		if diagnostic.UnitIndex >= 0 {
-			event = event.Int("unit", diagnostic.UnitIndex+1)
+			fields = append(fields, logger.Int("unit", diagnostic.UnitIndex+1))
 		}
-		event.Msg(diagnostic.Message)
+		logbridge.FromZerolog(a.log).Log(level, diagnostic.Message, fields...)
 	}
 
 	errorCount := len(result.Errors())
 	if errorCount > 0 {
-		a.log.Error().Int("errors", errorCount).Int("warnings", len(result.Warnings())).
-			Msg("commit message refused")
+		logbridge.FromZerolog(a.log).Error("commit message refused",
+			logger.Int("errors", errorCount),
+			logger.Int("warnings", len(result.Warnings())),
+		)
 		return &CommitMessageError{Errors: errorCount}
 	}
-	a.log.Debug().Int("units", len(result.Units)).Int("warnings", len(result.Warnings())).
-		Msg("commit message validated")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("commit message validated",
+			logger.Int("units", len(result.Units)),
+			logger.Int("warnings", len(result.Warnings())),
+		)
+	}
 	return nil
 }

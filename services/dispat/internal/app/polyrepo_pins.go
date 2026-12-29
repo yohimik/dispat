@@ -10,9 +10,11 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // workspacePins carries verified native source commits into later scripts,
@@ -89,12 +91,18 @@ func (p *workspacePins) start(root, configPath string, owners map[string]string,
 	p.mu.Lock()
 	p.root, p.config, p.live = root, configPath, live
 	p.mu.Unlock()
-	p.log.Debug().Int("repositories", len(repositories)).Msg("created live workspace pin context")
+	if log := appLogAt(p.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("created live workspace pin context",
+			logger.Int("repositories", len(repositories)),
+		)
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			if err := live.Close(); err != nil {
-				p.log.Warn().Err(err).Msg("unable to remove live workspace pin context")
+				logbridge.FromZerolog(p.log).Warn("unable to remove live workspace pin context",
+					logger.Err(err),
+				)
 			}
 		})
 	}, nil
@@ -116,7 +124,12 @@ func (p *workspacePins) remember(owner string, rel *plan.Release, pin string) er
 	if err != nil {
 		return err
 	}
-	p.log.Trace().Str("repository", owner).Str("revision", pin).Msg("remembered live workspace pin")
+	if log := appLogAt(p.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace("remembered live workspace pin",
+			logger.Str("repository", owner),
+			logger.Str("revision", pin),
+		)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.values == nil {

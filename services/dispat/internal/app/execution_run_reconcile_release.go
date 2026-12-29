@@ -15,7 +15,9 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -473,7 +475,9 @@ func requireNormalRetainedSeal(ctx context.Context, persist *execution.GitChoreo
 					return nil, fmt.Errorf(retainedReleaseAbortedRunErrorFormat, retainedReleaseMissingNormalSealError,
 						run, retainedReleaseUnsealedRunRemedy)
 				}
-				log.Info().Str(execution.ChoreographyRunLogField, run).Msg(retainedReleaseCompletedAbortedSealMessage)
+				logbridge.FromZerolog(log).Info(retainedReleaseCompletedAbortedSealMessage,
+					logger.Str(execution.ChoreographyRunLogField, run),
+				)
 			}
 			return local, nil
 		}

@@ -16,6 +16,7 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // planningMaterialization is a private Git workspace whose HEADs describe
@@ -168,9 +169,13 @@ func materializePlanningInputs(ctx context.Context, options planningMaterializat
 	if err := validatePlanningSymlinks(root); err != nil {
 		return nil, err
 	}
-	options.log.Debug().Str(pinnedPlanningDirLogField, root).
-		Int(pinnedPlanningRepositoriesLogField, len(repositories)).
-		Dur(pinnedPlanningTookLogField, time.Since(started)).Msg(pinnedPlanningMaterializedMessage)
+	if log := appLogAt(options.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(pinnedPlanningMaterializedMessage,
+			logger.Str(pinnedPlanningDirLogField, root),
+			logger.Int(pinnedPlanningRepositoriesLogField, len(repositories)),
+			logger.Duration(pinnedPlanningTookLogField, time.Since(started)),
+		)
+	}
 	return materialized, nil
 }
 

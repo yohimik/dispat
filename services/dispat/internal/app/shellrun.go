@@ -8,7 +8,9 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The one execution path the two shell helpers share. Both pick their shell
@@ -67,7 +69,11 @@ func (c shellCall) run(ctx context.Context) (int, error) {
 	// ended the first one: a Ctrl-C that killed the script would otherwise kill
 	// the cleanup reacting to it before it ran. Same treatment the finalize
 	// step gets.
-	c.Log.Debug().Int("code", code).Msg("script failed, running the failure script")
+	if log := appLogAt(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("script failed, running the failure script",
+			logger.Int("code", code),
+		)
+	}
 	failCode, err := c.exec(context.WithoutCancel(ctx), c.OnFailure)
 	if err != nil {
 		return 1, err
@@ -92,9 +98,16 @@ func (c shellCall) exec(ctx context.Context, command string) (int, error) {
 		// Terminated by a signal, which ExitCode reports as -1: there is no
 		// code of the script's own to propagate, and -1 is not a status a
 		// process can exit with. A Ctrl-C reaching the whole group lands here.
-		c.Log.Debug().Int("commandBytes", len(command)).Msg("script was terminated by a signal")
+		if log := appLogAt(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("script was terminated by a signal",
+				logger.Int("commandBytes", len(command)),
+			)
+		}
 		return 1, nil
 	}
-	c.Log.Error().Err(err).Int("commandBytes", len(command)).Msg("could not run the script")
+	logbridge.FromZerolog(c.Log).Error("could not run the script",
+		logger.Err(err),
+		logger.Int("commandBytes", len(command)),
+	)
 	return 0, err
 }

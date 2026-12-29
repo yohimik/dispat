@@ -33,8 +33,10 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // receiptBatchMinimumCount is the fewest receipts removed with one atomic
@@ -252,10 +254,16 @@ func (d *durableRecorder) pushTag(ctx context.Context, rel *plan.Release) error 
 			return fmt.Errorf("%w: %s on %s is at %s, and this release's tag is not",
 				release.ErrTagAtOtherCommit, outcome.Name, gitx.RedactURL(d.remote), outcome.Commit)
 		}
-		log.Warn().Str("code", plan.CodeAliasTagFailed).Str("tag", outcome.Name).Str("remote", gitx.RedactURL(d.remote)).
-			Msg("alias tag is held on the remote at another commit, left as it is")
+		logbridge.FromZerolog(log).Warn("alias tag is held on the remote at another commit, left as it is",
+			logger.Str("code", plan.CodeAliasTagFailed),
+			logger.Str("tag", outcome.Name),
+			logger.Str("remote", gitx.RedactURL(d.remote)),
+		)
 	}
-	log.Info().Str("tag", rel.TagName()).Str("remote", gitx.RedactURL(d.remote)).Msg("pushed release tag")
+	logbridge.FromZerolog(log).Info("pushed release tag",
+		logger.Str("tag", rel.TagName()),
+		logger.Str("remote", gitx.RedactURL(d.remote)),
+	)
 	stored, err := git.RemoteTagCommit(ctx, d.remote, rel.TagName())
 	if err != nil || stored != receipt.Commit {
 		return fmt.Errorf("%w: remote tag %s does not name the receipt target: %w", release.ErrRecordNotPushed,
@@ -302,8 +310,11 @@ func (d *durableRecorder) pushReceipt(ctx context.Context, rel *plan.Release) er
 		return fmt.Errorf("%w: a receipt for %s on %s names %s, and this release's does not",
 			release.ErrTagAtOtherCommit, rel.TagName(), gitx.RedactURL(d.remote), outcome.Commit)
 	}
-	d.app.log.Info().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).Str("remote", gitx.RedactURL(d.remote)).
-		Msg("pushed publication receipt; the release tag follows the release commit")
+	logbridge.FromZerolog(d.app.log).Info("pushed publication receipt; the release tag follows the release commit",
+		logger.Str("package", rel.Pkg.Name),
+		logger.Str("tag", rel.TagName()),
+		logger.Str("remote", gitx.RedactURL(d.remote)),
+	)
 	return nil
 }
 
@@ -311,11 +322,18 @@ func (d *durableRecorder) pushReceipt(ctx context.Context, rel *plan.Release) er
 // warns: the next run finds the tag beside it and removes it then.
 func (a *App) removeReceipt(ctx context.Context, remote string, r gitx.Receipt) {
 	if err := a.git.DeleteReceipt(ctx, remote, r); err != nil {
-		a.log.Warn().Err(err).Str("tag", r.Tag).Str("remote", gitx.RedactURL(remote)).
-			Msg("the release tag is on the remote and its receipt could not be removed; the next run removes it")
+		logbridge.FromZerolog(a.log).Warn("the release tag is on the remote and its receipt could not be removed; the next run removes it",
+			logger.Err(err),
+			logger.Str("tag", r.Tag),
+			logger.Str("remote", gitx.RedactURL(remote)),
+		)
 		return
 	}
-	a.log.Debug().Str("tag", r.Tag).Msg("publication receipt removed")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("publication receipt removed",
+			logger.Str("tag", r.Tag),
+		)
+	}
 }
 
 // removeReceipts deletes receipts whose tags are on the remote with one
@@ -331,15 +349,24 @@ func (a *App) removeReceipts(ctx context.Context, remote string, receipts []gitx
 		return
 	}
 	if err := a.git.RemoveReceipts(ctx, remote, receipts); err != nil {
-		a.log.Debug().Err(err).Int("receipts", len(receipts)).Str("remote", gitx.RedactURL(remote)).
-			Msg("the receipts were not removed together; removing them one at a time")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the receipts were not removed together; removing them one at a time",
+				logger.Err(err),
+				logger.Int("receipts", len(receipts)),
+				logger.Str("remote", gitx.RedactURL(remote)),
+			)
+		}
 		for _, r := range receipts {
 			a.removeReceipt(ctx, remote, r)
 		}
 		return
 	}
 	for _, r := range receipts {
-		a.log.Debug().Str("tag", r.Tag).Msg("publication receipt removed")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("publication receipt removed",
+				logger.Str("tag", r.Tag),
+			)
+		}
 	}
 }
 
@@ -362,7 +389,10 @@ func (a *App) consumeReceipts(ctx context.Context, remote string, rels []*plan.R
 	a.removeReceipts(ctx, remote, consumed)
 	for _, r := range consumed {
 		if err := a.git.DeletePreparedRelease(ctx, r.Tag); err != nil {
-			a.log.Warn().Err(err).Str("tag", r.Tag).Msg("could not remove local prepared release")
+			logbridge.FromZerolog(a.log).Warn("could not remove local prepared release",
+				logger.Err(err),
+				logger.Str("tag", r.Tag),
+			)
 		}
 	}
 }
@@ -536,7 +566,10 @@ func (a *App) resumePreparedReleases(ctx context.Context, remote, head string, r
 	a.removeReceipts(ctx, remote, prepared)
 	for _, r := range prepared {
 		if err := a.git.DeletePreparedRelease(ctx, r.Tag); err != nil {
-			a.log.Warn().Err(err).Str("tag", r.Tag).Msg("could not remove local prepared release")
+			logbridge.FromZerolog(a.log).Warn("could not remove local prepared release",
+				logger.Err(err),
+				logger.Str("tag", r.Tag),
+			)
 		}
 	}
 	return true, nil
@@ -577,8 +610,9 @@ func (a *App) settleReceiptsOnce(ctx context.Context, pl *plan.Plan, head, remot
 			return nil, false, err
 		}
 		if !isReachable {
-			log.Warn().Str("commit", r.Commit).
-				Msg("a receipt names a commit this checkout's head does not reach; left as it is")
+			logbridge.FromZerolog(log).Warn("a receipt names a commit this checkout's head does not reach; left as it is",
+				logger.Str("commit", r.Commit),
+			)
 			continue
 		}
 		if err := a.recordReceiptAtCommit(ctx, remote, r, log); err != nil {
@@ -608,8 +642,10 @@ func (a *App) settleTaggedReceipt(ctx context.Context, remote string, r gitx.Rec
 		if err := a.verifyReceiptTargetTagged(ctx, remote, r); err != nil {
 			return err
 		}
-		log.Warn().Str("commit", r.Commit).Str("remote", gitx.RedactURL(remote)).
-			Msg(receiptTagRecordedLogText)
+		logbridge.FromZerolog(log).Warn(receiptTagRecordedLogText,
+			logger.Str("commit", r.Commit),
+			logger.Str("remote", gitx.RedactURL(remote)),
+		)
 		a.removeReceipt(ctx, remote, r)
 		return nil
 	}
@@ -635,7 +671,9 @@ func (a *App) settleTaggedReceipt(ctx context.Context, remote string, r gitx.Rec
 			err = fmt.Errorf("%w: %s on %s is at %s", release.ErrTagAtOtherCommit, r.Tag, gitx.RedactURL(remote), outcomes[0].Commit)
 		}
 		if err == nil {
-			log.Info().Str("remote", gitx.RedactURL(remote)).Msg("pushed a release tag an earlier run left in this checkout")
+			logbridge.FromZerolog(log).Info("pushed a release tag an earlier run left in this checkout",
+				logger.Str("remote", gitx.RedactURL(remote)),
+			)
 		}
 	}
 	if err != nil {
@@ -704,17 +742,21 @@ func (a *App) recordReceiptAtCommit(ctx context.Context, remote string, r gitx.R
 	}
 	if err != nil {
 		err = fmt.Errorf("recording %s from its receipt: %w", r.Tag, err)
-		log.Error().Err(err).Str("code", release.TagFailureCode(err)).
-			Msg("an earlier run's publication could not be recorded on the remote; refusing to plan past it")
+		logbridge.FromZerolog(log).Error("an earlier run's publication could not be recorded on the remote; refusing to plan past it",
+			logger.Err(err),
+			logger.Str("code", release.TagFailureCode(err)),
+		)
 		return err
 	}
 	stored, err := a.git.RemoteTagCommit(ctx, remote, r.Tag)
 	if err != nil || stored != r.Commit {
 		return fmt.Errorf("recording %s from its receipt: remote tag differs from recorded target: %w", r.Tag, err)
 	}
-	log.Warn().Str("code", plan.CodeRecordPending).Str("commit", r.Commit).
-		Msg("recorded an earlier run's publication at the commit it was planned on; " +
-			"the tag names no release commit, so a changelog entry that run did not push is missing")
+	logbridge.FromZerolog(log).Warn("recorded an earlier run's publication at the commit it was planned on; "+
+		"the tag names no release commit, so a changelog entry that run did not push is missing",
+		logger.Str("code", plan.CodeRecordPending),
+		logger.Str("commit", r.Commit),
+	)
 	a.removeReceipt(ctx, remote, r)
 	return nil
 }

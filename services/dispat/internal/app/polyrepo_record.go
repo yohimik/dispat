@@ -12,14 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rs/zerolog"
-
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // repositoryRecord owns one repository's mutable release state. The mutex
@@ -131,15 +131,25 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 			continue
 		}
 		order := len(held)
-		r.git.Log.Debug().Int("order", order).Msg("acquiring repository release lock")
+		if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("acquiring repository release lock",
+				logger.Int("order", order),
+			)
+		}
 		lockRemote, resolveErr := lockDestination(ctx, r.git, r.remote(), r.git.Log)
 		if resolveErr != nil {
 			cleanup := cleanUpFleetLocks(ctx, held)
 			err := config.WithDiagnostic("E336", errors.Join(fmt.Errorf(
 				"E336: repository %s: resolve release-lock push destination: %w", r.repo.Name, resolveErr), cleanup.err))
-			event := w.app.log.Error().Err(err).Str("code", "E336").Str("repository", r.repo.Name).
-				Int("order", order).Str("tag", release.LockTagName).Str("remote", gitx.RedactURL(r.remote()))
-			cleanup.describe(event).Msg("unable to create the fleet release lock tag")
+			fields := []logger.Field{
+				logger.Err(err),
+				logger.Str("code", "E336"),
+				logger.Str("repository", r.repo.Name),
+				logger.Int("order", order),
+				logger.Str("tag", release.LockTagName),
+				logger.Str("remote", gitx.RedactURL(r.remote())),
+			}
+			logbridge.FromZerolog(w.app.log).Error("unable to create the fleet release lock tag", cleanup.describe(fields)...)
 			return nil, err
 		}
 		lock := release.NewLock(w.app.clk, release.LockSettings{Git: r.git, Remote: lockRemote, Log: r.git.Log, Run: w.app.runID})
@@ -165,8 +175,13 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 	// dispatches. Only a complete acquisition is recorded. Cleanup reads the
 	// local slice, so it can also unwind a partial acquisition.
 	w.held = held
-	w.app.log.Debug().Int("repositories", len(w.ordered)).Int("locks", len(held)).
-		Strs("order", w.repositoryNames()).Msg("fleet release locks acquired")
+	if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("fleet release locks acquired",
+			logger.Int("repositories", len(w.ordered)),
+			logger.Int("locks", len(held)),
+			logger.Strs("order", w.repositoryNames()),
+		)
+	}
 	return unlock, nil
 }
 
@@ -178,8 +193,8 @@ type fleetLockCleanup struct {
 	err       error
 }
 
-func (c fleetLockCleanup) describe(event *zerolog.Event) *zerolog.Event {
-	return event.Int("cleanupSucceeded", c.succeeded).Strs("cleanupFailedRepositories", c.failed)
+func (c fleetLockCleanup) describe(fields []logger.Field) []logger.Field {
+	return append(fields, logger.Int("cleanupSucceeded", c.succeeded), logger.Strs("cleanupFailedRepositories", c.failed))
 }
 
 func cleanUpFleetLocks(ctx context.Context, held []heldLock) fleetLockCleanup {
@@ -205,13 +220,20 @@ func cleanUpFleetLocks(ctx context.Context, held []heldLock) fleetLockCleanup {
 func cleanUpFleetLock(ctx context.Context, owned heldLock) error {
 	releaseMutation, err := owned.repository.git.AcquireMutation(ctx)
 	if err != nil {
-		owned.repository.git.Log.Error().Err(err).Str("code", "E336").Int("order", owned.order).
-			Str("remedy", release.LockRemedy).
-			Msg("unable to acquire local mutation lock for fleet lock cleanup")
+		logbridge.FromZerolog(owned.repository.git.Log).Error("unable to acquire local mutation lock for fleet lock cleanup",
+			logger.Err(err),
+			logger.Str("code", "E336"),
+			logger.Int("order", owned.order),
+			logger.Str("remedy", release.LockRemedy),
+		)
 		return fmt.Errorf("acquiring local mutation lock for release-lock cleanup: %w", err)
 	}
 	defer releaseMutation()
-	owned.repository.git.Log.Debug().Int("order", owned.order).Msg("releasing repository release lock")
+	if log := appLogAt(owned.repository.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("releasing repository release lock",
+			logger.Int("order", owned.order),
+		)
+	}
 	return owned.lock.Release(ctx)
 }
 
@@ -249,7 +271,11 @@ func (w *workspaceRecorder) refuseHeldLocks(ctx context.Context, refusal lockRef
 		if r != refusal.refused || remote == "" {
 			var err error
 			if remote, err = lockDestination(ctx, r.git, r.remote(), r.git.Log); err != nil {
-				r.git.Log.Debug().Err(err).Msg("release lock not read after a refused acquisition")
+				if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug("release lock not read after a refused acquisition",
+						logger.Err(err),
+					)
+				}
 				continue
 			}
 		}
@@ -257,7 +283,11 @@ func (w *workspaceRecorder) refuseHeldLocks(ctx context.Context, refusal lockRef
 		object, err := r.git.RemoteTagObject(probeCtx, remote, release.LockTagName)
 		cancel()
 		if err != nil {
-			r.git.Log.Debug().Err(err).Msg("release lock not read after a refused acquisition")
+			if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("release lock not read after a refused acquisition",
+					logger.Err(err),
+				)
+			}
 			continue
 		}
 		if object != "" {
@@ -271,10 +301,18 @@ func (w *workspaceRecorder) refuseHeldLocks(ctx context.Context, refusal lockRef
 			strings.Join(holders, ", "), refusal.refused.repo.Name, refusal.err)
 	}
 	err = config.WithDiagnostic("E336", errors.Join(err, refusal.cleanup.err))
-	event := w.app.log.Error().Err(err).Str("code", "E336").Str("repository", refusal.refused.repo.Name).
-		Int("order", refusal.order).Str("tag", release.LockTagName).Str("remote", gitx.RedactURL(refusal.remote)).
-		Strs("repositories", holders).Strs("remotes", remotes).Str("remedy", fleetLockRemedy)
-	refusal.cleanup.describe(event).Msg("fleet release lock acquisition failed")
+	fields := []logger.Field{
+		logger.Err(err),
+		logger.Str("code", "E336"),
+		logger.Str("repository", refusal.refused.repo.Name),
+		logger.Int("order", refusal.order),
+		logger.Str("tag", release.LockTagName),
+		logger.Str("remote", gitx.RedactURL(refusal.remote)),
+		logger.Strs("repositories", holders),
+		logger.Strs("remotes", remotes),
+		logger.Str("remedy", fleetLockRemedy),
+	}
+	logbridge.FromZerolog(w.app.log).Error("fleet release lock acquisition failed", refusal.cleanup.describe(fields)...)
 	return err
 }
 
@@ -615,9 +653,13 @@ func (w *workspaceRecorder) prepare(ctx context.Context, pl *plan.Plan) error {
 		if !selected[r.repo.Name] {
 			continue
 		}
-		r.git.Log.Debug().Str("revision", r.expectedHead).
-			Bool("commit", r.repo.Commit.IsEnabled()).Bool("push", r.repo.Commit.IsPushEnabled()).
-			Msg("preparing repository release records")
+		if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("preparing repository release records",
+				logger.Str("revision", r.expectedHead),
+				logger.Bool("commit", r.repo.Commit.IsEnabled()),
+				logger.Bool("push", r.repo.Commit.IsPushEnabled()),
+			)
+		}
 		r.hooks.env = env
 		if err := r.checkBranchAllowed(ctx); err != nil {
 			return fmt.Errorf("repository %s: %w", r.repo.Name, err)
@@ -662,7 +704,11 @@ func (r *repositoryRecord) checkBranchAllowed(ctx context.Context) error {
 	if branch == "" && r.repo.Commit != nil {
 		branch = r.repo.Commit.Branch
 		if branch != "" {
-			r.git.Log.Debug().Str("branch", branch).Msg("judging a detached checkout's branch guard by its commit.branch")
+			if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("judging a detached checkout's branch guard by its commit.branch",
+					logger.Str("branch", branch),
+				)
+			}
 		}
 	}
 	if branch == "" {
@@ -834,14 +880,21 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 	defer stopHooks()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.git.Log.Debug().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).Msg("recording source release")
+	if log := appLogAt(r.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("recording source release",
+			logger.Str("package", rel.Pkg.Name),
+			logger.Str("tag", rel.TagName()),
+		)
+	}
 	if err := validateRecordPath(r, rel); err != nil {
 		return err
 	}
 	var failures []error
 	if err := (&changelog.Dispatcher{Log: r.git.Log, Now: w.app.clk.Now}).Record(ctx, rel); err != nil {
-		r.git.Log.Warn().Err(err).Str("package", rel.Pkg.Name).
-			Msg("source changelog record failed; the release tag decides the run outcome")
+		logbridge.FromZerolog(r.git.Log).Warn("source changelog record failed; the release tag decides the run outcome",
+			logger.Err(err),
+			logger.Str("package", rel.Pkg.Name),
+		)
 		failures = append(failures, err)
 	}
 	var pin string
@@ -907,7 +960,9 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 		if isBranchPush {
 			hooks.run(r.hooks, "afterPush", r.repo.Config.Run.AfterPush)
 		}
-		r.git.Log.Info().Str("tag", rel.TagName()).Msg("pushed source release records")
+		logbridge.FromZerolog(r.git.Log).Info("pushed source release records",
+			logger.Str("tag", rel.TagName()),
+		)
 	}
 	if !r.repo.Control && len(failures) == 0 {
 		if err := w.checkpointWithHooks(ctx, hooks, r, pinned, rel.TagName()); err != nil {
@@ -922,7 +977,10 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 	if len(failures) > 0 {
 		return fmt.Errorf("repository %s tag %s: %w", r.repo.Name, rel.TagName(), errors.Join(failures...))
 	}
-	r.git.Log.Info().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).Msg("source release recorded")
+	logbridge.FromZerolog(r.git.Log).Info("source release recorded",
+		logger.Str("package", rel.Pkg.Name),
+		logger.Str("tag", rel.TagName()),
+	)
 	return nil
 }
 
@@ -977,7 +1035,9 @@ func (w *workspaceRecorder) commitWithHooks(ctx context.Context, hooks recordHoo
 		return "", err
 	}
 	if committed {
-		r.git.Log.Info().Str("commitMessage", msg).Msg("created release commit")
+		logbridge.FromZerolog(r.git.Log).Info("created release commit",
+			logger.Str("commitMessage", msg),
+		)
 	}
 	hooks.run(r.hooks, "afterCommit", r.repo.Config.Run.AfterCommit)
 	return pin, nil
@@ -1010,7 +1070,12 @@ func (w *workspaceRecorder) tagSource(ctx context.Context, source *repositoryRec
 	if err := w.pins.remember(source.repo.Name, rel, pin); err != nil {
 		return nil, err
 	}
-	source.git.Log.Trace().Str("revision", pin).Str("tag", rel.TagName()).Msg("source release revision verified")
+	if log := appLogAt(source.git.Log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+		log.Trace("source release revision verified",
+			logger.Str("revision", pin),
+			logger.Str("tag", rel.TagName()),
+		)
+	}
 	if err := w.prepareHeldReceipt(ctx, source, rel.TagName(), pin); err != nil {
 		return nil, err
 	}
@@ -1160,8 +1225,12 @@ func (w *workspaceRecorder) commitCheckpoint(ctx context.Context, hooks recordHo
 		return "", err
 	}
 	if !needed {
-		control.git.Log.Debug().Str("repository", source.repo.Name).Str("revision", rel.ExportedCommit()).
-			Msg("control gitlink already names the recorded source revision; no checkpoint attempted")
+		if log := appLogAt(control.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("control gitlink already names the recorded source revision; no checkpoint attempted",
+				logger.Str("repository", source.repo.Name),
+				logger.Str("revision", rel.ExportedCommit()),
+			)
+		}
 		return "", nil
 	}
 	if beforeCommit := control.repo.Config.Run.BeforeCommit; len(beforeCommit) > 0 {
@@ -1176,8 +1245,12 @@ func (w *workspaceRecorder) commitCheckpoint(ctx context.Context, hooks recordHo
 		}
 	}
 	if !needed {
-		control.git.Log.Debug().Str("repository", source.repo.Name).Str("revision", rel.ExportedCommit()).
-			Msg("control gitlink already names the recorded source revision; no checkpoint needed")
+		if log := appLogAt(control.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("control gitlink already names the recorded source revision; no checkpoint needed",
+				logger.Str("repository", source.repo.Name),
+				logger.Str("revision", rel.ExportedCommit()),
+			)
+		}
 		unlock()
 		hooks.run(control.hooks, "afterCommit", control.repo.Config.Run.AfterCommit)
 		hooks.run(control.hooks, "postCommit", control.repo.Config.Run.PostCommit)
@@ -1210,7 +1283,9 @@ func (w *workspaceRecorder) commitCheckpoint(ctx context.Context, hooks recordHo
 	}
 	control.expectedHead = controlPin
 	if committed {
-		control.git.Log.Info().Str("commitMessage", msg).Msg("created release commit")
+		logbridge.FromZerolog(control.git.Log).Info("created release commit",
+			logger.Str("commitMessage", msg),
+		)
 	}
 	// Hooks observe the commit and must never run while the repository is held.
 	unlock()

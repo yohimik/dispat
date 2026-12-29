@@ -19,6 +19,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // workspaceSnapshotGuard retains the exact relevant refs read before
@@ -107,7 +108,11 @@ func (w *workspaceRecorder) captureSnapshot(ctx context.Context, packages []*mod
 		}
 	}
 	w.snapshot = guard
-	w.app.log.Debug().Int("repositories", len(w.ordered)).Msg("captured fixed fleet tag snapshot")
+	if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("captured fixed fleet tag snapshot",
+			logger.Int("repositories", len(w.ordered)),
+		)
+	}
 	return nil
 }
 
@@ -444,7 +449,11 @@ func (g *workspaceSnapshotGuard) verifyRepository(ctx context.Context, record *r
 	}
 	state.expected = refs
 	if head != record.expectedHead {
-		record.git.Log.Debug().Str("revision", head).Msg("admitted nested source revision into fleet snapshot")
+		if log := appLogAt(record.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("admitted nested source revision into fleet snapshot",
+				logger.Str("revision", head),
+			)
+		}
 		record.expectedHead = head
 	}
 	for _, name := range changed {
@@ -455,7 +464,12 @@ func (g *workspaceSnapshotGuard) verifyRepository(ctx context.Context, record *r
 			delete(state.admitted, name)
 		}
 	}
-	record.git.Log.Debug().Int("refs", len(refs)).Int("changes", len(changed)).Msg("verified repository release snapshot")
+	if log := appLogAt(record.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("verified repository release snapshot",
+			logger.Int("refs", len(refs)),
+			logger.Int("changes", len(changed)),
+		)
+	}
 	return nil
 }
 

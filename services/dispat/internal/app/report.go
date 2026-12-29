@@ -6,12 +6,12 @@ package app
 import (
 	"time"
 
-	"github.com/rs/zerolog"
-
 	"github.com/yohimik/dispat/pkg/ccme"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // printDiagnostics reports everything the planner observed. Warnings never
@@ -44,8 +44,7 @@ func (a *App) printDiagnostics(pl *plan.Plan) {
 		} else {
 			warnings++
 		}
-		// Before the event is built, not after: a zerolog event taken from
-		// the pool and never sent is a leak.
+		// Suppressed lines do not need any log fields.
 		suppressParser := quiet
 		if sourceQuiet, ok := repositoryQuiet[d.Repository]; ok {
 			suppressParser = sourceQuiet
@@ -54,31 +53,31 @@ func (a *App) printDiagnostics(pl *plan.Plan) {
 			hidden++
 			continue
 		}
-		level := zerolog.WarnLevel
+		level := logger.LevelWarn
 		if d.Level == plan.LevelError {
-			level = zerolog.ErrorLevel
+			level = logger.LevelError
 		}
-		ev := a.log.WithLevel(level).Str("code", d.Code)
+		fields := []logger.Field{logger.Str("code", d.Code)}
 		if d.Code == plan.CodeStageWorkspaceCycle {
-			ev = ev.Str("category", "execution-configuration")
+			fields = append(fields, logger.Str("category", "execution-configuration"))
 		}
 		if d.Repository != "" {
-			ev = ev.Str("repository", d.Repository)
+			fields = append(fields, logger.Str("repository", d.Repository))
 		}
 		if d.Pkg != "" {
-			ev = ev.Str("package", d.Pkg)
+			fields = append(fields, logger.Str("package", d.Pkg))
 		}
 		if d.Commit != "" {
-			ev = ev.Str("commit", shortCommit(d.Commit))
+			fields = append(fields, logger.Str("commit", shortCommit(d.Commit)))
 		}
-		ev.Msg(d.Message)
+		logbridge.FromZerolog(a.log).Log(level, d.Message, fields...)
 	}
 	if warnings+errors > 0 {
-		ev := a.log.Info().Int("warnings", warnings).Int("errors", errors)
+		fields := []logger.Field{logger.Int("warnings", warnings), logger.Int("errors", errors)}
 		if hidden > 0 {
-			ev = ev.Int("hidden", hidden)
+			fields = append(fields, logger.Int("hidden", hidden))
 		}
-		ev.Msg("plan diagnostics")
+		logbridge.FromZerolog(a.log).Info("plan diagnostics", fields...)
 	}
 }
 
@@ -100,29 +99,26 @@ func (a *App) printGraph(pl *plan.Plan) {
 	releasing, held, deselected, scriptOnly := 0, 0, 0, 0
 	for _, name := range pl.Order {
 		rel := pl.Releases[name]
-		ev := a.log.Info().
-			Str("package", name).
-			Str("space", rel.Pkg.Space.Name)
+		fields := []logger.Field{logger.Str("package", name), logger.Str("space", rel.Pkg.Space.Name)}
 		if provs := pl.Providers[name]; len(provs) > 0 {
-			ev = ev.Strs("dependsOn", provs)
+			fields = append(fields, logger.Strs("dependsOn", provs))
 		}
 		if !rel.IsChanged() {
-			ev.Str("version", rel.Previous().String()).
-				Str("channel", rel.Channel).
-				Msg("unchanged")
+			fields = append(fields, logger.Str("version", rel.Previous().String()), logger.Str("channel", rel.Channel))
+			logbridge.FromZerolog(a.log).Info("unchanged", fields...)
 			continue
 		}
 		// Before the version fields attach: a none package has no version to
 		// show and no hold to explain, only the scripts it exists to run.
 		if !rel.IsReleasable() {
 			scriptOnly++
-			ev.Int("ownCommits", len(rel.NotesUnits())).
-				Msg("∅ script-only (versioning: none)")
+			fields = append(fields, logger.Int("ownCommits", len(rel.NotesUnits())))
+			logbridge.FromZerolog(a.log).Info("∅ script-only (versioning: none)", fields...)
 			continue
 		}
 
 		if rel.FromInitials {
-			ev = ev.Bool("baselineFromInitials", true)
+			fields = append(fields, logger.Bool("baselineFromInitials", true))
 		}
 		// §13.10: where the channel differs from the baseline's, the plan MUST
 		// show both — the transition a reader needs to see is "beta -> stable",
@@ -130,61 +126,58 @@ func (a *App) printGraph(pl *plan.Plan) {
 		// NotesUnits, not Units: ownCommits answers "what does this release
 		// add", which is the changeset the entry will render — on a prerelease
 		// train Units spans every prerelease since the stable baseline.
-		ev = ev.Str("bump", rel.Bump.String()).
-			Str("version", rel.Previous().String()+" -> "+rel.Next.String()).
-			Str("channel", rel.ChannelTransition()).
-			Str("reason", rel.Reason()).
-			Int("ownCommits", len(rel.NotesUnits())).
-			Strs("dueToProviders", rel.DueTo)
+		fields = append(fields, logger.Str("bump", rel.Bump.String()), logger.Str("version", rel.Previous().String()+" -> "+rel.Next.String()), logger.Str("channel", rel.ChannelTransition()), logger.Str("reason", rel.Reason()), logger.Int("ownCommits", len(rel.NotesUnits())), logger.Strs("dueToProviders", rel.DueTo))
 		// §13.10 requires the plan to mark its corrected and suppressed
 		// entries. Both are invisible in the numbers above: a restated record
 		// looks like an ordinary one, and a suppressed entry looks like a
 		// commit that never happened.
 		if n := len(rel.Corrects); n > 0 {
-			ev = ev.Int("corrected", n)
+			fields = append(fields, logger.Int("corrected", n))
 		}
 		if n := len(rel.SuppressedNotes); n > 0 {
-			ev = ev.Int("suppressedNotes", n)
+			fields = append(fields, logger.Int("suppressedNotes", n))
 		}
 
 		switch {
 		case rel.Held:
 			held++
-			ev.Msg("‖ held (Release-As: none)")
+			logbridge.FromZerolog(a.log).Info("‖ held (Release-As: none)", fields...)
 		case len(rel.WaitingFor) > 0:
 			// Selected and not going: the graph is the place that has to say
 			// so, because the version beside it is one this run will not write.
 			deselected++
-			ev.Strs("waitingFor", rel.WaitingFor).Msg("⊘ withheld until its providers release")
+			fields = append(fields, logger.Strs("waitingFor", rel.WaitingFor))
+			logbridge.FromZerolog(a.log).Info("⊘ withheld until its providers release", fields...)
 		case rel.Deselected:
 			deselected++
-			ev.Msg("⊝ not selected")
+			logbridge.FromZerolog(a.log).Info("⊝ not selected", fields...)
 		case rel.CatchUp:
 			releasing++
-			ev.Msg("↻ catch-up")
+			logbridge.FromZerolog(a.log).Info("↻ catch-up", fields...)
 		case rel.ChannelOnly:
 			releasing++
-			ev.Msg("◈ channel-only")
+			logbridge.FromZerolog(a.log).Info("◈ channel-only", fields...)
 		default:
 			releasing++
-			ev.Msg("● changed")
+			logbridge.FromZerolog(a.log).Info("● changed", fields...)
 		}
 	}
-	ev := a.log.Info().
-		Int("packages", len(pl.Order)).
-		Int("releasing", releasing).
-		Int("held", held)
+	fields := []logger.Field{
+		logger.Int("packages", len(pl.Order)),
+		logger.Int("releasing", releasing),
+		logger.Int("held", held),
+	}
 	if deselected > 0 {
 		// Only when a selection was in force, so an unfiltered run's summary
 		// line reads exactly as it always has.
-		ev = ev.Int("deselected", deselected)
+		fields = append(fields, logger.Int("deselected", deselected))
 	}
 	if scriptOnly > 0 {
 		// Same restraint: only a workspace that has none packages sees the
 		// count at all.
-		ev = ev.Int("scriptOnly", scriptOnly)
+		fields = append(fields, logger.Int("scriptOnly", scriptOnly))
 	}
-	ev.Msg("release plan ready")
+	logbridge.FromZerolog(a.log).Info("release plan ready", fields...)
 }
 
 // summarize prints one line per processed package plus totals, and returns
@@ -202,7 +195,8 @@ func (a *App) summarize(pl *plan.Plan, results map[string]*release.Result, took 
 			continue
 		}
 		critical += len(res.Critical)
-		var ev *zerolog.Event
+		var fields []logger.Field
+		var level logger.Level
 		switch res.Status {
 		case release.StatusPublished:
 			published++
@@ -210,35 +204,33 @@ func (a *App) summarize(pl *plan.Plan, results map[string]*release.Result, took 
 			// line, because a released package nobody tagged is not news to
 			// bury in the middle of a green summary.
 			if len(res.Critical) > 0 {
-				ev = a.log.Error().Errs("critical", res.Critical)
+				level = logger.LevelError
+				fields = append(fields, logger.Errs("critical", res.Critical))
 			} else {
-				ev = a.log.Info()
+				level = logger.LevelInfo
 			}
-			ev = ev.Str("tag", pl.Releases[name].TagName())
+			fields = append(fields, logger.Str("tag", pl.Releases[name].TagName()))
 		case release.StatusFailed:
 			failed++
-			ev = a.log.Error().Err(res.Err).Str("failedStage", res.FailedStage)
+			level = logger.LevelError
+			fields = append(fields, logger.Err(res.Err), logger.Str("failedStage", res.FailedStage))
 			if res.FailedStageLabel != "" {
-				ev = ev.Str("failedStageLabel", res.FailedStageLabel)
+				fields = append(fields, logger.Str("failedStageLabel", res.FailedStageLabel))
 			}
 		case release.StatusCancelled:
 			// Interrupted, not failed: the next run owes it the same release.
 			cancelled++
-			ev = a.log.Warn()
+			level = logger.LevelWarn
 		default:
 			skipped++
-			ev = a.log.Warn()
+			level = logger.LevelWarn
 			if res.Blocked {
 				// Planned, not attempted. Non-suppressible (§16).
-				ev = ev.Str("code", plan.CodeBlocked).Str("blockedBy", res.BlockedBy)
+				fields = append(fields, logger.Str("code", plan.CodeBlocked), logger.Str("blockedBy", res.BlockedBy))
 			}
 		}
-		ev.Str("package", name).
-			Str("status", res.Status.String()).
-			Str("version", res.From.String()+" -> "+res.To.String()).
-			Str("channel", res.Channel).
-			Dur("took", res.Duration).
-			Msg("summary")
+		fields = append(fields, logger.Str("package", name), logger.Str("status", res.Status.String()), logger.Str("version", res.From.String()+" -> "+res.To.String()), logger.Str("channel", res.Channel), logger.Duration("took", res.Duration))
+		logbridge.FromZerolog(a.log).Log(level, "summary", fields...)
 	}
 	// A deselected package is not unchanged — it has a version waiting for the
 	// next run — so it is counted on its own and taken out of that total.
@@ -252,25 +244,25 @@ func (a *App) summarize(pl *plan.Plan, results map[string]*release.Result, took 
 			scriptOnly++
 		}
 	}
-	ev := a.log.Info().
-		Int("published", published).
-		Int("failed", failed).
-		Int("skipped", skipped).
-		Int("cancelled", cancelled).
-		Int("held", len(pl.Held()))
+	fields := []logger.Field{
+		logger.Int("published", published),
+		logger.Int("failed", failed),
+		logger.Int("skipped", skipped),
+		logger.Int("cancelled", cancelled),
+		logger.Int("held", len(pl.Held())),
+	}
 	if critical > 0 {
 		// Only when there are any: a "critical: 0" on every healthy run trains
 		// the eye to skip the field on the one run that carries it.
-		ev = ev.Int("critical", critical)
+		fields = append(fields, logger.Int("critical", critical))
 	}
 	if len(left) > 0 {
-		ev = ev.Int("deselected", len(left))
+		fields = append(fields, logger.Int("deselected", len(left)))
 	}
 	if scriptOnly > 0 {
-		ev = ev.Int("scriptOnly", scriptOnly)
+		fields = append(fields, logger.Int("scriptOnly", scriptOnly))
 	}
-	ev.Int("unchanged", len(pl.Order)-len(results)-len(pl.Held())-len(left)-scriptOnly).
-		Dur("took", took).
-		Msg("done")
+	fields = append(fields, logger.Int("unchanged", len(pl.Order)-len(results)-len(pl.Held())-len(left)-scriptOnly), logger.Duration("took", took))
+	logbridge.FromZerolog(a.log).Info("done", fields...)
 	return failed, critical
 }

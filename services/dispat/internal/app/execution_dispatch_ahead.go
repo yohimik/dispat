@@ -22,6 +22,9 @@ import (
 	"fmt"
 	"runtime/debug"
 	"slices"
+
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -96,24 +99,39 @@ func (a *App) prepareFirstRunDispatchAhead(ctx context.Context, request firstRun
 		}
 		if request.identity.await() != nil {
 			// The sweep reports the refusal; nothing may be bound.
-			a.log.Trace().Msg(firstRunDispatchUnpreparedMessage)
+			if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+				log.Trace(firstRunDispatchUnpreparedMessage)
+			}
 			return
 		}
 		if err := aheadCtx.Err(); err != nil {
 			ahead.err = fmt.Errorf(firstRunDispatchStoppedErrorFormat, err)
-			a.log.Debug().Err(err).Msg(firstRunDispatchStoppedMessage)
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(firstRunDispatchStoppedMessage,
+					logger.Err(err),
+				)
+			}
 			return
 		}
 		ahead.channel, ahead.err = request.open(request.endpoint, request.listen)
 		if ahead.err != nil {
 			// The sweep reports it, at error level, when it takes the
 			// listener; one that stopped before then has its own error.
-			a.log.Debug().Err(ahead.err).Str(firstRunDispatchEndpointLogField, request.endpoint).
-				Str(firstRunDispatchListenLogField, request.listen).Msg(firstRunDispatchOpenFailedMessage)
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug(firstRunDispatchOpenFailedMessage,
+					logger.Err(ahead.err),
+					logger.Str(firstRunDispatchEndpointLogField, request.endpoint),
+					logger.Str(firstRunDispatchListenLogField, request.listen),
+				)
+			}
 			return
 		}
-		a.log.Trace().Int(firstRunDispatchMailboxesLogField, len(request.mailboxes)).
-			Dur(firstRunDispatchTookLogField, a.clk.Since(started)).Msg(firstRunDispatchPreparedMessage)
+		if log := appLogAt(a.log, logger.LevelTrace); log.IsEnabled(logger.LevelTrace) {
+			log.Trace(firstRunDispatchPreparedMessage,
+				logger.Int(firstRunDispatchMailboxesLogField, len(request.mailboxes)),
+				logger.Duration(firstRunDispatchTookLogField, a.clk.Since(started)),
+			)
+		}
 	}()
 	return ahead
 }
@@ -128,8 +146,14 @@ func (a *App) containFirstRunDispatchPanic(ahead *firstRunDispatchAhead) {
 		return
 	}
 	ahead.err = fmt.Errorf(firstRunDispatchPanicErrorFormat, recovered)
-	a.log.Error().Err(ahead.err).Msg(firstRunDispatchPanicMessage)
-	a.log.Debug().Str(firstRunDispatchStackLogField, string(debug.Stack())).Msg(firstRunDispatchStackMessage)
+	logbridge.FromZerolog(a.log).Error(firstRunDispatchPanicMessage,
+		logger.Err(ahead.err),
+	)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(firstRunDispatchStackMessage,
+			logger.Str(firstRunDispatchStackLogField, string(debug.Stack())),
+		)
+	}
 }
 
 // listMailboxEndpoints is every distinct mailbox the sweep's links name, in
@@ -170,8 +194,12 @@ func (a *App) closeFirstRunDispatchAhead(d *firstRunDispatchAhead) {
 		return
 	}
 	if err := d.channel.close(); err != nil {
-		a.log.Warn().Err(err).Msg(firstRunDispatchCloseFailedMessage)
+		logbridge.FromZerolog(a.log).Warn(firstRunDispatchCloseFailedMessage,
+			logger.Err(err),
+		)
 		return
 	}
-	a.log.Debug().Msg(firstRunDispatchClosedMessage)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(firstRunDispatchClosedMessage)
+	}
 }

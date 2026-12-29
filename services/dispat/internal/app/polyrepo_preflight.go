@@ -29,7 +29,9 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -284,11 +286,11 @@ func addRouteProblems(add func(recordProblem), in recordPolicyPlan, need release
 func (w *workspaceRecorder) preflightRecordPlan(ctx context.Context, pl *plan.Plan) error {
 	w.setLinkPlan(pl)
 	if err := w.verifyPlannedHeads(pl); err != nil {
-		w.app.logError(err).Msg("repository changed after workspace composition")
+		w.app.logError("repository changed after workspace composition", err)
 		return err
 	}
 	if err := w.verifyPushBranches(ctx, pl); err != nil {
-		w.app.logError(err).Msg("source repository verification failed")
+		w.app.logError("source repository verification failed", err)
 		return err
 	}
 	return w.checkRecordPolicy(ctx, pl)
@@ -299,12 +301,16 @@ func (w *workspaceRecorder) preflightRecordPlan(ctx context.Context, pl *plan.Pl
 func (w *workspaceRecorder) checkRecordPolicy(ctx context.Context, pl *plan.Plan) error {
 	in, err := w.recordPolicyPlan(ctx, pl)
 	if err != nil {
-		w.app.logError(err).Msg(recordPreflightRefusalLogText)
+		w.app.logError(recordPreflightRefusalLogText, err)
 		return err
 	}
 	problems := recordProblems(in)
 	if len(problems) == 0 {
-		w.app.log.Debug().Int("releases", len(in.releases)).Msg(recordPreflightPassedLogText)
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(recordPreflightPassedLogText,
+				logger.Int("releases", len(in.releases)),
+			)
+		}
 		return nil
 	}
 	errs := make([]error, 0, len(problems))
@@ -320,12 +326,16 @@ func (w *workspaceRecorder) checkRecordPolicy(ctx context.Context, pl *plan.Plan
 		settings = append(settings, p.setting)
 	}
 	refusal := errors.Join(errs...)
-	event := w.app.log.Error().Err(refusal).Int("problems", len(problems)).
-		Strs("repositories", repositories).Strs("settings", settings)
-	if len(codes) > 0 {
-		event = event.Str("code", codes[0]).Strs("codes", codes)
+	fields := []logger.Field{
+		logger.Err(refusal),
+		logger.Int("problems", len(problems)),
+		logger.Strs("repositories", repositories),
+		logger.Strs("settings", settings),
 	}
-	event.Msg(recordPreflightRefusalLogText)
+	if len(codes) > 0 {
+		fields = append(fields, logger.Str("code", codes[0]), logger.Strs("codes", codes))
+	}
+	logbridge.FromZerolog(w.app.log).Error(recordPreflightRefusalLogText, fields...)
 	return refusal
 }
 

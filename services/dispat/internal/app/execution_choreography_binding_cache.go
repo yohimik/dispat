@@ -12,6 +12,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -196,11 +197,14 @@ func (a *App) newReleaseChoreographyBindingCache(options releaseChoreographyBind
 		}
 		if spec.ExecutorOwned {
 			if spec.HybridSegment == execution.HybridInterpretedSegmentName {
-				c.Log.Debug().Str(execution.ChoreographyRunLogField, c.Run).
-					Str(execution.ChoreographyTaskLogField, taskID).
-					Str(execution.ChoreographySegmentLogField, spec.HybridSegment).
-					Int(choreographyPrerequisitesLogField, len(state.PredecessorTaskOIDs)).
-					Msg(choreographyFirstOnlyEffectMessage)
+				if log := appLogAt(c.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug(choreographyFirstOnlyEffectMessage,
+						logger.Str(execution.ChoreographyRunLogField, c.Run),
+						logger.Str(execution.ChoreographyTaskLogField, taskID),
+						logger.Str(execution.ChoreographySegmentLogField, spec.HybridSegment),
+						logger.Int(choreographyPrerequisitesLogField, len(state.PredecessorTaskOIDs)),
+					)
+				}
 			}
 			return c.ResolveLocalChoreographyBindings(ctx, node, request, state)
 		}

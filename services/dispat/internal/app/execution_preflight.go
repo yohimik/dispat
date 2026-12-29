@@ -28,8 +28,10 @@ import (
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 type releasePreflightRequest struct {
@@ -252,7 +254,7 @@ func planPlatforms(pl *plan.Plan) []execution.PackagePlatforms {
 // reportPreflightFailure writes the refusal where it is decided, with the
 // code, the class and the work it is about already on it.
 func (a *App) reportPreflightFailure(err error) error {
-	a.logError(err).Msg("cannot dispatch this release")
+	a.logError("cannot dispatch this release", err)
 	return err
 }
 
@@ -309,8 +311,12 @@ func (a *App) closeCoordinator(ctx context.Context, coordinator coordinationClos
 		if !errors.Is(err, execution.ErrChoreographyProbeCleanup) {
 			a.coordinatorCloseErr = err
 		}
-		event := a.log.Warn().Err(err).Str("code", execution.CodeTransportRetained).
-			Str("category", execution.CategoryTransportCleanup)
-		execution.AttachIdentity(event, err).Msg("coordination branches were not closed")
+		fields := []logger.Field{
+			logger.Err(err),
+			logger.Str("code", execution.CodeTransportRetained),
+			logger.Str("category", execution.CategoryTransportCleanup),
+		}
+		logbridge.FromZerolog(a.log).Warn("coordination branches were not closed",
+			execution.AppendIdentityFields(fields, err)...)
 	}
 }

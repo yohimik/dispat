@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -59,7 +60,11 @@ func (a *App) RetireRun(ctx context.Context, run string) (err error) {
 	defer func() {
 		err = errors.Join(err, journal.close())
 	}()
-	a.log.Debug().Str(execution.ChoreographyRunLogField, run).Msg(retirementJournalReadMessage)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(retirementJournalReadMessage,
+			logger.Str(execution.ChoreographyRunLogField, run),
+		)
+	}
 	identity, err := journal.read()
 	if err != nil {
 		return err
@@ -68,7 +73,11 @@ func (a *App) RetireRun(ctx context.Context, run string) (err error) {
 		identity.LedgerRootOID == retainedRunAbsentValueText || len(identity.PreparedLocks) == retainedRunNoEntriesCount {
 		return fmt.Errorf(retirementInvalidIdentity, run)
 	}
-	a.log.Debug().Str(execution.ChoreographyRunLogField, run).Msg(retirementProofReadMessage)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(retirementProofReadMessage,
+			logger.Str(execution.ChoreographyRunLogField, run),
+		)
+	}
 	proof, err := readRetirementProof(journal)
 	if err != nil {
 		return err
@@ -87,7 +96,11 @@ func (a *App) RetireRun(ctx context.Context, run string) (err error) {
 		return fmt.Errorf(retirementWrongActive, identity.Run)
 	}
 
-	a.log.Debug().Str(execution.ChoreographyRunLogField, run).Msg(retirementReleaseReadMessage)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(retirementReleaseReadMessage,
+			logger.Str(execution.ChoreographyRunLogField, run),
+		)
+	}
 	opened, err := a.openRetainedRelease(ctx, journal, identity, true)
 	if err != nil {
 		return err
@@ -145,7 +158,11 @@ func (a *App) RetireRun(ctx context.Context, run string) (err error) {
 		if err := verifyRetirementJournal(journal, identity); err != nil {
 			return err
 		}
-		a.log.Debug().Str(execution.ChoreographyRunLogField, run).Msg(retirementReleaseReadMessage)
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug(retirementReleaseReadMessage,
+				logger.Str(execution.ChoreographyRunLogField, run),
+			)
+		}
 		if err := verifyRetirementHead(ctx, opened.persist, stopped.head); err != nil {
 			return err
 		}

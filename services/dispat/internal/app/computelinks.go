@@ -35,6 +35,8 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The fleet-link shapes compute proposes.
@@ -298,9 +300,13 @@ func (a *App) missingBackLinks() []linkSuggestion {
 			if peer == nil || linkPathBetween(peer, linker) != "" {
 				continue
 			}
-			a.log.Debug().Str("repository", peer.Name).Str("peer", linker.Name).
-				Str("path", linker.Links[name]).
-				Msg("this fleet link is declared at one end only; proposing the other half")
+			if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("this fleet link is declared at one end only; proposing the other half",
+					logger.Str("repository", peer.Name),
+					logger.Str("peer", linker.Name),
+					logger.Str("path", linker.Links[name]),
+				)
+			}
 			out = append(out, linkSuggestion{
 				kind: linkChangeLink, repository: peer.Name, peer: linker.Name,
 				linker: linker.Name, path: linker.Links[name],
@@ -356,9 +362,11 @@ func (a *App) missingRosterEntries(fleet []rosterEntry) []linkSuggestion {
 				// member would find nothing to clone. Writing it would look
 				// like a repair and be one only halfway, so it is reported
 				// and the operator supplies the url.
-				a.log.Warn().Str("code", config.DiagnosticRosterDisagreement).
-					Str("repository", repository.Name).Str("peer", member.name).
-					Msg("no roster states a url for this repository, so its roster entry cannot be proposed; add the url where the fleet declares it")
+				logbridge.FromZerolog(a.log).Warn("no roster states a url for this repository, so its roster entry cannot be proposed; add the url where the fleet declares it",
+					logger.Str("code", config.DiagnosticRosterDisagreement),
+					logger.Str("repository", repository.Name),
+					logger.Str("peer", member.name),
+				)
 				continue
 			}
 			out = append(out, linkSuggestion{
@@ -428,8 +436,11 @@ func (a *App) applyLinkChanges(ctx context.Context, options applyLinkChangesOpti
 				// exit status: without this, a fleet change that could not be
 				// made left the operator with a failed run and no sentence
 				// saying which change, in which repository, or why.
-				a.log.Error().Err(err).Str("repository", change.repository).
-					Str("peer", change.peer).Msg("the fleet change could not be applied")
+				logbridge.FromZerolog(a.log).Error("the fleet change could not be applied",
+					logger.Err(err),
+					logger.Str("repository", change.repository),
+					logger.Str("peer", change.peer),
+				)
 				return err
 			}
 			if created {
@@ -441,8 +452,10 @@ func (a *App) applyLinkChanges(ctx context.Context, options applyLinkChangesOpti
 		pending, err = a.linksAfterRepair(ctx, cfgPath, topology)
 		if err != nil {
 			wrapped := fmt.Errorf("re-reading the fleet after %d staged link operation(s): %w; review the staged changes before retrying", applied, err)
-			a.log.Error().Err(wrapped).Str("topology", topology).
-				Msg("the fleet could not be verified after applying link changes")
+			logbridge.FromZerolog(a.log).Error("the fleet could not be verified after applying link changes",
+				logger.Err(wrapped),
+				logger.Str("topology", topology),
+			)
 			return wrapped
 		}
 		if !isFollowing {
@@ -450,13 +463,17 @@ func (a *App) applyLinkChanges(ctx context.Context, options applyLinkChangesOpti
 		}
 		if len(pending) > linkRepairNoPendingChangeCount && !isProgressing {
 			err := fmt.Errorf(linkRepairNoProgressErrorFormat, applied)
-			a.log.Error().Err(err).Msg(linkRepairIncompleteLogMessage)
+			logbridge.FromZerolog(a.log).Error(linkRepairIncompleteLogMessage,
+				logger.Err(err),
+			)
 			return err
 		}
 	}
 	if isFollowing && len(pending) > linkRepairNoPendingChangeCount {
 		err := fmt.Errorf(linkRepairLimitErrorFormat, applied)
-		a.log.Error().Err(err).Msg(linkRepairIncompleteLogMessage)
+		logbridge.FromZerolog(a.log).Error(linkRepairIncompleteLogMessage,
+			logger.Err(err),
+		)
 		return err
 	}
 	if applied > 0 {
@@ -521,16 +538,21 @@ func (a *App) applyLinkChange(ctx context.Context, change linkSuggestion, out io
 				linkSuggestion{peer: change.repository, path: change.path}, out)
 		}
 		if change.url == "" {
-			a.log.Warn().Str("repository", owner.Name).Str("peer", change.peer).
-				Msg("the roster states no url for this peer, so the fleet link cannot be created")
+			logbridge.FromZerolog(a.log).Warn("the roster states no url for this peer, so the fleet link cannot be created",
+				logger.Str("repository", owner.Name),
+				logger.Str("peer", change.peer),
+			)
 			return false, fmt.Errorf(linkRepairMissingPeerURLErrorFormat, owner.Name, change.peer)
 		}
 		if err := git.AddSubmodule(ctx, gitx.Submodule{
 			Name: change.peer, URL: change.url, Path: change.path, Branch: change.branch}); err != nil {
 			return false, fmt.Errorf("repository %s: creating the fleet link to %s: %w", owner.Name, change.peer, err)
 		}
-		a.log.Info().Str("repository", owner.Name).Str("peer", change.peer).Str("path", change.path).
-			Msg("created fleet link")
+		logbridge.FromZerolog(a.log).Info("created fleet link",
+			logger.Str("repository", owner.Name),
+			logger.Str("peer", change.peer),
+			logger.Str("path", change.path),
+		)
 		fmt.Fprintf(out, "linked %s from %s at %s\n", change.peer, owner.Name, change.path)
 		if _, err := a.writeBackLink(ctx, owner, change, out); err != nil {
 			return true, err
@@ -552,8 +574,10 @@ func (a *App) writeBackLink(ctx context.Context, owner *config.Repository, chang
 	}
 	url, err := git.RemoteURL(ctx, remote)
 	if err != nil || strings.TrimSpace(url) == "" {
-		a.log.Warn().Str("repository", owner.Name).Str("peer", change.peer).
-			Msg("this repository has no remote to be fetched from, so the other half of the link is left to the operator")
+		logbridge.FromZerolog(a.log).Warn("this repository has no remote to be fetched from, so the other half of the link is left to the operator",
+			logger.Str("repository", owner.Name),
+			logger.Str("peer", change.peer),
+		)
 		return false, nil
 	}
 	branch := ""
@@ -577,16 +601,22 @@ func (a *App) writeBackLink(ctx context.Context, owner *config.Repository, chang
 			return false, fmt.Errorf("repository %s: reading the revision to pin the back link at: %w", owner.Name, headErr)
 		}
 		revision = head
-		a.log.Warn().Str("repository", owner.Name).Str("peer", change.peer).Str("revision", revision).
-			Msg("pinning the other half of the link at a revision the remote does not have yet; push this repository before releasing the fleet")
+		logbridge.FromZerolog(a.log).Warn("pinning the other half of the link at a revision the remote does not have yet; push this repository before releasing the fleet",
+			logger.Str("repository", owner.Name),
+			logger.Str("peer", change.peer),
+			logger.Str("revision", revision),
+		)
 	}
 	peerGit := &gitx.LocalGitx{Dir: filepath.Join(owner.Root, filepath.FromSlash(change.path)), Log: a.log}
 	back := gitx.Submodule{Name: owner.Name, URL: url, Path: a.backLinkPath(peerGit.Dir, change.peer, owner.Name), Branch: branch}
 	if err := peerGit.AddGitlink(ctx, back, revision); err != nil {
 		return false, fmt.Errorf("repository %s: declaring the other half of the link to %s: %w", change.peer, owner.Name, err)
 	}
-	a.log.Info().Str("repository", change.peer).Str("peer", owner.Name).Str("revision", revision).
-		Msg("declared the other half of the fleet link")
+	logbridge.FromZerolog(a.log).Info("declared the other half of the fleet link",
+		logger.Str("repository", change.peer),
+		logger.Str("peer", owner.Name),
+		logger.Str("revision", revision),
+	)
 	fmt.Fprintf(out, "declared %s inside %s at %s\n", owner.Name, change.peer, back.Path)
 	return true, nil
 }

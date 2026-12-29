@@ -31,8 +31,10 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // setLinkPlan records which repositories each releasing package needs link
@@ -65,8 +67,12 @@ func (w *workspaceRecorder) setLinkPlan(pl *plan.Plan) {
 		if len(foreign) > 0 {
 			sort.Strings(foreign)
 			w.linkPlan[name] = foreign
-			w.app.log.Debug().Str("package", name).Strs("repositories", foreign).
-				Msg("fleet links to settle before publication")
+			if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("fleet links to settle before publication",
+					logger.Str("package", name),
+					logger.Strs("repositories", foreign),
+				)
+			}
 		}
 	}
 }
@@ -200,8 +206,10 @@ func (w *workspaceRecorder) settleLinksWithHooks(ctx context.Context, hooks reco
 		// Nothing records anything here, so there is nothing to settle. The
 		// next plan will need a repositoryBaselines tuple, which is what the
 		// specification already says about a tag-only consumer.
-		own.git.Log.Info().Str("package", rel.Pkg.Name).Strs("repositories", route.order).
-			Msg("release commits are disabled; no fleet link evidence is recorded for this release")
+		logbridge.FromZerolog(own.git.Log).Info("release commits are disabled; no fleet link evidence is recorded for this release",
+			logger.Str("package", rel.Pkg.Name),
+			logger.Strs("repositories", route.order),
+		)
 		return nil
 	}
 	for _, name := range route.order {
@@ -224,8 +232,12 @@ func (w *workspaceRecorder) settleLinksWithHooks(ctx context.Context, hooks reco
 	if err := w.settleNode(ctx, hooks, rel, route.root); err != nil {
 		return err
 	}
-	own.git.Log.Debug().Str("package", rel.Pkg.Name).Strs("repositories", route.order).
-		Msg("fleet links settled")
+	if log := appLogAt(own.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("fleet links settled",
+			logger.Str("package", rel.Pkg.Name),
+			logger.Strs("repositories", route.order),
+		)
+	}
 	return nil
 }
 
@@ -336,8 +348,12 @@ func (w *workspaceRecorder) settleNode(ctx context.Context, hooks recordHooks, r
 			},
 		})
 	} else {
-		record.git.Log.Debug().Str("package", rel.Pkg.Name).Strs("links", paths).
-			Msg("fleet links already record these revisions")
+		if log := appLogAt(record.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("fleet links already record these revisions",
+				logger.Str("package", rel.Pkg.Name),
+				logger.Strs("links", paths),
+			)
+		}
 	}
 	return w.pushSettled(ctx, hooks, settledPush{record: record, head: node.head, created: false})
 }
@@ -358,8 +374,13 @@ func (w *workspaceRecorder) verifySettledRemote(ctx context.Context, record *rep
 			"repository %s has no branch to verify revision %s against: set its commit.branch, or state a branch for it in the fleet roster",
 			record.repo.Name, revision)
 	}
-	record.git.Log.Debug().Str("branch", branch).Str("from", source).Str("revision", revision).
-		Msg("verifying the revision a fleet link will pin")
+	if log := appLogAt(record.git.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("verifying the revision a fleet link will pin",
+			logger.Str("branch", branch),
+			logger.Str("from", source),
+			logger.Str("revision", revision),
+		)
+	}
 	return record.git.VerifyRemoteBranch(ctx, record.remote(), branch, revision)
 }
 
@@ -411,8 +432,11 @@ func (w *workspaceRecorder) commitLinks(ctx context.Context, record *repositoryR
 	}
 	record.expectedHead = settled
 	if created {
-		record.git.Log.Info().Str("package", rel.Pkg.Name).Strs("links", paths).
-			Str("revision", settled).Msg("recorded fleet links")
+		logbridge.FromZerolog(record.git.Log).Info("recorded fleet links",
+			logger.Str("package", rel.Pkg.Name),
+			logger.Strs("links", paths),
+			logger.Str("revision", settled),
+		)
 	}
 	return settled, nil
 }
@@ -458,8 +482,10 @@ func (w *workspaceRecorder) pushSettled(ctx context.Context, hooks recordHooks, 
 	if err != nil {
 		return fmt.Errorf("repository %s: pushing the settled fleet links: %w", record.repo.Name, err)
 	}
-	record.git.Log.Info().Str("revision", settled).Str("branch", record.branch).
-		Msg("pushed settled fleet links")
+	logbridge.FromZerolog(record.git.Log).Info("pushed settled fleet links",
+		logger.Str("revision", settled),
+		logger.Str("branch", record.branch),
+	)
 	if push.complete != nil {
 		if err := push.complete(); err != nil {
 			return err

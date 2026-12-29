@@ -7,7 +7,9 @@ import (
 	"context"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const publicationOutputUncapturedLogText = "what the publication command left in its folder could not be " +
@@ -36,7 +38,10 @@ func (r *relevantInputs) PublicationCommandEnded(ctx context.Context, rel *plan.
 		return
 	}
 	if err := r.coordinator.CapturePublicationCommandOutput(ctx, command); err != nil {
-		r.app.log.Warn().Err(err).Str("package", rel.Pkg.Name).Msg(publicationOutputUncapturedLogText)
+		logbridge.FromZerolog(r.app.log).Warn(publicationOutputUncapturedLogText,
+			logger.Err(err),
+			logger.Str("package", rel.Pkg.Name),
+		)
 	}
 }
 

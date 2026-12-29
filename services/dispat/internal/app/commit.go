@@ -7,11 +7,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/rs/zerolog"
-
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // CommitOptions selects what Commit covers and does. The override fields,
@@ -63,7 +63,9 @@ func (a *App) Commit(ctx context.Context, opts CommitOptions) error {
 	}
 	covered, err := a.coveredPackages(ctx, pl, opts.Window)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot commit")
+		logbridge.FromZerolog(a.log).Error("cannot commit",
+			logger.Err(err),
+		)
 		return err
 	}
 	// Before any git work, so a refusal leaves the repository untouched: one
@@ -72,7 +74,9 @@ func (a *App) Commit(ctx context.Context, opts CommitOptions) error {
 	if opts.TagName != "" && len(covered) > 1 {
 		err := fmt.Errorf("--tag-name names one tag but this invocation covers %d packages (%s); target a single package",
 			len(covered), strings.Join(covered, ", "))
-		a.log.Error().Err(err).Msg("cannot commit")
+		logbridge.FromZerolog(a.log).Error("cannot commit",
+			logger.Err(err),
+		)
 		return err
 	}
 	if opts.Tag {
@@ -131,10 +135,13 @@ func (a *App) Commit(ctx context.Context, opts CommitOptions) error {
 		// The commits and tags this run made are already in the repository,
 		// so the push is the copy that is missing, not the work.
 		work.crit.record(a.log, plan.CodePushFailed, pushErr, "push failed",
-			func(e *zerolog.Event) *zerolog.Event { return e.Str("remote", gitx.RedactURL(remote)) })
+			logger.Str("remote", gitx.RedactURL(remote)),
+		)
 	} else {
-		a.log.Info().Str("remote", gitx.RedactURL(remote)).
-			Strs("tags", gitx.ReleaseRefNames(work.tags)).Msg("pushed")
+		logbridge.FromZerolog(a.log).Info("pushed",
+			logger.Str("remote", gitx.RedactURL(remote)),
+			logger.Strs("tags", gitx.ReleaseRefNames(work.tags)),
+		)
 	}
 	return work.crit.err()
 }
@@ -197,9 +204,13 @@ func (w *commitWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 			return fmt.Errorf("release commit failed: %w", err)
 		}
 		if committed {
-			log.Info().Str("commitMessage", msg).Msg("created release commit")
+			logbridge.FromZerolog(log).Info("created release commit",
+				logger.Str("commitMessage", msg),
+			)
 		} else {
-			log.Debug().Msg("nothing to commit")
+			if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("nothing to commit")
+			}
 		}
 		if w.tag {
 			// The commit above is made and cannot be taken back, so a tag that
@@ -207,7 +218,8 @@ func (w *commitWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 			// package here would skip consumers whose commits are fine.
 			if err := release.CreateReleaseTagAs(ctx, w.git, rel, w.tagName, w.force, log); err != nil {
 				w.crit.record(log, release.TagFailureCode(err), err, "tagging failed",
-					func(e *zerolog.Event) *zerolog.Event { return e.Str("tag", tag) })
+					logger.Str("tag", tag),
+				)
 			} else {
 				w.tags = append(w.tags, gitx.ReleaseRef{Name: tag})
 				for _, alias := range rel.AliasTags() {

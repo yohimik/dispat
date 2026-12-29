@@ -20,7 +20,9 @@ import (
 	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/install"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // errInstallWithoutClock is Install's refusal of options with no Clock.
@@ -111,24 +113,37 @@ func Install(ctx context.Context, opts InstallOptions) (pending bool, err error)
 	}
 	target, err := install.ResolveTarget(opts.BinDir, opts.Name, opts.Repository, opts.env())
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("install failed")
+		logbridge.FromZerolog(opts.Log).Error("install failed",
+			logger.Err(err),
+		)
 		return false, err
 	}
-	opts.Log.Debug().Str("repository", opts.Repository.String()).Str("dir", target.Dir).
-		Str("name", target.Name).Bool("pipe", opts.piping()).Msg("install: destination resolved")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("install: destination resolved",
+			logger.Str("repository", opts.Repository.String()),
+			logger.Str("dir", target.Dir),
+			logger.Str("name", target.Name),
+			logger.Bool("pipe", opts.piping()),
+		)
+	}
 	// Housekeeping, on every invocation and before anything else: the copy an
 	// earlier download of this tool kept is deleted once it is a week old,
 	// exactly as dispat's own is at the top of every run.
 	if selfupdate.PruneBackup(target.Path(), opts.Clock.Now()) {
-		opts.Log.Debug().Str("backup", selfupdate.BackupPath(target.Path())).
-			Msg("install: the previous copy of this tool has expired and was removed")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("install: the previous copy of this tool has expired and was removed",
+				logger.Str("backup", selfupdate.BackupPath(target.Path())),
+			)
+		}
 	}
 	// Whatever stands at the destination has to be a file a download may take
 	// the place of, and it is asked before anything else so a refusal costs no
 	// request. A pipe never touches it, so a pipe never asks.
 	if !opts.piping() {
 		if err := install.Replaceable(target.Path()); err != nil {
-			opts.Log.Error().Err(err).Msg("install failed")
+			logbridge.FromZerolog(opts.Log).Error("install failed",
+				logger.Err(err),
+			)
 			return false, err
 		}
 	}
@@ -138,22 +153,36 @@ func Install(ctx context.Context, opts InstallOptions) (pending bool, err error)
 
 	rel, err := resolveInstall(ctx, opts)
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("install failed")
+		logbridge.FromZerolog(opts.Log).Error("install failed",
+			logger.Err(err),
+		)
 		return false, err
 	}
-	opts.Log.Debug().Str("tag", rel.Tag).Str("version", rel.Version.String()).
-		Int("assets", len(rel.Assets)).Msg("install: release selected")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("install: release selected",
+			logger.Str("tag", rel.Tag),
+			logger.Str("version", rel.Version.String()),
+			logger.Int("assets", len(rel.Assets)),
+		)
+	}
 
 	asset, err := install.SelectAsset(rel, opts.Asset, install.Fields{
 		OS: opts.GOOS, Arch: opts.GOARCH, Version: rel.Version.String(),
 		Tag: rel.Tag, Name: opts.Repository.Repo,
 	})
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("no file to download")
+		logbridge.FromZerolog(opts.Log).Error("no file to download",
+			logger.Err(err),
+		)
 		return false, err
 	}
-	opts.Log.Debug().Str("asset", asset.Name).Int64("bytes", asset.Size).
-		Bool("digest", asset.Digest != "").Msg("install: asset selected")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("install: asset selected",
+			logger.Str("asset", asset.Name),
+			logger.Int64("bytes", asset.Size),
+			logger.Bool("digest", asset.Digest != ""),
+		)
+	}
 
 	var change bool
 	switch {
@@ -162,7 +191,9 @@ func Install(ctx context.Context, opts InstallOptions) (pending bool, err error)
 	default:
 		installed, err := alreadyInstalled(opts, target, rel, asset)
 		if err != nil {
-			opts.Log.Error().Err(err).Msg("install failed")
+			logbridge.FromZerolog(opts.Log).Error("install failed",
+				logger.Err(err),
+			)
 			return false, err
 		}
 		change = !installed
@@ -173,8 +204,11 @@ func Install(ctx context.Context, opts InstallOptions) (pending bool, err error)
 	}
 	if !change {
 		if opts.JSON {
-			opts.Log.Info().Str("tag", rel.Tag).Str("asset", asset.Name).Str("path", target.Path()).
-				Msg("already installed")
+			logbridge.FromZerolog(opts.Log).Info("already installed",
+				logger.Str("tag", rel.Tag),
+				logger.Str("asset", asset.Name),
+				logger.Str("path", target.Path()),
+			)
 		} else {
 			fmt.Fprintf(opts.Out, "%s at %s is already %s\n", target.Name, target.Path(), rel.Tag)
 			fmt.Fprintln(opts.Out, "install it again anyway with --force")
@@ -183,7 +217,9 @@ func Install(ctx context.Context, opts InstallOptions) (pending bool, err error)
 	}
 
 	if err := install.EnsureDir(target.Dir); err != nil {
-		opts.Log.Error().Err(err).Msg("install failed")
+		logbridge.FromZerolog(opts.Log).Error("install failed",
+			logger.Err(err),
+		)
 		return false, err
 	}
 	if !opts.JSON {
@@ -210,8 +246,10 @@ func alreadyInstalled(opts InstallOptions, target install.Target,
 	installed, err := install.Installed(target.Path(), asset.Digest)
 	switch {
 	case errors.Is(err, install.ErrNoDigest):
-		opts.Log.Warn().Str("asset", asset.Name).Str("tag", rel.Tag).
-			Msg("the release publishes no checksum, so dispat cannot tell whether this tool is already installed")
+		logbridge.FromZerolog(opts.Log).Warn("the release publishes no checksum, so dispat cannot tell whether this tool is already installed",
+			logger.Str("asset", asset.Name),
+			logger.Str("tag", rel.Tag),
+		)
 		return false, nil
 	case err != nil:
 		// A destination that cannot be read is a destination that must not be
@@ -220,8 +258,13 @@ func alreadyInstalled(opts InstallOptions, target install.Target,
 		// put a binary where it stood.
 		return false, err
 	}
-	opts.Log.Debug().Str("path", target.Path()).Str("tag", rel.Tag).Bool("installed", installed).
-		Msg("install: the destination was compared against the release digest")
+	if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("install: the destination was compared against the release digest",
+			logger.Str("path", target.Path()),
+			logger.Str("tag", rel.Tag),
+			logger.Bool("installed", installed),
+		)
+	}
 	return installed, nil
 }
 
@@ -232,22 +275,30 @@ func installAsset(ctx context.Context, opts InstallOptions, target install.Targe
 	installer := install.NewInstaller(opts.Clock, install.Settings{Exe: target.Path(), Client: opts.Source.Client, Token: opts.Source.Token, Log: opts.Log})
 	backup, err := installer.Install(ctx, asset)
 	if errors.Is(err, selfupdate.ErrPreviousBackupCleanup) {
-		opts.Log.Warn().Err(err).Str("path", target.Path()).
-			Msg("tool installed, but the older rollback copy could not be cleaned up")
+		logbridge.FromZerolog(opts.Log).Warn("tool installed, but the older rollback copy could not be cleaned up",
+			logger.Err(err),
+			logger.Str("path", target.Path()),
+		)
 		err = nil
 	}
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("install failed")
+		logbridge.FromZerolog(opts.Log).Error("install failed",
+			logger.Err(err),
+		)
 		return err
 	}
 	if opts.JSON {
-		ev := opts.Log.Info().Str("repository", opts.Repository.String()).
-			Str("tag", rel.Tag).Str("version", rel.Version.String()).
-			Str("asset", asset.Name).Str("path", target.Path())
-		if backup != "" {
-			ev = ev.Str("backup", backup)
+		fields := []logger.Field{
+			logger.Str("repository", opts.Repository.String()),
+			logger.Str("tag", rel.Tag),
+			logger.Str("version", rel.Version.String()),
+			logger.Str("asset", asset.Name),
+			logger.Str("path", target.Path()),
 		}
-		ev.Msg("tool installed")
+		if backup != "" {
+			fields = append(fields, logger.Str("backup", backup))
+		}
+		logbridge.FromZerolog(opts.Log).Info("tool installed", fields...)
 		return nil
 	}
 	fmt.Fprintf(opts.Out, "installed %s %s at %s\n", target.Name, rel.Version.String(), target.Path())
@@ -269,18 +320,28 @@ func runInstallPipe(ctx context.Context, opts InstallOptions, target install.Tar
 		Stdout: opts.pipeOut(), Stderr: opts.pipeOut(), Log: opts.Log,
 	})
 	err := install.Stage(ctx, installer, asset, func(path string) error {
-		opts.Log.Debug().Int("commandBytes", len(opts.Pipe)).Str("dir", target.Dir).
-			Msg("install: handing the asset to the pipe")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("install: handing the asset to the pipe",
+				logger.Int("commandBytes", len(opts.Pipe)),
+				logger.Str("dir", target.Dir),
+			)
+		}
 		return pipe.Run(ctx, path, asset.Name)
 	})
 	if err != nil {
-		opts.Log.Error().Err(err).Msg("install failed")
+		logbridge.FromZerolog(opts.Log).Error("install failed",
+			logger.Err(err),
+		)
 		return err
 	}
 	if opts.JSON {
-		opts.Log.Info().Str("repository", opts.Repository.String()).Str("tag", rel.Tag).
-			Str("asset", asset.Name).Str("dir", target.Dir).Str("pipe", opts.Pipe).
-			Msg("asset piped")
+		logbridge.FromZerolog(opts.Log).Info("asset piped",
+			logger.Str("repository", opts.Repository.String()),
+			logger.Str("tag", rel.Tag),
+			logger.Str("asset", asset.Name),
+			logger.Str("dir", target.Dir),
+			logger.Str("pipe", opts.Pipe),
+		)
 		return nil
 	}
 	fmt.Fprintf(opts.Out, "piped %s (%s) through: %s\n", asset.Name, rel.Tag, opts.Pipe)
@@ -293,15 +354,20 @@ func runInstallPipe(ctx context.Context, opts InstallOptions, target install.Tar
 func reportInstall(opts InstallOptions, target install.Target, rel selfupdate.Release,
 	asset selfupdate.Asset, change bool) {
 	if opts.JSON {
-		ev := opts.Log.Info().Str("repository", opts.Repository.String()).
-			Str("tag", rel.Tag).Str("version", rel.Version.String()).
-			Str("asset", asset.Name).Int64("bytes", asset.Size).Bool("pending", change)
-		if opts.piping() {
-			ev = ev.Str("pipe", opts.Pipe).Str("dir", target.Dir)
-		} else {
-			ev = ev.Str("path", target.Path())
+		fields := []logger.Field{
+			logger.Str("repository", opts.Repository.String()),
+			logger.Str("tag", rel.Tag),
+			logger.Str("version", rel.Version.String()),
+			logger.Str("asset", asset.Name),
+			logger.Int64("bytes", asset.Size),
+			logger.Bool("pending", change),
 		}
-		ev.Msg("install check")
+		if opts.piping() {
+			fields = append(fields, logger.Str("pipe", opts.Pipe), logger.Str("dir", target.Dir))
+		} else {
+			fields = append(fields, logger.Str("path", target.Path()))
+		}
+		logbridge.FromZerolog(opts.Log).Info("install check", fields...)
 		return
 	}
 	fmt.Fprintf(opts.Out, "repository %s\n", opts.Repository)
@@ -373,8 +439,10 @@ func installRollback(opts InstallOptions, target install.Target) (bool, error) {
 		switch err := selfupdate.CheckRestorableBackup(target.Path()); {
 		case errors.Is(err, selfupdate.ErrNoBackup):
 			if opts.JSON {
-				opts.Log.Info().Str("path", target.Path()).Bool("pending", false).
-					Msg("no backup to roll back to")
+				logbridge.FromZerolog(opts.Log).Info("no backup to roll back to",
+					logger.Str("path", target.Path()),
+					logger.Bool("pending", false),
+				)
 			} else {
 				fmt.Fprintf(opts.Out, "there is no backup of %s to roll back to\n", target.Path())
 			}
@@ -383,11 +451,16 @@ func installRollback(opts InstallOptions, target install.Target) (bool, error) {
 			// Something other than a binary stands where the backup is kept,
 			// which the rollback itself refuses; saying one is available
 			// would promise a restore that cannot happen.
-			opts.Log.Error().Err(err).Msg("the backup cannot be restored")
+			logbridge.FromZerolog(opts.Log).Error("the backup cannot be restored",
+				logger.Err(err),
+			)
 			return false, err
 		}
 		if opts.JSON {
-			opts.Log.Info().Str("backup", backup).Bool("pending", true).Msg("a backup is available")
+			logbridge.FromZerolog(opts.Log).Info("a backup is available",
+				logger.Str("backup", backup),
+				logger.Bool("pending", true),
+			)
 		} else {
 			fmt.Fprintf(opts.Out, "the backup of %s is at %s\n", target.Name, backup)
 			fmt.Fprintln(opts.Out, "\nrestore it with: dispat install --rollback")
@@ -399,19 +472,28 @@ func installRollback(opts InstallOptions, target install.Target) (bool, error) {
 		// The tool is restored, which is what was asked for; only the copy
 		// that would make this reversible again is missing. Reporting that as
 		// a failure would send somebody looking for a rollback that happened.
-		opts.Log.Warn().Err(err).Str("path", target.Path()).
-			Msg("rolled back, but the binary it replaced is not kept as the new backup")
+		logbridge.FromZerolog(opts.Log).Warn("rolled back, but the binary it replaced is not kept as the new backup",
+			logger.Err(err),
+			logger.Str("path", target.Path()),
+		)
 	case errors.Is(err, selfupdate.ErrNoBackup):
 		err = fmt.Errorf("%w; a copy is kept for a week after a download, "+
 			"and any version can be installed with --release <version>", err)
-		opts.Log.Error().Err(err).Msg("rollback failed")
+		logbridge.FromZerolog(opts.Log).Error("rollback failed",
+			logger.Err(err),
+		)
 		return false, err
 	case err != nil:
-		opts.Log.Error().Err(err).Msg("rollback failed")
+		logbridge.FromZerolog(opts.Log).Error("rollback failed",
+			logger.Err(err),
+		)
 		return false, err
 	}
 	if opts.JSON {
-		opts.Log.Info().Str("path", target.Path()).Str("backup", backup).Msg("rolled back")
+		logbridge.FromZerolog(opts.Log).Info("rolled back",
+			logger.Str("path", target.Path()),
+			logger.Str("backup", backup),
+		)
 		return false, nil
 	}
 	fmt.Fprintf(opts.Out, "rolled back %s at %s\n", target.Name, target.Path())

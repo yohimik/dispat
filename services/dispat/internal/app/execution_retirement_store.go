@@ -20,7 +20,9 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -271,8 +273,13 @@ func (a *App) retirementLockReturned(ctx context.Context, proof retirementProof,
 	defer cancel()
 	ref := retirementReceiptRef(proof, target.Repository)
 	lock, receipt, err := target.git.RetirementLockRefs(read, target.remote, ref)
-	a.log.Debug().Str("run", proof.Run).Str("repository", target.Repository).Str("remote", gitx.RedactURL(target.remote)).
-		Msg("read retirement lock and receipt")
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("read retirement lock and receipt",
+			logger.Str("run", proof.Run),
+			logger.Str("repository", target.Repository),
+			logger.Str("remote", gitx.RedactURL(target.remote)),
+		)
+	}
 	if err != nil {
 		return false, fmt.Errorf("execution: reading retirement lock for repository %q: %w", target.Repository, err)
 	}
@@ -369,7 +376,10 @@ func (a *App) finishRetirement(ctx context.Context, j *firstRunJournal, identity
 		if err := writeRetirementProof(j, *proof); err != nil {
 			return a.retirementWriteFailure(identity.Run, "storing retirement proof", err)
 		}
-		a.log.Info().Str("run", identity.Run).Str("action", proof.Action).Msg("stored the retirement proof")
+		logbridge.FromZerolog(a.log).Info("stored the retirement proof",
+			logger.Str("run", identity.Run),
+			logger.Str("action", proof.Action),
+		)
 	}
 	return a.returnRetirementLocks(ctx, j, proof, targets, verify)
 }
@@ -426,7 +436,10 @@ func (a *App) returnRetirementLocks(ctx context.Context, j *firstRunJournal, pro
 			return a.retirementWriteFailure(proof.Run, fmt.Sprintf("returning the release lock for repository %q", target.Repository),
 				errors.Join(writeErr, err, fmt.Errorf("exact lock return was not established")))
 		}
-		a.log.Info().Str("run", proof.Run).Str("repository", target.Repository).Msg("returned the prepared release lock")
+		logbridge.FromZerolog(a.log).Info("returned the prepared release lock",
+			logger.Str("run", proof.Run),
+			logger.Str("repository", target.Repository),
+		)
 	}
 	if err := a.verifyRetirementMutation(ctx, j, *proof, verify); err != nil {
 		return err
@@ -442,7 +455,9 @@ func (a *App) returnRetirementLocks(ctx context.Context, j *firstRunJournal, pro
 		if err := writeRetirementProof(j, *proof); err != nil {
 			return a.retirementWriteFailure(proof.Run, "storing verified lock returns", err)
 		}
-		a.log.Info().Str("run", proof.Run).Msg("recorded the verified retirement lock returns")
+		logbridge.FromZerolog(a.log).Info("recorded the verified retirement lock returns",
+			logger.Str("run", proof.Run),
+		)
 	}
 	if err := a.verifyRetirementMutation(ctx, j, *proof, verify); err != nil {
 		return err
@@ -456,7 +471,9 @@ func (a *App) returnRetirementLocks(ctx context.Context, j *firstRunJournal, pro
 	if err := j.markCompleted(); err != nil {
 		return a.retirementWriteFailure(proof.Run, "retiring the checkout locator", err)
 	}
-	a.log.Info().Str("run", proof.Run).Msg("retired the checkout locator")
+	logbridge.FromZerolog(a.log).Info("retired the checkout locator",
+		logger.Str("run", proof.Run),
+	)
 	return a.markRetirementComplete(j, proof)
 }
 
@@ -504,11 +521,16 @@ func (a *App) markRetirementComplete(j *firstRunJournal, proof *retirementProof)
 	if err := writeRetirementProof(j, *proof); err != nil {
 		return a.retirementWriteFailure(proof.Run, "recording completed retirement", err)
 	}
-	a.log.Info().Str("run", proof.Run).Msg("recorded completed checkout retirement")
+	logbridge.FromZerolog(a.log).Info("recorded completed checkout retirement",
+		logger.Str("run", proof.Run),
+	)
 	return nil
 }
 
 func (a *App) retirementWriteFailure(run, operation string, err error) error {
-	a.log.Error().Str("run", run).Err(err).Msg(operation)
+	logbridge.FromZerolog(a.log).Error(operation,
+		logger.Str("run", run),
+		logger.Err(err),
+	)
 	return fmt.Errorf("execution: %s: %w", operation, err)
 }

@@ -9,9 +9,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/github"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // GitHubOptions selects what GitHub covers and where it publishes. The
@@ -56,7 +58,9 @@ type GitHubOptions struct {
 // it belongs to.
 func (a *App) GitHub(ctx context.Context, opts GitHubOptions) error {
 	if err := opts.Authors.validate(); err != nil {
-		a.log.Error().Err(err).Msg("cannot create the github release")
+		logbridge.FromZerolog(a.log).Error("cannot create the github release",
+			logger.Err(err),
+		)
 		return err
 	}
 	env, err := a.wireStep(&opts.Window)
@@ -83,13 +87,17 @@ func (a *App) GitHub(ctx context.Context, opts GitHubOptions) error {
 			}
 		}
 		if exists, terr := git.TagExists(ctx, env.tag); terr == nil && !exists {
-			a.log.Warn().Str("code", plan.CodeStepBeforeTag).Str("tag", env.tag).
-				Msg("github step before the run's tag exists; the commit step belongs first")
+			logbridge.FromZerolog(a.log).Warn("github step before the run's tag exists; the commit step belongs first",
+				logger.Str("code", plan.CodeStepBeforeTag),
+				logger.Str("tag", env.tag),
+			)
 		}
 	}
 	covered, err := a.coveredPackages(ctx, pl, opts.Window)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot create the github release")
+		logbridge.FromZerolog(a.log).Error("cannot create the github release",
+			logger.Err(err),
+		)
 		return err
 	}
 
@@ -250,7 +258,10 @@ func (a *App) readExport(targets []string) stepExport {
 			return e
 		}
 	}
-	a.log.Debug().Str("package", e.pkg).
-		Msgf("%s belongs to a package this invocation does not cover, ignoring it", plan.GitHubExport)
+	if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(fmt.Sprintf("%s belongs to a package this invocation does not cover, ignoring it", plan.GitHubExport),
+			logger.Str("package", e.pkg),
+		)
+	}
 	return stepExport{pkg: e.pkg}
 }

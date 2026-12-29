@@ -21,9 +21,11 @@ import (
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // AutoReplacerOptions is one `dispat autoreplacer` invocation.
@@ -66,7 +68,9 @@ func (a *App) AutoReplacer(ctx context.Context, opts AutoReplacerOptions) error 
 	}
 	covered, err := a.coveredPackages(ctx, pl, opts.Window)
 	if err != nil {
-		a.log.Error().Err(err).Msg("cannot replace")
+		logbridge.FromZerolog(a.log).Error("cannot replace",
+			logger.Err(err),
+		)
 		return err
 	}
 
@@ -75,15 +79,19 @@ func (a *App) AutoReplacer(ctx context.Context, opts AutoReplacerOptions) error 
 
 	files, occurrences := work.tally()
 	if opts.JSON {
-		a.log.Info().Int("packages", rep.Resolved).
-			Int("files", files).Int("occurrences", occurrences).
-			Msg("autoreplacer complete")
+		logbridge.FromZerolog(a.log).Info("autoreplacer complete",
+			logger.Int("packages", rep.Resolved),
+			logger.Int("files", files),
+			logger.Int("occurrences", occurrences),
+		)
 	} else {
 		fmt.Fprintf(listing(opts.Out), "%d package(s): %d file(s), %d occurrence(s)\n",
 			rep.Resolved, files, occurrences)
 	}
 	if drainErr != nil {
-		a.log.Warn().Err(drainErr).Msg("autoreplacer interrupted")
+		logbridge.FromZerolog(a.log).Warn("autoreplacer interrupted",
+			logger.Err(drainErr),
+		)
 		return drainErr
 	}
 	if rep.Failed > 0 {
@@ -184,8 +192,12 @@ func (w *replacerWork) resolve(ctx context.Context, rel *plan.Release) (task, er
 func (w *replacerWork) providers(ctx context.Context, rel *plan.Release) []release.ProviderFacts {
 	mans, err := w.app.scan.ScanRoot(ctx, rel.Pkg.Dir)
 	if err != nil {
-		w.app.log.Debug().Err(err).Str("package", rel.Pkg.Name).
-			Msg("some root manifests failed to parse")
+		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("some root manifests failed to parse",
+				logger.Err(err),
+				logger.Str("package", rel.Pkg.Name),
+			)
+		}
 	}
 	seen := map[string]bool{}
 	var out []release.ProviderFacts
@@ -208,13 +220,21 @@ func (w *replacerWork) providers(ctx context.Context, rel *plan.Release) []relea
 				// placeholder, not a baseline. Expanding a rule over it would
 				// rewrite a real requirement down to that placeholder, exactly
 				// as auto-versioning and `autowriter --set-local` refuse to.
-				w.app.log.Debug().Str("package", rel.Pkg.Name).Str("provider", provider).
-					Msg("provider dropped from the fan-out: it is never released and has no version")
+				if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug("provider dropped from the fan-out: it is never released and has no version",
+						logger.Str("package", rel.Pkg.Name),
+						logger.Str("provider", provider),
+					)
+				}
 				continue
 			}
 			if w.onlyUpdated && !pr.IsReleasing() {
-				w.app.log.Debug().Str("package", rel.Pkg.Name).Str("provider", provider).
-					Msg("provider dropped from the fan-out: this run does not update it")
+				if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+					log.Debug("provider dropped from the fan-out: this run does not update it",
+						logger.Str("package", rel.Pkg.Name),
+						logger.Str("provider", provider),
+					)
+				}
 				continue
 			}
 			seen[provider] = true
@@ -268,7 +288,10 @@ func (w *replacerWork) record(pkg string, rep release.ReplaceReport) {
 		return
 	}
 	if w.json {
-		w.app.log.Info().Str("package", pkg).Int("files", rep.Files).Msg("files replaced")
+		logbridge.FromZerolog(w.app.log).Info("files replaced",
+			logger.Str("package", pkg),
+			logger.Int("files", rep.Files),
+		)
 		return
 	}
 	fmt.Fprintf(listing(w.out), "%s\n  %d file(s) rewritten\n", pkg, rep.Files)
@@ -298,13 +321,17 @@ func (w *replacerWork) stale() error {
 		if w.matched[i] {
 			continue
 		}
-		w.app.log.Error().Str("find", rule.Find).Msg("replacement matched nothing")
+		logbridge.FromZerolog(w.app.log).Error("replacement matched nothing",
+			logger.Str("find", rule.Find),
+		)
 		stale++
 	}
 	if stale == 0 {
 		return nil
 	}
 	err := fmt.Errorf("%d replacement(s) matched nothing", stale)
-	w.app.log.Error().Err(err).Msg("replacements are not clean")
+	logbridge.FromZerolog(w.app.log).Error("replacements are not clean",
+		logger.Err(err),
+	)
 	return err
 }

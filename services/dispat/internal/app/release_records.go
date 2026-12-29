@@ -33,8 +33,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // releaseStore is one participating repository as the comparison reads it: the
@@ -73,7 +75,11 @@ func (a *App) compareReleaseRecords(ctx context.Context, fleet *workspaceRecorde
 	// reporting it here would rename it.
 	packages, err := a.packages()
 	if err != nil {
-		a.log.Debug().Err(err).Msg("release records are not compared: the workspace could not be discovered")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("release records are not compared: the workspace could not be discovered",
+				logger.Err(err),
+			)
+		}
 		return nil
 	}
 	aliases := plan.NewAliasFilter(packages)
@@ -118,16 +124,19 @@ func comparingStores(stores []releaseStore) []releaseStore {
 	comparing := make([]releaseStore, 0, len(stores))
 	for _, store := range stores {
 		if !store.isPushing() {
-			store.log.Debug().Msg("release records are not compared: this run pushes nothing, so its own repository is its store")
+			if log := appLogAt(store.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("release records are not compared: this run pushes nothing, so its own repository is its store")
+			}
 			continue
 		}
 		if !store.commit.IsVerifyEnabled() {
 			// Said out loud rather than at debug, because this is the one
 			// exemption a person chose: an engine that forgoes the read must
 			// not let the run read as though the records had been compared.
-			store.log.Warn().Str("remote", gitx.RedactURL(store.remote)).
-				Msg("release records are not compared: commit.verify is off for this remote, " +
-					"so a checkout missing a record this remote holds can publish that version a second time")
+			logbridge.FromZerolog(store.log).Warn("release records are not compared: commit.verify is off for this remote, "+
+				"so a checkout missing a record this remote holds can publish that version a second time",
+				logger.Str("remote", gitx.RedactURL(store.remote)),
+			)
 			continue
 		}
 		comparing = append(comparing, store)
@@ -160,7 +169,9 @@ func packagesByRepository(packages []*model.Package) map[string][]*model.Package
 func (s releaseStore) compare(ctx context.Context, aliases plan.AliasFilter) error {
 	formats := releaseTagFormats(s.packages)
 	if len(formats) == 0 {
-		s.log.Debug().Msg("release records are not compared: this repository owns no package")
+		if log := appLogAt(s.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("release records are not compared: this repository owns no package")
+		}
 		return nil
 	}
 	stored, err := s.git.RemoteReleaseTags(ctx, s.remote, formats)
@@ -185,8 +196,12 @@ func (s releaseStore) compare(ctx context.Context, aliases plan.AliasFilter) err
 			}
 		}
 	}
-	s.log.Debug().Str("remote", gitx.RedactURL(s.remote)).Int("records", compared).
-		Msg("compared the store's release records with the planning input")
+	if log := appLogAt(s.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("compared the store's release records with the planning input",
+			logger.Str("remote", gitx.RedactURL(s.remote)),
+			logger.Int("records", compared),
+		)
+	}
 	return nil
 }
 
@@ -205,8 +220,11 @@ func (s releaseStore) compare(ctx context.Context, aliases plan.AliasFilter) err
 // computes.
 func (s releaseStore) checkRecord(ctx context.Context, record gitx.Tag, held gitx.TagSnapshot) error {
 	if !record.Parsed {
-		s.log.Debug().Str("tag", record.Name).
-			Msg("the store holds a tag with no version in it; it records no release")
+		if log := appLogAt(s.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the store holds a tag with no version in it; it records no release",
+				logger.Str("tag", record.Name),
+			)
+		}
 		return nil
 	}
 	if local, isHeld := held[record.Name]; isHeld {
@@ -220,8 +238,12 @@ func (s releaseStore) checkRecord(ctx context.Context, record gitx.Tag, held git
 		return s.storeError(fmt.Errorf("deciding whether %s is in this checkout's history: %w", record.Name, err))
 	}
 	if !isOnHead {
-		s.log.Debug().Str("tag", record.Name).Str("commit", record.Commit).
-			Msg("the store holds a release record off this checkout's history; it cannot change this plan")
+		if log := appLogAt(s.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the store holds a release record off this checkout's history; it cannot change this plan",
+				logger.Str("tag", record.Name),
+				logger.Str("commit", record.Commit),
+			)
+		}
 		return nil
 	}
 	return s.missingRecordError(record)

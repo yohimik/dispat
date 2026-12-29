@@ -13,7 +13,9 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // openOwnershipGate opens the gate every new effect of this release passes,
@@ -94,7 +96,9 @@ func (a *App) resolveVerifiedLocks(fleet *workspaceRecorder) []*release.Lock {
 // warnOwnershipUnverified is the one line a repository whose lock is not read
 // back before its publications writes.
 func warnOwnershipUnverified(log zerolog.Logger, remote string) {
-	log.Warn().Str("tag", release.LockTagName).Str("remote", gitx.RedactURL(remote)).
-		Msg("the release lock is not read back before each publication: commit.verify is off for this remote, " +
-			"so a publication cannot be withheld when another run has taken the lock over")
+	logbridge.FromZerolog(log).Warn("the release lock is not read back before each publication: commit.verify is off for this remote, "+
+		"so a publication cannot be withheld when another run has taken the lock over",
+		logger.Str("tag", release.LockTagName),
+		logger.Str("remote", gitx.RedactURL(remote)),
+	)
 }

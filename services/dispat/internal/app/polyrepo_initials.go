@@ -10,7 +10,9 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // configurationsByRepository indexes declaration ownership once per operation.
@@ -62,8 +64,10 @@ func (a *App) workspaceInitialVersions(pkgs []*model.Package) map[string]ccme.Ve
 		// Sorted, so the warnings do not follow the map's iteration order.
 		sort.Strings(unmatched)
 		for _, key := range unmatched {
-			a.log.Warn().Str("package", key).Str("repository", repo.Name).
-				Msg("initials entry matches no discovered package owned by this config, ignoring")
+			logbridge.FromZerolog(a.log).Warn("initials entry matches no discovered package owned by this config, ignoring",
+				logger.Str("package", key),
+				logger.Str("repository", repo.Name),
+			)
 		}
 	}
 	if len(out) == 0 {

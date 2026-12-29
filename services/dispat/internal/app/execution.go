@@ -24,6 +24,8 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 func (a *App) checkDistributionMode(mode public.DistributionMode) error {
@@ -209,11 +211,11 @@ func (a *App) refuseDispatchWithoutSecret(started runKind) error {
 // scope: which repositories would have released unlocked, and which of the
 // two settings asked for it.
 func (a *App) reportExecutionRefusal(started runKind, err error, repositories, settings []string) error {
-	event := a.logError(err)
+	fields := appErrorFields(err)
 	if len(repositories) > 0 {
-		event.Strs("repositories", repositories).Strs("setting", settings)
+		fields = append(fields, logger.Strs("repositories", repositories), logger.Strs("setting", settings))
 	}
-	event.Msg("cannot start " + string(started))
+	logbridge.FromZerolog(a.log).Error("cannot start "+string(started), fields...)
 	return err
 }
 
@@ -265,8 +267,11 @@ func (a *App) logIgnoredExecutionSettings() {
 		if repository.Entry || !statesOwnExecution(repository, a.cfg) {
 			continue
 		}
-		a.log.Debug().Str("repository", repository.Name).
-			Msg("execution settings ignored outside the entry configuration")
+		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("execution settings ignored outside the entry configuration",
+				logger.Str("repository", repository.Name),
+			)
+		}
 	}
 }
 

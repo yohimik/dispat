@@ -8,6 +8,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // `dispat if`: the shell's own if/elif/else, spelled so it fits on one line
@@ -63,20 +64,30 @@ func RunIf(ctx context.Context, opts IfOptions) (int, error) {
 	for _, b := range opts.Branches {
 		if b.Cond.IsMatch(lookup) {
 			chosen, matched = b.Script, true
-			opts.Log.Debug().Str("condition", b.Cond.Spec).Msg("condition matched")
+			if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("condition matched",
+					logger.Str("condition", b.Cond.Spec),
+				)
+			}
 			break
 		}
 	}
 	if !matched {
 		if opts.Else == "" {
-			opts.Log.Debug().Msg("no condition matched and there is no else, nothing to run")
+			if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("no condition matched and there is no else, nothing to run")
+			}
 			return 0, nil
 		}
 		chosen = opts.Else
-		opts.Log.Debug().Msg("no condition matched, running the else script")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("no condition matched, running the else script")
+		}
 	}
 	if chosen == "" {
-		opts.Log.Debug().Msg("the selected branch is empty, nothing to run")
+		if log := appLogAt(opts.Log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the selected branch is empty, nothing to run")
+		}
 		return 0, nil
 	}
 

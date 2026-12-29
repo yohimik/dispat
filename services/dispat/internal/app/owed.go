@@ -12,8 +12,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // E201 (§19.3): a provider is released at the baseline commit of a consumer it
@@ -31,15 +33,20 @@ func (a *App) reportOwedAtHead(ctx context.Context, pl *plan.Plan) error {
 	isHeadReached, readErr := a.resolveHeadReach(ctx, pl)
 	pairs := pl.OwedAtHead(isHeadReached)
 	if err := readErr(); err != nil {
-		a.log.Error().Err(err).Msg("cannot compare the head the plan releases from with a consumer's baseline")
+		logbridge.FromZerolog(a.log).Error("cannot compare the head the plan releases from with a consumer's baseline",
+			logger.Err(err),
+		)
 		return err
 	}
 	for _, pair := range pairs {
-		a.log.Error().Str("code", plan.CodeOwedAtBaseline).Str("package", pair.Consumer).
-			Str("provider", pair.Provider).Str("commit", pair.Commit).
-			Str("remedy", fmt.Sprintf("release %s in the same run (--package %s,%s), or release %s after a new commit",
-				pair.Consumer, pair.Provider, pair.Consumer, pair.Provider)).
-			Msg("a provider would be released at the baseline commit of a consumer it still owes")
+		logbridge.FromZerolog(a.log).Error("a provider would be released at the baseline commit of a consumer it still owes",
+			logger.Str("code", plan.CodeOwedAtBaseline),
+			logger.Str("package", pair.Consumer),
+			logger.Str("provider", pair.Provider),
+			logger.Str("commit", pair.Commit),
+			logger.Str("remedy", fmt.Sprintf("release %s in the same run (--package %s,%s), or release %s after a new commit",
+				pair.Consumer, pair.Provider, pair.Consumer, pair.Provider)),
+		)
 	}
 	a.owedAtHead = pairs
 	return nil
@@ -59,18 +66,23 @@ func (a *App) refuseOwedTag(ctx context.Context, pl *plan.Plan, covered []string
 	isHeadReached, readErr := a.resolveHeadReach(ctx, pl)
 	pairs := pl.OwedAtHeadAmong(covered, isHeadReached)
 	if err := readErr(); err != nil {
-		a.log.Error().Err(err).Msg("cannot compare the head with a consumer's baseline, nothing tagged")
+		logbridge.FromZerolog(a.log).Error("cannot compare the head with a consumer's baseline, nothing tagged",
+			logger.Err(err),
+		)
 		return err
 	}
 	if len(pairs) == 0 {
 		return nil
 	}
 	for _, pair := range pairs {
-		a.log.Error().Str("code", plan.CodeOwedAtBaseline).Str("package", pair.Consumer).
-			Str("provider", pair.Provider).Str("commit", pair.Commit).
-			Str("remedy", fmt.Sprintf("commit and tag %s in the same invocation (--package %s,%s), or tag %s after a new commit",
-				pair.Consumer, pair.Provider, pair.Consumer, pair.Provider)).
-			Msg("a provider would be tagged at the baseline commit of a consumer it still owes, nothing tagged")
+		logbridge.FromZerolog(a.log).Error("a provider would be tagged at the baseline commit of a consumer it still owes, nothing tagged",
+			logger.Str("code", plan.CodeOwedAtBaseline),
+			logger.Str("package", pair.Consumer),
+			logger.Str("provider", pair.Provider),
+			logger.Str("commit", pair.Commit),
+			logger.Str("remedy", fmt.Sprintf("commit and tag %s in the same invocation (--package %s,%s), or tag %s after a new commit",
+				pair.Consumer, pair.Provider, pair.Consumer, pair.Provider)),
+		)
 	}
 	return fmt.Errorf("%s: %s would be tagged at the baseline commit of %s, which it still owes",
 		plan.CodeOwedAtBaseline, pairs[0].Provider, pairs[0].Consumer)
@@ -205,21 +217,22 @@ func (c owedPairCheck) recordStranded(log zerolog.Logger, crit *criticals, relea
 		c.provider.TagName(), released, consumerName, c.boundary, consumerName)
 	crit.record(log, plan.CodeOwedAtBaseline, err,
 		"a consumer did not publish after its provider was released at its baseline commit",
-		func(e *zerolog.Event) *zerolog.Event {
-			return e.Str("package", consumerName).Str("provider", providerName).Str("commit", released).
-				Str("remedy", fmt.Sprintf("commit release(%s) with the footer Release-As: %s",
-					consumerName, c.consumer.Next.String()))
-		})
+		logger.Str("package", consumerName),
+		logger.Str("provider", providerName),
+		logger.Str("commit", released),
+		logger.Str("remedy", fmt.Sprintf("commit release(%s) with the footer Release-As: %s",
+			consumerName, c.consumer.Next.String())),
+	)
 }
 
 // recordUnanswered records a pair the check could not answer.
 func (c owedPairCheck) recordUnanswered(log zerolog.Logger, crit *criticals, err error) {
 	crit.record(log, plan.CodeOwedAtBaseline, err,
 		"cannot tell whether a consumer was left behind a provider released at its baseline commit",
-		func(e *zerolog.Event) *zerolog.Event {
-			return e.Str("package", c.consumer.Pkg.Name).Str("provider", c.provider.Pkg.Name).
-				Str("commit", c.boundary)
-		})
+		logger.Str("package", c.consumer.Pkg.Name),
+		logger.Str("provider", c.provider.Pkg.Name),
+		logger.Str("commit", c.boundary),
+	)
 }
 
 // releaseAncestry is what locateProviderRelease asks Git.
