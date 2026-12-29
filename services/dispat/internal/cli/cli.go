@@ -205,6 +205,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// waits for the check ends the process the default way.
 	defer interrupts.close()
 
+	bootSink := newLogger(orDefault(*o.logLevel, "info"), orDefault(*o.logFormat, "pretty"), stderr)
 	r := &runner{
 		fs: fs, o: o, stdout: stdout, stderr: stderr,
 		checkCtx: checkCtx, update: &update, interrupts: interrupts, scheduler: scheduler,
@@ -213,7 +214,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		// so --log-format and --log-level already speak: a CI pipeline reading
 		// JSON must see the config-not-found error as JSON too. The stream
 		// stays stderr — these are diagnostics, not command output.
-		boot: newLogger(orDefault(*o.logLevel, "info"), orDefault(*o.logFormat, "pretty"), stderr),
+		bootSink: bootSink,
+		bootLog:  logbridge.FromZerolog(bootSink),
 	}
 	r.gitCommitArgs, r.gitAuthoring = gitCommitArgs, gitAuthoring
 
@@ -227,7 +229,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// failure goes to the bootstrap logger, like every other pre-config
 	// refusal.
 	if err := loadEnvFiles(*o.envFiles, r.logger()); err != nil {
-		logbridge.FromZerolog(r.boot).Error("cannot read an environment file",
+		r.bootLog.Error("cannot read an environment file",
 			logger.Err(err),
 		)
 		return 1
@@ -246,7 +248,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	inv, badArgs := parseInvocation(fs.Args(), fs.ArgsLenAtDash(), r.usage, r.boot)
+	inv, badArgs := parseInvocation(fs.Args(), fs.ArgsLenAtDash(), r.usage, r.bootSink)
 	if badArgs {
 		return 2
 	}

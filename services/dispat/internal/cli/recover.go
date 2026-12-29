@@ -28,7 +28,7 @@ func (r *runner) validateRetirementRun() (int, bool) {
 			return 0, false
 		}
 	}
-	logbridge.FromZerolog(r.boot).Error(retireRunIDError)
+	r.bootLog.Error(retireRunIDError)
 	r.usage(cmdRecover)
 	return 2, true
 }

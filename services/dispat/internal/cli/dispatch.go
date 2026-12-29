@@ -52,7 +52,8 @@ type runner struct {
 	inv       invocation
 	stdout    io.Writer
 	stderr    io.Writer
-	boot      zerolog.Logger
+	bootSink  zerolog.Logger
+	bootLog   *logger.Logger
 	workspace *config.Workspace
 	// interrupts gives every command that does real work its interruptible
 	// context.
@@ -190,7 +191,7 @@ func (r *runner) refuseForeignFlags() (int, bool) {
 		return 0, false
 	}
 	for _, f := range foreign {
-		logbridge.FromZerolog(r.boot).Error(foreignFlagRefusal(cmd, f.Name),
+		r.bootLog.Error(foreignFlagRefusal(cmd, f.Name),
 			logger.Str("flag", "--"+f.Name),
 			logger.Str("command", cmd),
 		)
@@ -274,19 +275,19 @@ func (r *runner) validateFlags() (int, bool) {
 		return code, true
 	}
 	if !execution.DistributionMode(*r.o.distributionMode).IsValid() {
-		logbridge.FromZerolog(r.boot).Error(unsupportedDistributionModeErrorText,
+		r.bootLog.Error(unsupportedDistributionModeErrorText,
 			logger.Str(distributionModeFlagName, *r.o.distributionMode),
 		)
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
 	if _, err := app.ValidateReturnAddress(*r.o.returnEndpoint, *r.o.returnListen); err != nil {
-		logbridge.FromZerolog(r.boot).Error(invalidReturnChannelAddressErrorText,
+		r.bootLog.Error(invalidReturnChannelAddressErrorText,
 			logger.Err(err),
 		)
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
 	if r.fs.Changed("runtime") && ((cmd != cmdRun && cmd != cmdExec) || (*r.o.runtimeType != public.RuntimeOS && *r.o.runtimeType != public.RuntimeDocker)) {
-		logbridge.FromZerolog(r.boot).Error("--runtime accepts os or docker for run and exec only")
+		r.bootLog.Error("--runtime accepts os or docker for run and exec only")
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
 	// The topology's own value is checked before what Docker pins allow, so a
@@ -294,7 +295,7 @@ func (r *runner) validateFlags() (int, bool) {
 	if cmd == cmdCompute {
 		normalized, err := app.NormalizeComputeTopology(*r.o.computeTopology)
 		if err != nil || normalized != *r.o.computeTopology {
-			logbridge.FromZerolog(r.boot).Error("unknown --topology value (want chain or star)",
+			r.bootLog.Error("unknown --topology value (want chain or star)",
 				logger.Err(err),
 				logger.Str("topology", *r.o.computeTopology),
 			)
@@ -302,16 +303,16 @@ func (r *runner) validateFlags() (int, bool) {
 		}
 	}
 	if r.inv.computeDocker && *r.o.computeTopology != app.ComputeTopologyChain {
-		logbridge.FromZerolog(r.boot).Error("--topology cannot change Docker image pins")
+		r.bootLog.Error("--topology cannot change Docker image pins")
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
 	if cmd == cmdCompute && *r.o.computeInit && r.isComputeInitCombined() {
-		logbridge.FromZerolog(r.boot).Error(computeInitAloneErrorText)
+		r.bootLog.Error(computeInitAloneErrorText)
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
 	if sweepCommand(cmd) && !app.IsValidOnError(*r.o.onError) {
-		if bridge := logbridge.FromZerolog(r.boot); bridge.IsEnabled(logger.LevelError) {
-			bridge.Error(fmt.Sprintf("unknown --on-error value (want %q or %q)",
+		if r.bootLog.IsEnabled(logger.LevelError) {
+			r.bootLog.Error(fmt.Sprintf("unknown --on-error value (want %q or %q)",
 				app.OnErrorSkip, app.OnErrorContinue),
 				logger.Str("on-error", *r.o.onError),
 			)
@@ -320,7 +321,7 @@ func (r *runner) validateFlags() (int, bool) {
 	}
 	if cmd == cmdAutoversion || cmd == cmdAutowriter {
 		if !validManifestScope(*r.o.avManifests, cmd == cmdAutoversion) {
-			logbridge.FromZerolog(r.boot).Error(manifestScopeHint(cmd == cmdAutoversion),
+			r.bootLog.Error(manifestScopeHint(cmd == cmdAutoversion),
 				logger.Str("manifests", *r.o.avManifests),
 			)
 			return 2, true
@@ -329,7 +330,7 @@ func (r *runner) validateFlags() (int, bool) {
 	if cmd == cmdAutowriter && *r.o.wrLinkLocal && *r.o.wrUnlinkLocal {
 		// One walk cannot both write and remove the same directive, and
 		// guessing which was meant is worse than saying so.
-		logbridge.FromZerolog(r.boot).Error("--link-local and --unlink-local ask for opposite things; pick one")
+		r.bootLog.Error("--link-local and --unlink-local ask for opposite things; pick one")
 		r.usage(cmd)
 		return 2, true
 	}
@@ -337,14 +338,14 @@ func (r *runner) validateFlags() (int, bool) {
 		if *r.o.scVerifyUnlinked && *r.o.scVerifyLinked {
 			// The gates assert opposite states of the same tree; both at once
 			// can never pass.
-			logbridge.FromZerolog(r.boot).Error("--verify-unlinked and --verify-linked ask for opposite things; pick one")
+			r.bootLog.Error("--verify-unlinked and --verify-linked ask for opposite things; pick one")
 			r.usage(cmd)
 			return 2, true
 		}
 		for _, forbid := range *r.o.scForbidRange {
 			for _, require := range *r.o.scRequireRange {
 				if forbid == require {
-					logbridge.FromZerolog(r.boot).Error("the same pattern cannot be forbidden and required at once",
+					r.bootLog.Error("the same pattern cannot be forbidden and required at once",
 						logger.Str("pattern", forbid),
 					)
 					r.usage(cmd)
@@ -355,7 +356,7 @@ func (r *runner) validateFlags() (int, bool) {
 	}
 	if cmd == cmdWriter && *r.o.wrDropLinks && len(*r.o.wrLink) > 0 {
 		// One invocation cannot both place redirects and sweep them all away.
-		logbridge.FromZerolog(r.boot).Error("--drop-links and --link ask for opposite things; pick one")
+		r.bootLog.Error("--drop-links and --link ask for opposite things; pick one")
 		r.usage(cmd)
 		return 2, true
 	}
@@ -369,8 +370,8 @@ func (r *runner) validateFlags() (int, bool) {
 		// to download contradicts it.
 		for _, name := range []string{"release", "prerelease", "force"} {
 			if r.fs.Changed(name) {
-				if bridge := logbridge.FromZerolog(r.boot); bridge.IsEnabled(logger.LevelError) {
-					bridge.Error(fmt.Sprintf("--rollback restores the kept binary and downloads nothing, so --%s means nothing beside it", name))
+				if r.bootLog.IsEnabled(logger.LevelError) {
+					r.bootLog.Error(fmt.Sprintf("--rollback restores the kept binary and downloads nothing, so --%s means nothing beside it", name))
 				}
 				r.usage(cmd)
 				return 2, true
@@ -379,27 +380,27 @@ func (r *runner) validateFlags() (int, bool) {
 	}
 	if cmd == cmdWriter || cmd == cmdAutowriter {
 		var ok bool
-		if r.write, ok = parseWriteRequest(cmd, r.o, r.usage, r.boot); !ok {
+		if r.write, ok = parseWriteRequest(cmd, r.o, r.usage, r.bootSink); !ok {
 			return 2, true
 		}
 	}
 	if cmd == cmdAutoreplacer {
 		var err error
 		if r.reps, err = parseReplaceSpecs(*r.o.rpReplace); err != nil {
-			logbridge.FromZerolog(r.boot).Error("invalid replacement",
+			r.bootLog.Error("invalid replacement",
 				logger.Err(err),
 			)
 			return 2, true
 		}
 		if len(r.reps) == 0 {
-			logbridge.FromZerolog(r.boot).Error("autoreplacer needs something to write: --replace 'find=>write'")
+			r.bootLog.Error("autoreplacer needs something to write: --replace 'find=>write'")
 			r.usage(cmd)
 			return 2, true
 		}
 		if len(*r.o.rpFiles) == 0 {
 			// A rule with no globs selects nothing, and writing nothing
 			// silently is how a typo hides.
-			logbridge.FromZerolog(r.boot).Error("autoreplacer needs files to look in: --files '**/*.gradle'")
+			r.bootLog.Error("autoreplacer needs files to look in: --files '**/*.gradle'")
 			r.usage(cmd)
 			return 2, true
 		}
@@ -429,11 +430,11 @@ func (r *runner) runIf() (int, bool) {
 	if code != 0 {
 		return code, true
 	}
-	branches, ok := parseBranches(lead, r.o, r.usage, r.boot)
+	branches, ok := parseBranches(lead, r.o, r.usage, r.bootSink)
 	if !ok {
 		return 2, true
 	}
-	in, ok := helperIn(r.o, r.boot)
+	in, ok := helperIn(r.o, r.bootSink)
 	if !ok {
 		return 2, true
 	}
@@ -448,7 +449,7 @@ func (r *runner) runIf() (int, bool) {
 		// resolve them: a path and cwd are answered by the command line alone.
 		var err error
 		if dir, err = app.PlainDir(*in, dir); err != nil {
-			logbridge.FromZerolog(r.boot).Error("invalid --in",
+			r.bootLog.Error("invalid --in",
 				logger.Err(err),
 			)
 			return 1, true
@@ -475,12 +476,12 @@ func (r *runner) ifLeadCondition() (app.Condition, int) {
 		}
 	}
 	if sources == 0 {
-		logbridge.FromZerolog(r.boot).Error("if requires a condition: NAME, !NAME, NAME=value, NAME!=value, NAME~glob, NAME!~glob, --changed, or a file test (--file/-f, --dir/-d)")
+		r.bootLog.Error("if requires a condition: NAME, !NAME, NAME=value, NAME!=value, NAME~glob, NAME!~glob, --changed, or a file test (--file/-f, --dir/-d)")
 		r.usage(cmdIf)
 		return app.Condition{}, 2
 	}
 	if sources > 1 {
-		logbridge.FromZerolog(r.boot).Error("if takes one leading condition; pick one of the positional condition, --changed, --file and --dir")
+		r.bootLog.Error("if takes one leading condition; pick one of the positional condition, --changed, --file and --dir")
 		r.usage(cmdIf)
 		return app.Condition{}, 2
 	}
@@ -490,8 +491,8 @@ func (r *runner) ifLeadCondition() (app.Condition, int) {
 		// never fires gets written.
 		for _, name := range []string{"package", "space", "group", "since", "consumers"} {
 			if r.fs.Changed(name) {
-				if bridge := logbridge.FromZerolog(r.boot); bridge.IsEnabled(logger.LevelError) {
-					bridge.Error(fmt.Sprintf("--%s narrows the --changed selection and means nothing without --changed", name))
+				if r.bootLog.IsEnabled(logger.LevelError) {
+					r.bootLog.Error(fmt.Sprintf("--%s narrows the --changed selection and means nothing without --changed", name))
 				}
 				r.usage(cmdIf)
 				return app.Condition{}, 2
@@ -502,7 +503,7 @@ func (r *runner) ifLeadCondition() (app.Condition, int) {
 	case r.inv.condSet:
 		c, err := app.ParseCondition(r.inv.cond)
 		if err != nil {
-			logbridge.FromZerolog(r.boot).Error("invalid condition",
+			r.bootLog.Error("invalid condition",
 				logger.Err(err),
 			)
 			return app.Condition{}, 2
@@ -516,8 +517,8 @@ func (r *runner) ifLeadCondition() (app.Condition, int) {
 		path, wantDir, flag = *r.o.ifDir, true, "--dir"
 	}
 	if path == "" {
-		if bridge := logbridge.FromZerolog(r.boot); bridge.IsEnabled(logger.LevelError) {
-			bridge.Error(fmt.Sprintf("%s names no path", flag))
+		if r.bootLog.IsEnabled(logger.LevelError) {
+			r.bootLog.Error(fmt.Sprintf("%s names no path", flag))
 		}
 		r.usage(cmdIf)
 		return app.Condition{}, 2
@@ -571,7 +572,7 @@ func (r *runner) runFor() (int, bool) {
 	if code != 0 {
 		return code, true
 	}
-	in, ok := helperIn(r.o, r.boot)
+	in, ok := helperIn(r.o, r.bootSink)
 	if !ok {
 		return 2, true
 	}
@@ -589,7 +590,7 @@ func (r *runner) runFor() (int, bool) {
 		// resolve them: a path and cwd are answered by the command line alone.
 		var err error
 		if dir, err = app.PlainDir(*in, dir); err != nil {
-			logbridge.FromZerolog(r.boot).Error("invalid --in",
+			r.bootLog.Error("invalid --in",
 				logger.Err(err),
 			)
 			return 1, true
@@ -612,12 +613,12 @@ func (r *runner) runFor() (int, bool) {
 func (r *runner) forSource() (app.ForDomain, int) {
 	o := r.o
 	if len(*o.forDo) == 0 {
-		logbridge.FromZerolog(r.boot).Error("for needs at least one --do: the script each item runs")
+		r.bootLog.Error("for needs at least one --do: the script each item runs")
 		r.usage(cmdFor)
 		return "", 2
 	}
 	if *o.ifChanged && *o.forUnchanged {
-		logbridge.FromZerolog(r.boot).Error("--changed and --unchanged are the two halves of one window; pick one")
+		r.bootLog.Error("--changed and --unchanged are the two halves of one window; pick one")
 		r.usage(cmdFor)
 		return "", 2
 	}
@@ -629,7 +630,7 @@ func (r *runner) forSource() (app.ForDomain, int) {
 		}
 	}
 	if len(r.inv.items) > 0 && (window || named > 0) {
-		logbridge.FromZerolog(r.boot).Error("for takes a list of items or a flag naming one, not both",
+		r.bootLog.Error("for takes a list of items or a flag naming one, not both",
 			logger.Strs("items", r.inv.items),
 		)
 		r.usage(cmdFor)
@@ -637,12 +638,12 @@ func (r *runner) forSource() (app.ForDomain, int) {
 	}
 	if !window {
 		if named > 1 {
-			logbridge.FromZerolog(r.boot).Error("for iterates over one kind of thing; pick one of --package, --space and --group, or add --changed, --unchanged or --since, under which they narrow the window instead")
+			r.bootLog.Error("for iterates over one kind of thing; pick one of --package, --space and --group, or add --changed, --unchanged or --since, under which they narrow the window instead")
 			r.usage(cmdFor)
 			return "", 2
 		}
 		if *o.consumers {
-			logbridge.FromZerolog(r.boot).Error("--consumers expands a changed window and means nothing without --changed, --unchanged or --since")
+			r.bootLog.Error("--consumers expands a changed window and means nothing without --changed, --unchanged or --since")
 			r.usage(cmdFor)
 			return "", 2
 		}
@@ -703,19 +704,19 @@ func (r *runner) prepareExec() (int, bool) {
 	if r.inv.cmd != cmdExec {
 		return 0, false
 	}
-	subj, ok := execSubject(r.o, r.boot)
+	subj, ok := execSubject(r.o, r.bootSink)
 	if !ok {
 		return 2, true
 	}
-	from, ok := execScriptFrom(r.o, r.boot)
+	from, ok := execScriptFrom(r.o, r.bootSink)
 	if !ok {
 		return 2, true
 	}
-	in, ok := helperIn(r.o, r.boot)
+	in, ok := helperIn(r.o, r.bootSink)
 	if !ok {
 		return 2, true
 	}
-	if !checkExecEnv(r.o, subj, r.usage, r.boot) {
+	if !checkExecEnv(r.o, subj, r.usage, r.bootSink) {
 		return 2, true
 	}
 	r.execOpts = app.ExecOptions{
@@ -766,13 +767,13 @@ func (r *runner) runDiagnostics() int {
 	requestedLevel := orDefault(*r.o.logLevel, "info")
 	if requestedLevel != "trace" && requestedLevel != "debug" && requestedLevel != "info" &&
 		requestedLevel != "warn" && requestedLevel != "error" {
-		logbridge.FromZerolog(r.boot).Error("unknown --log-level value (want trace, debug, info, warn or error)",
+		r.bootLog.Error("unknown --log-level value (want trace, debug, info, warn or error)",
 			logger.Str("log-level", *r.o.logLevel),
 		)
 		return 2
 	}
 	if format := orDefault(*r.o.logFormat, "pretty"); format != "pretty" && format != "json" {
-		logbridge.FromZerolog(r.boot).Error("unknown --log-format value (want pretty or json)",
+		r.bootLog.Error("unknown --log-format value (want pretty or json)",
 			logger.Str("log-format", *r.o.logFormat),
 		)
 		return 2
@@ -781,11 +782,11 @@ func (r *runner) runDiagnostics() int {
 	format := orDefault(*r.o.logFormat, "pretty")
 	level := requestedLevel
 	if r.fs.Changed("config") {
-		config.UseLogger(r.boot)
+		config.UseLogger(r.bootSink)
 		var err error
 		cfg, err = config.Load(config.ExplicitFile(*r.o.root, *r.o.cfgName), r.fs)
 		if err != nil {
-			logbridge.FromZerolog(r.boot).Error("invalid configuration",
+			r.bootLog.Error("invalid configuration",
 				logger.Err(err),
 			)
 			return 1
@@ -820,7 +821,7 @@ func (r *runner) runDiagnostics() int {
 func (r *runner) runWorker(found config.ResolvedFile) int {
 	cfg, err := config.LoadResolvedNode(found, r.fs)
 	if err != nil {
-		logConfigError(r.boot, err, "invalid configuration")
+		logConfigError(r.bootSink, err, "invalid configuration")
 		return 1
 	}
 	// A serving node says which node it is on every line it writes, before it
@@ -851,7 +852,7 @@ func (r *runner) runWorker(found config.ResolvedFile) int {
 func (r *runner) runInit() int {
 	name, err := app.InitConfig(*r.o.root, *r.o.initFormat)
 	if err != nil {
-		logbridge.FromZerolog(r.boot).Error("init failed",
+		r.bootLog.Error("init failed",
 			logger.Err(err),
 		)
 		return 1
@@ -896,8 +897,8 @@ func (r *runner) validateInstall() (int, bool) {
 		// not: they are what says which tool is being restored.
 		for _, name := range []string{"release", "prerelease", "force", "asset", "pipe", "tag-prefix"} {
 			if r.fs.Changed(name) {
-				if bridge := logbridge.FromZerolog(r.boot); bridge.IsEnabled(logger.LevelError) {
-					bridge.Error(fmt.Sprintf(
+				if r.bootLog.IsEnabled(logger.LevelError) {
+					r.bootLog.Error(fmt.Sprintf(
 						"--rollback restores the kept binary and downloads nothing, so --%s means nothing beside it", name))
 				}
 				r.usage(cmdInstall)
@@ -907,7 +908,7 @@ func (r *runner) validateInstall() (int, bool) {
 		if r.inv.repository == "" && *r.o.instName == "" {
 			// Neither says which tool to restore, and guessing is worse than
 			// asking.
-			logbridge.FromZerolog(r.boot).Error("--rollback needs to know which tool: name the repository, or name the file with --as")
+			r.bootLog.Error("--rollback needs to know which tool: name the repository, or name the file with --as")
 			r.usage(cmdInstall)
 			return 2, true
 		}
@@ -917,22 +918,22 @@ func (r *runner) validateInstall() (int, bool) {
 		// then silently overwritten, which is how a flag that never fires
 		// gets written into a script.
 		if r.fs.Changed(name) {
-			if bridge := logbridge.FromZerolog(r.boot); bridge.IsEnabled(logger.LevelError) {
-				bridge.Error(fmt.Sprintf("install takes its repository as an argument, so --%s means nothing beside it", name))
+			if r.bootLog.IsEnabled(logger.LevelError) {
+				r.bootLog.Error(fmt.Sprintf("install takes its repository as an argument, so --%s means nothing beside it", name))
 			}
 			r.usage(cmdInstall)
 			return 2, true
 		}
 	}
 	if err := install.ValidName(*r.o.instName); *r.o.instName != "" && err != nil {
-		logbridge.FromZerolog(r.boot).Error("invalid --as",
+		r.bootLog.Error("invalid --as",
 			logger.Err(err),
 		)
 		r.usage(cmdInstall)
 		return 2, true
 	}
 	if err := install.ValidatePattern(*r.o.instAsset); err != nil {
-		logbridge.FromZerolog(r.boot).Error("invalid --asset",
+		r.bootLog.Error("invalid --asset",
 			logger.Err(err),
 		)
 		r.usage(cmdInstall)
@@ -940,7 +941,7 @@ func (r *runner) validateInstall() (int, bool) {
 	}
 	if r.inv.repository == "" {
 		if !*r.o.suRollback {
-			logbridge.FromZerolog(r.boot).Error("install requires a repository: dispat install https://github.com/owner/repo")
+			r.bootLog.Error("install requires a repository: dispat install https://github.com/owner/repo")
 			r.usage(cmdInstall)
 			return 2, true
 		}
@@ -950,7 +951,7 @@ func (r *runner) validateInstall() (int, bool) {
 	}
 	repo, err := install.ParseRepository(r.inv.repository)
 	if err != nil {
-		logbridge.FromZerolog(r.boot).Error("invalid repository",
+		r.bootLog.Error("invalid repository",
 			logger.Err(err),
 		)
 		r.usage(cmdInstall)
@@ -1037,13 +1038,13 @@ func (r *runner) runManifests() int {
 	case cmdReplacer:
 		reps, err := parseReplaceSpecs(*r.o.rpReplace)
 		if err != nil {
-			logbridge.FromZerolog(r.boot).Error("invalid replacement",
+			r.bootLog.Error("invalid replacement",
 				logger.Err(err),
 			)
 			return 2
 		}
 		if len(reps) == 0 {
-			logbridge.FromZerolog(r.boot).Error("replacer needs something to write: --replace 'find=>write'")
+			r.bootLog.Error("replacer needs something to write: --replace 'find=>write'")
 			r.usage(r.inv.cmd)
 			return 2
 		}
@@ -1056,7 +1057,7 @@ func (r *runner) runManifests() int {
 	default:
 		format := manifest.Format(*r.o.wrManifestFormat)
 		if format != "" && format != manifest.FormatAqua {
-			logbridge.FromZerolog(r.boot).Error("unknown --manifest-format value (want aqua)",
+			r.bootLog.Error("unknown --manifest-format value (want aqua)",
 				logger.Str("format", string(format)),
 			)
 			return 2
@@ -1088,7 +1089,7 @@ func (r *runner) runConfigured() int {
 	// $ref pulled in — go to the boot logger, which is the one that exists
 	// while the configuration is still being found: the configured logger is
 	// built from the file about to be read.
-	config.UseLogger(r.boot)
+	config.UseLogger(r.bootSink)
 	found, err := config.ResolveConfigFile(*r.o.root, *r.o.cfgName, r.fs.Changed("config"))
 	if err != nil {
 		if r.gitAuthoring && !r.fs.Changed("config") && errors.Is(err, configlib.ErrNoConfig) {
@@ -1097,7 +1098,7 @@ func (r *runner) runConfigured() int {
 		if r.isOfflineEstimate() && !r.fs.Changed("config") && errors.Is(err, configlib.ErrNoConfig) {
 			return r.estimateWithoutConfig()
 		}
-		logbridge.FromZerolog(r.boot).Error("config file not found",
+		r.bootLog.Error("config file not found",
 			logger.Err(err),
 		)
 		return 1
@@ -1105,7 +1106,7 @@ func (r *runner) runConfigured() int {
 	if r.inv.cmd == cmdMiner || r.inv.cmd == cmdMarketplace {
 		cfg, err := config.LoadResolvedNode(found, r.fs)
 		if err != nil {
-			logConfigError(r.boot, err, "invalid configuration")
+			logConfigError(r.bootSink, err, "invalid configuration")
 			return 1
 		}
 		log := newLogger(cfg.LogLevel, cfg.LogFormat, r.stdout)
@@ -1144,11 +1145,11 @@ func (r *runner) runConfigured() int {
 	cfgPath, resolvedRoot := found.Path, found.Root
 	cfg, err := config.LoadResolvedControl(found, r.fs, len(*r.o.configs) > 0)
 	if err != nil {
-		logConfigError(r.boot, err, "invalid configuration")
+		logConfigError(r.bootSink, err, "invalid configuration")
 		return 1
 	}
 	if err := r.checkRunSonicNetwork(cfg); err != nil {
-		logbridge.FromZerolog(r.boot).Error("invalid configuration",
+		r.bootLog.Error("invalid configuration",
 			logger.Err(err),
 		)
 		return 1
@@ -1159,7 +1160,7 @@ func (r *runner) runConfigured() int {
 	// composed. A configuration that states no execution object answers the
 	// zero sender, and both loggers stay exactly the loggers they were.
 	sender := execution.ResolveSender(cfg.Execution, false, os.Environ())
-	config.UseLogger(sender.Attach(r.boot))
+	config.UseLogger(sender.Attach(r.bootSink))
 	// Config imports add to the control file's list. They are intentionally
 	// resolved later, from resolvedRoot, while paths authored in a config are
 	// resolved from the declaring file.
@@ -1190,13 +1191,13 @@ func (r *runner) runConfigured() int {
 		// parser settings and runs git commit here; nothing in it reads
 		// another repository, so a fresh clone whose fleet links were never
 		// initialized can still commit.
-		if bridge := logbridge.FromZerolog(r.boot); bridge.IsEnabled(logger.LevelDebug) {
-			bridge.Debug("authoring a commit reads no fleet; workspace composition skipped",
+		if r.bootLog.IsEnabled(logger.LevelDebug) {
+			r.bootLog.Debug("authoring a commit reads no fleet; workspace composition skipped",
 				logger.Str("root", resolvedRoot),
 			)
 		}
 	} else if workspace, err = compose(ctx, cfg, cfgPath, resolvedRoot, *r.o.configs, pins, pinResolver); err != nil {
-		logConfigError(r.boot, err, "invalid polyrepo workspace")
+		logConfigError(r.bootSink, err, "invalid polyrepo workspace")
 		return 1
 	}
 	r.workspace = workspace
@@ -1296,7 +1297,7 @@ func (r *runner) estimateWithoutConfig() int {
 func (r *runner) authorCommitWithoutConfig() int {
 	root, rootErr := filepath.Abs(*r.o.root)
 	if rootErr != nil {
-		logbridge.FromZerolog(r.boot).Error("cannot resolve repository root",
+		r.bootLog.Error("cannot resolve repository root",
 			logger.Err(rootErr),
 		)
 		return 1
@@ -1323,7 +1324,7 @@ func (r *runner) applyPolyrepoFlag(cfg *config.File) bool {
 	}
 	if len(cfg.Configs)+len(*r.o.configs) > 0 {
 		if r.fs.Changed("polyrepo") && !*r.o.polyrepo {
-			logbridge.FromZerolog(r.boot).Error("--polyrepo=false conflicts with config imports, which require polyrepo mode")
+			r.bootLog.Error("--polyrepo=false conflicts with config imports, which require polyrepo mode")
 			return false
 		}
 		cfg.Polyrepo = true
@@ -1341,14 +1342,14 @@ func (r *runner) readEnclosingPins(root, cfgPath string) (pins map[string][]stri
 	env := os.Environ()
 	pins, err := workspaceenv.Pins(root, cfgPath, env)
 	if err != nil {
-		logbridge.FromZerolog(r.boot).Error("cannot read enclosing release outputs",
+		r.bootLog.Error("cannot read enclosing release outputs",
 			logger.Err(err),
 		)
 		return nil, nil, false
 	}
 	live, liveErr := workspaceenv.OpenLivePins(root, cfgPath, env)
 	if liveErr != nil {
-		logbridge.FromZerolog(r.boot).Error("cannot validate enclosing live pin context",
+		r.bootLog.Error("cannot validate enclosing live pin context",
 			logger.Err(liveErr),
 		)
 		return nil, nil, false
@@ -1586,7 +1587,7 @@ func (r *runner) validateWorkerLinks() (int, bool) {
 	}
 	for _, value := range *r.o.choreographers {
 		if _, err := config.ParseWorkerLink(value); err != nil {
-			logbridge.FromZerolog(r.boot).Error("invalid --choreographer",
+			r.bootLog.Error("invalid --choreographer",
 				logger.Err(err),
 			)
 			r.usage(r.inv.cmd)
@@ -1596,7 +1597,7 @@ func (r *runner) validateWorkerLinks() (int, bool) {
 	if !execution.IsWorkerAuthority(os.Environ()) {
 		return 0, false
 	}
-	logConfigError(r.boot, execution.NewDiagnostic(execution.CodeAuthority, execution.CategoryAuthority,
+	logConfigError(r.bootSink, execution.NewDiagnostic(execution.CodeAuthority, execution.CategoryAuthority,
 		"--%s names a node this invocation would dispatch to, and this process runs under choreographer authority: "+
 			"a task executes what its assignment authorized and dispatches nothing", config.WorkerFlag),
 		"refusing the command", logger.Str("command", r.inv.cmd))
