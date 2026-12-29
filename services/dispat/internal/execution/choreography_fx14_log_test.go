@@ -149,7 +149,7 @@ func TestClaimHeldAheadLogsItsReleaseAndChargeTransferAtDebug(t *testing.T) {
 			require.Len(t, events, 1)
 			require.Equal(t, zerolog.LevelDebugValue, events[0][zerolog.LevelFieldName])
 			require.Equal(t, "d", events[0][ChoreographyTaskLogField])
-			require.Equal(t, "node-a", events[0]["node"])
+			require.Equal(t, "node-a", events[0]["worker"])
 			require.Equal(t, tc.release, events[0]["releasedTask"])
 		})
 	}
