@@ -18,7 +18,6 @@ package execution
 // claim.
 
 const (
-	choreographyClaimAheadNodeLogField    = "node"
 	choreographyClaimAheadAdmittedMessage = "claim admitted ahead of the node's running task; counted apart until the node's next release"
 	choreographyClaimAheadReleasedMessage = "released claim held ahead"
 	choreographyClaimAheadMovedMessage    = "moved the claim held ahead onto the node's capacity"
@@ -63,7 +62,7 @@ func (b *FirstNodeBroker) chargeNodeClaimLocked(node string, task *indexedChoreo
 	}
 	b.claimsHeldAhead[node] = choreographyClaimAhead{task: task.spec.Task, claim: claim, weight: task.spec.Weight}
 	b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, task.spec.Task).
-		Str(choreographyClaimAheadNodeLogField, node).Msg(choreographyClaimAheadAdmittedMessage)
+		Str(ChoreographyWorkerLogField, node).Msg(choreographyClaimAheadAdmittedMessage)
 }
 
 // releaseNodeClaimLocked releases a claim's charge on its node. The node's
@@ -87,5 +86,5 @@ func (b *FirstNodeBroker) releaseNodeClaimLocked(node string, task *indexedChore
 
 func (b *FirstNodeBroker) logClaimAheadRelease(node, aheadTask, releasedTask, message string) {
 	b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, aheadTask).
-		Str(choreographyClaimAheadNodeLogField, node).Str(choreographyReleasedTaskLogField, releasedTask).Msg(message)
+		Str(ChoreographyWorkerLogField, node).Str(choreographyReleasedTaskLogField, releasedTask).Msg(message)
 }
