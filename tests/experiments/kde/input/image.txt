@@ -1,0 +1,1 @@
+invent-registry.kde.org/sysadmin/ci-images/suse-qt612@sha256:f6e8d50bcebbf8bc0a60ad7e7518aa0010beb873213ef1bf5d4e0c88556ed336
