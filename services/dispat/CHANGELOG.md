@@ -1,5 +1,103 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.22 (2026-12-29)
+
+### Fixes
+
+- keep the writer identity in claim-ahead logs ([0b9ffbd](https://github.com/yohimik/dispat/commit/0b9ffbd64c611fd065ccf9017454ecc4a3d0622c)) (by yohimik, GPT-6.2 Sol)
+  Use the shared worker field for the remote node named by an
+  admission, release or charge transfer. Keep the writer's node field
+  unambiguous when JSON readers decode those events.
+
+- pass provider updates to observing release stages ([0c823a5](https://github.com/yohimik/dispat/commit/0c823a5e0b3a8cc848c730298c199dd14dd583a3)) (by yohimik, GPT-6.2 Sol)
+  Resolve live provider updates at admission before an observing stage
+  runs. Its scripts and hooks receive the provider and dependency
+  listings alongside their existing release environment.
+
+- wait for running commands before claiming ahead ([69e4d65](https://github.com/yohimik/dispat/commit/69e4d65935712651799696b149d76ee2cbaa19c5)) (by yohimik, GPT-6.2 Sol)
+
+- accept a chain block with a named backend for the marketplace ([8d7940a](https://github.com/yohimik/dispat/commit/8d7940a153fab4ec899709f069eede03fb3bb3f6)) (by yohimik, GPT-6.2 Sol)
+  Reach the marketplace from mining through a chain-neutral port, with
+  Sonic as its one backend, chosen where the application is composed.
+  The project and miner configuration take `chain` with `backend: sonic`
+  as another spelling of `sonic`; one role uses one spelling. Signed
+  offers, journals and existing configurations keep their values.
+
+- reject malformed run-on configuration before settings expansion ([22e0e5e](https://github.com/yohimik/dispat/commit/22e0e5e992d394560198b9c2c26bbe5437d1a90d)) (by yohimik, GPT-6 (Codex))
+  Validate every authored runOn value before the settings decoder can merge
+  spellings and remove empty objects. Route linked peer policy errors through
+  the ordinary repair findings while retaining strict composition errors.
+
+- accept the first node's run-on setting ([780134b](https://github.com/yohimik/dispat/commit/780134bdb41db569e3fe3b226c7259f275ba83b3)) (by yohimik, GPT-6 (Codex))
+  Keep omission distinct from false and show the configured preference
+  in status. Validate the boolean at the entry and reject it on a linked
+  peer or package policy.
+
+- clarify miner case refusal and recovery in help ([007da5e](https://github.com/yohimik/dispat/commit/007da5ea5f8cca1e648bed9c90dc27d3173cd576)) (by yohimik, GPT-6)
+
+- preserve Sonic spending scope across fee bumps ([6eb3006](https://github.com/yohimik/dispat/commit/6eb30065843a3d05aed173860514c0d6ecda06dd)) (by yohimik, GPT-6.2-Sol)
+  Keep each pending candidate's original budget and caps across restarts.
+  Charge fee replacements to that budget and recover legacy reservations
+  by transaction hash.
+
+- retire unused reveal histories only on closed jobs ([1428b83](https://github.com/yohimik/dispat/commit/1428b83290265d5a99f72c4c55dca7a9d20bf4bd)) (by yohimik, GPT-6)
+  A job can close without a winning commitment. Retain the alternatives
+  while the assignment is unknown, the signer has signed work pending
+  or a silenced job could still need a challenge. Check the terminal
+  case before removing an unused history.
+
+- distinguish missing settlement evidence from a lost nonce ([0ee0ffb](https://github.com/yohimik/dispat/commit/0ee0ffb00c910eb2e2d3a2b0fbe803f4cb6c5673)) (by yohimik, GPT-6)
+  Retire stale entries from the in-memory settled list as well as the
+  journal. Explain when an endpoint cannot identify the transaction
+  that used the nonce. A failed estimate without a signed acceptance
+  must not be logged as a send.
+
+  Document receipt, reorganization and repeat-deposit limits. Exercise
+  an endpoint switch between two local views after a receipt clears.
+
+- retain the opening for a late winning commitment ([a3ac128](https://github.com/yohimik/dispat/commit/a3ac1286096ede1760b22d6a396320aefb7f294c)) (by yohimik, GPT-6)
+  A retry could overwrite the only opening for signed bytes still held
+  by a peer. Preserve the alternatives before sending, then match the
+  record to the actual assignment on restart. Keep a pending opening
+  while the assignment is still executing.
+
+- reprice pending transactions when only the tip falls short ([90d36bf](https://github.com/yohimik/dispat/commit/90d36bf48f13399eac880000b41bbdd6529abdd3)) (by yohimik, GPT-6)
+  A dynamic fee cap may cover the suggested total while its tip is too
+  low for inclusion. Check both prices before waiting. Exercise actual
+  replacement, the spending ceiling and refusal in the local test node.
+
+- preserve Sonic spending limits across replacements ([94a0a93](https://github.com/yohimik/dispat/commit/94a0a93e2f7492acb1663cd0124090f74382785d)) (by yohimik, GPT-6)
+  Keep the highest gas ceiling and payment value reserved for each pending
+  nonce in its scope. An older candidate can still mine after a cheaper
+  replacement. Anchor the reservation to the pending journal so it holds
+  across interrupted writes without crediting unrelated charges.
+
+- distinguish Sonic transport failures from refusals ([2881ed0](https://github.com/yohimik/dispat/commit/2881ed0db2de8781572ca1fe419d2613e29867e1)) (by yohimik, GPT-6)
+  Treat a missing endpoint answer during transaction preparation as an
+  availability failure. Preserve actual refusal causes and keep transport
+  details out of deployment errors and pending transaction logs.
+
+- retire settled Sonic records after later job operations ([e4726a4](https://github.com/yohimik/dispat/commit/e4726a474babdb1d66311ec7267aebfb5a2aded1)) (by yohimik, GPT-6)
+  A settled record could answer a new intent after another operation had
+  already moved that job forward. Retire earlier settled transactions
+  when a later transaction on the same job succeeds.
+
+- recover stuck Sonic transactions ([fa76533](https://github.com/yohimik/dispat/commit/fa76533439ea5c38c0366e6f0848c882c44039a0)) (by yohimik, GPT-6)
+  A pending transaction could block its signer indefinitely when the node
+  stopped tracking it or its fee fell below the market price. Reconcile
+  receipts and nonce use before signing and recover eligible transactions
+  at the same nonce within the gas and spending limits.
+
+### Dependencies
+
+- [models](https://github.com/yohimik/dispat/releases/tag/pkg/models/v1.11.0-rc.12): 1.11.0-rc.11 -> 1.11.0-rc.12
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+
+
 ## services/dispat/v1.11.0-rc.21 (2026-12-29)
 
 ### Fixes
