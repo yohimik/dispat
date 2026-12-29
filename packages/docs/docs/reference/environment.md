@@ -200,6 +200,8 @@ variables reach every stage, keeping scripts movable.
 
 ## Script outputs
 
+Exports written by standalone syncLock and by a closing syncLock rerun are read by no later stage.
+
 Every per-package script and hook receives `DISPAT_OUTPUT`. This includes the stages, their hooks, the announce frame,
 `onFail`/`onSkip`, and the space's `login`. It holds the path of a file. You can append `NAME=value` lines to it,
 `GITHUB_OUTPUT`-style, to export values for everything that runs after it. You can write the name bare or already

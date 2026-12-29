@@ -20,6 +20,10 @@ exact proposal in every mode. An accepted signed claim and a
 confirmed remote pending ref permit the command to start. A missing input, different digest, or missing required
 attestation refuses execution before any claim. All modes use the same signed attempt limits and recovery rules.
 
+Run the same dispat version on every node because, in `interpretation`, a worker quarantines the run locally
+if a prepared task has a releasing provider and only one node in the worker–orchestrator pair has the fix
+for provider listings.
+
 To try it, [configure the nodes](#configuring-the-nodes), [start a worker](#starting-a-worker), then choose
 [where stages run](#where-a-stage-runs) and [which build outputs travel](#build-outputs-as-inputs). Read the
 [security section](#security-what-distributed-execution-exposes-and-how-to-contain-it) before sharing a pool or using
