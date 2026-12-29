@@ -34,7 +34,7 @@ Adapt these two details to your project:
 Attach the built bundle to the GitHub release by exporting it as an asset from the build script:
 
 ```sh
-echo "DISPAT_EXPORT_GITHUB=$PWD/app/build/outputs/bundle/release/app-release.aab" >> "$DISPAT_OUTPUT"
+echo "DISPAT_EXPORT_GITHUB=$PWD/app/build/outputs/bundle/release/app-release.aab" >> "$DISPAT_ARTIFACT"
 ```
 
 ## Check the published library set

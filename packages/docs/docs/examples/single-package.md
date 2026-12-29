@@ -175,7 +175,7 @@ commit:
 Scripts run in the repository root, `CHANGELOG.md` is written there, and `commit.include` is unnecessary because the
 manifest and the lockfile are already inside the package. The release commit covers the whole repository, so release
 from a clean checkout. Two settings are refused for a package rooted this way: `revertOnFail`, which would discard
-every local change in the tree, and a `buildOutputs` root holding another package's folder. See
+every local change in the tree, and a `buildArtifacts` root holding another package's folder. See
 [The repository as the package](../configuration/packages.md#the-repository-as-the-package).
 
 ## When it grows

@@ -85,7 +85,7 @@ a transported checkout is never read for authority either.
 | `identityKeyEnv` | string | none | On a late worker, names the environment variable holding its base64url Ed25519 private seed. |
 | `choreographers` | array of `{name, endpoint, lateJoin, identityPublicKey}` | empty | Preauthorized peer nodes. `lateJoin: true` requires a pinned independent public key and permits admission after tasks start. |
 | `timeouts`    | object                      | see below         | The bounded waits of a distributed run, in seconds.                                                   |
-| `transfer`    | object                      | see below         | What one task's declared build outputs may weigh, and how long moving them may take.                  |
+| `transfer`    | object                      | see below         | What one task's declared build artifacts may weigh, and how long moving them may take.                  |
 | `decentralized` | object | none | Placement of eligible tasks on miners. It cannot be combined with `choreographers`; see [miners and Sonic](./mining.md). |
 
 ### `concurrency`
@@ -131,7 +131,7 @@ execution:
 
 What still runs one at a time within the repository:
 
-- installing a package's admitted build outputs before its publication;
+- installing a package's admitted build artifacts before its publication;
 - the space login, `beforePublish` and `postPublish` hooks;
 - each release record: the receipt or tag, the changelog file, the GitHub release.
 
@@ -144,9 +144,9 @@ How many commands run at once is bounded by the publish budget, the second value
 [`concurrency`](./README.md#top-level-options), and by this node's own `concurrency`. With the default node
 capacity of `1` nothing overlaps. Each package keeps its publish slot until its release record is written, so with
 a publish budget of 2 a third package starts only after an earlier package's command and record have both ended.
-A package whose publication first installs outputs (it declares `buildOutputs`)
+A package whose publication first installs artifacts (it declares `buildArtifacts`)
 or runs a `beforePublish` hook holds the repository alone until its check is done, so it starts only while no
-publish command runs. Two such packages never publish at once, and a repository in which every package has outputs
+publish command runs. Two such packages never publish at once, and a repository in which every package has artifacts
 or a hook gains nothing from the setting. Only packages with neither overlap one another.
 
 When it is on, a publish command must write only inside its own package folder and its temporary space. dispat cannot
@@ -450,15 +450,15 @@ takes to exist and answer.
 
 ### `transfer`
 
-These settings limit the size of one task's build outputs and the time allowed to transfer them. dispat checks the
-limits both when capturing outputs and when installing them on another node. Write the byte limits with a unit, such as
+These settings limit the size of one task's build artifacts and the time allowed to transfer them. dispat checks the
+limits both when capturing artifacts and when installing them on another node. Write the byte limits with a unit, such as
 `8MiB` or `2GiB` (`B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`), as a positive whole number without a
 sign, and `timeout` as a duration such as `30m`; a plain number is read as bytes or seconds, is deprecated and warns.
 `maxFiles` is a count without a unit. The value `0` or an absent key keeps the default.
 
 | Key                | Default      | Bounds                                                                                     |
 |--------------------|--------------|---------------------------------------------------------------------------------------------|
-| `maxFiles`         | `20000`      | the number of files one task's outputs may hold                                             |
+| `maxFiles`         | `20000`      | the number of files one task's artifacts may hold                                             |
 | `maxBytes`         | `2147483648` | their total size in bytes (2 GiB)                                                           |
 | `maxManifestBytes` | `8388608`    | the largest protocol document one task may produce, in bytes (8 MiB)                        |
 | `maxPackBytes`     | `4294967296` | the Git pack returned for one result, including metadata (4 GiB)                            |
@@ -467,15 +467,15 @@ sign, and `timeout` as a duration such as `30m`; a plain number is read as bytes
 `maxManifestBytes` limits every coordination document, including compiled task templates. Setting it too low can prevent
 ordinary tasks from running.
 
-`maxPackBytes` is separate from `maxBytes`: Git pack framing and metadata add bytes beyond the output files.
+`maxPackBytes` is separate from `maxBytes`: Git pack framing and metadata add bytes beyond the artifact files.
 The worker and first node enforce the same signed pack ceiling on the return channel.
 
 Exact transport commit reads also have fixed parser limits: 64 KiB per header line and 16 MiB for the complete
 header section. Exceeding either limit refuses the object with a transport-limit error before dependent effects;
 it never accepts a truncated parent chain. Commit message bodies are streamed and do not count toward these limits.
 
-`timeout` covers fetching and installing task inputs, and returning a result with build outputs. Allow enough time for
-the largest output set your packages produce. A result with no outputs uses a fixed 30-second reporting limit.
+`timeout` covers fetching and installing task inputs, and returning a result with build artifacts. Allow enough time for
+the largest artifact set your packages produce. A result with no artifacts uses a fixed 30-second reporting limit.
 
 A worker states its own ceilings. A run whose ceilings are higher than a node's is refused at preflight with `E225`,
 rather than having a node silently truncate what it was asked to move.
@@ -503,9 +503,9 @@ refused at the same point:
   reads its lock back before task activation and publication (a sweep, which takes no lock, is not refused for it);
 - a package whose build is pinned to `choreographer` while the run has no worker links, once the plan is fixed;
 - a package whose `buildPlatforms` no configured worker satisfies, once the nodes have answered;
-- two packages whose `buildOutputs` claim one folder, or a declared root holding another package's folder, which
+- two packages whose `buildArtifacts` claim one folder, or a declared root holding another package's folder, which
   `dispat status` reports as well;
-- a `runOutputs` root that is or holds a package folder, or overlaps a package's `buildOutputs` root, which
+- a `runArtifacts` root that is or holds a package folder, or overlaps a package's `buildArtifacts` root, which
   `dispat status` reports as well.
 
 ## The ladder keys beside it
@@ -515,11 +515,11 @@ file, package, package folder file), and each value replaces the inherited value
 
 | Key              | Documented in                                                                                                 |
 |------------------|----------------------------------------------------------------------------------------------------------------|
-| `buildOutputs`   | [Space options](./spaces.md#space-options) and [package options](./packages.md#package-options)                  |
+| `buildArtifacts`   | [Space options](./spaces.md#space-options) and [package options](./packages.md#package-options)                  |
 | `buildPlatforms` | [Space options](./spaces.md#space-options) and [package options](./packages.md#package-options)                  |
 | `runOnly`        | [Space options](./spaces.md#space-options), [package options](./packages.md#package-options) and [where a stage runs](../distributed-execution.md#where-a-stage-runs) |
 
-One key is neither: `runOutputs`, the folders a `dispat run` sweep of a script writes, which a sweep executed on the
+One key is neither: `runArtifacts`, the folders a `dispat run` sweep of a script writes, which a sweep executed on the
 pool carries back and merges into this checkout. It is root-only and read from the entry configuration alone, as this
 object is. See [running scripts on workers](../distributed-execution.md#running-scripts-on-workers).
 

@@ -276,9 +276,9 @@ the other built-in ones where the flow configures them, and any
    `isBuildWaitingPublish: true`, the provider's *build* only under `false`, and nothing of the provider at all under
    `{build: none}`. A stage that reads a provider build that never happened fails there, naming the provider.
 3. **build**: the package's build command. Every package has a build stage, and one with no `build` entry runs no
-   command there. Like every script, it may export outputs by appending
-   `DISPAT_OUTPUT_NAME=value` (or bare `NAME=value`) lines to the file `$DISPAT_OUTPUT` points at. Each value travels
-   to every later script of the package as `DISPAT_OUTPUT_<NAME>`, with `DISPAT_OUTPUT_SOURCE_<NAME>` naming the
+   command there. Like every script, it may export artifact values by appending
+   `DISPAT_ARTIFACT_NAME=value` (or bare `NAME=value`) lines to the file `$DISPAT_ARTIFACT` points at. Each value travels
+   to every later script of the package as `DISPAT_ARTIFACT_<NAME>`, with `DISPAT_ARTIFACT_SOURCE_<NAME>` naming the
    exporter. One export is special: `DISPAT_EXPORT_GITHUB` holds absolute file paths and opts the package into a GitHub
    release with those files as assets.
 4. **test**: runs only for a package whose space configures `flow.test`, `flow.beforeTest` or `flow.postTest`. It

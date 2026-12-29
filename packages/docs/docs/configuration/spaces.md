@@ -42,7 +42,7 @@ every package.
 | `github`                | object                   | no         | GitHub release options for this space's packages, overlaying the top-level object field by field. See [`github`](./records.md#github).                                                                                                                                                                  |
 | `src`                   | string                   | no         | Scope folder for this space's packages, resolved against each package's own folder. See [What counts as a change](./change-scope.md#src-only-this-folder-is-the-package).                                                                                                                              |
 | `ignore`                | array of strings         | no         | Change-scope ignore patterns for this space's packages, added to the repository's. See [What counts as a change](./change-scope.md#ignore-everything-except-these).                                                                                                                                    |
-| `buildOutputs`          | array of strings         | no         | The folders this space's builds leave behind, as literal slash-separated paths relative to each package folder, ignored files included. They are what [distributed execution](../distributed-execution.md#build-outputs-as-inputs) captures from the node that built them and installs on the nodes that consume them. A level replaces the list whole, and an explicit empty list opts out. A root is installed by replacing the folder it names, so it may not be the package folder itself, may not sit inside another root, and may not hold another package's folder. Nothing else about a release reads the key. |
+| `buildArtifacts`          | array of strings         | no         | The folders this space's builds leave behind, as literal slash-separated paths relative to each package folder, ignored files included. They are what [distributed execution](../distributed-execution.md#build-artifacts-as-inputs) captures from the node that built them and installs on the nodes that consume them. A level replaces the list whole, and an explicit empty list opts out. A root is installed by replacing the folder it names, so it may not be the package folder itself, may not sit inside another root, and may not hold another package's folder. Nothing else about a release reads the key. |
 | `buildPlatforms`        | array of strings         | no         | The node platforms this space's builds may run on, as `os/arch` in Go's spelling (`linux/amd64`). Empty or absent means any node. With `runOnly: both`, a compatible orchestrator or choreographer can build the package. A choreographer-only build can wait for an authorized late join. For work eligible for delegation, preflight refuses with `E225` if no eligible node matches and the work cannot wait for late admission. |
 | `runOnly`               | string or `[string, string]` | no     | Placement as one value or a `[build, publish]` pair. Build accepts `both` (the default), `choreographer` or `orchestrator`; publish accepts `both` or `orchestrator` and always runs on the orchestrator, with or without `flow.login`. Scalar `choreographer` is refused; use `[choreographer, orchestrator]`. See [Where a stage runs](../distributed-execution.md#where-a-stage-runs). |
 | `concurrency`           | int or `[int, int]`      | no         | Stage-budget **weight** for this space's packages. This has the same meaning as a package's own weight and not the top-level budget. See [Package weights](./packages.md#package-weights-concurrency).                                                                                                                  |
@@ -134,7 +134,7 @@ release was started on. A package without that configuration runs exactly the st
 The test stage exists only where it is configured, like the sign stage. A package gets one when its space sets any of
 `flow.test`, `flow.beforeTest` and `flow.postTest`. It runs after the build and before the publish, so a package
 whose artefact fails its checks is never published, and a failure there blocks its consumers exactly as a failed build
-does. What the build [exported](../reference/environment.md#script-outputs) reaches it, and what it exports reaches the
+does. What the build [exported](../reference/environment.md#script-artifacts) reaches it, and what it exports reaches the
 publish. It shares the build budget, and with choreographers it is placed the way the build is (see
 [distributed execution](../distributed-execution.md#the-test-stage)). `dispat run tests` still runs the script named
 `tests`, whatever the flow names. The old prerelease `flow.tests`, `flow.beforeTests` and
@@ -193,7 +193,7 @@ A stage **gates** the release when it precedes the record: its failure fails the
 the stages that wait on it, and it runs on the machine the release was started on. A moved `announce` gates where it
 lands before the publish.
 
-What a stage exports through `DISPAT_OUTPUT` reaches exactly the stages that run after it in the graph. Two stages
+What a stage exports through `DISPAT_ARTIFACT` reaches exactly the stages that run after it in the graph. Two stages
 that may run at once never see each other's exports, and the record sees every export of the stages before it, merged
 in the stage order (rank, then name).
 
@@ -239,7 +239,7 @@ flow:
 The stage gets `before<Name>` and `post<Name>` hooks (`beforeScan` and `postScan`), and a hook alone is enough to
 define it, so a hook somebody configured never goes silent. Its scripts read `DISPAT_STAGE=scan`, and its hooks read
 their own names. The stage reports as `scan` in the events, the log and a failed package's stage. What the stages
-before it in the graph [exported](../reference/environment.md#script-outputs) reaches it, and what it exports reaches
+before it in the graph [exported](../reference/environment.md#script-artifacts) reaches it, and what it exports reaches
 the stages after it. It gates or observes by its place, like a built-in stage. It draws the build budget wherever it
 sits, and with choreographers it is placed the way the build is: see [stages of your own in distributed
 execution](../distributed-execution.md#stages-of-your-own). `dispat run scan` still runs the script named `scan`.
@@ -268,10 +268,10 @@ spaces are unaffected.
 
 The login runs in the space's primary folder, the first entry of its `path`. A script reading a local file sees the
 same folder on every run, wherever the triggering package lives. It gets the space-scoped environment: `DISPAT_SPACE`,
-`DISPAT_STAGE=login`, the [workspace listing](../reference/environment.md#workspace-data) and `DISPAT_OUTPUT`. There
+`DISPAT_STAGE=login`, the [workspace listing](../reference/environment.md#workspace-data) and `DISPAT_ARTIFACT`. There
 are no package variables, because the triggering package is a scheduling accident.
 
-What it [exports](../reference/environment.md#script-outputs) is space-scoped too. Every package of the space receives
+What it [exports](../reference/environment.md#script-artifacts) is space-scoped too. Every package of the space receives
 the login's exports from its publish stage onward, sourced `<space>:login`.
 
 ### `flow.announce`
@@ -372,7 +372,7 @@ false}`.
 ### The verify script
 
 A verify script runs in the package folder with the environment the publish had: every `DISPAT_*` variable, the
-`DISPAT_OUTPUT_*` values the build and the publish exported, and `DISPAT_STAGE=adoptPublished`. Its exit status is the
+`DISPAT_ARTIFACT_*` values the build and the publish exported, and `DISPAT_STAGE=adoptPublished`. Its exit status is the
 answer:
 
 | Exit | Means |
@@ -391,7 +391,7 @@ spaces:
       verify-image: |
         set -eu
         held=$(crane digest "$IMAGE:$DISPAT_NEW_VERSION") || exit 3
-        [ "$held" = "$DISPAT_OUTPUT_INTEGRITY" ]
+        [ "$held" = "$DISPAT_ARTIFACT_INTEGRITY" ]
     publish:
       adoptPublished:
         verify: verify-image
@@ -417,7 +417,7 @@ scripts:
   build: |
     set -eu
     npm pack --json > pack.json
-    printf 'INTEGRITY=%s\n' "$(jq -r '.[0].integrity' pack.json)" >> "$DISPAT_OUTPUT"
+    printf 'INTEGRITY=%s\n' "$(jq -r '.[0].integrity' pack.json)" >> "$DISPAT_ARTIFACT"
   publish: npm publish "$(jq -r '.[0].filename' pack.json)"
 ```
 
@@ -481,7 +481,7 @@ never meaningful, and the provider's failure skips every consumer whatever work 
 no work of the consumer's own can substitute for an input that never existed.
 
 Where a release executes its builds on other machines, the relation travels with the run's resolved configuration and
-a node never states one of its own. A provider whose relation is `none` contributes no build outputs to a consumer's
+a node never states one of its own. A provider whose relation is `none` contributes no build artifacts to a consumer's
 build task there, which is the same statement as the local one: the declaration is that the consumer's build reads
 nothing of it.
 

@@ -36,7 +36,7 @@ carries a credential or is otherwise no endpoint are refused with `E225`, naming
 `execution.endpoint`, or start the worker in a checkout of that repository.
 
 `execution.concurrency` (default `1`) is how many claimed command tasks this node takes on at once, counted across
-every run that reaches it. `execution.transfer` is what this node accepts as one task's build outputs; a run whose
+every run that reaches it. `execution.transfer` is what this node accepts as one task's build artifacts; a run whose
 own ceilings are higher than a node's is refused before it dispatches anything.
 
 ```yaml title="dispat.choreographer.yaml"

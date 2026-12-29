@@ -451,7 +451,7 @@ bypass list for the release branch, the release tags and the lock tag.
 Send the signing secret and the token to the machine over a channel only the account running `dispat choreographer` can read.
 Use SSH and keep the values out of instance metadata. Delete the machine in an `always()` step and give it a lifetime of its own as the
 backstop for a job that never reaches that step, then delete any coordination branch of the run's node the sweep could
-not close, with the job's own credential. The sweep's test profiles come back to the job through `runOutputs`, so the
+not close, with the job's own credential. The sweep's test profiles come back to the job through `runArtifacts`, so the
 coverage gate that follows reads them where a local run would have left them.
 
 A snapshot of the checkout travels through the repository, and a snapshot carries every untracked file Git does not

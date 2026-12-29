@@ -1,6 +1,6 @@
 # Script environment variables
 
-Stage scripts receive package details, planned versions, and outputs from earlier scripts through environment
+Stage scripts receive package details, planned versions, and artifact values from earlier scripts through environment
 variables. Values are applied in this order:
 
 1. the parent environment, which the [`.env` file](../configuration/dotenv.md) fills in where nothing else set a name;
@@ -57,16 +57,17 @@ command and do not require a release plan.
 | `DISPAT_SEMVER_TAG` | `core@1.3.0-beta.4` | The same name, version, channel, and counter under the normative `{name}@{version}` SemVer format. This ignores what `tagFormat` encodes. A script can rely on this spelling across spaces. |
 | `DISPAT_TAG_VERSION` | `1.3.0-beta4` | Version, channel, and counter as the space's `tagFormat` spells them. Read the note below. |
 
-## Stage context and outputs
+## Stage context and artifacts
 
 | Variable | Example | Meaning |
 | --- | --- | --- |
 | `DISPAT_STAGE` | `build` | What is currently running. The spellings are listed below the table. |
 | `DISPAT_EXECUTION_NODE` | `build-a` | The name of the execution node running this script in an assigned [stage](../distributed-execution.md) or [`dispat run` task](../distributed-execution.md#running-scripts-on-workers). In a distributed run, the orchestrator can run assigned tasks too. |
-| `DISPAT_OUTPUT` | *(a temp file path)* | Where the script appends `NAME=value` or `DISPAT_OUTPUT_NAME=value` lines. This lets you [export outputs](#script-outputs) for everything that runs after it. |
-| `DISPAT_OUTPUT_<NAME>` | *(exported value)* | One variable per accumulated [script output](#script-outputs). `DISPAT_OUTPUTS` lists the exported names and is set even when empty. |
-| `DISPAT_OUTPUT_SOURCE_<NAME>` | `core:build` | The script that exported or last re-exported `<NAME>`. It holds `<package>:<stage>`, or `<space>:login` for a login export. |
-| `DISPAT_EXPORT_GITHUB` | `/pkg/dist/app.tgz` | Set once a script [exported it](#script-outputs). This is the opt-in for the package's GitHub release, and its value is the asset list. It travels under its full name and stays out of `DISPAT_OUTPUTS`. |
+| `DISPAT_ARTIFACT` | *(a temp file path)* | Where the script appends `NAME=value` or `DISPAT_ARTIFACT_NAME=value` lines. This lets you [export artifact values](#script-artifacts) for everything that runs after it. |
+| `DISPAT_ARTIFACT_<NAME>` | *(exported value)* | One variable per accumulated [script artifact](#script-artifacts). |
+| `DISPAT_ARTIFACTS` | `DIST_DIR IMAGE_DIGEST` | The exported names in first-export order, separated by spaces. Set even when empty. |
+| `DISPAT_ARTIFACT_SOURCE_<NAME>` | `core:build` | The script that exported or last re-exported `<NAME>`. It holds `<package>:<stage>`, or `<space>:login` for a login export. |
+| `DISPAT_EXPORT_GITHUB` | `/pkg/dist/app.tgz` | Set once a script [exported it](#script-artifacts). This is the opt-in for the package's GitHub release, and its value is the asset list. It travels under its full name and stays out of `DISPAT_ARTIFACTS`. |
 
 ## Reading version and stage values
 
@@ -203,42 +204,61 @@ This matches the changelog's rendering. `From` equals `To` on a catch-up, whose 
 [`flow.announce`](../configuration/spaces.md#flowannounce) stage is the natural consumer. Like every listing, the
 variables reach every stage, keeping scripts movable.
 
-## Script outputs
+## Script artifacts
 
 Exports written by standalone syncLock and by a closing syncLock rerun are read by no later stage.
 
-Every per-package script and hook receives `DISPAT_OUTPUT`. This includes the stages, their hooks, the announce frame,
+Every per-package script and hook receives `DISPAT_ARTIFACT`. This includes the stages, their hooks, the announce frame,
 `onFail`/`onSkip`, and the space's `login`. It holds the path of a file. You can append `NAME=value` lines to it,
 `GITHUB_OUTPUT`-style, to export values for everything that runs after it. You can write the name bare or already
-carrying the `DISPAT_OUTPUT_` prefix. Both spellings address the same output:
+carrying the `DISPAT_ARTIFACT_` prefix. Both forms address the same artifact value.
 
 ```sh
-echo "DISPAT_OUTPUT_IMAGE_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' img)" >> "$DISPAT_OUTPUT"
-echo "IMAGE_DIGEST=..." >> "$DISPAT_OUTPUT"     # the same output, bare spelling
-echo "DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz $PWD/dist/SHA256SUMS" >> "$DISPAT_OUTPUT"
+echo "DISPAT_ARTIFACT_IMAGE_DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' img)" >> "$DISPAT_ARTIFACT"
+echo "IMAGE_DIGEST=..." >> "$DISPAT_ARTIFACT"     # the same artifact, bare spelling
+echo "DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz $PWD/dist/SHA256SUMS" >> "$DISPAT_ARTIFACT"
 ```
 
-Outputs accumulate along the package's [stage graph](../configuration/spaces.md#the-order-of-the-stages). Every
-script and hook of a stage after the exporting one receives each export as `DISPAT_OUTPUT_<NAME>`, and two stages that
+Artifact values accumulate along the package's [stage graph](../configuration/spaces.md#the-order-of-the-stages). Every
+script and hook of a stage after the exporting one receives each export as `DISPAT_ARTIFACT_<NAME>`, and two stages that
 may run at once never see each other's exports. The release records and the outcome scripts `onFail` and `onSkip` see
-every export of the stages before them, so a notifier can report with them.
+every export of the stages before them, so a notifier can include them in its report.
 
-Two more variables come along. `DISPAT_OUTPUTS` lists the exported names, space-separated. It is set but empty when
-nothing was exported. `DISPAT_OUTPUT_SOURCE_<NAME>` names the script each export came from. It holds
+Two more variables come along. `DISPAT_ARTIFACTS` lists the exported names, space-separated. It is set but empty when
+nothing was exported. `DISPAT_ARTIFACT_SOURCE_<NAME>` names the script each export came from. It holds
 `<package>:<stage>`, like `core:build` or `base:run:lint`, or `<space>:login` for the login.
 
 How far an export travels depends on which script made it. Hooks export exactly like stage scripts. A `beforeBuild`
 export reaches the build, the publish, and everything after. The **login script's** exports are space-scoped. They
 reach every package of the space from its publish stage onward, because that stage waits for the login. In
-[`dispat run`](../configuration/spaces.md#scripts-and-dispat-run), outputs additionally carry across packages from a
+[`dispat run`](../configuration/spaces.md#scripts-and-dispat-run), artifact values also carry across packages from a
 provider's script to its consumers'. In a release run, they stay within the package. A consumer's release scripts read
-a provider's new version from the `DISPAT_UPDATED_*` listing rather than from the provider's outputs.
+a provider's new version from the `DISPAT_UPDATED_*` listing rather than from the provider's artifact values.
 
 Re-exporting a name overrides its earlier value and source. This works like a shell re-assignment.
 
-The name must be a valid environment variable name. Other `DISPAT_`-prefixed names are reserved, so an export cannot
-shadow the `DISPAT_*` environment. A malformed line fails a release-gating sequence. It only warns in a warn-only
+The name must be a valid environment variable name. Unprefixed `DISPAT_` names are reserved, with the
+GitHub directive below as an exception. A recognized artifact prefix is removed once. A malformed line fails a release-gating sequence. It only warns in a warn-only
 sequence. Values exported before a sequence fails remain available to `onFail`.
+
+| Canonical | Compatibility name |
+| --- | --- |
+| `DISPAT_ARTIFACT` | `DISPAT_OUTPUT` |
+| `DISPAT_ARTIFACT_<NAME>` | `DISPAT_OUTPUT_<NAME>` |
+| `DISPAT_ARTIFACT_SOURCE_<NAME>` | `DISPAT_OUTPUT_SOURCE_<NAME>` |
+| `DISPAT_ARTIFACTS` | `DISPAT_OUTPUTS` |
+
+Existing scripts can keep using the compatibility names because each names the same file, value, source or list, and either write prefix addresses the same value.
+
+Artifact values are strings, including paths. Declared `buildArtifacts` and `runArtifacts` roots govern what files
+move between nodes. The GitHub directive below names release attachments. An export's presence does not prove
+its command succeeded. If a value named `SOURCE_X` shares a variable with the provenance of `X`, the earlier
+first-export position is rendered first and the later one wins under both names. Re-exporting updates the value
+and source without moving that position.
+
+Each environment entry still has to fit the runtime's limits. The canonical name is two bytes longer, so
+an entry fewer than two bytes below the old per-entry limit will now exceed it. Both names count toward
+the process environment size. Values are never truncated to fit.
 
 ### Opt in to a GitHub release
 
@@ -251,9 +271,9 @@ release and names it after the file. `$PWD` inside a script resolves to the pack
 easy. An empty value creates the release with no assets. dispat skips an invalid entry, like a relative path, a missing
 file, or a directory, with a warning. The release and the sound entries still go through.
 
-Unlike ordinary outputs, this export travels to later scripts under its full name. Appending to it reads
-`echo "DISPAT_EXPORT_GITHUB=$DISPAT_EXPORT_GITHUB $PWD/more.tgz" >> "$DISPAT_OUTPUT"`. It does not appear in
-`DISPAT_OUTPUTS`. It reaches later scripts as a plain environment variable. The [`dispat github`](../cli/github.md)
+Unlike ordinary artifact values, this export travels to later scripts under its full name. Appending to it reads
+`echo "DISPAT_EXPORT_GITHUB=$DISPAT_EXPORT_GITHUB $PWD/more.tgz" >> "$DISPAT_ARTIFACT"`. It does not appear in
+`DISPAT_ARTIFACTS`. It reaches later scripts as a plain environment variable. The [`dispat github`](../cli/github.md)
 step command run from one of them reads the same opt-in and the same asset list out of its own environment.
 
 A stage that ran on a [choreographer](../distributed-execution.md) exports the same way, and its exports are merged onto
@@ -268,11 +288,11 @@ under the [scheme above](#workspace-data). A release script that exports `PACKAG
 package's release to that commit. dispat creates the tag there instead of at HEAD, or at the release commit in
 [commit mode](../configuration/records.md#commit). The package's GitHub release carries the hash as its commit and
 `target_commitish`. This is meant for packages whose release scripts produce their own commit, like a subtree push or a
-generated repository, that the tag should point at. Like any output, it reaches later scripts as
-`DISPAT_OUTPUT_PACKAGE_<KEY>`:
+generated repository, that the tag should point at. Like any artifact value, it reaches later scripts as
+`DISPAT_ARTIFACT_PACKAGE_<KEY>`:
 
 ```sh
-echo "PACKAGE_CORE=$(git rev-parse HEAD)" >> "$DISPAT_OUTPUT"
+echo "PACKAGE_CORE=$(git rev-parse HEAD)" >> "$DISPAT_ARTIFACT"
 ```
 
 ### Nested commands in source-history mode

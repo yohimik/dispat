@@ -3,6 +3,12 @@
 Start with `dispat init` to create a configuration file, or follow [Getting started](../getting-started.md) for a
 working example. This page explains how dispat finds that file, which settings it accepts, and how overrides work.
 
+`buildArtifacts` and `runArtifacts` are the canonical configuration keys. Their compatibility spellings
+`buildOutputs` and `runOutputs` are still accepted. At one level, including a resolved reference object,
+both spellings must decode to equal values. List order matters. The nearest level that declares a build
+artifact list replaces it whole. An explicit empty list clears inheritance. Sweep artifacts are declared
+only in the root configuration.
+
 ## Finding and loading the file
 
 dispat reads JSON, YAML, and TOML. The file extension determines the format.
@@ -127,12 +133,12 @@ and
 | `parser`           | object                                     | no       | Commit-message parser options. See [`parser`](./parser.md#parser). Everything unset keeps the specification default.                                                   |
 | `updateCheck`      | bool                                       | no       | Whether dispat looks for a newer release of itself and mentions one on a command's way out. The default is `true`. This never runs under `logFormat: json`, and it delays a command only when `DISPAT_UPDATE_CHECK=1` explicitly asks it to wait. See [Updating dispat](../reference/self-update.md#being-told-there-is-an-update).  |
 | `execution`        | object                                     | no       | This node's identity and capacity, and the choreographers a release can use for builds and validation. It exists at the root only and is read from the configuration the run was started with. With the key absent, or `choreographers` empty, a release runs on one machine as it always did. See [`execution`](./execution.md) and [Distributed execution](../distributed-execution.md). |
-| `buildOutputs`     | array of strings                           | no       | The folders a package's build leaves behind, relative to the package folder, which is what travels to the nodes that consume them. You can override this per space and per package. See [Space options](./spaces.md#space-options). |
+| `buildArtifacts`     | array of strings                           | no       | The folders a package's build leaves behind, relative to the package folder, which is what travels to the nodes that consume them. You can override this per space and per package. See [Space options](./spaces.md#space-options). |
 | `buildPlatforms`   | array of strings                           | no       | The `os/arch` values a package's build may run on, in Go's spelling. Empty or absent means any node. You can override this per space and per package. See [Space options](./spaces.md#space-options). |
 | [`runtime`](./runtime.md) | object | no | A Docker image, a Buildx definition or explicit OS execution. |
 | [`runtimes`](./runtime.md) | object | no | Runtime overrides by script and stage name. |
 | `runOnly`          | string or `[string, string]`               | no       | Placement of a package's build and publish frames as one value or a `[build, publish]` pair. Build accepts `both` (the default), `choreographer` or `orchestrator`; publish accepts `both` or `orchestrator` and always stays on the orchestrator. Scalar `choreographer` is refused; use `[choreographer, orchestrator]`. You can override this per space and per package. See [Where a stage runs](../distributed-execution.md#where-a-stage-runs). |
-| `runOutputs`       | object of arrays of strings                | no       | The folders a `dispat run` sweep of a script writes, keyed by script name, relative to the root of each package's repository. Choreographers return these folders so the orchestrator can merge them into its checkout. It exists at the root only and is read from the configuration the run was started with. See [Running scripts on choreographers](../distributed-execution.md#running-scripts-on-workers). |
+| `runArtifacts`       | object of arrays of strings                | no       | The folders a `dispat run` sweep of a script writes, keyed by script name, relative to the root of each package's repository. Choreographers return these folders so the orchestrator can merge them into its checkout. It exists at the root only and is read from the configuration the run was started with. See [Running scripts on choreographers](../distributed-execution.md#running-scripts-on-workers). |
 | `unsafeDisableLock`| bool                                       | no       | Release without the [release lock](../reference/releasing/release-lock.md). The lock is the tag a release pushes to the remote so that two runs at once are refused rather than raced. The default is `false`. Use this for repositories with no remote to coordinate through. Set `DISPAT_UNSAFE_DISABLE_LOCK=true` to say the same for one invocation. In an orchestrated fleet only the control configuration's value counts, and a source's own is reported as ignored (`W331`); in a choreographed fleet each peer's value is its own.  |
 
 ### Log levels
@@ -182,11 +188,11 @@ Omitting a setting inherits it. For a boolean, write `false` explicitly to turn 
 | `dependencies` | yes | yes | yes |
 | `changelog`, `github` | yes | yes | yes |
 | `src`, `ignore` | yes | yes | yes |
-| `buildOutputs` | yes | yes | yes |
+| `buildArtifacts` | yes | yes | yes |
 | `buildPlatforms` | yes | yes | yes |
 | `runtime`, `runtimes` | yes | yes | yes |
 | `runOnly` | yes | yes | yes |
-| `runOutputs` | yes | no | no |
+| `runArtifacts` | yes | no | no |
 | `concurrency` | yes, as the budget | yes, as a weight | yes, as a weight |
 | `manifestNames` | no | no | yes |
 | `path` | no | yes, the space's own folder or list of folders | yes, one folder, for a standalone package |
@@ -199,7 +205,7 @@ How a level combines with the one below it depends on the setting:
   `flow` clears an inherited entry. An empty array in `scripts` is an error because a name bound to no command resolves
   to nothing. dispat replaces an entry whole however many commands it binds. Restating a multi-command script creates a
   new sequence rather than adding to the inherited one.
-- **Replaced whole.** `autoVersion` (or `autoPropagate`), `autoSign`, `aliasTags`, `webhooks`, `buildOutputs`, `buildPlatforms`, `runOnly`, and `manifestNames`. Their empty fields carry meaning against their
+- **Replaced whole.** `autoVersion` (or `autoPropagate`), `autoSign`, `aliasTags`, `webhooks`, `buildArtifacts`, `buildPlatforms`, `runOnly`, and `manifestNames`. Their empty fields carry meaning against their
   siblings, so a partial overlay cannot express what they mean. Write an empty `aliasTags: []` to make a package opt
   out.
 - **Overlaid field by field.** `changelog`, `github` and `publish`. A level can flip `enabled` and keep the titles it
@@ -226,7 +232,7 @@ its stage slot while it waits.
 Everything else is repository-wide and only exists at the root. This includes `spaces`, `versionGroups`,
 `initials`, `commit`, `shell`, `run`, `parser`, `commitErrors`, `nonPackageScopes`, `logLevel`, `logFormat`,
 `updateCheck`, `unsafeDisableLock`, `polyrepo`, `repository`, `repositories`, `configs`,
-`repositoryOverrides`, `repositoryBaselines`, `execution`, and `runOutputs`. `execution` and `runOutputs` are narrower
+`repositoryOverrides`, `repositoryBaselines`, `execution`, and `runArtifacts`. `execution` and `runArtifacts` are narrower
 still: they are read from the configuration the run was started with, so an imported or linked repository's own
 object is ignored.
 

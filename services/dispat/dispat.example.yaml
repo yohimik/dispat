@@ -40,7 +40,7 @@ scripts:
 # runs on worker nodes, what each delegated task wrote there is carried back
 # and merged into this checkout, file by file, once every task has answered.
 # Root-only, and read from the configuration the run was started with.
-runOutputs:
+runArtifacts:
   test: [coverage]
 
 # A space's `flow` object says what runs at which stage, referencing scripts by
@@ -74,7 +74,7 @@ spaces:
     # level replaces the inherited list whole, and an empty list opts out. A
     # root is installed whole, so it may not be the package folder itself,
     # sit inside another root, or hold another package's folder.
-    buildOutputs: [dist]
+    buildArtifacts: [dist]
     # How versions relate across the space's packages:
     # How much of the version the space's packages hold in common. Whatever
     # is shared is always equal across the group; whatever is not is each
@@ -266,7 +266,7 @@ packages:
       - "!docs/api.md"
   cli:
     path: tools/cli                   # standalone: lives outside the spaces
-    buildOutputs: [bin]               # replaces whatever it would inherit
+    buildArtifacts: [bin]               # replaces whatever it would inherit
     # Which worker nodes may run this package's build and publish, as os/arch
     # in Go's spelling. Empty or absent means any node.
     buildPlatforms: [linux/amd64, linux/arm64]
@@ -580,9 +580,9 @@ parser:
 # or $GITHUB_REPOSITORY, token in $GITHUB_TOKEN or the env var named by
 # tokenEnv) but skips packages without the export. Same format fields as
 # changelog. Any script may export values GITHUB_OUTPUT-style through
-# $DISPAT_OUTPUT (they reach later scripts as DISPAT_OUTPUT_*, with
-# DISPAT_OUTPUT_SOURCE_* naming the exporter); the DISPAT_EXPORT_GITHUB
-# export (echo "DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz" >> "$DISPAT_OUTPUT")
+# $DISPAT_ARTIFACT (they reach later scripts as DISPAT_ARTIFACT_*, with
+# DISPAT_ARTIFACT_SOURCE_* naming the exporter); the DISPAT_EXPORT_GITHUB
+# export (echo "DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz" >> "$DISPAT_ARTIFACT")
 # opts the package in, its absolute file paths uploaded as release assets
 # (invalid entries skipped with a warning).
 github:

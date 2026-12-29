@@ -82,7 +82,7 @@ With choreographer links, from [`execution.choreographers`](../configuration/exe
 its `runOnly`, with choreographers and the orchestrator both able to execute eligible work, and runs the script with
 `DISPAT_STAGE=run:<script>`. A provider's exports still reach its consumers, whichever machines they ran on. The sweep
 takes no release lock, so it neither waits for nor excludes a release of the same repositories, and it ends with one
-`task outcome` line per task naming the node it ran on, its computation, its outputs and how many values it exported,
+`task outcome` line per task naming the node it ran on, its computation, its artifacts and how many values it exported,
 before the usual `run finished` line.
 
 ```sh
@@ -90,7 +90,7 @@ dispat run tests --since all --choreographer ci-worker-1
 ```
 
 What a delegated task writes stays on its node unless the script declares it.
-[`runOutputs`](../distributed-execution.md#running-scripts-on-workers) in the root file names the folders a script
+[`runArtifacts`](../distributed-execution.md#running-scripts-on-workers) in the root file names the folders a script
 writes, relative to each package's repository root; after every task has answered, dispat merges the files the
 delegated tasks wrote there into this checkout, keeping every file no task wrote. Two tasks writing one path with
 different bytes fail the run with `E227` and neither file is merged. Without choreographer links every

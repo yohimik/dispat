@@ -231,7 +231,7 @@ Check these four details when adapting the job:
   then creates one commit carrying the changelogs and manifest changes, places the tags on it, and pushes everything
   itself. It creates [GitHub releases](./configuration/records.md#github) for every published package whose scripts
   exported `DISPAT_EXPORT_GITHUB`, and attaches the export's file paths as assets. Read
-  [script outputs](./reference/environment.md#script-outputs) to see the export mechanism.
+  [script artifacts](./reference/environment.md#script-artifacts) to see the export mechanism.
 - dispat refuses two releases at once rather than racing them. A run claims the repository before it plans anything by
   pushing a `dispat-release-lock` tag to your remote. The push is rejected and the run stops without doing anything if
   the name is already taken. dispat gives the tag back on every way out, including a failed package and a Ctrl-C. This

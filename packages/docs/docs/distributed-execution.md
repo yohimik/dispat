@@ -22,10 +22,11 @@ attestation refuses execution before any claim. All modes use the same signed at
 
 Run the same dispat version on every node because, in `interpretation`, a worker quarantines the run locally
 if a prepared task has a releasing provider and only one node in the worker–orchestrator pair has the fix
-for provider listings.
+for provider listings. Nodes must also agree on the artifact environment: mixed versions can derive different
+prepared frame digests or leave canonical values stale on a worker that only understands the older names.
 
 To try it, [configure the nodes](#configuring-the-nodes), [start a worker](#starting-a-worker), then choose
-[where stages run](#where-a-stage-runs) and [which build outputs travel](#build-outputs-as-inputs). Read the
+[where stages run](#where-a-stage-runs) and [which build artifacts travel](#build-artifacts-as-inputs). Read the
 [security section](#security-what-distributed-execution-exposes-and-how-to-contain-it) before sharing a pool or using
 a public repository as its mailbox. For a stalled or uncertain run, go to [recovery](#locks-failure-and-recovery).
 
@@ -43,7 +44,7 @@ Workers are useful when several long builds can run independently, or when a rel
 current machine cannot build for. Look at the dependency graph: more nodes help only while several tasks are ready.
 
 For short builds, start with one machine. Each delegated task transfers a source snapshot, prepares a checkout and
-sends outputs back. That setup can take longer than the build itself.
+sends artifacts back. That setup can take longer than the build itself.
 
 |                                          | One machine                                     | Orchestrator and workers                           |
 |------------------------------------------|-------------------------------------------------|-----------------------------------------------------------|
@@ -387,7 +388,7 @@ repository avoids retransferring objects the remote already has; it receives onl
 
 Using the repository itself has consequences worth knowing before the first run:
 
-- **Whatever travels is readable by whoever can read the repository.** Source snapshots, build outputs, the values
+- **Whatever travels is readable by whoever can read the repository.** Source snapshots, build artifacts, the values
   scripts export and the command text of every delegated stage are pushed to it, so on a public repository they are
   public. A snapshot is the working tree as the orchestrator had it, which includes files that are untracked and not
   ignored and commits that were never pushed, and a host keeps an object fetchable by its id for a while after the
@@ -399,7 +400,7 @@ Using the repository itself has consequences worth knowing before the first run:
   [branch and tag rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
   to restrict creation and updates of the protected refs for the worker App identity.
 - **The host's size limits apply.** GitHub warns about a file over 50 MB, rejects a file over 100 MB and rejects a push
-  over 2 GB, and one task's output set travels in one push. `transfer.maxBytes` bounds what dispat sends; the host's
+  over 2 GB, and one task's artifact set travels in one push. `transfer.maxBytes` bounds what dispat sends; the host's
   limits bound what it accepts.
 - **A composed workspace uses the entry repository.** The histories of the peers a task reads are pushed to the entry
   repository's remote, because that is where the node reads them from.
@@ -409,7 +410,7 @@ orchestrator makes their exact predecessor objects available before granting wor
 
 For a custom mailbox, a supported self-hosted Git server in the same data center as the orchestrator and workers can
 reduce transport latency. Point each applicable worker link and node configuration at that `endpoint`; measure
-transfer time with the actual repository and outputs. The mailbox is coordination storage, not a release record.
+transfer time with the actual repository and artifacts. The mailbox is coordination storage, not a release record.
 
 A coordination repository on the machine the nodes run on can be named by its absolute path. dispat then reads and
 writes it in place, without `git push`, `git fetch` or `git ls-remote`, and with the same leases and outcomes. An
@@ -514,7 +515,7 @@ packages:
 | `choreographer`       | build may only be delegated; a run with no worker links is refused with `E225` before any stage runs |
 | `orchestrator` | the stage may only run on the machine the release was started on                                   |
 
-The setting follows the same override order as `buildOutputs` and `buildPlatforms`: root, space, space-folder file,
+The setting follows the same override order as `buildArtifacts` and `buildPlatforms`: root, space, space-folder file,
 package, then package-folder file. An override replaces the whole pair. Scalar `runOnly: choreographer` is refused because
 it also sets the publish position to `choreographer`; migrate it to `runOnly: [choreographer, orchestrator]`.
 
@@ -523,7 +524,7 @@ Placement follows these rules:
 - **A frame runs as one unit on one node.** There is one placement question per frame, not one per command.
 - **The orchestrator also has build capacity under `both`.** It joins the pool with capacity
   `execution.concurrency`; the first node and admitted peers can claim compatible ready tasks. A build it keeps
-  still captures and admits its declared outputs.
+  still captures and admits its declared artifacts.
 - **Publication remains here.** `both` and `orchestrator` in the publish position have the same placement. A worker
   value in that position is refused when the configuration loads, whether or not the space has `flow.login`.
 - **Pinning costs parallelism.** A frame pinned to the orchestrator waits for one of this machine's own slots, and a
@@ -542,13 +543,13 @@ build and before publish. Tests check the build's output and use build placement
 
 - **It reads the build's `runOnly` value** with the build's meaning, and the same `buildPlatforms`. A space's login
   does not pin it, because a login is the publication's affair.
-- **No node is asked for it first.** Once the build's outputs are admitted, any node of the run that its `runOnly` value
+- **No node is asked for it first.** Once the build's artifacts are admitted, any node of the run that its `runOnly` value
   and `buildPlatforms` allow may claim it, the node that built the package among them.
-- **The package's own admitted outputs are installed first** on a node that did not build them, together with the
-  provider outputs its build was given, under the same checked input contract. The first node's own pickup installs
-  them the same way, into the checkout it materializes for the task. A package that declares no `buildOutputs` hands
+- **The package's own admitted artifacts are installed first** on a node that did not build them, together with the
+  provider artifacts its build was given, under the same checked input contract. The first node's own pickup installs
+  them the same way, into the checkout it materializes for the task. A package that declares no `buildArtifacts` hands
   a node its sources alone, so declare what the test scripts read.
-- **It produces no output set.** The admitted set stays the one the build reported. What its scripts export travels
+- **It produces no artifact set.** The admitted set stays the one the build reported. What its scripts export travels
   back in the signed result and reaches the publish, as a build's exports do.
 
 The test runs as a separate `<package>:test` task and shares the build budget. Its task kind is `stage`; its `stage`
@@ -566,9 +567,9 @@ generic `stage` kind naming it, and follows the build's placement rules:
 - **Before the release records** it reads the build's `runOnly` value with the build's meaning and the same
   `buildPlatforms`, holds a slot of the build budget, and runs as a `<package>:<stage>` task of its own. Where the
   build reaches it in the [package graph](./configuration/spaces.md#the-order-of-the-stages), it is given the package's
-  own admitted outputs, like the test stage; where it does not, it is given the providers' outputs, like the build.
+  own admitted artifacts, like the test stage; where it does not, it is given the providers' artifacts, like the build.
   Output sets travel along the graph's edges only, so a stage never reads what a stage beside it produced. It
-  produces no output set of its own: the admitted set stays the build's, and what its scripts export travels back and
+  produces no artifact set of its own: the admitted set stays the build's, and what its scripts export travels back and
   reaches the stages after it.
 - **After the release records** it never withholds the record: it runs on the orchestrator and only warns, as the
   announce stage does.
@@ -811,7 +812,7 @@ its continuation, `continuation settled from the signed ledger; the first node d
 the result again for as long as it reports it. When the ledger holds no acceptance of the result because the
 orchestrator decided the attempt by another of the node's receipts, the node stops, releases the task's slot and warns
 `the signed ledger decided this task's attempt without this node's result, so the node stopped submitting it and
-released the task's slot; the result's outputs are not used`; a node that restarts releases that slot the same way. If
+released the task's slot; the result's artifacts are not used`; a node that restarts releases that slot the same way. If
 the ledger accepted one receipt of the attempt and decided it by another, the node keeps the slot and its error says how
 to free it, as for [a node that keeps capacity after a killed run](#a-node-keeps-capacity-after-a-killed-run). Without
 an event that refuses its continuation, it settles the continuation as refused only where a ledger head shows that the
@@ -878,17 +879,17 @@ protocol 5`. Upgrade every node before you run. A run started by an earlier disp
 names when a newer dispat resumes or retires it; a run started by this dispat cannot be resumed or retired by an
 earlier one.
 
-## Build outputs as inputs
+## Build artifacts as inputs
 
 Build products are usually ignored by Git, so another machine cannot get them from a source checkout. Declare the
-folders a build produces with `buildOutputs`:
+folders a build produces with `buildArtifacts`:
 
 ```yaml
-buildOutputs: [dist]
+buildArtifacts: [dist]
 
 packages:
   assets:
-    buildOutputs: [dist, generated/types]
+    buildArtifacts: [dist, generated/types]
 ```
 
 The setting follows the normal override order: root, space, space-folder file, package, then package-folder file.
@@ -897,25 +898,25 @@ platform. Ignored files are included; transferring an untracked `dist` is the pu
 Before a package's preparation commands run, dispat resets its declared roots to the pinned source snapshot.
 Tracked and other admitted source files remain; stale ignored files under those roots are removed. Preparation and
 build commands can then produce ignored files for later stages. Keep source inputs that preparation does not create
-outside ignored output roots, or track them in Git.
+outside ignored artifact roots, or track them in Git.
 
 ### What travels and how it is checked
 
 A successful build captures its declared roots in a Git tree. Its signed result includes a manifest with each entry's
 type, mode, size and SHA-256. The header binds the set to the run, plan, task attempt, ownership, source states,
-package, version, platform and output sets used as inputs.
+package, version, platform and artifact sets used as inputs.
 
-The orchestrator checks the manifest against the tree before accepting the outputs. The consumer node checks them
+The orchestrator checks the manifest against the tree before accepting the artifacts. The consumer node checks them
 again against its signed task's digest before installing any file.
 
 A worker first creates a signed pending commit parented by the exact accepted task tip. It then creates a signed
-output or failed commit parented by that pending tip; declared output bytes live at
+output or failed commit parented by that pending tip; declared artifact bytes live at
 `outputs/<declared-root>/...` on the outcome branch. The orchestrator verifies the branch and result before
 advancing the assigned canonical task branch. Its completed tip carries the verified bytes and a signed task
-decision. A task with no output files still gets a signed finished tip. The task tip records command finality;
+decision. A task with no artifact files still gets a signed finished tip. The task tip records command finality;
 package outcome and release publication settle separately after dependent work and any failure hooks.
 
-### Installing the outputs
+### Installing the artifacts
 
 Files are staged and verified, then each declared root replaces its destination by a rename. No task command starts
 until all inputs are installed; installation is atomic at that task-input boundary.
@@ -931,9 +932,9 @@ admitted output sets while it waits for its other tasks, and up to 128 more toge
 that run's folders only after confirming that no release or run using the checkout is active. dispat does not assume
 another run's staging folder is abandoned.
 
-### Rejected outputs
+### Rejected artifacts
 
-An invalid output set fails its prerequisite with `E227` and blocks that prerequisite's consumers. The following are
+An invalid artifact set fails its prerequisite with `E227` and blocks that prerequisite's consumers. The following are
 rejected:
 
 - A missing declared root, a manifest/tree mismatch, or totals that do not match the entries.
@@ -946,17 +947,17 @@ rejected:
 The log uses a stable reason word instead of echoing task-produced text.
 
 Tracked changes outside declared roots are counted and reported as `W244` stray writes. They are not accepted as
-outputs. Declare every path a consumer needs.
+artifacts. Declare every path a consumer needs.
 
 ### Providers that are not releasing
 
-If a consumer needs outputs from a provider outside the release plan, the provider builds once as a `prepare` task.
+If a consumer needs artifacts from a provider outside the release plan, the provider builds once as a `prepare` task.
 It receives its current version and a bump of `none`, just as with `dispat run`. It gets no tag, changelog, record,
 plan entry or event. The summary shows completed computation, accepted outputs and publication `none`.
 
 This can rebuild a non-releasing package's `dist` in the orchestrator's checkout.
 
-`isBuildWaitingPublish` also controls output transfer. With `{build: none}`, the consumer reads no provider outputs,
+`isBuildWaitingPublish` also controls output transfer. With `{build: none}`, the consumer reads no provider artifacts,
 so none travel across that edge. A provider reached only through `none` edges is not prepared. See
 [the provider relation](./configuration/spaces.md#the-provider-relation) and the worked numbers in
 [the terraform example](./examples/terraform.md). An edge that waits for publication still waits: a consumer that
@@ -968,7 +969,7 @@ The orchestrator runs `beforePublish`, the publish commands and the stage's afte
 the release lock and relevant inputs after `beforePublish` and before the irreversible command. A package's relevant
 inputs are the folders of the packages its build could read (its own, its providers' and its version group's) and
 the shared files outside every package folder; which files of a `commit.include` path count is said below. Verified
-worker outputs are admitted into that checkout before the publish frame starts. One repository's packages publish and
+worker artifacts are admitted into that checkout before the publish frame starts. One repository's packages publish and
 record in order; independent repositories retain their dependency-safe concurrency.
 
 After each version, sign or lock-file stage, the orchestrator also checks the packages of that repository whose builds
@@ -1026,7 +1027,7 @@ there while the stage runs. Each file the native step writes costs one `git hash
 With [`execution.overlapPublications`](./configuration/execution.md#overlappublications) on, the publish commands of
 one repository may run at once within the publish budget and the orchestrator's `concurrency`. The output
 installation, the hooks and the records still run one at a time and never beside a publish command, and each command
-still follows its own lock and input check, so packages that install build outputs or run a `beforePublish` hook
+still follows its own lock and input check, so packages that install build artifacts or run a `beforePublish` hook
 never publish beside each other. A publish command that changes another package's build input, even after that
 package's own command ended, is reported with `E234` once both are recorded. The check after a command compares the
 folders of the commands that overlapped it under their windows, and the changelogs and other record files too, since
@@ -1050,7 +1051,7 @@ The task receives `DISPAT_STAGE=run:<script>`, computed `DISPAT_*` values, unres
 values exported by providers earlier in the same sweep. The worker prepares the package's source input closure and
 returns exported values to its consumers, wherever they run.
 
-Sweep tasks have no surrounding hooks and install no output files from other tasks. If a script needs a provider's
+Sweep tasks have no surrounding hooks and install no artifact files from other tasks. If a script needs a provider's
 `dist`, configure it as a build instead.
 
 ```sh
@@ -1073,20 +1074,20 @@ repositories may run alongside it; neither waits for nor excludes the other.
 A worker or a process under task authority still cannot start a distributed sweep (`E226`). A lock bypass with worker
 links is refused (`E225`) because it declares that no coordination remote is available. Before work starts, the sweep
 fixes and logs its plan as `plan fixed` and probes each required-at-start link. At the end, each `task outcome` line reports node,
-computation, outputs and exported-value count, followed by `run finished`.
+computation, artifacts and exported-value count, followed by `run finished`.
 
 ### Returning files from a script
 
-Files written by a delegated task stay on its worker unless `runOutputs` declares them. In the startup root
+Files written by a delegated task stay on its worker unless `runArtifacts` declares them. In the startup root
 configuration, name output folders per script, relative to each package's repository root:
 
 ```yaml
-runOutputs:
+runArtifacts:
   tests: [coverage]
 ```
 
 After a task succeeds, the worker captures those folders using the same manifest, validation and transfer limits as
-build outputs. The orchestrator verifies the sets and merges them into its checkout after every task has answered:
+build artifacts. The orchestrator verifies the sets and merges them into its checkout after every task has answered:
 
 - **The merge preserves other files.** Each file replaces only its own path. For example, ten package tasks can
   contribute ten profiles to one `coverage/` folder.
@@ -1095,27 +1096,27 @@ build outputs. The orchestrator verifies the sets and merges them into its check
 - **Two tasks may not disagree about a path.** Two tasks writing one path with different bytes fail the sweep with
   `E227`, naming the path and both tasks, and neither task's set is merged, so the folder holds neither file at that
   path. Identical bytes are merged once.
-- **A folder the script did not write is an empty set.** This is a deliberate difference from a build output root,
+- **A folder the script did not write is an empty set.** This is a deliberate difference from a build artifact root,
   whose absence fails the build: a script may have nothing to write for a package.
 - **A task this machine ran itself captures nothing.** Under `both` the orchestrator takes a task when no worker has
   room, and that task writes into this checkout directly, as every task of a sweep without workers does. The rule
   about disagreeing paths is checked between the sets that travelled.
 - **An interrupted sweep merges nothing.** Already accepted sets stay where they are, and the run reports that no
   merge occurred. It does not assemble a partial folder from only the tasks that answered.
-- **A `task outcome` line says `outputs=rejected` for a set that was refused or never checked.** A set the run's end
+- **A `task outcome` line says `artifacts=rejected` for a set that was refused or never checked.** A set the run's end
   stopped while it was being checked is not admitted, and is reported `rejected`, as the task's record says. The log
   tells the two apart: a refusal is a warning with `E227`, an interruption a debug line `output admission
   interrupted`. A set accepted before the run ended stays `admitted`, even when its merge was cut short.
 
 If the merge fails, for example because the checkout cannot accept a file, `dispat run` fails and logs
-`run outputs could not be merged` at error level with the underlying cause. The task summary still follows, so the
-failed merge is visible alongside the tasks that produced those outputs.
+`run artifacts could not be merged` at error level with the underlying cause. The task summary still follows, so the
+failed merge is visible alongside the tasks that produced those artifacts.
 
-A `runOutputs` root cannot be a package folder, contain a package folder or overlap any package's `buildOutputs`.
+A `runArtifacts` root cannot be a package folder, contain a package folder or overlap any package's `buildArtifacts`.
 `dispat status` reports these conflicts with `E225`. The distinction matters because build output roots are replaced
-whole, while sweep outputs are merged file by file.
+whole, while sweep artifacts are merged file by file.
 
-Like `execution`, `runOutputs` is read only from the startup configuration. Use Git-ignored folders; tracked or
+Like `execution`, `runArtifacts` is read only from the startup configuration. Use Git-ignored folders; tracked or
 non-ignored files also travel to every task as part of its prepared source state.
 
 ### Naming a worker on the command line
@@ -1554,15 +1555,15 @@ parts of the setup before activating work.
 
 **1. The repository holds everything that travels.** Full source snapshots, untracked files that are not ignored and
 unpushed commits included, the command text of every delegated stage, the computed `DISPAT_*` values of each stage,
-the values scripts exported through `DISPAT_OUTPUT` and the build outputs themselves are all pushed to the repository
+the values scripts exported through `DISPAT_ARTIFACT` and the build artifacts themselves are all pushed to the repository
 being released, or to the endpoint a link names instead, and a host keeps an object fetchable by its id for a while
 after its branch is deleted.
 
 Treat transferred data as readable by everyone with access to that repository. With a public mailbox, do not delegate
-private inputs or outputs. Keep unintended untracked, non-ignored files out of the orchestrator checkout. Use host
+private inputs or artifacts. Keep unintended untracked, non-ignored files out of the orchestrator checkout. Use host
 ref rules to protect release branches, tags and the lock tag from worker credentials.
 
-Never export secrets through script outputs or write them literally in `env` or commands. Use `$NAME`, which travels
+Never export secrets through script artifacts or write them literally in `env` or commands. Use `$NAME`, which travels
 as a reference and is expanded from the executing node's environment.
 
 **2. The signing secret is shared and symmetric.** Every node holding the secret can sign any message. A compromised
@@ -1583,7 +1584,7 @@ Git credentials that read coordination and source refs and that dispat uses to c
 with host rules denying canonical and release writes. Give workers no release or registry credentials unless a
 worker script itself needs another credential. Do not serve tasks on a shared machine or an untrusted runner.
 
-**4. A worker's build output becomes a published artefact.** Outputs are verified for integrity and origin, through
+**4. A worker's build output becomes a published artefact.** Artifacts are verified for integrity and origin, through
 the digest, the signature and the identity in the manifest, and not for honesty. A compromised worker can return a
 poisoned artefact that verifies perfectly.
 
@@ -1601,7 +1602,7 @@ keeping publication actions out of worker-placed scripts.
 **6. Logs.** A worker's log holds the output of the scripts it ran, which is whatever those scripts print. Treat
 worker logs exactly like CI logs: same retention, same access control, same care about what a build script echoes.
 
-**7. Leftovers.** The coordination branches of a crashed run hold the same source, command text and outputs as live
+**7. Leftovers.** The coordination branches of a crashed run hold the same source, command text and artifacts as live
 ones. Delete them once the run is over. A process that stops before cleanup can leave its lock; clear it through the
 documented recovery order. A local publish script returning an error does not by itself retain the lock.
 
@@ -1676,7 +1677,7 @@ The distributed profile classifies diagnostic codes by outcome. The release erro
 
 | Code   | Category                    | Means                                                                            |
 |--------|-----------------------------|----------------------------------------------------------------------------------|
-| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a nonpositive capacity, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement the run's coordination protocol (5), or a node whose own plan of an interpretation run differs from the signed graph |
+| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a nonpositive capacity, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildArtifacts`, or a `runArtifacts` root that is or holds a package folder or overlaps a build artifact root, a choreographer that does not implement the run's coordination protocol (5), or a node whose own plan of an interpretation run differs from the signed graph |
 | `E226` | `execution-authority`       | work refused because of who asked: a release or a distributed sweep initiated on a worker or under a task's authority, a `--choreographer` link stated there, a claim that is not authentically this run's, or a write the task's authority does not extend to |
 | `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes. An identical repeat of a signed settlement is idempotent. A conflicting repeat for the same pickup, inert cancellation or package settlement receives `E227`. For a prerequisite failure, its consumers are blocked. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
 | `E228` | `publication-unknown`       | a publication may still be in flight, with no verified destination outcome. Follow [publication recovery](./reference/releasing/recovery.md#when-the-destination-already-holds-the-version) before retrying. |
@@ -1690,7 +1691,7 @@ and `E336` for locks. Some native lock log lines carry only the code.
 A hook or script that fails on a worker is the package's own failure, as it is on one machine: the package fails at
 its stage with no distributed code, and the message names the node and the command's exit status, such as
 `the node build-a reported that a command of the build frame failed: exit status 4`. A frame that failed at its
-inputs, at its outputs or at its deadline keeps `E227`.
+inputs, at its artifacts or at its deadline keeps `E227`.
 
 [Diagnostic codes](./reference/plan-errors.md#distributed-execution-diagnostics) gives the recovery for each one.
 
@@ -1751,7 +1752,7 @@ inputs, at its outputs or at its deadline keeps `E227`.
   endpoints such a script reaches, and the variables their headers and `secretEnv` read, have to exist on every node
   that script may run on.
 - **The summary is the answer to "what happened where".** One line per task in plan order with its placement, and
-  the four outcomes kept apart: computation, outputs, publication and recording. A completed task is not a released
+  the four outcomes kept apart: computation, artifacts, publication and recording. A completed task is not a released
   package.
 
 ## See also
@@ -1764,7 +1765,7 @@ inputs, at its outputs or at its deadline keeps `E227`.
 - [dispat in CI](./reference/ci.md#worker-nodes-in-a-pipeline) for a pipeline that starts workers beside the release
   job.
 - [The release lock](./reference/releasing/release-lock.md) for the lock a distributed run may retain.
-- [Spaces](./configuration/spaces.md) and [packages](./configuration/packages.md) for `buildOutputs`,
+- [Spaces](./configuration/spaces.md) and [packages](./configuration/packages.md) for `buildArtifacts`,
   `buildPlatforms`, `runOnly` and the provider relation.
 - [Diagnostic codes](./reference/plan-errors.md#distributed-execution-diagnostics) for the recovery of each code
   above.

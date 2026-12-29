@@ -176,7 +176,7 @@ packages are selected with flags.
 
 With choreographer links, from execution.choreographers or from --choreographer name[=endpoint],
 eligible tasks can run on this machine or an admitted choreographer within their
-available capacity. The folders runOutputs declares for the script are
+available capacity. The folders runArtifacts declares for the script are
 carried back and merged into this checkout once every task has answered.
 A link with no endpoint reaches the repository being released.
 

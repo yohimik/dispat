@@ -35,7 +35,7 @@ For npm, you typically use this slot to write an `.npmrc` file:
 echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" >> ~/.npmrc
 ```
 
-If login produces a value that publishers need, append `DISPAT_OUTPUT_<NAME>=value` to `$DISPAT_OUTPUT`. For example,
-a login command can obtain a short-lived token and the space's publish scripts can read it as `$DISPAT_OUTPUT_<NAME>`.
+If login produces a value that publishers need, append `DISPAT_ARTIFACT_<NAME>=value` to `$DISPAT_ARTIFACT`. For example,
+a login command can obtain a short-lived token and the space's publish scripts can read it as `$DISPAT_ARTIFACT_<NAME>`.
 See
-[Script outputs](../reference/environment.md#script-outputs).
+[Script artifacts](../reference/environment.md#script-artifacts).

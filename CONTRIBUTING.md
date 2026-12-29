@@ -182,7 +182,7 @@ How a level combines with the one below it is a property of the setting, and eac
 
 - **Replaced.** Single values such as `tagFormat`, `versioning` and `src`.
 - **Merged entry by entry.** `flow`, `scripts` and `env`. A level replaces the entries it names and keeps the rest.
-- **Replaced whole.** `autoVersion`, `aliasTags`, `webhooks`, `buildOutputs`, `buildPlatforms`, `runOnly` and `manifestNames`. Their empty fields carry meaning
+- **Replaced whole.** `autoVersion`, `aliasTags`, `webhooks`, `buildArtifacts`, `buildPlatforms`, `runOnly` and `manifestNames`. Their empty fields carry meaning
   against their siblings, so a partial overlay cannot express what they mean. An empty list is how a level opts out.
 - **Overlaid field by field.** `changelog` and `github`, including their nested `authors` object, and `publish`. Their
   `include` and `exclude` lists still replace whole, because adding to an inherited list could never take a pattern
@@ -196,9 +196,9 @@ interchangeable.
 
 The repository-wide keys exist only at the root: `spaces`, `versionGroups`, `initials`, `commit`, `shell`, `run`,
 `parser`, `commitErrors`, `nonPackageScopes`, `logLevel`, `logFormat`, `updateCheck`, `unsafeDisableLock`, `polyrepo`,
-`repository`, `repositories`, `configs`, `repositoryOverrides`, `repositoryBaselines`, `execution` and `runOutputs`.
+`repository`, `repositories`, `configs`, `repositoryOverrides`, `repositoryBaselines`, `execution` and `runArtifacts`.
 `execution` is narrower still: it is a node-startup setting, so it is read from the entry configuration alone and an
-imported or linked repository's own object is validated and ignored. `runOutputs` is read the same way, because it
+imported or linked repository's own object is validated and ignored. `runArtifacts` is read the same way, because it
 describes one invocation's sweep rather than any repository's policy. The full reference is
 the [configuration documentation](packages/docs/docs/configuration/README.md).
 

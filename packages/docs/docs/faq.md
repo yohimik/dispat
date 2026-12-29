@@ -178,7 +178,7 @@ tasks. The machine that starts the release remains the orchestrator and owns the
 release records.
 
 Choreographers execute assigned build, test and eligible custom stages. Publication stays on the orchestrator. Verified
-output files travel to the execution nodes that need them, so a consumer can use a provider's `dist` directory
+artifact files travel to the execution nodes that need them, so a consumer can use a provider's `dist` directory
 without committing it. Coordination uses Git branches, by default in the repository being released. You can
 configure a separate coordination repository. Choreographers poll it and do not need inbound network access.
 

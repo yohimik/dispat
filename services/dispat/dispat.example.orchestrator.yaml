@@ -37,7 +37,7 @@ scripts:
 
 # Explicit build outputs are captured and verified for consumers, including
 # ignored products such as dist. A root replaces the inherited list whole.
-buildOutputs: [dist]
+buildArtifacts: [dist]
 
 spaces:
   web:
@@ -54,13 +54,13 @@ spaces:
 
 packages:
   assets:
-    buildOutputs: [dist, generated/types]
+    buildArtifacts: [dist, generated/types]
   ui:
     runOnly: [both, orchestrator]
   docs:
     buildPlatforms: [linux/amd64, linux/arm64]
   app:
-    buildOutputs: [dist, bin]
+    buildArtifacts: [dist, bin]
     runOnly: orchestrator
 
 dependencies:

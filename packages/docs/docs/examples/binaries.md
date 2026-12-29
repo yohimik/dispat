@@ -45,10 +45,10 @@ done
 
 ( cd dist && sha256sum * > SHA256SUMS )
 
-echo "DISPAT_EXPORT_GITHUB=$(ls -d "$PWD"/dist/* | tr '\n' ' ')" >> "$DISPAT_OUTPUT"
+echo "DISPAT_EXPORT_GITHUB=$(ls -d "$PWD"/dist/* | tr '\n' ' ')" >> "$DISPAT_ARTIFACT"
 ```
 
-The last line appends `DISPAT_EXPORT_GITHUB` to `$DISPAT_OUTPUT`. Its value is a whitespace-separated list of absolute
+The last line appends `DISPAT_EXPORT_GITHUB` to `$DISPAT_ARTIFACT`. Its value is a whitespace-separated list of absolute
 file paths. dispat uploads each file using its filename as the asset name. `$PWD` is the package folder during the
 build, so `"$PWD"/dist/*` supplies absolute paths.
 
@@ -127,5 +127,5 @@ asset or that long-running memory remains bounded.
 ## See also
 
 - Read [Release records](../configuration/records.md#github) for the GitHub recorder's options.
-- Read [Script environment variables](../reference/environment.md#script-outputs) for outputs and the export directive.
+- Read [Script environment variables](../reference/environment.md#script-artifacts) for artifact values and the export directive.
 - Read [dispat in CI](../reference/ci.md) for the job that runs this.

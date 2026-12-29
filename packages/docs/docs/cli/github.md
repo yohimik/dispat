@@ -13,7 +13,7 @@ its tag sees it meanwhile.
 ## Choose which packages get a GitHub release
 
 The command uses the same opt-in rules as the release recorder. dispat releases a package when its scripts export
-[`DISPAT_EXPORT_GITHUB`](../reference/environment.md#script-outputs) or when
+[`DISPAT_EXPORT_GITHUB`](../reference/environment.md#script-artifacts) or when
 [`github.allPackages`](../configuration/records.md#github) covers it.
 
 When you run this inside a stage script, dispat reads that export from its environment and attaches the listed files.

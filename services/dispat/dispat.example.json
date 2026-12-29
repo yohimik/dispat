@@ -13,7 +13,7 @@
     "notify": "./scripts/notify.sh",
     "test": "npm test -- --coverage --coverageDirectory \"$(git rev-parse --show-toplevel)/coverage/$DISPAT_PACKAGE\""
   },
-  "runOutputs": {
+  "runArtifacts": {
     "test": ["coverage"]
   },
   "spaces": {
@@ -21,7 +21,7 @@
       "path": "packages/libs",
       "isBuildWaitingPublish": true,
       "revertOnFail": true,
-      "buildOutputs": ["dist"],
+      "buildArtifacts": ["dist"],
       "versioning": "independent",
       "scripts": {
         "lint": "npm run lint"
@@ -112,7 +112,7 @@
     },
     "cli": {
       "path": "tools/cli",
-      "buildOutputs": ["bin"],
+      "buildArtifacts": ["bin"],
       "buildPlatforms": ["linux/amd64", "linux/arm64"],
       "runOnly": "orchestrator",
       "flow": {

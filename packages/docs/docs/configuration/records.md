@@ -369,7 +369,7 @@ the line endings they were written with, and lowering the setting today closes u
 
 | Key        | Default                   | Description                                                                                                                                                                                                                                                            |
 |------------|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `enabled`  | `true`                    | Create a GitHub release per published package that exported [`DISPAT_EXPORT_GITHUB`](../reference/environment.md#script-outputs).                                                                                                                                                |
+| `enabled`  | `true`                    | Create a GitHub release per published package that exported [`DISPAT_EXPORT_GITHUB`](../reference/environment.md#script-artifacts).                                                                                                                                                |
 | `allPackages`  | `false`                  | Create a release for every published package, even when no script exported `DISPAT_EXPORT_GITHUB`. The export then only adds assets. Default: the export is the per-package opt-in. |
 | `draft`    | `false`                   | Create every release as a draft, for a person to publish after reading it. A draft carries no tag ref until it is published, so nothing that resolves a release by its tag sees it meanwhile: [`dispat install`](../cli/install.md), [self-update](../cli/self-update.md) and the alias-tag chain all skip it. A re-run finds the draft through the repository's release listing and skips it (`W224`), so a flow converges on one draft rather than a stack of them. Turning this off again leaves any draft already created where it is: dispat creates the published release beside it, and the stale draft is yours to delete. |
 | `channels` | every release             | Which releases get a GitHub release. See [Choosing the channels that record](#choosing-the-channels-that-record). A created release is flagged as a prerelease on GitHub whenever the version is one, whatever this says.             |
@@ -380,7 +380,7 @@ the line endings they were written with, and lowering the setting today closes u
 | *format*   |                           | All entry format options above. The release body contains the sections, with `header` and `footer` around them. The `## pkg@version (date)` header line used in changelog files is omitted, since GitHub shows the release's name and its own date, so `dateFormat` has no effect here. `releaseName` sets the release's name, which otherwise is the tag. |
 
 By default, GitHub releases are **opt-in per package and per run**. A package opts in by exporting
-[`DISPAT_EXPORT_GITHUB`](../reference/environment.md#script-outputs) from one of its scripts. Without that export,
+[`DISPAT_EXPORT_GITHUB`](../reference/environment.md#script-artifacts) from one of its scripts. Without that export,
 dispat skips the package with an info-level notice. Set `allPackages: true` to create a GitHub release for every
 published package; the export then only supplies assets.
 
@@ -413,7 +413,7 @@ marks. If not, GitHub creates the tag ref at the default branch head. Per mode:
 | [`commit`](#commit) disabled (default)                       | Default branch head, until CI pushes the local tag  | The notes alone                                          |
 | `commit` enabled, `push` off                                 | Default branch head, until you push                 | Documents the release commit SHA and tag (`### Release`) |
 | `commit` enabled, `push` on                                  | Pinned to the release commit via `target_commitish` | Documents the release commit SHA and tag                 |
-| [`PACKAGE_<KEY>`](../reference/environment.md#script-outputs) exported | Pinned to the exported hash via `target_commitish`  | Documents the exported hash                              |
+| [`PACKAGE_<KEY>`](../reference/environment.md#script-artifacts) exported | Pinned to the exported hash via `target_commitish`  | Documents the exported hash                              |
 
 In the usual CI setup with `commit` disabled (a job on the default branch, tags pushed right after the run) the branch
 head and the released commit coincide. They can differ if the run released another branch or the push never happened.
@@ -603,7 +603,7 @@ Three sources answer, in this order:
 1. The releasing package's own [`DISPAT_*` variables](../reference/environment.md): its name, version, channel, tag and
    the rest. These are the same variables your scripts receive, so a footer and a publish script name the release the
    same way.
-2. Anything the package's scripts [exported](../reference/environment.md#script-outputs), as `DISPAT_OUTPUT_<NAME>`.
+2. Anything the package's scripts [exported](../reference/environment.md#script-artifacts), as `DISPAT_ARTIFACT_<NAME>`.
    This is how a footer links an artifact the run itself produced.
 3. The process environment.
 
@@ -731,7 +731,7 @@ outputs to your `.gitignore` or they get committed too. If nothing changed on di
 instance, no empty commit is created but the tags are still placed.
 
 One package is an exception. A package whose scripts exported
-[`PACKAGE_<KEY>`](../reference/environment.md#script-outputs) has its tag excluded from the release commit and created
+[`PACKAGE_<KEY>`](../reference/environment.md#script-artifacts) has its tag excluded from the release commit and created
 at the exported commit hash instead.
 
 GitHub releases move to the end of the run and document the release commit in their body. What the GitHub side does in

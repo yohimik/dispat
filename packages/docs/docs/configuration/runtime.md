@@ -49,8 +49,8 @@ For ordinary Docker commands, the repository is mounted at the same path and the
 selected working directory. Files written there persist between commands. Each command runs in a fresh
 container. Install tools in the image if they need to survive across commands. The image must supply the
 configured shell and any executable your scripts call, including `dispat` for nested commands.
-Docker needs access to the repository directory and to the temporary output file for commands that export
-[script outputs](./scripts.md).
+Docker needs access to the repository directory and to the temporary artifact file for commands that export
+[script artifacts](./scripts.md).
 Image task containers carry `io.dispat.*` ownership labels, and the first image task of a later dispat
 process removes containers and temporary environment files left by a killed dispat process when it can
 confirm the owner is gone and the boot session matches.

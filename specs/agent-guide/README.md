@@ -499,29 +499,29 @@ Recurring findings from the ecosystem review suggest these integration checks. F
 | Generated release output and editable release intent are separate records. | Preserve pending notes and dependency policy during migration; review merge text and use `Edits:` for unreleased corrections. | [Authoring](../../packages/docs/docs/examples/npm.md#moving-release-intent-out-of-changeset-files), [corrections](../../packages/docs/docs/examples/npm.md#edit-pending-notes-without-rewriting-shared-history) |
 | A skill, specification or manual includes more than its root document. | Validate referenced files and the delivered artifact; preserve native revision schemes, compatibility policy and publication tools. | [Document artifacts](../../packages/docs/docs/examples/document-artifacts.md) |
 
-## Pass artifacts through script outputs
+## Pass artifact values between scripts
 
-Scripts in a stage sequence can append `NAME=value` lines to the file named by `DISPAT_OUTPUT`. dispat injects accumulated values into later sequences as `DISPAT_OUTPUT_<NAME>`.
+Scripts in a stage sequence can append `NAME=value` lines to the file named by `DISPAT_ARTIFACT`. dispat injects accumulated values into later sequences as `DISPAT_ARTIFACT_<NAME>`.
 
 At the end of a build script:
 
 ```sh
 binary="$PWD/dist/my-cli"
 test -f "$binary" || exit 1
-printf 'BINARY=%s\n' "$binary" >> "${DISPAT_OUTPUT:?Missing dispat output file}"
+printf 'BINARY=%s\n' "$binary" >> "${DISPAT_ARTIFACT:?Missing dispat artifact file}"
 ```
 
 In a later `postBuild` or `beforePublish` script:
 
 ```sh
-binary=${DISPAT_OUTPUT_BINARY:?Build did not export BINARY}
+binary=${DISPAT_ARTIFACT_BINARY:?Build did not export BINARY}
 test -x "$binary" || exit 1
 "$binary" --version
 ```
 
-Printing the assignment to stdout or exporting a shell variable does not populate the next sequence. Outputs are captured after the whole sequence completes, so a value appended during one command is not immediately available as `DISPAT_OUTPUT_*` to the next command in that same sequence. Use a shell variable within one script or consume the captured value in a later hook.
+Printing the assignment to stdout or exporting a shell variable does not populate the next sequence. Artifact values are captured after the whole sequence completes, so a value appended during one command is not immediately available as `DISPAT_ARTIFACT_*` to the next command in that same sequence. Use a shell variable within one script or consume the captured value in a later hook.
 
-An output's presence does not prove its producing sequence succeeded. Preserve the original failure and require the smoke gate to pass. Output values are paths or strings, not transported file contents; files must remain accessible to later scripts and containers. See [script outputs](../../packages/docs/docs/reference/environment.md#script-outputs).
+An artifact value's presence does not prove its producing sequence succeeded. Preserve the original failure and require the smoke gate to pass. Artifact values are paths or strings. Keep the files accessible to later scripts and containers. See [script artifacts](../../packages/docs/docs/reference/environment.md#script-artifacts).
 
 ## Use dispat before writing a helper
 
@@ -577,7 +577,7 @@ scripts:
   build: |
     set -eu
     go build -o dist/app ./cmd/app
-    printf 'BINARY=%s\n' "$PWD/dist/app" >> "$DISPAT_OUTPUT"
+    printf 'BINARY=%s\n' "$PWD/dist/app" >> "$DISPAT_ARTIFACT"
 ```
 
 Run `dispat run tests` to sweep the changed packages, or `dispat exec lint --for pkg:app --in pkg:app` to run one
@@ -872,7 +872,7 @@ that selection as well as the source snapshots.
 
 Set root `runOnly: [choreographer, orchestrator]` when eligible build and validation stages may use choreographers while
 publication stays on the orchestrator. Scalar `runOnly: choreographer` and any choreographer publish position are
-refused. The orchestrator also prepares native inputs, checks locks and returned outputs, and runs run-level hooks
+refused. The orchestrator also prepares native inputs, checks locks and returned artifacts, and runs run-level hooks
 and stages after the records. More nodes help only where the graph has ready work and transport overhead leaves
 room for a gain. See [stage placement](../../packages/docs/docs/distributed-execution.md#where-a-stage-runs).
 
@@ -910,7 +910,7 @@ Before a release:
 5. Expect `E225` refusal for an unsafe endpoint, absent signing secret, unavailable node, invalid lock bypass or
    unsatisfied platform requirement. Inspect the reported cause; do not bypass the guard.
 
-After a release, read the per-task summary. It separates computation, outputs, publication and recording: a
+After a release, read the per-task summary. It separates computation, artifacts, publication and recording: a
 completed task is not a released package. A choreographer's result or missing tag does not settle an uncertain publication;
 follow the exact identity reconciliation in §19.4 and the [recovery guide](../../packages/docs/docs/reference/releasing/recovery.md).
 
@@ -926,7 +926,7 @@ running the same command once with the previous release before upgrading, as
 [one release per run](../../packages/docs/docs/distributed-execution.md#one-release-per-run) describes. Never delete
 the run's journal or coordination refs to get past the refusal.
 
-`dispat run` uses the same execution pool without release locks or records. Its declared `runOutputs` are returned
+`dispat run` uses the same execution pool without release locks or records. Its declared `runArtifacts` are returned
 and merged into the orchestrator's checkout. A run with no choreographer link executes locally.
 
 ## Respect the release lock
@@ -1012,7 +1012,7 @@ Do not describe a repository-wide release as rolled back merely because one pack
 - [Packages](../../packages/docs/docs/configuration/packages.md), [spaces](../../packages/docs/docs/configuration/spaces.md), and [dependencies](../../packages/docs/docs/configuration/dependencies.md)
 - [Install](../../packages/docs/docs/getting-started.md#install), [dispat in CI](../../packages/docs/docs/reference/ci.md) and [the install command](../../packages/docs/docs/cli/install.md)
 - [Scripts](../../packages/docs/docs/configuration/scripts.md) and [run hooks](../../packages/docs/docs/configuration/run-hooks.md)
-- [Environment and script outputs](../../packages/docs/docs/reference/environment.md)
+- [Environment and script artifacts](../../packages/docs/docs/reference/environment.md)
 - [Partial releases](../../packages/docs/docs/reference/releasing/partial-releases.md)
 - [Release lock](../../packages/docs/docs/reference/releasing/release-lock.md)
 - [Distributed execution](../../packages/docs/docs/distributed-execution.md) and the [`execution` object](../../packages/docs/docs/configuration/execution.md)

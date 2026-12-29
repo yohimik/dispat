@@ -344,8 +344,8 @@ Use this table to find a feature's implementation. Each package's doc comment pr
 | `internal/config`    | Everything about dispat's configuration that is dispat's rather than configuration's: the fields tables, validation, package discovery, the space and per-package override merging, `.dispatexclude` over folder and config names, and the domain half of `compute --write`. Reading a file, following its `$ref`s, the root ascent and the decode itself are `github.com/yohimik/kit/pkg/config`'s; this layer supplies the model and the wording. |
 | `internal/plan`      | The planner: windows, scopes, directives, propagation, channels, versioning groups; a pure function of history, graph and configuration. Plus `Narrow`, which restricts a computed plan to part of the graph for a filtered release (publish order withholds, versioning-group splits reported).                                                                     |
 | `internal/graph`     | Deterministic topological sort and the generic `Scheduler`/`Drain` pump described below.                                                                                                                     |
-| `internal/release`   | The executor: the task graph, stage frames, hooks, login gates, native auto-versioning, `DISPAT_*` environment rendering, script outputs. Plus the release lock, the one-tag mutex a release takes on the remote before it plans.                                                                    |
-| `internal/execution` | [Distributed execution](../distributed-execution.md): the coordination protocol and its signing, the Git mailbox, the node pool and placement, output manifests with their capture, verification and installation, the worker's serving loop, and the run summary. A task's output set of at most 256 regular files and 8 MiB, whose names hold only letters, digits, `-`, `_` and `.` and start with no dot, is captured in process; any other set through `git`. It knows nothing about releases: the release path hands it stage frames and asks it where they ran. |
+| `internal/release`   | The executor: the task graph, stage frames, hooks, login gates, native auto-versioning, `DISPAT_*` environment rendering, script artifacts. Plus the release lock, the one-tag mutex a release takes on the remote before it plans.                                                                    |
+| `internal/execution` | [Distributed execution](../distributed-execution.md): the coordination protocol and its signing, the Git mailbox, the node pool and placement, output manifests with their capture, verification and installation, the worker's serving loop, and the run summary. A task's artifact set of at most 256 regular files and 8 MiB, whose names hold only letters, digits, `-`, `_` and `.` and start with no dot, is captured in process; any other set through `git`. It knows nothing about releases: the release path hands it stage frames and asks it where they ran. |
 | `internal/changelog` | Changelog rendering and the per-package record dispatcher.                                                                                                                                                   |
 | `internal/github`    | The GitHub release recorder: REST calls, asset uploads, up-front verification, and the already-published probe that makes recording repeatable.                                                              |
 | `internal/gitx`      | Git behind an interface: tags, baselines, commits, ancestry, tag formats; the CLI implementation shells out to `git`. A coordination mailbox named by its path is read and written in place (see [`endpoint`](../configuration/execution.md#endpoint)), and each store a distributed run coordinates through keeps one `git cat-file --batch` process for its small objects, ended after two idle seconds.                                                                                        |
@@ -491,8 +491,8 @@ graph: the executor waits for whichever admitted node claims it, this one includ
 
 The stages are data. One ordered table describes sign, version, syncLock, build, test, publish and announce: each
 stage's name and hook spelling, the budget its tasks hold, whether its frame stays on the orchestrator or is placed by
-the build's `runOnly` value, what a node must install before it runs (nothing, the providers' outputs, or the package's
-own outputs), and whether its outputs are admitted. A stage the flow defines gets a descriptor of the same shape,
+the build's `runOnly` value, what a node must install before it runs (nothing, the providers' artifacts, or the package's
+own artifacts), and whether its artifacts are admitted. A stage the flow defines gets a descriptor of the same shape,
 placed like the build, and every
 position-dependent answer (whether the stage gates or observes, what a node installs for it) is decided once per
 package in its stage plan, off the package graph. The seam is one call carrying the descriptor, so a stage added to
@@ -501,7 +501,7 @@ the table or defined by a flow is placed, transported, reported and gated the wa
 Three properties follow from putting the seam there. A run-wide stage budget is never multiplied by the number of
 nodes, because a task holds its budget slot from the moment it is ready and asks for a node afterwards. The
 orchestrator is a node of the same pool, so a frame pinned to it or placed on it for want of room takes the same path
-as a delegated one, outputs included. And the login gate is the seam's one exception: a space that authenticates
+as a delegated one, artifacts included. And the login gate is the seam's one exception: a space that authenticates
 publishes on the orchestrator, so nothing about a login ever travels.
 
 Publication is serialized per repository whenever nodes are configured, by setting the publish group a single history
@@ -516,7 +516,7 @@ stay where they were, on the machine the release was started on.
 task a sweep's `packageWork` hands back is a task of the signed task graph, a frame of the kind `run` with the script's
 commands and nothing around them, which whichever admitted node claims it runs, this one included, so the sweep keeps its own order, budget and skip cascade and only the place a task
 runs changes. A sweep takes no release lock: its messages are bound to a generation derived from its own run identity.
-What its tasks declare they write under `runOutputs` is admitted through the same validator as a build output set and
+What its tasks declare they write under `runArtifacts` is admitted through the same validator as a build artifact set and
 merged into the orchestrator's checkout once the drain is over, because a merge that ran as each task answered would
 let arrival order decide a path two tasks disagree about.
 
@@ -738,7 +738,7 @@ registry half is delegated to the version and publish scripts. This keeps dispat
 | Post-run convergence verification                           | (nothing; re-run `status`)                                                                                                                                                            |
 | `requireCodeownerFor`, the CODEOWNER gate on directives     | (nothing; the specification's own configuration for it is unmodelled, so no directive can be gated on approval)                                                                       |
 | Rolling a published release back (§26)                      | (nothing; a release is corrected by releasing again, and a record is restated with [`Edits` or `Deletes`](../reference/corrections.md))                                                |
-| Reusing a build output across runs                          | (nothing; every [distributed](../distributed-execution.md) run builds what it needs, and an output set is bound to the run, the plan and the attempt that produced it)                 |
+| Reusing a build output across runs                          | (nothing; every [distributed](../distributed-execution.md) run builds what it needs, and an artifact set is bound to the run, the plan and the attempt that produced it)                 |
 | Registry reconciliation after an unknown publication (§19.4) | a later run can adopt a matching existing artifact when its destination provides identity evidence; an opaque local publish command cannot by itself prove its prior effect, and a worker task receipt cannot settle a publication |
 | A bundle service beside the Git transport                   | (nothing; a coordination branch in a Git repository is the whole transport)                                                                                                          |
 | Distributing the package sweeps other than `dispat run`       | (nothing; only eligible build and validation frames and a `dispat run` sweep's tasks are delegated)                                                                                                                   |
@@ -798,7 +798,7 @@ outcome category the specification's §28.9 requires, so a reader can switch on 
 | `W246`                 | A package an earlier run published and recorded with a [publication receipt](../reference/releasing/recovery.md#a-run-stopped-between-a-publication-and-its-record) only: this run finishes its record without publishing it again |
 | `E220`-`E224`          | [After the point of no return](#after-the-point-of-no-return): a tag, a record, the release commit or the push failing once a release is already out |
 | `E215`-`E218`          | The [scanner command's gates](../editing/manifests.md): a local link still present under `--verify-unlinked`, none present under `--verify-linked`, a range `--forbid-range` matched, a range `--require-range` did not find |
-| `E225`-`E227`, `E229`, `W244`  | [Distributed execution](../distributed-execution.md#diagnostics): a configuration no distributed run could be executed under (`E225`), work refused for who asked for it (`E226`), input or output data that cannot be used as it stands (`E227`), transport state the run could not leave in a safe place (`E229`), and the harmless half of that subject, leftover refs and writes outside the declared outputs (`W244`) |
+| `E225`-`E227`, `E229`, `W244`  | [Distributed execution](../distributed-execution.md#diagnostics): a configuration no distributed run could be executed under (`E225`), work refused for who asked for it (`E226`), input or output data that cannot be used as it stands (`E227`), transport state the run could not leave in a safe place (`E229`), and the harmless half of that subject, leftover refs and writes outside the declared artifacts (`W244`) |
 
 All of these codes follow the registry's numbering conventions and blast-radius rules. dispat documents them where
 their features are. The auto-versioning narrations `W192`, `W197`, and `W203` are the specification's own §9.4/§12.4

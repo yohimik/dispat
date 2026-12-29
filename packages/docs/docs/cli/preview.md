@@ -38,7 +38,7 @@ github release withheld: the channels do not admit beta
 ```
 
 The reason will be either `disabled by config` or a restriction on the channels. Creating a GitHub release also depends
-on the [`DISPAT_EXPORT_GITHUB` export](../reference/environment.md#script-outputs). No preview can know this export
+on the [`DISPAT_EXPORT_GITHUB` export](../reference/environment.md#script-artifacts). No preview can know this export
 value, so the note only covers the configured policy you can act on.
 
 ## Previewing a past release

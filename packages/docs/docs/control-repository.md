@@ -380,8 +380,8 @@ dependency rules stop its consumers from publishing from the stale plan.
 
 A native dispat record step may intentionally advance the owning source during the same run. It must export the exact
 full lowercase 40- or 64-hex source commit as
-[`PACKAGE_<KEY>`](./reference/environment.md#script-outputs); dispat admits only that package's exact commit and release
-or alias tags. Direct `git commit` or `git tag` calls in build and hook scripts that do not supply this exact output can
+[`PACKAGE_<KEY>`](./reference/environment.md#script-artifacts); dispat admits only that package's exact commit and release
+or alias tags. Direct `git commit` or `git tag` calls in build and hook scripts that do not export this exact commit pin can
 cause `E330`. Use the native record and publish steps to produce the commit and export when a nested command must
 advance release state.
 
@@ -908,9 +908,9 @@ three optional settings, each independent of the others:
 
   Those tags are the linked repository's own. dispat never reads them, so they cannot confuse the version it computes.
 
-- **Point dispat's own tag at a commit a script produced.** Write `PACKAGE_API=<hash>` to `$DISPAT_OUTPUT` (the package
+- **Point dispat's own tag at a commit a script produced.** Write `PACKAGE_API=<hash>` to `$DISPAT_ARTIFACT` (the package
   name uppercased) if a release script creates a commit somewhere. This moves the tag and the GitHub release onto that
-  commit instead of the release commit. See [script outputs](./reference/environment.md#script-outputs).
+  commit instead of the release commit. See [script artifacts](./reference/environment.md#script-artifacts).
 
 ### Dependencies across repositories
 

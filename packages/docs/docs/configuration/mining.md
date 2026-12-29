@@ -130,7 +130,7 @@ send eligible work to miners by default. Existing distribution modes are separat
 Keep `execution.choreographers` and active decentralized placement in separate configurations. Both
 protocols currently claim from the task inventory, so combining them fails validation.
 
-Use `runOutputs` for repository-relative folders produced by a named run script. Use `buildOutputs` for
+Use `runArtifacts` for repository-relative folders produced by a named run script. Use `buildArtifacts` for
 package-relative build artifacts and custom release stages that produce outputs. A verified result must
 contain a file under each declared root. Console logs do not participate in the hash.
 
@@ -190,7 +190,7 @@ Use explicitly approved repositories even with `allowPublic: true`. Public work 
 Docker execution and inputs safe for every reader of the source repository. The offer contains command
 text. Never include secrets in it. The current miner path requires the complete provider graph to fit in one
 authorized Git tree. Public commands and image names must occur in the committed configuration of that
-tree. Configured package environments, forwarded command arguments, inherited outputs and cross-repository
+tree. Configured package environments, forwarded command arguments, inherited artifact values and cross-repository
 inputs are refused. Keep tasks that require a private library or its artifacts on authorized nodes.
 
 ## Choose who may be paid

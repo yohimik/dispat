@@ -61,7 +61,7 @@ Add `--push` to push the branch to your remote once all packages finish. If you 
 tags with force, so a tag the remote already carries is replaced rather than left as it is. Pass `--no-force` to skip
 those tags instead; see [`commit.force`](../configuration/records.md#force).
 
-Run this command inside a release stage script to access the `DISPAT_OUTPUT` environment variable. dispat exports each
+Run this command inside a release stage script to access the `DISPAT_ARTIFACT` environment variable. dispat exports each
 package's commit as `PACKAGE_<KEY>`, pinning the outer run's tag and GitHub release to it.
 
 dispat processes packages one at a time. A repository only has one index and one HEAD, and a sequential release order

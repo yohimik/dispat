@@ -68,7 +68,7 @@ corrected record render as plain text there. Tags alone never count as drift, be
 states.
 
 The `dispat github` command reads release attachments from `DISPAT_EXPORT_GITHUB`, whether set by an earlier stage or
-appended to `$DISPAT_OUTPUT`. It logs warning `W229` if run before the git tag exists, because GitHub would otherwise
+appended to `$DISPAT_ARTIFACT`. It logs warning `W229` if run before the git tag exists, because GitHub would otherwise
 create the tag at the default branch HEAD, so run your commit step first. Running any step twice within a single flow
 skips redundant work and reports `W226`, `W223`, or `W224`.
 
@@ -176,7 +176,7 @@ body.
 A package receives a GitHub release only if it opts in through one of two methods:
 
 1. A script sets `DISPAT_EXPORT_GITHUB` with paths to attached artifacts, or leaves it empty to create a release
-   without attachments. See [script outputs](../environment.md#script-outputs).
+   without attachments. See [script artifacts](../environment.md#script-artifacts).
 2. The [`github.allPackages`](../../configuration/records.md#github) setting is enabled to publish releases for all
    packages.
 
@@ -200,7 +200,7 @@ artifacts during the announce stage:
     "publish": "make upload",
     "write-changelog": "dispat changelog",
     "release-commit": "dispat commit --tag --push",
-    "announce": "echo \"DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz\" >> \"$DISPAT_OUTPUT\" && dispat github"
+    "announce": "echo \"DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz\" >> \"$DISPAT_ARTIFACT\" && dispat github"
   },
   "spaces": {
     "libs": {

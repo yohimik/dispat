@@ -251,7 +251,7 @@ in the composed fleet.
 | `versionGroups` and implicit groups from shared spaces | Local to the peer that declares them. A same-named group in another peer is a separate group with its own version, and `versionGroup` names a group of the same repository. An unqualified `--group` selects the matching group of every peer. |
 | Other space definitions and package configuration | Each peer owns its own paths and package declarations. A matching space name alone does not combine folders or scripts. |
 | `scripts`, `env`, `flow`, parser, commit and lock policy | Resolve from the owning peer and its normal configuration layers. They do not merge across peers. |
-| `execution`, `runOutputs` and repository participation | Read from the entry peer for this invocation. |
+| `execution`, `runArtifacts` and repository participation | Read from the entry peer for this invocation. |
 | Run concurrency, logging and root `webhooks` | Read from the entry peer, as described under [What to watch for](#what-to-watch-for). |
 
 ## How commits reach packages
