@@ -58,8 +58,20 @@ test('the first slide shows measured planning and release times with their condi
   assert.ok(openingSlide, 'the opening slide is visible in the server markup and has a link');
   const [, body, link] = openingSlide;
   assert.match(body, /<h2[^>]*>Plan and release in seconds<\/h2>/);
-  assert.match(body, /In one run per tool on the 41-package fixture, <code>dispat status<\/code> took 0\.007 s, Changesets 0\.063 s, and Lerna 0\.80 s \(over 10× as long as dispat\)/);
-  assert.match(body, /Plan commands differ\. Nx’s command also runs builds/);
-  assert.match(body, /Releasing the same 41 packages took 5\.23 s with dispat, 20\.26 s with Nx and 28\.52 s with Lerna, one run each/);
+  const planningClaim = body.match(
+    /<p class="lead"><strong class="stat">([^<]+)<\/strong> less time to plan with dispat than with Changesets and Lerna on 41 packages, one run each\.<\/p>/,
+  );
+  assert.ok(planningClaim, 'planning percentage and its conditions use the token slide layout');
+  const planningTimes = body.match(
+    /<p class="notation"><code>dispat status<\/code> took (0\.007) s, Changesets (0\.063) s and Lerna (0\.80) s\. Plan commands differ\. Nx’s command also runs builds\.<\/p>/,
+  );
+  assert.ok(planningTimes, 'planning figures and the Nx command caveat are together');
+  const [dispat, ...comparisons] = planningTimes.slice(1).map((seconds) =>
+    Number(seconds.slice(2).padEnd(3, '0')),
+  );
+  const savings = comparisons.map((comparison) => Math.trunc((comparison - dispat) * 100 / comparison));
+  assert.equal(planningClaim[1], '88–99%');
+  assert.equal(planningClaim[1], `${savings.join('–')}%`);
+  assert.match(body, /<p class="notation">Releasing the same 41 packages took 5\.23 s with dispat, 20\.26 s with Nx and 28\.52 s with Lerna, one run each\.<\/p>/);
   assert.equal(link, '/next/comparison/#planning-and-release-time');
 });

@@ -44,10 +44,13 @@ const SLIDES: ReadonlyArray<HeroSlide> = [
     body: (
       <>
         <p className={styles.lead}>
-          In one run per tool on the 41-package fixture, <code>dispat status</code> took 0.007 s,
-          Changesets 0.063 s, and Lerna 0.80 s (over 10× as long as dispat).
+          <strong className={styles.stat}>88–99%</strong> less time to plan with dispat than with
+          Changesets and Lerna on 41 packages, one run each.
         </p>
-        <p className={styles.notation}>Plan commands differ. Nx’s command also runs builds.</p>
+        <p className={styles.notation}>
+          <code>dispat status</code> took 0.007 s, Changesets 0.063 s and Lerna 0.80 s.
+          Plan commands differ. Nx’s command also runs builds.
+        </p>
         <p className={styles.notation}>
           Releasing the same 41 packages took 5.23 s with dispat, 20.26 s with Nx and 28.52 s
           with Lerna, one run each.
