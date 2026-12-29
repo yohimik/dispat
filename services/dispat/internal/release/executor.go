@@ -305,7 +305,7 @@ type Reverterx interface {
 // A package runs two of its tasks at once only where its graph leaves two
 // stages unordered.
 type Executor struct {
-	MineStage   func(context.Context, *plan.Release, Stage, []string) (bool, error)
+	MineStage   func(context.Context, *plan.Release, Stage, []string, []string) (bool, []string, error)
 	StageRunner func(*model.Space, string, script.Runnerx) script.Runnerx
 	// OnPublicationUnsettled retains the caller's durable release exclusion
 	// when a failed command has no verified destination settlement.
@@ -1975,7 +1975,11 @@ func (tc *taskCtx) env(stage string) []string {
 
 // sequence assembles the task's command sequence in its package folder.
 func (tc *taskCtx) sequence(ctx context.Context, stage string, commands []string, failFast bool) Sequence {
-	dir, runner, env, mappings := ResolveLocalStageExecution(ctx, tc.rel.Pkg.Dir, tc.Runner, tc.env(stage))
+	return tc.sequenceWithEnv(ctx, stage, commands, failFast, tc.env(stage))
+}
+
+func (tc *taskCtx) sequenceWithEnv(ctx context.Context, stage string, commands []string, failFast bool, env []string) Sequence {
+	dir, runner, env, mappings := ResolveLocalStageExecution(ctx, tc.rel.Pkg.Dir, tc.Runner, env)
 	if tc.StageRunner != nil {
 		runner = tc.StageRunner(tc.rel.Pkg.Space, stage, runner)
 	}
@@ -3101,8 +3105,12 @@ func (tc *taskCtx) runStageCommands(ctx context.Context, label Stage, kind taskK
 	defer tc.notePublicationCommandEnded(ctx, label)
 	if tc.MineStage != nil && label.Placement == PlacementByBuild && !label.IsAuthorized &&
 		(kind == taskBuild || kind == taskTest || kind == taskUser) {
-		if handled, err := tc.MineStage(ctx, tc.rel, label, commands); handled {
+		handled, fallback, err := tc.MineStage(ctx, tc.rel, label, commands, tc.wsVars)
+		if handled {
 			return err
+		}
+		if fallback != nil {
+			return tc.sequenceWithEnv(ctx, label.Name, commands, true, fallback).RunMergingOutputs(ctx, tc.rel)
 		}
 	}
 	return tc.sequence(ctx, label.Name, commands, true).RunMergingOutputs(ctx, tc.rel)

@@ -162,10 +162,15 @@ version bump. The consumer still needs their new versions. This is separate from
 too. Its `OLD_VERSION` equals `NEW_VERSION` because the version is already out, and this run is only now picking it up.
 A provider that is not releasing at all is not listed, since it published nothing to pick up.
 
-dispat filters out providers that failed or were skipped, because their versions were never released. The listing is
-resolved per stage. A provider can fail between this package's build and its publish. Each stage sees the truth of its
-own moment. If a package has providers to pick up and none of them survive, the *version* script specifically does not
-execute. There is nothing to sync manifests to.
+Ordinary release stages filter out providers that failed or were skipped. A provider can fail between this
+package's build and its publish, so the listing is resolved per stage. If a package has providers to pick up
+and none of them survive, its *version* script does not execute.
+
+For a [versioned mining offer](../configuration/mining.md), the first node captures the package variables,
+`DISPAT_STAGE`, workspace listing, release notes and provider updates from the plan. The miner, replicas,
+compatible jurors and eligible local fallback use the same signed names and values, including empty values.
+The provider updates and `DISPAT_DEPENDENCIES` describe planned updates even if a provider later fails or
+is skipped. Assignment IDs and temporary output-file paths belong to the execution that uses them.
 
 Before graduating a consumer to `stable`, graduate any provider it needs from a prerelease channel, or keep the
 consumer on prerelease until that provider is ready.

@@ -159,6 +159,13 @@ count as unclaimed. A confirmed task, a quorum that only part of its miners clai
 with uncertain approval never falls back. With `placement: miner`, a missed admission deadline fails the task.
 A verified command failure on unpaid Git work is retryable within `execution.maxAttempts`.
 
+A versioned offer carries the planned package, workspace, release notes and provider-update variables.
+The first node captures them once. The miner, each replica, a compatible juror and an eligible local
+fallback use those values. The planned provider entries stay the same even if a provider later fails or
+is skipped. Update your miners before relying on versioned offers. See the
+[environment reference](../reference/environment.md#workspace-data) for the script variables.
+Scripts on bonded jobs do not receive these listings yet.
+
 ## Route linked packages
 
 For a linked fleet, list the approved origins on the first node under `execution.decentralized.repositories`.

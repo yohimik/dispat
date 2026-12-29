@@ -70,7 +70,8 @@ type Work struct {
 	Miners                                                           []string
 	Outputs                                                          []string
 	// SourceDateEpoch is the source commit's time, given to a bonded task as SOURCE_DATE_EPOCH.
-	SourceDateEpoch int64 `json:",omitempty"`
+	SourceDateEpoch int64    `json:",omitempty"`
+	Listings        []string `json:",omitempty"`
 }
 
 // isCanonicalJobID reports whether id is written as the chain writes a job ID. The chain client also reads other

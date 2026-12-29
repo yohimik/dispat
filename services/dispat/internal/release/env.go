@@ -12,6 +12,7 @@ package release
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
 )
 
 // StaticEnv places the configuration's static env pairs before the computed
@@ -451,6 +453,27 @@ func computedPackageEnv(p *plan.Plan, pkg string, wsVars []string, updates []pro
 
 // computedReleaseEnv is computedPackageEnv for a release as one task sees it.
 func computedReleaseEnv(rel *plan.Release, wsVars []string, updates []providerUpdate, stage string) []string {
+	// Outputs are available to following local stages and hooks.
+	return append(releaseListings(rel, wsVars, updates, stage), rel.OutputVars()...)
+}
+
+// MiningListings captures the client's planned script inputs once. A miner
+// receives those values, even if the plan's provider later fails or is skipped.
+func MiningListings(p *plan.Plan, rel *plan.Release, stage string, wsVars []string) []string {
+	listings := releaseListings(rel, wsVars, liveProviderUpdates(rel.Pkg.Name, p, nil), stage)
+	listings = slices.DeleteFunc(listings, func(pair string) bool {
+		key, _, _ := strings.Cut(pair, "=")
+		return key == workspaceenv.Owners
+	})
+	slices.SortFunc(listings, func(a, b string) int {
+		aKey, _, _ := strings.Cut(a, "=")
+		bKey, _, _ := strings.Cut(b, "=")
+		return strings.Compare(aKey, bKey)
+	})
+	return listings
+}
+
+func releaseListings(rel *plan.Release, wsVars []string, updates []providerUpdate, stage string) []string {
 	env := append(rel.Vars(), "DISPAT_STAGE="+stage)
 	// The release notes, grouped exactly as the changelog and the GitHub
 	// release group their sections: units bumping major are breaking changes,
@@ -473,11 +496,7 @@ func computedReleaseEnv(rel *plan.Release, wsVars []string, updates []providerUp
 	// publish choosing dist-tags read the same state, and giving each stage
 	// the same environment keeps a script movable between them.
 	env = append(env, wsVars...)
-	env = append(env, updatedEnv(updates)...)
-	// The accumulated script outputs: everything earlier scripts of the
-	// package exported through their DISPAT_OUTPUT files, as
-	// DISPAT_OUTPUT_<NAME> variables plus the DISPAT_OUTPUTS listing.
-	return append(env, rel.OutputVars()...)
+	return append(env, updatedEnv(updates)...)
 }
 
 // dependencyLines renders the live provider updates the way the changelog's

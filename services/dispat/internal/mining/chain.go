@@ -181,7 +181,7 @@ func jobSpecFor(work Work, timing chainprofile.JobTiming) (marketapi.JobCommitme
 		return marketapi.JobCommitment{}, errors.New(invalidWorkError)
 	}
 	work.JobID = ""
-	recipe, err := json.Marshal(work)
+	recipe, err := json.Marshal(work.offerBody())
 	if err != nil {
 		return marketapi.JobCommitment{}, err
 	}

@@ -142,6 +142,7 @@ func (s *Session) IsRequired(rule *models.Mining) bool {
 }
 
 type Task struct {
+	Listings                             []string
 	Repository, RepoRoot                 string
 	Name, Dir                            string
 	Commands, Outputs, RepositoryOutputs []string
@@ -297,6 +298,14 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		return job, err
 	}
 	job.Terms = terms
+	// Current bonded jobs keep their original offer and recipe until the
+	// compatible jury path is enabled. Choose before validating v2 inputs.
+	if !terms.IsBonded {
+		if err := validateListings(t.Listings); err != nil {
+			return job, err
+		}
+		job.Listings = slices.Clone(t.Listings)
+	}
 	if terms.IsPrivate && len(s.cfg.MinerKeys) == 0 {
 		return job, errors.New(unpinnedMinerKeysError)
 	}

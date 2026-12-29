@@ -350,9 +350,9 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true, sonic.MarketplaceFactory{})
 	defer session.Close()
 	if session != nil {
-		executor.MineStage = func(ctx context.Context, rel *plan.Release, stage release.Stage, commands []string) (bool, error) {
+		executor.MineStage = func(ctx context.Context, rel *plan.Release, stage release.Stage, commands, workspace []string) (bool, []string, error) {
 			space := rel.Pkg.Space
-			return a.mine(ctx, session, pl, rel, runtimeSelection{runtime: space.Runtime, overrides: space.Runtimes, stage: stage.Name, producesOutputs: stage.IsProducingOutputs}, commands)
+			return a.mine(ctx, session, pl, rel, runtimeSelection{runtime: space.Runtime, overrides: space.Runtimes, stage: stage.Name, producesOutputs: stage.IsProducingOutputs}, commands, workspace)
 		}
 	}
 	executor.OnPublicationUnsettled = func(err error) {

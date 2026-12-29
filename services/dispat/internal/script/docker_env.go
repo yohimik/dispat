@@ -103,6 +103,17 @@ func (r *DockerRuntime) environment(env []string) (dockerEnvironment, error) {
 		if err := r.validateDockerPair(name, value); err != nil {
 			return result, err
 		}
+		if r.minerListings.has(name) {
+			return result, fmt.Errorf("task environment cannot override the signed mining listing %s", name)
+		}
+	}
+	for _, pair := range r.minerListings.entries {
+		if err := validateDockerValue(pair.name, pair.value); err != nil {
+			return result, err
+		}
+	}
+	for _, pair := range append(pairs, r.minerListings.entries...) {
+		name, value := pair.name, pair.value
 		if name == dockerOutputEnv {
 			result.output = value
 		}
@@ -149,6 +160,10 @@ func (r *DockerRuntime) validateDockerPair(name, value string) error {
 	if r.limits != nil && !safeMinerEnvironment(name) {
 		return fmt.Errorf(dockerEnvMinerSecretFormat, name)
 	}
+	return validateDockerValue(name, value)
+}
+
+func validateDockerValue(name, value string) error {
 	if strings.Contains(value, dockerEnvNUL) {
 		return fmt.Errorf(dockerEnvNULErrorFormat, name)
 	}

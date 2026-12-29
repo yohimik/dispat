@@ -16,6 +16,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
@@ -744,6 +745,11 @@ func (d *duty) verdictFor(ctx context.Context, id string, job marketapi.JobView,
 // verdict re-executes the newest announced offer that hashes to the recipe and returns the digest an honest miner
 // commits; with no such offer it returns errMissingInputs.
 func (d *duty) verdict(ctx context.Context, job marketapi.JobView, r marketapi.RoundView, head uint64, log zerolog.Logger) ([32]byte, error) {
+	return d.verdictWithOfferReader(ctx, job, r, head, log, announcedOfferFor)
+}
+
+func (d *duty) verdictWithOfferReader(ctx context.Context, job marketapi.JobView, r marketapi.RoundView,
+	head uint64, log zerolog.Logger, readOffer func(string, marketapi.JobView, chainprofile.JobTiming) (Work, error)) ([32]byte, error) {
 	// Announcements come with the challenge or the escalation, a few blocks before the first seed block, or later.
 	from := r.DrawBlock - min(r.DrawBlock, d.market.MiningTiming().DutyLookbackBlocks)
 	locations, err := d.market.client.Announcements(ctx, job.ID, from, head)
@@ -755,7 +761,7 @@ func (d *duty) verdict(ctx context.Context, job marketapi.JobView, r marketapi.R
 		if strings.HasPrefix(locations[i], sourceLocationPrefix) {
 			continue
 		}
-		work, err := announcedOfferFor(locations[i], job, d.market.MiningTiming().Job)
+		work, err := readOffer(locations[i], job, d.market.MiningTiming().Job)
 		if err != nil {
 			log.Debug().Err(err).Msg("ignored an announced offer")
 			continue

@@ -143,6 +143,7 @@ type DockerRuntime struct {
 	image         string
 	nested        bool
 	limits        *MinerLimits
+	minerListings MinerListings
 	// isolatedBuilder gives every Buildx task a builder of its own that is
 	// removed afterwards, trading the shared layer cache for proof of stop.
 	isolatedBuilder bool
@@ -332,7 +333,12 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 	output := environment.output
 	if output != "" && !insideRoot(root, output) {
 		info, err := os.Lstat(output)
-		if err != nil || !info.Mode().IsRegular() || !strings.HasPrefix(filepath.Base(output), "dispat-output-") || filepath.Clean(filepath.Dir(output)) != filepath.Clean(os.TempDir()) {
+		outputDir := filepath.Clean(filepath.Dir(output))
+		allowedDir := filepath.Clean(os.TempDir())
+		if r.limits != nil && len(r.minerListings.entries) != 0 {
+			allowedDir = filepath.Dir(root)
+		}
+		if err != nil || !info.Mode().IsRegular() || !strings.HasPrefix(filepath.Base(output), "dispat-output-") || outputDir != allowedDir {
 			return errors.New(dockerOutputError)
 		}
 		outputMount, err := dockerMount(output)

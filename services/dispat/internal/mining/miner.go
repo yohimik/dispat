@@ -201,7 +201,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger, fac
 		current := map[string]bool{}
 		for i, repo := range cfg.Repositories.Include {
 			box := mailboxes[i]
-			offers, err := box.list(ctx, box.source, "*"+taskSuffix)
+			offers, err := box.list(ctx, box.source, "*"+taskSuffix, listingRefPrefix+"*"+listingOfferSuffix)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -219,7 +219,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger, fac
 			}
 			unlisted[i] = false
 			for ref, id := range offers {
-				if !taskRef.MatchString(ref) {
+				if !taskRef.MatchString(ref) && !listingTaskRef.MatchString(ref) {
 					continue
 				}
 				current[id] = true
@@ -297,15 +297,14 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err != nil {
 		return err
 	}
-	var job Work
-	projectKey, err := box.read(ctx, box.source, p.ref, p.id, &job)
+	job, projectKey, err := box.readOffer(ctx, p.ref, p.id)
 	if err != nil {
 		return err
 	}
 	if err := checkStorage(); err != nil {
 		return err
 	}
-	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ArtifactsRepository != box.artifacts || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) {
+	if job.offerRef() != p.ref || job.Project != p.repo.URL || job.ArtifactsRepository != box.artifacts || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) {
 		return errors.New(invalidSourceError)
 	}
 	if job.Platform != script.MinerPlatform {
@@ -323,6 +322,9 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	settlement := ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(job.ExpiresAt, 0))
 	defer cancel()
+	if len(job.Listings) != 0 && job.Terms.IsBonded {
+		return errors.New(bondedListingError)
+	}
 	var chain Chainx
 	var wallet string
 	terms := job.Terms
@@ -406,13 +408,13 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 			return err
 		}
 	}
-	name := job.ID + "/pending/" + nonce()
+	name := job.refRoot() + "/pending/" + nonce()
 	pending, err := box.publish(ctx, box.artifacts, name, request)
 	if err != nil {
 		return err
 	}
 	var accepted approval
-	oid, err := box.await(ctx, box.source, job.ID+"/assigned/"+pending, projectKey, &accepted)
+	oid, err := box.await(ctx, box.source, job.refRoot()+"/assigned/"+pending, projectKey, &accepted)
 	if err != nil {
 		return err
 	}
@@ -464,7 +466,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		// The first node stops reading at the deadline and prunes the job: a later result would stay for good.
 		err = attempt.Err()
 		if err == nil {
-			_, err = box.publish(attempt, box.artifacts, job.ID+outcomeInfix+oid, ciphertext)
+			_, err = box.publish(attempt, box.artifacts, job.refRoot()+outcomeInfix+oid, ciphertext)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -485,7 +487,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 			return err
 		}
 	}
-	ref := job.ID + "/outcome/" + oid
+	ref := job.refRoot() + "/outcome/" + oid
 	if result.Success {
 		// Journal before committing: a commitment that lands while its call fails still reveals after a restart,
 		// and the duty sweep removes the record once the job ended either way.
@@ -519,7 +521,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 			return err
 		}
 	}
-	if _, err = box.publish(ctx, box.artifacts, job.ID+claimInfix+oid, claim); err != nil {
+	if _, err = box.publish(ctx, box.artifacts, job.refRoot()+claimInfix+oid, claim); err != nil {
 		return err
 	}
 	if !result.Success {
@@ -653,8 +655,12 @@ func awaitDisclosure(ctx context.Context, chain Chainx, id string) error {
 func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body any) (string, error) {
 	patterns := []string{ref}
 	id, _, waitingForApproval := strings.Cut(ref, "/assigned/")
+	offerRef := id + taskSuffix
+	if strings.HasPrefix(id, listingRefPrefix) {
+		offerRef = id + listingOfferSuffix
+	}
 	if waitingForApproval {
-		patterns = append(patterns, id+taskSuffix)
+		patterns = append(patterns, offerRef)
 	}
 	for {
 		refs, err := m.list(ctx, remote, patterns...)
@@ -671,7 +677,7 @@ func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body an
 			}
 			return id, nil
 		}
-		if waitingForApproval && refs[id+taskSuffix] == "" {
+		if waitingForApproval && refs[offerRef] == "" {
 			return "", errors.New(retiredOfferError)
 		}
 		select {
@@ -707,6 +713,11 @@ func prepareRun(ctx context.Context, root string, job Work, limits script.MinerL
 		return preparedRun{}, err
 	}
 	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Manifest}, nil, log, limits)
+	listings, err := script.NewMinerListings(job.Listings)
+	if err != nil {
+		return preparedRun{}, err
+	}
+	runner.SetMinerListings(listings)
 	if err := runner.Validate(ctx); err != nil {
 		return preparedRun{}, err
 	}
@@ -715,7 +726,7 @@ func prepareRun(ctx context.Context, root string, job Work, limits script.MinerL
 
 // run executes the task's commands and collects its declared outputs. A failed command is a result, not an
 // error; an error means the run itself cannot be trusted.
-func (p preparedRun) run(attempt context.Context, assignment string, checkStorage func() error) (outcome, error) {
+func (p preparedRun) run(attempt context.Context, assignment string, checkStorage func() error) (_ outcome, failure error) {
 	job := p.job
 	// The log is not part of the digest, so truncating it cannot change the verdict.
 	logs := &boundedBuffer{limit: maxLogBytes, isTruncating: true}
@@ -724,6 +735,20 @@ func (p preparedRun) run(attempt context.Context, assignment string, checkStorag
 		env = append(env, "SOURCE_DATE_EPOCH="+strconv.FormatInt(job.SourceDateEpoch, 10))
 	}
 	env = append(env, p.extraEnv...)
+	if len(job.Listings) != 0 {
+		// Keep the file under the monitored assignment and outside the source
+		// tree so collecting declared artifacts cannot include it.
+		file, err := os.CreateTemp(filepath.Dir(p.root), "dispat-output-*")
+		if err != nil {
+			return outcome{}, err
+		}
+		path := file.Name()
+		defer func() { failure = errors.Join(failure, os.Remove(path)) }()
+		if err := file.Close(); err != nil {
+			return outcome{}, err
+		}
+		env = append(env, "DISPAT_OUTPUT="+path, "DISPAT_OUTPUTS=")
+	}
 	commands := job.Commands
 	if len(commands) == 0 {
 		commands = []string{job.Command}

@@ -57,8 +57,22 @@ func announcedOffer(location string, job marketapi.JobView) (Work, error) {
 }
 
 func announcedOfferFor(location string, job marketapi.JobView, timing chainprofile.JobTiming) (Work, error) {
-	encoded, ok := strings.CutPrefix(location, offerLocationPrefix)
-	if !ok {
+	return decodeAnnouncedOffer(location, job, timing, false)
+}
+
+func decodeAnnouncedOffer(location string, job marketapi.JobView, timing chainprofile.JobTiming, allowListings bool) (Work, error) {
+	encoded, isListing := strings.CutPrefix(location, listingLocationPrefix)
+	if isListing && !allowListings {
+		return Work{}, errors.New(invalidOfferError)
+	}
+	if !isListing {
+		var ok bool
+		encoded, ok = strings.CutPrefix(location, offerLocationPrefix)
+		if !ok {
+			return Work{}, errors.New(invalidOfferError)
+		}
+	}
+	if encoded == "" {
 		return Work{}, errors.New(invalidOfferError)
 	}
 	data, err := base64.RawURLEncoding.DecodeString(encoded)
@@ -66,7 +80,16 @@ func announcedOfferFor(location string, job marketapi.JobView, timing chainprofi
 		return Work{}, errors.New(invalidOfferError)
 	}
 	var work Work
-	if json.Unmarshal(data, &work) != nil || work.JobID != "" {
+	if isListing {
+		var offer listingOffer
+		if err := json.Unmarshal(data, &offer); err != nil {
+			return Work{}, errors.New(invalidOfferError)
+		}
+		work = offer.Work
+	} else if json.Unmarshal(data, &work) != nil || len(work.Listings) != 0 {
+		return Work{}, errors.New(invalidOfferError)
+	}
+	if work.JobID != "" {
 		return Work{}, errors.New(invalidOfferError)
 	}
 	work.JobID = job.ID

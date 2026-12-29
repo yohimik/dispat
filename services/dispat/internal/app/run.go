@@ -542,12 +542,17 @@ func (w *scriptWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 		runner := w.app.selectRunner(selection, w.runner)
 		seq := release.Sequence{Runner: runner, Dir: rel.Pkg.Dir, Stage: w.stage(),
 			Commands: script.AppendArgsToLast(cmds, w.args),
-			Env:      release.CommandEnv(w.pl, pkg, w.stage(), w.wsVars),
 			Log:      log, FailFast: true}
-		if handled, err := w.app.mine(ctx, w.session, w.pl, rel, selection, cmds, w.args...); handled {
+		handled, fallback, err := w.app.mine(ctx, w.session, w.pl, rel, selection, cmds, w.wsVars, w.args...)
+		if handled {
 			return err
 		}
+		if fallback != nil {
+			seq.Env = fallback
+			return seq.RunMergingOutputs(ctx, rel)
+		}
 		if w.coordinator == nil {
+			seq.Env = release.CommandEnv(w.pl, pkg, w.stage(), w.wsVars)
 			return seq.RunMergingOutputs(ctx, rel)
 		}
 		return w.placeTask(ctx, rel, seq)

@@ -159,8 +159,12 @@ type bondedChainx interface {
 // offerLocation encodes the offer as the marketplace's recipe hashes it: without its job ID.
 func offerLocation(work Work) (string, error) {
 	work.JobID = ""
-	data, err := json.Marshal(work)
-	return offerLocationPrefix + base64.RawURLEncoding.EncodeToString(data), err
+	data, err := json.Marshal(work.offerBody())
+	prefix := offerLocationPrefix
+	if len(work.Listings) != 0 {
+		prefix = listingLocationPrefix
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString(data), err
 }
 
 // clientBondReserve is what a client keeps per bonded job, in its run budget and its wallet, from posting to the

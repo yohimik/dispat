@@ -99,8 +99,11 @@ type assignment struct {
 
 func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome, failure error) {
 	var empty outcome
+	if len(r.job.Listings) != 0 && r.job.Terms.IsBonded {
+		return empty, errors.New(bondedListingError)
+	}
 	// Probe only this job's refs: listing every evidence ref fails once a repository holds thousands.
-	if _, err := r.list(ctx, r.artifacts, r.job.ID+"/*"); err != nil {
+	if _, err := r.list(ctx, r.artifacts, r.job.refRoot()+"/*"); err != nil {
 		return empty, fmt.Errorf(unreadableArtifactsRepositoryFormat, err)
 	}
 	public, secret, err := box.GenerateKey(rand.Reader)
@@ -127,7 +130,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 			}
 		}()
 	}
-	r.advert, err = r.publish(ctx, r.source, r.job.ID+taskSuffix, r.job)
+	r.advert, err = r.publish(ctx, r.source, r.job.offerRef(), r.job.offerBody())
 	if err != nil {
 		return empty, err
 	}
@@ -242,7 +245,7 @@ func shortObject(oid string) string {
 func (r *round) retire(ctx context.Context) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	name := r.job.ID + taskSuffix
+	name := r.job.offerRef()
 	ref := branchRoot + name
 	_, err := r.git(cleanup, nil, "push", "--force-with-lease="+ref+":"+r.advert, r.source, ":"+ref)
 	if err != nil {
@@ -336,14 +339,14 @@ func (r *round) prune(ctx context.Context) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
 	for _, remote := range []string{r.artifacts, r.source} {
-		refs, err := r.list(cleanup, remote, r.job.ID+"/*", r.job.ID+"/*/*")
+		refs, err := r.list(cleanup, remote, r.job.refRoot()+"/*", r.job.refRoot()+"/*/*")
 		if err != nil {
 			r.log.Warn().Err(err).Msg("mining evidence not pruned")
 			continue
 		}
 		deletions := []string{"push", remote}
 		for name := range refs {
-			if name == r.job.ID+verifiedSuffix || name == r.job.ID+taskSuffix {
+			if name == r.job.refRoot()+verifiedSuffix || name == r.job.offerRef() {
 				continue
 			}
 			deletions = append(deletions, ":"+branchRoot+name)
@@ -402,10 +405,10 @@ func (r *round) candidates(ctx context.Context, refs map[string]string) []candid
 // A first miner can answer while the admission window is still open for another seat.
 // Read those outcomes with the proposals so timely results are visible during that wait.
 func (r *round) listProposals(ctx context.Context) (map[string]string, error) {
-	patterns := []string{r.job.ID + "/pending/*"}
+	patterns := []string{r.job.refRoot() + "/pending/*"}
 	if r.chain == nil {
 		for _, a := range r.admitted {
-			patterns = append(patterns, r.job.ID+outcomeInfix+a.oid)
+			patterns = append(patterns, r.job.refRoot()+outcomeInfix+a.oid)
 		}
 	}
 	refs, err := r.list(ctx, r.artifacts, patterns...)
@@ -474,7 +477,7 @@ func (r *round) admit(ctx context.Context, count int) error {
 			}
 			r.approvalStarted = true
 			deadline := time.Now().Unix() + int64(r.job.Terms.TimeoutSeconds)
-			oid, err := r.publish(ctx, r.source, r.job.ID+"/assigned/"+id, approval{Pending: id, Deadline: deadline})
+			oid, err := r.publish(ctx, r.source, r.job.refRoot()+"/assigned/"+id, approval{Pending: id, Deadline: deadline})
 			if err != nil {
 				return err
 			}
@@ -503,7 +506,7 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 		wait, cancel := context.WithDeadline(ctx, a.deadline.Add(graced(outcomeGrace)))
 		defer cancel()
 		ctx = wait
-		if _, err := r.await(ctx, r.artifacts, r.job.ID+claimInfix+a.oid, a.key, &ciphertext); err != nil {
+		if _, err := r.await(ctx, r.artifacts, r.job.refRoot()+claimInfix+a.oid, a.key, &ciphertext); err != nil {
 			// The deadline can fall while a Git read of the evidence runs; that read then ends killed, not with
 			// the context's error. The deadline decides, whichever error the read returned.
 			if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -546,7 +549,7 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 // one. Outcomes are read one miner at a time, so one published in time while an earlier miner was awaited still
 // counts, and one this node first saw after its deadline never does.
 func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) error {
-	ref := r.job.ID + outcomeInfix + a.oid
+	ref := r.job.refRoot() + outcomeInfix + a.oid
 	wait, cancel := context.WithDeadline(ctx, a.deadline)
 	defer cancel()
 	listing := wait
@@ -555,7 +558,7 @@ func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) er
 		listing = ctx
 	}
 	for {
-		refs, err := r.list(listing, r.artifacts, r.job.ID+outcomeInfix+"*")
+		refs, err := r.list(listing, r.artifacts, r.job.refRoot()+outcomeInfix+"*")
 		if err == nil {
 			now := time.Now()
 			for name, commit := range refs {
@@ -596,7 +599,7 @@ func (r *round) rememberOutcome(ref outcomeRef, now time.Time) {
 }
 
 func (r *round) hasObservedTimelyOutcome(a assignment) bool {
-	name := r.job.ID + outcomeInfix + a.oid
+	name := r.job.refRoot() + outcomeInfix + a.oid
 	for ref, observed := range r.firstSeen {
 		if ref.name == name && observed.Before(a.deadline) {
 			return true
@@ -671,7 +674,7 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 	if r.job.Terms.IsBonded && r.delivery != nil {
 		publication = r.delivery
 	}
-	proof, err := r.publish(publication, r.source, r.job.ID+verifiedSuffix, hash)
+	proof, err := r.publish(publication, r.source, r.job.refRoot()+verifiedSuffix, hash)
 	if err != nil {
 		return empty, err
 	}
@@ -891,8 +894,8 @@ func (r *round) collectPaid(ctx context.Context, hash [32]byte) (outcome, error)
 	var patterns []string
 	for _, a := range r.admitted {
 		if a.hash == hash {
-			pending[r.job.ID+"/outcome/"+a.oid] = a
-			patterns = append(patterns, r.job.ID+"/outcome/"+a.oid)
+			pending[r.job.refRoot()+"/outcome/"+a.oid] = a
+			patterns = append(patterns, r.job.refRoot()+"/outcome/"+a.oid)
 		}
 	}
 	var invalid []disputed
