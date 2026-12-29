@@ -1,0 +1,5 @@
+{"level":"trace","args":["fetch","https://REDACTED@example.invalid/repo?REDACTED"],"took":1.5,"outBytes":12,"time":"2026-12-25T10:20:30.1234567Z","message":"git"}
+{"level":"debug","object":"beef","present":true,"time":"2026-12-25T10:20:30.1234567Z","message":"kept the local object"}
+{"level":"error","error":"ref lock is still held","ref":"refs/heads/main","time":"2026-12-25T10:20:30.1234567Z","message":"could not update ref"}
+{"level":"warn","network":"local","configured":"default","time":"2026-12-25T10:20:30.1234567Z","message":"--network overrides the configured sonic.network"}
+{"level":"info","block":"execution.decentralized.sonic","network":"local","chainId":14601,"marketplace":"0x00000000000000000000000000000000000000aa","time":"2026-12-25T10:20:30.1234567Z","message":"Sonic network"}

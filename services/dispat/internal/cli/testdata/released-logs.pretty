@@ -1,0 +1,5 @@
+10:20:30 TRC git args=["fetch","https://REDACTED@example.invalid/repo?REDACTED"] outBytes=12 took=1.5
+10:20:30 DBG kept the local object object=beef present=true
+10:20:30 ERR could not update ref error="ref lock is still held" ref=refs/heads/main
+10:20:30 WRN --network overrides the configured sonic.network configured=default network=local
+10:20:30 INF Sonic network block=execution.decentralized.sonic chainId=14601 marketplace=0x00000000000000000000000000000000000000aa network=local
