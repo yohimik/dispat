@@ -594,15 +594,20 @@ func (d *duty) judge(ctx context.Context, id string, head uint64, vote marketapi
 		if err != nil {
 			return false, err
 		}
+		allReverted, isSeated := len(tickets) > 0, false
 		for _, ticket := range tickets {
 			if _, err := client.ClaimSeat(ctx, id, ticket); err != nil {
 				log.Debug().Err(err).Uint64("ticket", ticket).Msg("winning ticket not seated")
+				allReverted = allReverted && errors.Is(err, marketapi.ErrContractReverted)
 				continue
 			}
+			isSeated = true
 			log.Info().Uint8("round", current.Round).Uint64("ticket", ticket).Msg("claimed a jury seat")
 			d.work.reserve(reexecutionKey{job: id, round: current.Round}, time.Duration(job.TimeoutSeconds)*time.Second)
 		}
-		d.claimed[id] = current.Round + 1
+		if isSeated || allReverted {
+			d.claimed[id] = current.Round + 1
+		}
 	}
 	seated, err := client.Seats(ctx, id, current.Round)
 	if err != nil {

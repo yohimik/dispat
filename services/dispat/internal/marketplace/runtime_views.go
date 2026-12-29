@@ -12,6 +12,8 @@ import (
 var (
 	ErrUnknownJob       = errors.New("marketplace job is unknown")
 	ErrRejectedEstimate = errors.New("marketplace operation was refused before submission")
+	// ErrContractReverted identifies a definite execution failure of this operation.
+	ErrContractReverted = errors.New("marketplace operation reverted")
 )
 
 type JobCommitment struct {

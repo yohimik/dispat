@@ -135,10 +135,11 @@ func (k pendingClass) String() string { return pendingClassNames[k] }
 
 // pendingState is the class of a record and what proved it.
 type pendingState struct {
-	class     pendingClass
-	confirmed uint64
-	mined     journaledTransaction
-	receipt   *types.Receipt
+	class            pendingClass
+	confirmed        uint64
+	mined            journaledTransaction
+	receipt          *types.Receipt
+	receiptHasStatus bool
 }
 
 // pendingOutcome ends a send with hash and err when isFinal; otherwise the send goes on to sign its operation,
@@ -249,11 +250,11 @@ func (c *Client) classify(ctx context.Context, record *pendingRecord, sender com
 	state := pendingState{confirmed: confirmed}
 	for _, j := range record.all() {
 		hash := j.tx.Hash()
-		receipt, err := c.rpc.TransactionReceipt(ctx, hash)
+		receipt, hasStatus, err := c.transactionReceiptWithStatus(ctx, hash)
 		log.Trace().Str("transaction", hash.Hex()).Bool("receipt", err == nil).AnErr("cause", causeOf(err)).Msg(pendingCheckMessage)
 		switch {
 		case err == nil && isMinedReceipt(hash, receipt):
-			state.class, state.mined, state.receipt = pendingMined, j, receipt
+			state.class, state.mined, state.receipt, state.receiptHasStatus = pendingMined, j, receipt, hasStatus
 			return state
 		case err == nil || !errors.Is(err, ethereum.NotFound):
 			state.class = pendingUnknown
@@ -454,10 +455,10 @@ func (c *Client) awaitPending(ctx context.Context, record *pendingRecord, p paym
 	for {
 		for _, j := range record.all() {
 			hash := j.tx.Hash()
-			receipt, err := c.rpc.TransactionReceipt(ctx, hash)
+			receipt, hasStatus, err := c.transactionReceiptWithStatus(ctx, hash)
 			c.cfg.Log.Trace().Str("transaction", hash.Hex()).Bool("receipt", err == nil).AnErr("cause", causeOf(err)).Msg(pendingCheckMessage)
 			if err == nil && isMinedReceipt(hash, receipt) {
-				outcome := c.settleMined(record, pendingState{class: pendingMined, mined: j, receipt: receipt}, p, settled)
+				outcome := c.settleMined(record, pendingState{class: pendingMined, mined: j, receipt: receipt, receiptHasStatus: hasStatus}, p, settled)
 				if !outcome.isFinal {
 					// Another operation's transaction took the nonce and this operation's was never journaled: the
 					// caller decides again.
@@ -487,7 +488,7 @@ func (c *Client) settleMined(record *pendingRecord, state pendingState, p paymen
 		}
 		c.cfg.Log.Debug().Str("transaction", hash.Hex()).Uint64("nonce", mined.tx.Nonce()).Msg(pendingDecisionMessage)
 		if receipt.Status != types.ReceiptStatusSuccessful {
-			return final(hash.Hex(), fmt.Errorf(revertedTransactionError, hash.Hex()))
+			return final(hash.Hex(), failedReceiptError(hash, receipt, state.receiptHasStatus))
 		}
 		c.forgetEarlierSettled(settled, mined.tx)
 		return final(hash.Hex(), nil)

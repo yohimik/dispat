@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -15,13 +16,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind/v2"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
+	"github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
 const (
@@ -164,9 +169,10 @@ func (c *Client) signAndSend(ctx context.Context, s signing) (string, error) {
 		replaced = s.over.current.tx
 		opts.Nonce = new(big.Int).SetUint64(s.over.nonce())
 	}
-	contract := c.jobs.Instance(c.rpc, s.p.to)
+	backend := revertAwareEstimator{c.rpc}
+	contract := c.jobs.Instance(backend, s.p.to)
 	if s.p.to == c.escrow {
-		contract = c.rewards.Instance(c.rpc, s.p.to)
+		contract = c.rewards.Instance(backend, s.p.to)
 	}
 	tx, err := contract.RawTransact(opts, s.p.input)
 	if err != nil {
@@ -221,6 +227,26 @@ func (c *Client) signAndSend(ctx context.Context, s signing) (string, error) {
 	}
 	outcome := c.awaitPending(ctx, record, s.p, s.settled)
 	return outcome.hash, outcome.err
+}
+
+// revertAwareEstimator classifies reverts only from gas estimation, since
+// RawTransact also reads fees, pending code and the nonce.
+type revertAwareEstimator struct{ bind.ContractBackend }
+
+func (backend revertAwareEstimator) EstimateGas(ctx context.Context, call ethereum.CallMsg) (uint64, error) {
+	gas, err := backend.ContractBackend.EstimateGas(ctx, call)
+	if _, isRevert := ethclient.RevertErrorData(err); isRevert {
+		err = runtimeError{err, marketplace.ErrContractReverted}
+	}
+	return gas, err
+}
+
+func failedReceiptError(hash common.Hash, receipt *types.Receipt, hasStatus bool) error {
+	err := fmt.Errorf(revertedTransactionError, hash.Hex())
+	if hasStatus && receipt.Status == types.ReceiptStatusFailed && len(receipt.PostState) == 0 {
+		return runtimeError{err, marketplace.ErrContractReverted}
+	}
+	return err
 }
 
 // preparationError tells a refusal by the node or the contract, ErrRejectedEstimate, from an endpoint that gave no
@@ -306,7 +332,7 @@ func (c *Client) answerFromSettled(ctx context.Context, record settledRecord) (s
 		return "", errors.New(pendingJournalError)
 	}
 	hash := tx.Hash()
-	receipt, err := c.rpc.TransactionReceipt(ctx, hash)
+	receipt, hasStatus, err := c.transactionReceiptWithStatus(ctx, hash)
 	if err != nil || !isMinedReceipt(hash, receipt) {
 		return hash.Hex(), fmt.Errorf(uncertainTransactionError, hash.Hex())
 	}
@@ -315,9 +341,35 @@ func (c *Client) answerFromSettled(ctx context.Context, record settledRecord) (s
 	}
 	c.cfg.Log.Warn().Str("transaction", hash.Hex()).Msg(settledAnswerMessage)
 	if receipt.Status != types.ReceiptStatusSuccessful {
-		return hash.Hex(), fmt.Errorf(revertedTransactionError, hash.Hex())
+		return hash.Hex(), failedReceiptError(hash, receipt, hasStatus)
 	}
 	return hash.Hex(), nil
+}
+
+// transactionReceiptWithStatus preserves whether the node supplied a status.
+// Receipt alone decodes an absent status as zero, which cannot prove a revert.
+func (c *Client) transactionReceiptWithStatus(ctx context.Context, hash common.Hash) (*types.Receipt, bool, error) {
+	var raw *json.RawMessage
+	if err := c.rpc.Client().CallContext(ctx, &raw, "eth_getTransactionReceipt", hash); err != nil {
+		return nil, false, err
+	}
+	if raw == nil {
+		return nil, false, ethereum.NotFound
+	}
+	var receipt types.Receipt
+	if err := json.Unmarshal(*raw, &receipt); err != nil {
+		return nil, false, err
+	}
+	if receipt.Status != types.ReceiptStatusFailed || len(receipt.PostState) != 0 {
+		return &receipt, false, nil
+	}
+	var status struct {
+		Status *hexutil.Uint64 `json:"status"`
+	}
+	if err := json.Unmarshal(*raw, &status); err != nil {
+		return nil, false, err
+	}
+	return &receipt, status.Status != nil, nil
 }
 
 // isMinedReceipt reports whether a receipt shows the transaction mined in a block.
