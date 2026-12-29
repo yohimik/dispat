@@ -37,7 +37,10 @@ wallSeconds weights window work workload
 
 const namedMaps = new Set(['toolchain', 'toolVersions', 'packages', 'inputs',
   'gitProcesses', 'gitProcessesPerTask', 'refsCreated', 'plansComputed']);
-const mapName = /^[A-Za-z0-9_@.+\/-]+$/;
+// A task id is `<package>:<stage>`, so one colon may separate a name from a
+// stage word. The stage cannot hold a slash, which keeps out `C:/path`,
+// `scheme://host` and anything else whose colon starts a path or a URL.
+const mapName = /^[A-Za-z0-9_@.+\/-]+(?::[A-Za-z][A-Za-z0-9_-]*)?$/;
 const privateValue = /(?:\b(?:ghp_|github_pat_|gho_|npm_|xox[bp]-)[A-Za-z0-9_-]+|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bBearer\s+\S+|(?:https?:\/\/)[^\s/]+@|file:\/\/|(?:^|[\s"'(=])(?:\/(?:tmp|private|home|root|Users|var|etc|mnt|opt|workspace|workspaces|artifacts|builds|runner|__w)\/|[A-Za-z]:\\))/i;
 
 function project(value, identity, key = '') {
