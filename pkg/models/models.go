@@ -143,7 +143,9 @@ type File struct {
 	// build output. Overridable per space and per package, where a stated list
 	// replaces the inherited one whole rather than adding to it, so an
 	// explicit empty list is how a level opts out.
-	BuildOutputs []string `json:"buildOutputs,omitempty"`
+	BuildOutputs []string `json:"buildOutputs,omitzero"`
+	// BuildArtifacts is the canonical name for BuildOutputs.
+	BuildArtifacts []string `json:"buildArtifacts,omitzero"`
 	// BuildPlatforms are the node platforms allowed to run a package's build
 	// and publish tasks, written as `os/arch` in Go's GOOS/GOARCH spelling
 	// ("linux/amd64", "darwin/arm64"). An empty list means any node, which is
@@ -272,7 +274,9 @@ type File struct {
 	// alone, and a sweep that delegates nothing never reads it: every task of
 	// such a sweep writes into this checkout already. Script names match
 	// case-insensitively, as they do everywhere else.
-	RunOutputs map[string][]string `json:"runOutputs,omitempty"`
+	RunOutputs map[string][]string `json:"runOutputs,omitzero"`
+	// RunArtifacts is the canonical name for RunOutputs.
+	RunArtifacts map[string][]string `json:"runArtifacts,omitzero"`
 
 	// SourceFiles are the files this configuration was read from: the config
 	// file itself, followed by every file a `$ref` in it named, in the order
@@ -955,7 +959,9 @@ type SpaceConfig struct {
 	// see File.BuildOutputs. An empty list declared here means "this space
 	// produces nothing a consumer needs", which is how a level opts out of
 	// what it would otherwise inherit.
-	BuildOutputs []string `json:"buildOutputs,omitempty"`
+	BuildOutputs []string `json:"buildOutputs,omitzero"`
+	// BuildArtifacts is the canonical name for BuildOutputs.
+	BuildArtifacts []string `json:"buildArtifacts,omitzero"`
 	// BuildPlatforms replaces the inherited platform list for this level; see
 	// File.BuildPlatforms. An empty list declared here means any node.
 	BuildPlatforms []string `json:"buildPlatforms,omitempty"`
@@ -1073,7 +1079,9 @@ type SpaceFile struct {
 	Webhooks  []WebhookConfig  `json:"webhooks,omitempty"`
 	// BuildOutputs and BuildPlatforms replace the inherited lists for this
 	// level; see SpaceConfig.BuildOutputs.
-	BuildOutputs   []string           `json:"buildOutputs,omitempty"`
+	BuildOutputs []string `json:"buildOutputs,omitzero"`
+	// BuildArtifacts is the canonical name for BuildOutputs.
+	BuildArtifacts []string           `json:"buildArtifacts,omitzero"`
 	BuildPlatforms []string           `json:"buildPlatforms,omitempty"`
 	RunOnly        *RunOnly           `json:"runOnly,omitempty"`
 	Runtime        *Runtime           `json:"runtime,omitempty"`
@@ -1201,7 +1209,9 @@ type PackageConfig struct {
 	// folder, and an empty list declared here means the package produces
 	// nothing that has to travel, which is how a package opts out of its
 	// space's list.
-	BuildOutputs []string `json:"buildOutputs,omitempty"`
+	BuildOutputs []string `json:"buildOutputs,omitzero"`
+	// BuildArtifacts is the canonical name for BuildOutputs.
+	BuildArtifacts []string `json:"buildArtifacts,omitzero"`
 	// BuildPlatforms replaces the inherited platform list for this level; see
 	// File.BuildPlatforms. An empty list declared here means any node.
 	BuildPlatforms []string `json:"buildPlatforms,omitempty"`
