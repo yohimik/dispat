@@ -445,6 +445,25 @@ at past blocks. An endpoint that does not serve past state leaves it unknown: th
 logs the warning `The Sonic endpoint does not serve the marketplace's code at past blocks, so its creation block is
 unknown`, and moves up to the creation block as soon as an endpoint answers.
 
+### Timing for the selected deployment
+
+`execution.timeouts.admission` bounds the first node's wait for miners. `execution.timeouts.task` supplies the
+default timeout for an assigned task. A named project script can set `mining.scripts.<name>.timeout`. For bonded jobs,
+`execution.decentralized.bonded.challengeWindow` sets the challenge window within the marketplace's supported
+range. The default is one hour. The normal Sonic profile limits execution to one day and job lifetime to seven days.
+
+The selected profile supplies the client intervals. The released Sonic defaults are two seconds between job
+checks, thirty seconds for duty and final bonded settlement, and one second between transaction receipt checks.
+Incremental juror pool and turnout scans reread the most recent 64 blocks before advancing their saved position.
+A fresh legacy jury-duty scan looks back 4,096 blocks, stopping at genesis, and later scans resume at the
+saved position. The search for case input announcements looks back from the first round's draw block, even on appeal.
+For an active job or jury round, dispat uses the assignment and round deadlines read from the marketplace.
+
+Existing `sonic` configurations keep these defaults. The backend-neutral `chain` spelling with `backend: sonic`
+selects the same settings. Both spellings take the network and connection keys shown here, and a configuration
+uses one spelling for each role. The internal address book supplies confirmation, seed and polling parameters
+when a verified profile is configured by the backend. The YAML connection settings do not override those values.
+
 ## Inspect failures
 
 - If no miner picks up an offer, compare the exact repository URLs, pinned public keys, platform,
