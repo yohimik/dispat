@@ -820,7 +820,7 @@ func (r *runner) runDiagnostics() int {
 func (r *runner) runWorker(found config.ResolvedFile) int {
 	cfg, err := config.LoadResolvedNode(found, r.fs)
 	if err != nil {
-		logConfigError(r.boot, err).Msg("invalid configuration")
+		logConfigError(r.boot, err, "invalid configuration")
 		return 1
 	}
 	// A serving node says which node it is on every line it writes, before it
@@ -1105,7 +1105,7 @@ func (r *runner) runConfigured() int {
 	if r.inv.cmd == cmdMiner || r.inv.cmd == cmdMarketplace {
 		cfg, err := config.LoadResolvedNode(found, r.fs)
 		if err != nil {
-			logConfigError(r.boot, err).Msg("invalid configuration")
+			logConfigError(r.boot, err, "invalid configuration")
 			return 1
 		}
 		log := newLogger(cfg.LogLevel, cfg.LogFormat, r.stdout)
@@ -1144,7 +1144,7 @@ func (r *runner) runConfigured() int {
 	cfgPath, resolvedRoot := found.Path, found.Root
 	cfg, err := config.LoadResolvedControl(found, r.fs, len(*r.o.configs) > 0)
 	if err != nil {
-		logConfigError(r.boot, err).Msg("invalid configuration")
+		logConfigError(r.boot, err, "invalid configuration")
 		return 1
 	}
 	if err := r.checkRunSonicNetwork(cfg); err != nil {
@@ -1196,7 +1196,7 @@ func (r *runner) runConfigured() int {
 			)
 		}
 	} else if workspace, err = compose(ctx, cfg, cfgPath, resolvedRoot, *r.o.configs, pins, pinResolver); err != nil {
-		logConfigError(r.boot, err).Msg("invalid polyrepo workspace")
+		logConfigError(r.boot, err, "invalid polyrepo workspace")
 		return 1
 	}
 	r.workspace = workspace
@@ -1598,8 +1598,8 @@ func (r *runner) validateWorkerLinks() (int, bool) {
 	}
 	logConfigError(r.boot, execution.NewDiagnostic(execution.CodeAuthority, execution.CategoryAuthority,
 		"--%s names a node this invocation would dispatch to, and this process runs under choreographer authority: "+
-			"a task executes what its assignment authorized and dispatches nothing", config.WorkerFlag)).
-		Str("command", r.inv.cmd).Msg("refusing the command")
+			"a task executes what its assignment authorized and dispatches nothing", config.WorkerFlag),
+		"refusing the command", logger.Str("command", r.inv.cmd))
 	return 1, true
 }
 
@@ -1618,7 +1618,7 @@ func (r *runner) refuseWorkerAuthority(log zerolog.Logger) (int, bool) {
 	}
 	logConfigError(log, execution.NewDiagnostic(execution.CodeAuthority, execution.CategoryAuthority,
 		"%s cannot run under choreographer authority: a task executes what its assignment authorized and records no release of its own",
-		r.inv.cmd)).Str("command", r.inv.cmd).Msg("refusing the command")
+		r.inv.cmd), "refusing the command", logger.Str("command", r.inv.cmd))
 	return 1, true
 }
 

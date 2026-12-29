@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 func TestCLIConfigErrorLogGolden(t *testing.T) {
@@ -64,11 +65,11 @@ func TestCLIConfigErrorLogGolden(t *testing.T) {
 						writer = zerolog.ConsoleWriter{Out: &output, NoColor: true, PartsExclude: []string{zerolog.TimestampFieldName}}
 						want = "ERR " + test.message + " " + test.prettyFields + "\n"
 					}
-					event := logConfigError(zerolog.New(writer), test.err)
+					var extra []logger.Field
 					if test.command != "" {
-						event.Str("command", test.command)
+						extra = append(extra, logger.Str("command", test.command))
 					}
-					event.Msg(test.message)
+					logConfigError(zerolog.New(writer), test.err, test.message, extra...)
 					require.Equal(t, want, output.String())
 				})
 			}
