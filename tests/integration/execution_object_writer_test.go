@@ -91,7 +91,7 @@ const (
 	// the node logs before the scenario stops it.
 	objectWriterUnservedRepeats    = 2
 	objectWriterAfterRunEndMessage = "a proposal was not decided because the run has ended"
-	objectWriterHeldSlotMessage    = "unsettled node slots retain capacity until signed Git finality is readable"
+	objectWriterHeldSlotMessage    = "the node watches the leases an earlier process left held until the first node signs their end, or until the node stops"
 	// objectWriterVerdictLookup is the listing of the build's branch that
 	// judges a refused decision in a build of
 	// harness.ImmediateRefusedDecisionLDFlag: the store refuses the decision
@@ -615,6 +615,13 @@ func TestExecutionUnstorableWorkerClaimDecisionIsNeverAccepted(t *testing.T) {
 	worker := scenario.rig.startWorker(executionWorkerConfig(scenario.rig.mailbox), 0,
 		executionNodeHomeEnv(t, scenario.worker.stateDir)...)
 	second := scenario.rig.release()
+	// The refusal is immediate, so the node is given the time to read its
+	// account before it is stopped: a signal that lands first either ends it
+	// before it has said anything about the slot, or cuts the read short.
+	assert.Eventually(t, func() bool {
+		stdout, _ := worker.proc.CapturedOutput()
+		return strings.Contains(stdout, objectWriterHeldSlotMessage)
+	}, objectWriterHoldWait, objectWriterHoldPoll, "the node reports its held slot before it is stopped")
 	reply := stopAll(t, []*executionWorker{worker})[0]
 
 	require.NotEqual(t, 0, second.Code, "stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr)
