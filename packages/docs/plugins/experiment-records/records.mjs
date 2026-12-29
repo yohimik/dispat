@@ -1,3 +1,4 @@
+import {canonicalKdeJSON, validateKdeRecord} from './kde.mjs';
 import {createHash} from 'node:crypto';
 import {gzipSync, gunzipSync} from 'node:zlib';
 
@@ -8,6 +9,7 @@ export const maximumManifestBytes = 1024 * 1024;
 export const maximumArchiveBytes = 64 * 1024 * 1024;
 const maximumExpandedBytes = 128 * 1024 * 1024;
 const schemaVersion = 1;
+const kdeManifestSchemaVersion = 2;
 const shaPattern = /^[0-9a-f]{64}$/;
 const commitPattern = /^[0-9a-f]{40}$/;
 const imagePattern = /^sha256:[0-9a-f]{64}$/;
@@ -60,8 +62,11 @@ function category(cell) {
 
 export function validateManifest(manifest, version, alpineVersion) {
   releaseTag(version);
-  check(exactKeys(manifest, ['schemaVersion', 'version', 'campaigns']) &&
-    manifest.schemaVersion === schemaVersion, 'unknown experiment manifest schema');
+  const hasKde = manifest?.schemaVersion === kdeManifestSchemaVersion;
+  const fields = ['schemaVersion', 'version', 'campaigns', ...(hasKde ? ['kde'] : [])];
+  check(exactKeys(manifest, fields) && (hasKde || manifest.schemaVersion === schemaVersion),
+    'unknown experiment manifest schema');
+  if (hasKde) validateKdeAttachment(manifest.kde);
   check(manifest.version === version, 'experiment manifest names a different release');
   check(exactKeys(manifest.campaigns, campaigns), 'experiment manifest must name all three campaigns');
   let common;
@@ -96,8 +101,21 @@ export function validateManifest(manifest, version, alpineVersion) {
   return manifest;
 }
 
-export function newManifest(version, records) {
-  return validateManifest({schemaVersion, version, campaigns: records}, version);
+export function validateKdeAttachment(attachment) {
+  check(exactKeys(attachment, ['sha256', 'record', 'inputs']) && matching(attachment.sha256, shaPattern),
+    'invalid KDE experiment attachment');
+  validateKdeRecord(attachment.record, attachment.inputs);
+  check(digest(canonicalKdeJSON(attachment.record)) === attachment.sha256,
+    'KDE experiment digest differs from the attached record');
+}
+
+export function newManifest(version, records, kde) {
+  const manifest = {schemaVersion: kde ? kdeManifestSchemaVersion : schemaVersion, version, campaigns: records};
+  if (kde) manifest.kde = kde;
+  validateManifest(manifest, version);
+  check(Buffer.byteLength(JSON.stringify(manifest, null, 2) + '\n') <= maximumManifestBytes,
+    'experiment manifest exceeds the attachment size limit');
+  return manifest;
 }
 
 export function packArchive(campaign, records) {

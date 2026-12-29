@@ -357,6 +357,7 @@ scripts:
     set -eu
     : "${EXPERIMENTS_DISPAT_ARTIFACT:?EXPERIMENTS_DISPAT_ARTIFACT is required}"
     : "${EXPERIMENTS_DISPAT_ID:?EXPERIMENTS_DISPAT_ID is required}"
+    node "$(git rev-parse --show-toplevel)/packages/docs/plugins/experiment-records/check-kde-checkout.mjs"
     jq -n --arg source "${GITHUB_SHA:-$(git rev-parse HEAD)}" \
       --arg run "${GITHUB_RUN_ID:-local}" --arg attempt "${GITHUB_RUN_ATTEMPT:-local}" \
       --arg binary "$(sha256sum "$EXPERIMENTS_DISPAT_ARTIFACT" | cut -d ' ' -f1)" \

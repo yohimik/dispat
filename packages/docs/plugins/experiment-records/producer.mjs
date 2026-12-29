@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {archiveName, campaigns, digest, manifestName, newManifest, packArchive,
-  releaseTag, unpackArchive, validateManifest} from './records.mjs';
+  releaseTag, unpackArchive, validateKdeAttachment, validateManifest} from './records.mjs';
 import {fetchRelease, MissingRelease} from './download.mjs';
+import {readKdeRecord} from './kde.mjs';
 import {publicLastObservation, publicVerdict} from './public-record.mjs';
 
 const harnessPath = 'tests/experiments';
@@ -100,6 +101,24 @@ async function readSealed(directory, version) {
   }
 }
 
+export async function readKde(root, required) {
+  const directory = path.join(root, harnessPath, 'records', 'kde');
+  try {
+    await fs.stat(directory);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    if (required) throw new Error('the checked-in KDE experiment record is required');
+    return undefined;
+  }
+  const kde = await readKdeRecord(directory);
+  validateKdeAttachment(kde);
+  return kde;
+}
+
+function sameKde(actual, expected) {
+  if (actual?.sha256 !== expected?.sha256) throw new Error('sealed KDE experiment record differs from the checked-in record');
+}
+
 function sameInputs(manifest, hashes) {
   for (const campaign of campaigns) {
     if (manifest.campaigns[campaign].inputSha256 !== hashes[campaign]) {
@@ -108,9 +127,10 @@ function sameInputs(manifest, hashes) {
   }
 }
 
-export async function prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit}) {
+export async function prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit, requireKde = false}) {
   releaseTag(version);
   const facts = {alpineVersion, imageId, platform, runner};
+  const kde = await readKde(root, requireKde);
   const hashes = await planInputs(root, facts);
   const assets = path.join(directory, assetsDirectory);
   await fs.mkdir(directory, {recursive: true});
@@ -123,9 +143,12 @@ export async function prepare(client, {root, directory, version, previous, alpin
   if (priorPlan && JSON.stringify(priorPlan.hashes) !== JSON.stringify(hashes)) {
     throw new Error(`experiment release ${version} already has local records for different inputs`);
   }
+  if (priorPlan?.kde !== undefined) validateKdeAttachment(priorPlan.kde);
+  if (priorPlan) sameKde(priorPlan.kde, kde);
   const sealed = await readSealed(directory, version);
   if (sealed) {
     sameInputs(sealed, hashes);
+    sameKde(sealed.kde, kde);
     for (const campaign of campaigns) {
       const record = sealed.campaigns[campaign];
       unpackArchive(campaign, record, await fs.readFile(path.join(assets, record.archive)));
@@ -136,11 +159,12 @@ export async function prepare(client, {root, directory, version, previous, alpin
   try {
     const current = await fetchRelease(client, version, alpineVersion);
     sameInputs(current.manifest, hashes);
+    sameKde(current.manifest.kde, kde);
     await fs.mkdir(assets, {recursive: true});
     for (const campaign of campaigns) {
       await fs.writeFile(path.join(assets, archiveName(campaign)), current.archives.get(campaign).data);
     }
-    await writeJSON(path.join(directory, planName), {version, facts, hashes, retained: current.manifest.campaigns});
+    await writeJSON(path.join(directory, planName), {version, facts, hashes, kde, retained: current.manifest.campaigns});
     await fs.writeFile(path.join(assets, manifestName), current.manifestBytes);
     return Object.fromEntries(campaigns.map((campaign) => [campaign, 'sealed']));
   } catch (error) {
@@ -157,7 +181,7 @@ export async function prepare(client, {root, directory, version, previous, alpin
     retained[campaign] = prior;
   }
   const tools = (await readJSON(path.join(root, harnessPath, 'tools/package.json'))).dependencies;
-  await writeJSON(path.join(directory, planName), {version, facts, hashes, retained, harnessCommit, tools});
+  await writeJSON(path.join(directory, planName), {version, facts, hashes, kde, retained, harnessCommit, tools});
   return Object.fromEntries(campaigns.map((campaign) => [campaign, retained[campaign] ? 'reuse' : 'measure']));
 }
 
@@ -312,7 +336,7 @@ export async function stageCampaign({directory, version, campaign, source, image
   await writeJSON(path.join(directory, measuredDirectory, `${campaign}.json`), record);
 }
 
-export async function seal(directory, version) {
+export async function seal(directory, version, requiredKde) {
   const plan = await loadPlan(directory, version);
   const assets = path.join(directory, assetsDirectory);
   const sealed = await readSealed(directory, version);
@@ -323,8 +347,11 @@ export async function seal(directory, version) {
       records[campaign] = plan.retained[campaign] ??
         await readJSON(path.join(directory, measuredDirectory, `${campaign}.json`));
     }
-    manifest = newManifest(version, records);
+    manifest = newManifest(version, records, plan.kde);
   }
+  if (plan.kde !== undefined) validateKdeAttachment(plan.kde);
+  sameKde(manifest.kde, plan.kde);
+  if (requiredKde !== undefined) sameKde(manifest.kde, requiredKde);
   sameInputs(manifest, plan.hashes);
   for (const campaign of campaigns) {
     const record = manifest.campaigns[campaign];

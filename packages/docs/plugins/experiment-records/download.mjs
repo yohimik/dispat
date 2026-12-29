@@ -108,9 +108,12 @@ export async function fetchRelease(client, version, alpineVersion) {
   return {manifest, manifestBytes, archives};
 }
 
-export async function compareRelease(client, version, directory) {
+export async function compareRelease(client, version, directory, requiredKde) {
   const localManifest = await fs.readFile(path.join(directory, manifestName));
   const manifest = validateManifest(JSON.parse(localManifest), version);
+  if (requiredKde !== undefined && manifest.kde?.sha256 !== requiredKde.sha256) {
+    throw new Error('sealed KDE experiment record differs from the checked-in record');
+  }
   const local = new Map([[manifestName, localManifest]]);
   for (const campaign of campaigns) {
     const record = manifest.campaigns[campaign];
