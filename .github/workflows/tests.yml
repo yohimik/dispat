@@ -242,6 +242,11 @@ jobs:
             --output "type=local,dest=$RUNNER_TEMP/dispat-fresh" .
           echo "$RUNNER_TEMP/dispat-fresh" >> "$GITHUB_PATH"
 
+      - name: Set up Node for candidate projection
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.18.0
+
       - name: Run the candidate mode experiments when affected
         env:
           GITHUB_EVENT_BEFORE: ${{ github.event.before }}
@@ -251,7 +256,9 @@ jobs:
           EXPERIMENTS_EVIDENCE: ${{ runner.temp }}/candidate-mode-evidence
         run: |
           dispat if --changed --since "$(sh scripts/ci-base.sh)" --consumers -p dispat,tools,experiments \
-            --then 'dispat exec candidate-modes --for pkg:experiments --in pkg:experiments' \
+            --then 'dispat exec candidate-modes --for pkg:experiments --in pkg:experiments &&
+              node packages/docs/plugins/experiment-records/cli.mjs check-candidate modes \
+                "$EXPERIMENTS_ARTIFACTS" "$EXPERIMENTS_EVIDENCE/experiment-mode-cells.txt"' \
             --else 'echo "nothing the mode campaign measures changed"'
 
       - name: Keep candidate mode experiment evidence

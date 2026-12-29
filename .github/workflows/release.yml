@@ -293,6 +293,12 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Set up Node for candidate projection
+        if: matrix.lane == 'experiments' || matrix.lane == 'modes'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.18.0
+
       - name: Run candidate experiments
         if: matrix.lane == 'experiments'
         env:
@@ -304,6 +310,12 @@ jobs:
           dispat exec candidate-record --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-candidate.json"
           dispat exec cells --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-cells.txt"
           dispat exec experiments --for pkg:experiments --in pkg:experiments
+
+      - name: Check public candidate experiment records
+        if: matrix.lane == 'experiments'
+        run: |
+          node packages/docs/plugins/experiment-records/cli.mjs check-candidate release \
+            "$RUNNER_TEMP/candidate-experiments" "$RUNNER_TEMP/experiment-cells.txt"
 
       - name: Record the candidate experiment image
         if: always() && matrix.lane == 'experiments'
@@ -335,6 +347,15 @@ jobs:
           EXPERIMENTS_ARTIFACTS: ${{ runner.temp }}/candidate-mode-experiments
           EXPERIMENTS_EVIDENCE: ${{ runner.temp }}/candidate-mode-evidence
         run: dispat exec candidate-modes --for pkg:experiments --in pkg:experiments
+
+      - name: Check public candidate mode records
+        if: matrix.lane == 'modes'
+        env:
+          EXPERIMENTS_ARTIFACTS: ${{ runner.temp }}/candidate-mode-experiments
+          EXPERIMENTS_EVIDENCE: ${{ runner.temp }}/candidate-mode-evidence
+        run: |
+          node packages/docs/plugins/experiment-records/cli.mjs check-candidate modes \
+            "$EXPERIMENTS_ARTIFACTS" "$EXPERIMENTS_EVIDENCE/experiment-mode-cells.txt"
 
       - name: Keep candidate mode experiment evidence
         if: always() && matrix.lane == 'modes'
