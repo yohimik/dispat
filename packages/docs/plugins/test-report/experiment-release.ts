@@ -1,6 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import {validateKdeAttachment} from '../experiment-records/records.mjs';
+import type {KDERecord} from './kde.ts';
+
 type Campaign = 'release' | 'modes' | 'builds';
 
 export interface ExperimentRelease {
@@ -9,6 +12,19 @@ export interface ExperimentRelease {
   imageId: string;
   newerDocumentedAlpineVersion?: string;
   measuredIn: Record<Campaign, string>;
+  kde?: KDEPublication;
+}
+
+interface KDEPublication {
+  sha256: string;
+  record: KDERecord;
+}
+
+function readKDE(value: unknown): KDEPublication | undefined {
+  if (value === undefined) return undefined;
+  validateKdeAttachment(value);
+  const {record, sha256} = value as KDEPublication;
+  return {record, sha256};
 }
 
 const versionParts = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -46,12 +62,19 @@ function isOlder(measured: string, documented: string): boolean {
 }
 
 function readIdentity(value: unknown): ExperimentRelease {
-  const {version, documentedAlpineVersion, campaigns: records} = value as {
+  const {version, documentedAlpineVersion, campaigns: records, kde, schemaVersion} = value as {
     version: string;
     documentedAlpineVersion?: string;
+    kde?: unknown;
+    schemaVersion?: number;
     campaigns: Record<Campaign, {alpineVersion: string; imageId: string; measuredIn: string}>;
   };
+  if ((schemaVersion === 2) !== (kde !== undefined)) {
+    throw new Error('KDE experiment: unexpected release manifest schema');
+  }
+  const publication = readKDE(kde);
   return {
+    ...(publication ? {kde: publication} : {}),
     version,
     alpineVersion: records.release.alpineVersion,
     imageId: records.release.imageId,

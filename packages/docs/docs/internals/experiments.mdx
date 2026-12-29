@@ -16,6 +16,8 @@ import {
   useReport,
 } from '@site/src/components/TestReport';
 
+import {ExperimentsKDE} from '@site/src/components/TestReport/ExperimentsKDE';
+
 # Release experiments
 
 These experiments run release tools against disposable Git repositories and a real local npm registry. They show
@@ -30,8 +32,10 @@ export const ExperimentRecordSource = () => {
   const labels = {release: 'Release experiments', modes: 'Mode experiments', builds: 'Build experiments'};
   const carried = Object.entries(release.measuredIn).filter(([, version]) => version !== release.version);
   return <>
-    <p>Experiments release <code>{release.version}</code>, measured on <code>yohimik/dispat-alpine:{release.alpineVersion}</code> (<code>{release.imageId}</code>).</p>
-    {release.newerDocumentedAlpineVersion && <p>These results were measured on Alpine <code>{release.alpineVersion}</code> and have not been re-measured for <code>{release.newerDocumentedAlpineVersion}</code>.</p>}
+    {release.kde
+      ? <p>Experiments release <code>{release.version}</code>. Its release, mode and build campaigns used <code>yohimik/dispat-alpine:{release.alpineVersion}</code> (<code>{release.imageId}</code>).</p>
+      : <p>Experiments release <code>{release.version}</code>, measured on <code>yohimik/dispat-alpine:{release.alpineVersion}</code> (<code>{release.imageId}</code>).</p>}
+    {release.newerDocumentedAlpineVersion && <p>{release.kde ? 'The release, mode and build campaign results' : 'These results'} were measured on Alpine <code>{release.alpineVersion}</code> and have not been re-measured for <code>{release.newerDocumentedAlpineVersion}</code>.</p>}
     {carried.length > 0 && <ul>
       {carried.map(([campaign, version]) => <li key={campaign}>{labels[campaign]} carried forward from <code>{version}</code>.</li>)}
     </ul>}
@@ -802,6 +806,33 @@ Each record retains its compiler versions, exact resolved configuration digests,
 module counts, target list, source identity and verified artifact digests. Fresh output trees prevent reuse of prior
 build artifacts; they do not establish cold operating-system page caches. A failure or timeout remains a failed
 trial.
+
+## KDE library changes
+
+<ExperimentsKDE />
+
+The small graph builds libkdegames before K Mines and KFourInLine. The large graph builds KTextEditor before
+Kate and KDevelop. KDE's stable Linux job uses a VM image named `suse-qt612` on KDE's runners. This experiment
+uses KDE's build-and-test script, options and dependency archives in the amd64
+`invent-registry.kde.org/sysadmin/ci-images/suse-qt612` container pinned by digest on our own host.
+The three schedules share that container, pinned sources and per-job vCPU and memory budgets. Each schedule runs
+the library once. The dependants run serially, in parallel, or on two dispat compilation workers after the first node
+builds the provider. Overlapping jobs reserve disjoint vCPUs, with sibling threads assigned together.
+
+Each clean median uses five independent runs with the compiler cache off. The separate warm trial uses
+the compiler cache, which may reuse dependency paths. The wall clock starts at outer process launch and stops
+when the last dependant finishes KDE's build-and-test script. Each project duration uses that script's own start and
+end. The full process envelope includes the audits and cleanup after the build-and-test boundary. Detail medians are computed per metric. They can come from different
+runs and can overlap in time, so they do not add up to the end-to-end median.
+
+Both dependants must prove they used headers and libraries from the current provider during configuration, compilation,
+linking and runtime verification. Qualification also checks that missing, altered and shadowed provider artifacts are
+rejected. The scripts preserve the pinned KDE job's allowed failure policy. The runtime witness may be a separate
+post-test probe that can show loader resolution. The record distinguishes those probes from runtime checks performed by the test itself.
+
+This is a single-host experiment with two pinned graphs. It does not measure transfer over a real network or predict
+performance for other projects, machines or KDE's production runner fleet. Only the measurements and input identities
+are published. The docs build reads the verified release record.
 
 ## Recorded execution inputs and formulas
 

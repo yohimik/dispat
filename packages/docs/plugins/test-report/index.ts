@@ -94,7 +94,7 @@ export default function testReport(context: LoadContext): Plugin {
   return {
     name: TEST_REPORT_PLUGIN,
 
-    getPathsToWatch: () => [reportPath, archivesPath],
+    getPathsToWatch: () => [reportPath, archivesPath, path.resolve(context.siteDir, 'data', 'experiments-release.json')],
 
     async loadContent(): Promise<ReportData> {
       const versions = await readVersions({siteDir: context.siteDir});
