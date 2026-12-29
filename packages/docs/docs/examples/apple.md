@@ -1,13 +1,12 @@
 # An iOS app and a CocoaPods library
 
-An iOS app and its CocoaPods library use different version fields and publication commands. This example connects
-them in one release graph, updates their manifests, and calls the native archive, export, and upload tools. Supply
-your project's signing settings and export options.
+This example publishes a pod to a private CocoaPods specs repository, then archives and uploads an iOS app that
+depends on it. [Public CocoaPods Trunk is read-only](https://blog.cocoapods.org/Future-of-Xcodeproj/).
 
 ## The layout
 
 ```
-pods/core/AcmeCore.podspec              the library, published to CocoaPods trunk
+pods/core/AcmeCore.podspec              the library, published to the private specs repository
 apps/ios/Podfile                        the app's dependencies, including AcmeCore
 apps/ios/App/Info.plist                 CFBundleShortVersionString and CFBundleVersion
 apps/ios/Acme.xcodeproj/project.pbxproj MARKETING_VERSION and CURRENT_PROJECT_VERSION
@@ -21,26 +20,34 @@ dispat.json
 {
   "scripts": {
     "stamp": "dispat writer App/Info.plist Acme.xcodeproj/project.pbxproj --set-version \"$DISPAT_NEW_VERSION\" --set-build \"$GITHUB_RUN_NUMBER\"",
-    "archive": "xcodebuild archive -scheme App -archivePath build/App.xcarchive",
+    "install-pods": "pod install --repo-update",
+    "archive": "xcodebuild archive -workspace Acme.xcworkspace -scheme App -archivePath build/App.xcarchive",
     "export": "xcodebuild -exportArchive -archivePath build/App.xcarchive -exportPath build -exportOptionsPlist ExportOptions.plist",
     "upload": "xcrun altool --upload-app -f build/App.ipa -u \"$APPLE_ID\" -p \"$APP_PASSWORD\"",
-    "lint": "pod lib lint",
-    "trunk": "pod trunk push AcmeCore.podspec"
+    "check-podspec": "pod ipc spec AcmeCore.podspec > /dev/null",
+    "changelog": "dispat changelog --ignore-errors=false",
+    "commit": "dispat commit --tag --push",
+    "pod-push": "pod repo push acme-specs AcmeCore.podspec --sources=https://github.com/acme/pod-specs.git,https://cdn.cocoapods.org/"
   },
   "spaces": {
     "pods": {
       "path": "pods",
-      "flow": {"build": "lint", "publish": "trunk"},
+      "flow": {"build": "check-podspec", "publish": ["changelog", "commit", "pod-push"]},
       "autoVersion": {"enabled": true, "range": "~> {version}"}
     },
     "apps": {
       "path": "apps",
-      "flow": {"beforeBuild": "stamp", "build": ["archive", "export"], "publish": "upload"},
+      "flow": {"beforeBuild": "stamp", "build": ["install-pods", "archive", "export"], "publish": "upload"},
       "autoVersion": {"enabled": true, "manifests": "all", "range": "~> {version}"}
     }
   },
   "packages": {
-    "core": {"manifestNames": ["AcmeCore"]}
+    "core": {
+      "manifestNames": ["AcmeCore"],
+      "tagFormat": "pods/core/v{version}",
+      "isBuildWaitingPublish": true
+    },
+    "ios": {"dependencies": ["core"]}
   }
 }
 ```
@@ -59,35 +66,33 @@ into an IPA using your `ExportOptions.plist`. Create those options for your dist
 Apple's [command-line guide](https://developer.apple.com/library/archive/technotes/tn2339/_index.html) describes the
 export command. This example assumes the exported app is named `App.ipa`; update the upload path if yours differs.
 
+Create the private specs repository and grant CI write access to it and read access to the pod's source
+repository. Register the specs repository on each runner with
+`pod repo add acme-specs https://github.com/acme/pod-specs.git`. In the app's Podfile, add
+`source 'https://github.com/acme/pod-specs.git'` and retain `source 'https://cdn.cocoapods.org/'` if it uses
+public pods. See [Private Pods](https://guides.cocoapods.org/making/private-cocoapods.html).
+
+In `AcmeCore.podspec`, set the source to the application repository and match the release tag:
+
+```ruby
+s.source = { :git => 'https://github.com/acme/monorepo.git', :tag => "pods/core/v#{s.version}" }
+```
+
+With a monorepo source, make the podspec's file patterns relative to the repository root, for example
+`pods/core/Sources/**/*`. dispat writes the changelog and pushes the source tag before `pod repo push`
+validates the spec against that tag and publishes it. The app's version and build stages wait for `core` to
+finish, and `pod install --repo-update` refreshes the spec source before archiving.
+
+If the source tag was pushed but the spec push failed, check the private specs repository for that exact
+version before retrying. If the spec is absent, retry `pod repo push` with the podspec from the existing tag.
+Keep the tag at its original commit.
+
 ## A release
 
-```console
-$ git commit -m "feat(core)^: background refresh"
-$ dispat
-12:49:43 INF release started root=.
-12:49:43 INF ● changed baselineFromInitials=true bump=minor channel=stable dueToProviders=[] ownCommits=1 package=core reason=direct space=pods version="1.2.0 -> 1.3.0"
-12:49:43 INF ● changed baselineFromInitials=true bump=patch channel=stable dependsOn=["core"] dueToProviders=["core"] ownCommits=0 package=ios reason="propagated from core" space=apps version="0.4.1 -> 0.4.2"
-12:49:43 INF release plan ready held=0 packages=2 releasing=2
-12:49:43 INF manifest reconciled manifest=AcmeCore.podspec package=core ranges=0 stage=version version=1.3.0 versionWritten=true
-12:49:43 INF version succeeded package=core stage=version version=1.3.0
-12:49:43 INF build started package=core stage=build version=1.3.0
-12:49:43 INF build succeeded package=core stage=build version=1.3.0
-12:49:43 INF publish started package=core stage=publish version=1.3.0
-12:49:43 INF manifest reconciled manifest=Podfile package=ios ranges=1 stage=version version=0.4.2 versionWritten=false
-12:49:43 INF version succeeded package=ios stage=version version=0.4.2
-12:49:43 INF App/Info.plist package=ios stage=build version=0.4.2
-12:49:43 INF   version written package=ios stage=build version=0.4.2
-12:49:43 INF   build number written package=ios stage=build version=0.4.2
-12:49:43 INF Acme.xcodeproj/project.pbxproj package=ios stage=build version=0.4.2
-12:49:43 INF   version written package=ios stage=build version=0.4.2
-12:49:43 INF   build number written package=ios stage=build version=0.4.2
-12:49:43 INF 2 manifest(s): 0 applied, 0 skipped, 0 missing package=ios stage=build version=0.4.2
-12:49:43 INF build started package=ios stage=build version=0.4.2
-12:49:43 INF published package=core stage=publish tag=core@1.3.0 version=1.3.0
-12:49:43 INF build succeeded package=ios stage=build version=0.4.2
-12:49:43 INF publish started package=ios stage=publish version=0.4.2
-12:49:43 INF published package=ios stage=publish tag=ios@0.4.2 version=0.4.2
-12:49:43 INF done cancelled=0 failed=0 held=0 published=2 skipped=0 took=0.6s unchanged=0
+```sh
+git commit -m "feat(core)^: background refresh"
+dispat status
+dispat release
 ```
 
 The pod publishes first. dispat reconciles the app's `Podfile` to `~> 1.3.0`. Both project files end up carrying
@@ -135,11 +140,8 @@ than a version. dispat never rewrites them.
   whole reason it is separate. The stamp script uses the CI run number rather than anything derived from the release.
 - **A version write never moves a build counter**, and `--set-build` never moves a version. You get two numbers and two
   writes.
-- **`pod trunk push` needs a session**. Put this in [`flow.login`](./login.md) so it happens once per space.
 - **App Store Connect is asynchronous.** The upload succeeding is not the release being live. The tag records what you
   shipped, and review is downstream of it.
-- **Swift Package Manager needs no manifest support here.** `Package.swift` resolves versions from git tags. The tag
-  dispat writes is the whole story, exactly as with [Go](./go.md).
 
 ## Validate fresh packaged frameworks
 
@@ -156,6 +158,11 @@ while leaving the CocoaPods version unchanged.
 Check the project's release policy before requiring every destination's version to advance.
 
 ## Pin the vendored source behind a Swift tag
+
+For a Swift package with `Package.swift` at its repository root, consumers resolve tags such as `1.3.0`. Set
+`tagFormat: "{version}"` for that package. If another package resolves the new version during the same release,
+declare the edge explicitly and push the Swift tag in the provider's publish stage using the
+[tag publication sequence](./release-integration.md#choose-the-build-boundary).
 
 A Swift Package Manager tag identifies the wrapper repository, including the submodule commits and generated native
 sources it contains. Check that source identity when a release delivers a vendor fix. Before recording delivery,

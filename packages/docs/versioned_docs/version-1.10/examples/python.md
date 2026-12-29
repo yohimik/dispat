@@ -31,6 +31,10 @@ dispat.json
       "flow": {"build": "build", "publish": "publish"},
       "autoVersion": {"enabled": true, "syncLock": ["lock"]}
     }
+  },
+  "packages": {
+    "core": {"isBuildWaitingPublish": true},
+    "app": {"dependencies": ["core"]}
   }
 }
 ```
@@ -60,16 +64,13 @@ Leave out the `^` to release `core` alone. The `app` package stays where it is u
 
 ## What the version stage does
 
-```console
-$ dispat autoversion
-12:39:15 INF manifest reconciled manifest=pyproject.toml package=core ranges=0 stage=version versionWritten=true
-12:39:15 INF manifest reconciled manifest=pyproject.toml package=app ranges=1 stage=version versionWritten=true
-12:39:15 INF manifest reconciled manifest=requirements.txt package=app ranges=1 stage=version versionWritten=false
-12:39:15 INF auto-versioning finished failed=0 ran=2 skipped=0 stage=autoversion
-```
+Run `dispat release` to publish both distributions. This configuration treats them as independent uv projects.
+The app's `uv lock` resolves the updated `acme-core` pin from the package index, so the version stage must wait
+for `core` to publish. A standalone `dispat autoversion` cannot perform that upload. The app's lock command needs
+the new distribution to be visible on its configured index.
 
-dispat updates three files across two packages in one pass. A status of `versionWritten=false` on the requirements file
-is not a failure because that format has no version of its own to write, only pins to reconcile. The result:
+dispat updates both `pyproject.toml` files and the app's `requirements.txt`. A requirements file has dependency
+pins and no version of its own. The app's manifests become:
 
 ```toml
 [project]
@@ -130,10 +131,9 @@ dispat scanner --verify-unlinked               # E215 if one survived
 
 - **A version on PyPI cannot be replaced.** Test in the build stage and upload in the publish stage. Let the ordering
   guarantee that a dependency is on the index before its consumer needs it.
-- **`uv lock` runs after the manifests are reconciled.** This is what `syncLock` means. The lock follows the manifest
-  rather than choosing versions of its own.
-- **A workspace-wide lock file lives at the repository root**, outside every package folder. List it under
-  [`commit.include`](../configuration/records.md#commit) so the release commit carries it.
+- **`uv lock` runs after the manifests are reconciled.** It resolves dependencies and updates the project's
+  `uv.lock` within the requirements in `pyproject.toml`. In a uv workspace with a shared lockfile at the root,
+  list that file under [`commit.include`](../configuration/records.md#commit) if you use release commits.
 - **Publishing needs credentials, once per space.** A token in the environment is enough for `uv publish`. If your
   registry needs a login command, the [`flow.login` slot](./login.md) runs it once per space per run.
 

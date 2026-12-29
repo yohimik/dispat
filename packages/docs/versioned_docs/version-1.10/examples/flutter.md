@@ -27,6 +27,7 @@ the counter.
   "spaces": {
     "packages": {
       "path": "packages",
+      "isBuildWaitingPublish": true,
       "flow": {"publish": "publish-pkg"},
       "autoVersion": {"enabled": true}
     },
@@ -35,6 +36,9 @@ the counter.
       "flow": {"beforeBuild": "set-build", "build": "build-app"},
       "autoVersion": {"enabled": true}
     }
+  },
+  "packages": {
+    "app": {"dependencies": ["core"]}
   }
 }
 ```
@@ -46,6 +50,10 @@ constraint before it builds.
 The `set-build` script runs in `flow.beforeBuild`, after the version stage writes the new version and before the bundle
 is produced. That order matters. The version write preserves the existing build number, and this script then replaces
 it with the CI run number.
+
+The app's build resolves dependencies from pub.dev. The waiting flag on the provider space lets the app start
+its version and build stages after the package uploads. The published version must be visible to pub.dev before
+the app can resolve it.
 
 ## A release
 

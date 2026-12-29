@@ -7,6 +7,7 @@ for publication.
 ## The layout
 
 ```
+Cargo.toml                the workspace manifest, at the root
 crates/core/Cargo.toml    acme-core 1.2.0
 crates/app/Cargo.toml     acme-app 0.4.1, depends on acme-core
 Cargo.lock                the workspace lock, at the root
@@ -28,7 +29,8 @@ dispat.json
       "autoVersion": {"enabled": true, "range": "caret"}
     }
   },
-  "commit": {"include": ["Cargo.lock"]}
+  "dependencies": {"app": ["core"]},
+  "commit": {"enabled": true, "include": ["Cargo.lock"]}
 }
 ```
 
@@ -36,21 +38,20 @@ Pass `--allow-dirty` to your publish script. The version stage writes the new ve
 the publish runs, so your working tree is dirty by design. The release commit at the end of the run records those
 edits.
 
-Include `Cargo.lock` under `commit.include` to reach the same commit. The file lives at the workspace root, outside
-every package folder.
+`cargo test` updates the shared `Cargo.lock` as it resolves the rewritten manifests. The root lockfile goes in
+`commit.include` so it lands in the release commit.
 
 ## Starting from the versions already in the files
 
-Run [`dispat compute`](../cli/compute.md) to derive the edges between crates and the baseline each crate starts from.
-dispat can read both halves of the setup at once because Cargo manifests declare their versions.
+Run [`dispat compute`](../cli/compute.md) to infer starting versions and any missing release edges from the manifests.
+The `app` → `core` edge is already declared above.
 
 ```console
 $ dispat compute --write
-+ add     app -> core (dependencies)  crates/app/Cargo.toml dependencies "acme-core": "1.2.0"
 + initial app 0.4.1  crates/app/Cargo.toml declares 0.4.1; no release tag yet
 + initial core 1.2.0  crates/core/Cargo.toml declares 1.2.0; no release tag yet
 
-applied 3 change(s) to dispat.json (previous copies carry the .backup suffix)
+applied 2 change(s) to dispat.json (previous copies carry the .backup suffix)
 ```
 
 Run `dispat status` to see a plan that matches your workspace.
@@ -64,8 +65,9 @@ $ dispat status
 12:38:37 INF release plan ready held=0 packages=2 releasing=2
 ```
 
-dispat publishes `core` first because `app` declares it. Cargo waits for a published crate to appear in the registry
-index before it exits. The version `app` names is fetchable by the time it uploads.
+`cargo test` uses the checkout through the path dependency. dispat orders the uploads so `core` publishes
+before Cargo verifies and uploads `app`. If a build or packaging check resolves the provider from the registry,
+set `isBuildWaitingPublish: true` on the provider.
 
 ## What dispat reads and writes
 
@@ -127,15 +129,15 @@ dispat scanner --verify-unlinked               # fails with E215 if one is left 
 - **`0.x` versions are their own compatibility rule.** Cargo treats `0.4` and `0.5` as incompatible. A `feat` on a
   pre-1.0 crate is a breaking change for its consumers even though dispat calls it a minor. Reach the consumers
   deliberately with `^` in the commit when that matters.
-- **Keep `cargo publish` last.** Run checks such as `cargo test` and `cargo package` in the build stage so a failure
-  stops the release before crates.io accepts a version.
+- **Check the packaged crate.** `cargo publish` verifies the package before uploading it. If you run
+  `cargo package` separately and it resolves the new provider from crates.io, gate that check on the provider's
+  publish as well.
 
 ## Recover a partial crate release
 
 Before retrying a partially published workspace, check exactly which versions crates.io accepted and continue in
 dependency order. A duplicate-version error alone is not proof that the expected artifact arrived. Use a clean
-consumer to check the packaged dependency graph without local path overrides. Keep `cargo package` and artifact
-checks before publication, and check previous remote results outside the publish command. See
+consumer to check the packaged dependency graph without local path overrides. Keep artifact checks before upload, and check previous remote results outside the publish command. See
 [integration guidance](./release-integration.md).
 
 Check each destination separately in a mixed release. A missing native package does not prove that Rust crates are

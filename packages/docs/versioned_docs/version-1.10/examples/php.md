@@ -1,7 +1,8 @@
 # Composer packages
 
-You can release PHP packages from one repository to Packagist. Composer takes its versions from git tags. This means
-the tag is the release, and `composer.json` only has to name the right constraints.
+This example keeps two Composer packages in one working repository and publishes each to a separate Git repository.
+Composer resolves versions from the Git tags in those repositories. dispat updates the constraints and orders PHPUnit
+and publication.
 
 ## The layout
 
@@ -17,25 +18,36 @@ dispat.json
 {
   "tagFormat": "{name}/v{version}",
   "scripts": {
-    "test": "vendor/bin/phpunit",
-    "notify": "curl -sf -XPOST -H 'content-type:application/json' \"https://packagist.org/api/update-package?username=$PACKAGIST_USER&apiToken=$PACKAGIST_TOKEN\" -d '{\"repository\":{\"url\":\"https://github.com/acme/acme\"}}'"
+    "test": "composer install --no-interaction && vendor/bin/phpunit",
+    "split": "../../scripts/publish-composer-split \"$DISPAT_PACKAGE\" \"$DISPAT_NEW_VERSION\"",
+    "notify": "curl -sf -XPOST -H 'content-type:application/json' \"https://packagist.org/api/update-package?username=$PACKAGIST_USER&apiToken=$PACKAGIST_TOKEN\" -d '{\"repository\":{\"url\":\"https://github.com/acme/'\"$DISPAT_PACKAGE\"'\"}}'"
   },
   "spaces": {
     "packages": {
       "path": "packages",
-      "flow": {"build": "test", "publish": "notify"},
+      "flow": {"build": "test", "publish": ["split", "notify"]},
       "autoVersion": {"enabled": true}
     }
+  },
+  "packages": {
+    "core": {"isBuildWaitingPublish": true},
+    "web": {"dependencies": ["core"]}
   }
 }
 ```
 
-You have nothing to upload. Packagist reads the repository and its tags, so the publish stage is at most a webhook
-telling it to look now. Drop the `publish` slot entirely if your repository already has the Packagist webhook
-installed. The tag becomes the whole release.
+Supply `scripts/publish-composer-split` in the monorepo. It takes the package name and version, publishes the current
+package files with `composer.json` at the root of `https://github.com/acme/<package>`, and pushes a semantic version
+tag such as `v1.3.0` there. It must include the manifest edits from this release. The monorepo tag
+`{name}/v{version}` records the release during finalization.
 
-The `{name}/v{version}` format puts the package name in the tag. This makes per-package tags in a monorepo readable. It
-is also what a Composer monorepo split tool expects.
+Packagist reads the split repositories. Run `notify` after the split tag is pushed, or omit `notify` when a Packagist
+webhook is installed on each split repository. `web` waits for the `core` publish stage because Composer resolves
+the updated constraint before PHPUnit runs. A refresh request or webhook can return before indexing finishes.
+If both packages must ship in one run, account for that delay when installing dependencies in the consumer build.
+
+A single package with `composer.json` at the repository root can publish by pushing its `v{version}` tag directly
+in the publish stage. See [the build boundary](./release-integration.md#choose-the-build-boundary) for that sequence.
 
 ## A release
 
@@ -89,9 +101,11 @@ Look at the identity line. It carries no `@version` because this manifest declar
 
 - **A tag is permanent in practice.** Packagist caches what it saw. Moving a tag creates two different archives with
   one version number, so fix forward instead.
-- **`composer.lock` belongs to applications, not libraries.** Add `composer update --lock` as a
+- **`composer.lock` belongs to applications, not libraries.** Use a targeted lock update such as
+  `composer update acme/core --with-dependencies` as a
   [`syncLock`](../configuration/autoversion.md) script if a deployable application in the repository commits one. This
-  ensures the lockfile follows the manifest.
+  resolves the changed constraint into the lockfile. If it resolves through Packagist, the tag must be indexed
+  before this hook runs.
 - **Path repositories are for development.** Prevent a `"repositories": [{"type": "path", ...}]` entry pointing next
   door from reaching a tag. The [`--verify-unlinked` gate](../editing/manifests.md#verifying-the-tree) catches the
   manifest formats dispat links. Use a `dispat if` check to catch the rest.
@@ -111,6 +125,6 @@ deployed documentation site an explicit package, or verify its revision before i
 [integration patterns](./release-integration.md#apply-the-pattern-to-your-ecosystem).
 
 Also verify every split package that a new component requires. A root tag alone cannot prove that each split package
-and dependency edge reached its destination. dispat can order component release commands, but the external splitter
-or webhook still owns tag creation and indexing. Complete destination checks before publication; reconcile ambiguous
-remote results outside the publish command before retrying.
+and dependency edge reached its destination. The splitter creates the component tags and Packagist indexes them.
+Complete destination checks before publication. Reconcile ambiguous remote results outside the publish command
+before retrying.

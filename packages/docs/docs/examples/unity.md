@@ -150,8 +150,12 @@ before retrying. See [integration findings](./release-integration.md).
 Check identity at all three boundaries: the `package.json` version, the release tag, and the version embedded in each
 download name or registry record. A project may publish one source version as a Git-installable UPM package, a
 `.unitypackage`, and a NuGet package. Success at one destination says nothing about the others, so reconcile each
-publication before a retry and install each fresh artifact in a clean consumer project. A NuGet integration tool does
-not necessarily publish itself to NuGet; follow the declared distribution policy.
+publication before a retry and install each fresh artifact in a clean consumer project.
+A NuGet integration tool does not necessarily publish itself to NuGet. Follow the declared distribution policy.
+
+If a consumer build installs a UPM package by Git tag, declare the dependency in dispat and set
+`isBuildWaitingPublish: true` on the provider. Push the tag during that provider's publish stage so the consumer can
+install it before finalization. See [the build boundary](./release-integration.md#choose-the-build-boundary).
 
 Android exports can include native libraries from packages, plugins and middleware. Apply the engine-independent
 [Android alignment check](./android.md#inspect-every-native-wrapper-for-16-kb-alignment) to every 64-bit `.so` in the

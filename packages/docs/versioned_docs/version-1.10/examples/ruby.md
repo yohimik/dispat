@@ -32,6 +32,9 @@ dispat.json
         ]
       }
     }
+  },
+  "packages": {
+    "web": {"dependencies": ["core"]}
   }
 }
 ```
@@ -44,6 +47,10 @@ as `~> 1.3.0`, so you provide the policy as a template and dispat fills in `{ver
 **The `replace` rule.** A gemspec that says `s.version = Acme::Core::VERSION` hands the number to Ruby, and dispat will
 not overwrite a constant with a literal because the indirection exists on purpose. The rule writes the constant
 instead. It targets whichever `version.rb` the glob finds.
+
+`gem build` packages the gemspec and files without resolving the gem's dependencies from RubyGems. The explicit
+edge makes dispat push `core` before `web`. If you add a build or lock command that installs the newly published
+core gem, set `isBuildWaitingPublish: true` on the `core` package so the command runs after the provider's push.
 
 ## A release
 
@@ -114,7 +121,8 @@ reader reports what the file says rather than following the constant.
 - **The gem file name contains the version**, so the publish script builds the filename out of `$DISPAT_NEW_VERSION`
   rather than globbing. A glob would happily push last week's build.
 - **`Gemfile.lock` follows the manifests.** Add `bundle lock` as a [`syncLock`](../configuration/autoversion.md) script
-  if your deployable application commits its lockfile.
+  if your deployable application commits its lockfile. If Bundler resolves a newly versioned provider from a gem
+  server, set `isBuildWaitingPublish: true` on that provider so the lock script runs after its upload.
 - **Credentials go in `~/.gem/credentials` or `GEM_HOST_API_KEY`.** Write that file once per space using the
   [`flow.login` slot](./login.md). This saves you from authenticating once per gem.
 

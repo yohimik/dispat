@@ -9,8 +9,9 @@ edges connect them into one graph.
   "scripts": {
     "npm-build": "npm ci && npm run build",
     "npm-publish": "npm publish --access public",
-    "img-build": "docker build -t registry.example.com/$DISPAT_PACKAGE:$DISPAT_NEW_VERSION .",
-    "img-publish": "docker push registry.example.com/$DISPAT_PACKAGE:$DISPAT_NEW_VERSION"
+    "img-build": "docker build --build-arg SERVICE_VERSION=\"$DISPAT_WORKSPACE_SERVICE_VERSION\" -t registry.example.com/$DISPAT_PACKAGE:$DISPAT_NEW_VERSION .",
+    "img-publish": "docker push registry.example.com/$DISPAT_PACKAGE:$DISPAT_NEW_VERSION",
+    "npm-lock": "npm install --package-lock-only"
   },
   "spaces": {
     "libs": {
@@ -18,30 +19,55 @@ edges connect them into one graph.
       "flow": {
         "build": "npm-build",
         "publish": "npm-publish"
-      }
+      },
+      "autoVersion": {
+        "enabled": true,
+        "syncLock": [
+          "npm-lock"
+        ]
+      },
+      "isBuildWaitingPublish": true
     },
     "images": {
       "path": "images",
-      "isBuildWaitingPublish": true,
       "flow": {
         "build": "img-build",
         "publish": "img-publish"
       }
     }
   },
-  "packages": {
-    "service": {"isBuildWaitingPublish": true}
-  },
   "dependencies": {
-    "service": ["sdk"],
-    "service-image": ["service"]
+    "service": [
+      "sdk"
+    ],
+    "service-image": [
+      {
+        "provider": "service",
+        "keep": true
+      }
+    ]
   }
 }
 ```
 
-Look at how `sdk` and `service` live under `packages/` for npm, while `service-image` lives under `images/` for Docker.
-Write a `feat(sdk)^^: ...` commit to release all three.
+Put `sdk` and `service` under `packages/` with their own `package.json` and `package-lock.json` files.
+The service imports the published SDK and declares it in `package.json`. Both packages inherit
+`isBuildWaitingPublish: true` from `libs`. The service waits for the SDK upload to finish before rewriting
+its dependency range, refreshing its lockfile and running `npm ci`.
 
-The `service` package builds as soon as `sdk` has *built* because the npm space has no waiting flag. The
-`service-image` package waits until `service` is *published* so the image build can pull the published package. You
-declare your intent once per space, and the scheduler works out the rest per run.
+Put the Dockerfile under `images/service-image`. Have it accept the `SERVICE_VERSION` build argument and
+use it to install the exact service version. For example, in a Node-based image:
+
+```dockerfile
+ARG SERVICE_VERSION
+RUN test -n "$SERVICE_VERSION" && npm install --global "@acme/service@$SERVICE_VERSION"
+```
+
+The image waits for the service upload because the service is its provider and inherits the publish gate.
+The kept edge declares an input fetched by the Dockerfile. A `feat(sdk)^^: ...` commit requests releases for all
+three. The npm packages must be visible to the npm clients used by the build and lock scripts.
+
+If you use an npm workspace where the service builds against the local SDK, set
+`isBuildWaitingPublish: false` on `sdk` and use the workspace's shared-lockfile commands. Keep the publish
+gate on `service` for the image build. See
+[build boundaries](./release-integration.md#choose-the-build-boundary).

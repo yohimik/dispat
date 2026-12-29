@@ -3,12 +3,16 @@
 A pnpm release follows the [npm example](./npm.md), with three settings to account for: the shared root lock file,
 `workspace:` dependency ranges, and pnpm's check for a clean Git working tree. This configuration handles all three:
 
+The root `pnpm-workspace.yaml` includes `packages/core` and `packages/app`. The app declares
+`"@acme/core": "workspace:*"` in its `package.json`, and the config declares the corresponding release edge.
+The app builds with the local workspace package, so only its publish stage waits for the provider's upload.
+
 ```json
 {
   "scripts": {
     "pnpm-build": "pnpm install --frozen-lockfile && pnpm run build",
     "pnpm-publish": "pnpm publish --access public --no-git-checks",
-    "pnpm-lock": "pnpm install --lockfile-only"
+    "pnpm-lock": "pnpm install --lockfile-only --no-frozen-lockfile"
   },
   "spaces": {
     "libs": {
@@ -26,6 +30,7 @@ A pnpm release follows the [npm example](./npm.md), with three settings to accou
       }
     }
   },
+  "dependencies": {"app": ["core"]},
   "commit": {
     "enabled": true,
     "include": [
@@ -46,12 +51,13 @@ A pnpm release follows the [npm example](./npm.md), with three settings to accou
   add it to [`commit.include`](../configuration/records.md#commit) to put it in the release commit. Without this line,
   your release commit carries rewritten manifests and a stale lock file. The one-at-a-time
   [`syncLockConcurrency`](../configuration/autoversion.md) default matters here because every package in the workspace
-  regenerates the *same* file.
+  regenerates the *same* file. The lock script disables frozen-lockfile mode so it can write the planned changes in CI.
 - **`--no-git-checks`.** `pnpm publish` refuses to publish from a dirty working tree or an unapproved branch. A dispat
   version stage changes manifests before publication, while dispat creates the release commit afterwards. Pass this
   flag to allow those planned edits. The annotated tag records the release.
 
-Yarn workspaces work the same way. Put `yarn.lock` in `commit.include` and use `yarn npm publish` in the publish slot.
+For a Yarn workspace, use Yarn commands for the lock refresh and build, list `yarn.lock` in `commit.include`,
+and use `yarn npm publish` for publication.
 
 ## Keep publisher trust consistent across release lines
 

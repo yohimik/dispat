@@ -43,6 +43,10 @@ For a project at the repository root, use a standalone package with `path: "."`.
 package folder below the root instead. See
 [single-package layout](./single-package.md).
 
+For packages with internal dependencies, declare them in the [dispat graph](../configuration/dependencies.md).
+If the build or a `syncLock` script fetches a newly released provider from an index, set
+`isBuildWaitingPublish: true` on that provider. Pants can build against local source as shown below.
+
 ## Pants adapter
 
 For two Python distributions, `src/core:dist` and `src/app:dist`, suppose the app imports the core package and each

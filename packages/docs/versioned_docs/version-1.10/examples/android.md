@@ -10,7 +10,7 @@ upload, an artifact repository, or an APK attached to a GitHub release.
 ```json
 {
   "scripts": {
-    "build": "../../gradlew -p . assembleRelease -PversionName=$DISPAT_NEW_VERSION",
+    "build": "../../gradlew -p . bundleRelease -PversionName=$DISPAT_NEW_VERSION",
     "publish": "../../gradlew -p . publishReleaseBundle -PversionName=$DISPAT_NEW_VERSION"
   },
   "spaces": {
@@ -46,8 +46,8 @@ and transitive dependencies inside the release gates, using packed artifacts or 
 dispat does not compare AAR bytecode with Maven metadata. Check production coordinates separately after native release
 records exist; see [artifact testing](./release-integration.md#test-the-distributed-artifact).
 
-Read the project's publication policy before treating an absent coordinate as a failure. Set the provider's
-`isBuildWaitingPublish` only when the consumer really fetches that provider from a registry; local Gradle project
+Read the project's publication policy before treating an absent coordinate as a failure. Declare cross-package dependencies in dispat. If a consumer resolves an AAR from Maven during the release,
+set `isBuildWaitingPublish: true` on the provider and publish that AAR in its publish stage. Local Gradle project
 dependencies can build from the checkout.
 
 ## Inspect every native wrapper for 16 KB alignment

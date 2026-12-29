@@ -80,24 +80,28 @@ For dependency inference, put the pin inside a discovered consumer package, such
       "flow": {"build": "build", "publish": "publish"},
       "autoVersion": {"enabled": true},
       "packages": {
-        "cli": {"manifestNames": ["acme/cli"], "isBuildWaitingPublish": true}
+        "cli": {"manifestNames": ["acme/cli"], "isBuildWaitingPublish": true},
+        "web": {"dependencies": ["cli"]}
       }
     }
   }
 }
 ```
 
-```yaml title="packages/web/.aqua/aqua.yaml"
+```yaml title="packages/web/aqua.yaml"
 packages:
   - name: acme/cli@v1.2.0
 ```
 
-With both folders present, `dispat compute` can propose `web -> cli` from the pin. Review and save that edge before
-releasing. The earlier root-level `aqua/aqua.yaml` can be scanned and edited on its own, but it is outside these
-packages and does not establish a consumer edge for this configuration.
+The example declares the `web` → `cli` edge. [`dispat compute`](../cli/compute.md) can infer it from the consumer's
+pin and the provider's `manifestNames`. The repository-root `aqua/aqua.yaml` belongs to neither package.
 
-Set the provider's waiting flag when the consumer installs the newly published tool from a registry. Leave it out
-when the build uses a local binary or shared build output.
+Configure the consumer's Aqua registry to resolve `acme/cli` and have its build script install from that registry.
+The provider's publish script must make the release tag and the matching download assets and checksums available
+before it succeeds. Publish any registry entry needed to locate those assets in the same stage. With
+`isBuildWaitingPublish: true`, the consumer waits for that stage before rewriting its pin and running Aqua.
+End-of-run release records come too late for this install. A consumer that uses a local binary can build from the
+provider's build output.
 
 ## Verify the installation boundary
 

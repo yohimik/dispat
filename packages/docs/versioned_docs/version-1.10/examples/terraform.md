@@ -19,7 +19,7 @@ This bounded approach fits an existing, known footprint whose resources can all 
 
 ## How the site follows the infrastructure
 
-[`packages/docs/dispat.yaml`](https://github.com/yohimik/dispat/blob/main/packages/docs/dispat.yaml) declares `infra` as a provider of `docs`. The real `infra` package uses the default `isBuildWaitingPublish: false`, so the docs build waits for `tf-plan` to finish and may overlap `tf-apply`. The docs publish always waits for the provider's publish, so deployment cannot begin until the saved Terraform plan applies successfully. A failed apply prevents the dependent site deployment.
+[`packages/docs/dispat.yaml`](https://github.com/yohimik/dispat/blob/main/packages/docs/dispat.yaml) declares `infra` as a provider of `docs`. The real `infra` package uses the default `isBuildWaitingPublish: false`, so the docs build waits for `tf-plan` to finish and may overlap `tf-apply`. The docs publish waits for the infrastructure publish stage to finish. If the apply fails, a docs release triggered only by the infrastructure change is skipped. A docs release with its own change can still deploy.
 
 That is the scheduler rule to choose deliberately:
 

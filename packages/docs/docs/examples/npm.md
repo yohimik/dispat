@@ -6,15 +6,20 @@ release and computes their versions from commits and tags.
 Start with the configuration and release walkthrough below. The later sections cover upload checks, moving from
 Changesets and correcting a note before it ships.
 
+Each folder under `packages/` has its own `package.json` and `package-lock.json`. The basic example assumes
+independent packages. Use the [pnpm example](./pnpm.md) for a shared workspace lockfile.
+
 ```json
 {
   "scripts": {
     "build": "npm ci --silent && npm run build --silent",
-    "publish": "npm publish --access public"
+    "publish": "npm publish --access public",
+    "npm-lock": "npm install --package-lock-only"
   },
   "spaces": {
     "libs": {
       "path": "packages",
+      "autoVersion": {"enabled": true, "syncLock": ["npm-lock"]},
       "flow": {
         "build": "build",
         "publish": "publish"
@@ -55,12 +60,9 @@ logger@0.1.0
 Push the annotated tag to finish the release. This tag is the record that the publish happened, but you can also
 configure dispat to push it for you (see [release records](../configuration/records.md)).
 
-Before using this setup for publication, make the build command write `$DISPAT_NEW_VERSION` into `package.json`.
-dispat computes that value from commits and tags; npm packs the version in the manifest:
-
-```sh
-npm version "$DISPAT_NEW_VERSION" --no-git-tag-version && npm ci && npm run build
-```
+The version stage writes the planned version to `package.json` and refreshes the package's lockfile before
+`npm ci`. If a package installs another package from the registry, declare the dependency in dispat and set
+`isBuildWaitingPublish: true` on the provider. The [npm and Docker example](./mixed.md) shows that setup.
 
 ## Verify uploads and channel updates
 

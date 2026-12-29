@@ -26,6 +26,7 @@ project declares no `PackageId`, state the id under [`manifestNames`](../configu
   "spaces": {
     "src": {
       "path": "src",
+      "isBuildWaitingPublish": true,
       "flow": {"build": "pack", "publish": "push"},
       "autoVersion": {"enabled": true, "range": "exact"}
     }
@@ -35,6 +36,9 @@ project declares no `PackageId`, state the id under [`manifestNames`](../configu
 
 Set `range: exact` in your configuration because NuGet already resolves a bare version as "this or newer". Writing
 `1.3.0` says exactly what you mean and keeps the diff readable.
+
+`dotnet pack` restores the web package's NuGet dependencies. The waiting flag on `src` makes it wait for the
+core upload. The new version must be visible on the web package's configured feed before restore can use it.
 
 ## A release
 
@@ -108,49 +112,25 @@ and before any build:
   "spaces": {
     "src": {
       "path": "src",
+      "isBuildWaitingPublish": true,
       "flow": {"build": "pack", "publish": "push"},
       "autoVersion": {"enabled": true, "range": "exact"}
     }
-  }
+  },
+  "packages": {
+    "web": {"dependencies": ["core"]}
+  },
+  "commit": {"enabled": true, "include": ["Directory.Packages.props"]}
 }
 ```
 
 `DISPAT_WORKSPACE_CORE_VERSION` is the version the `core` package carries at the end of the run: its planned version
 when releasing, and its current version otherwise. Every workspace package has this variable, so write one `--set` per
-package you publish to your own feed. Here is the whole run, with `pack` and `push` standing in for the real commands:
+package you publish to your own feed.
 
-```console
-$ dispat
-12:43:50 INF release started root=.
-12:43:50 INF ● changed baselineFromInitials=true bump=minor channel=stable dueToProviders=[] ownCommits=1 package=core reason=direct space=src version="1.2.0 -> 1.3.0"
-12:43:50 INF ● changed baselineFromInitials=true bump=patch channel=stable dependsOn=["core"] dueToProviders=["core"] ownCommits=0 package=web reason="propagated from core" space=src version="0.4.1 -> 0.4.2"
-12:43:50 INF release plan ready held=0 packages=2 releasing=2
-12:43:50 INF Directory.Packages.props stage=beforeAll
-12:43:50 INF   applied  dependencies  Acme.Core  1.3.0 stage=beforeAll
-12:43:50 INF 1 manifest(s): 1 applied, 0 skipped, 0 missing stage=beforeAll
-12:43:50 INF manifest reconciled manifest=Acme.Core.csproj package=core ranges=0 stage=version version=1.3.0 versionWritten=true
-12:43:50 INF version succeeded package=core stage=version version=1.3.0
-12:43:50 INF build started package=core stage=build version=1.3.0
-12:43:50 INF packing core 1.3.0 package=core stage=build version=1.3.0
-12:43:50 INF build succeeded package=core stage=build version=1.3.0
-12:43:50 INF publish started package=core stage=publish version=1.3.0
-12:43:50 INF pushing core 1.3.0 package=core stage=publish version=1.3.0
-12:43:50 INF manifest reconciled manifest=Acme.Web.csproj package=web ranges=0 stage=version version=0.4.2 versionWritten=true
-12:43:50 INF version succeeded package=web stage=version version=0.4.2
-12:43:50 INF build started package=web stage=build version=0.4.2
-12:43:50 INF packing web 0.4.2 package=web stage=build version=0.4.2
-12:43:50 INF build succeeded package=web stage=build version=0.4.2
-12:43:50 INF published package=core stage=publish tag=core@1.3.0 version=1.3.0
-12:43:50 INF publish started package=web stage=publish version=0.4.2
-12:43:50 INF pushing web 0.4.2 package=web stage=publish version=0.4.2
-12:43:50 INF published package=web stage=publish tag=web@0.4.2 version=0.4.2
-12:43:50 INF summary channel=stable package=core status=published tag=core@1.3.0 took=0.4s version="1.2.0 -> 1.3.0"
-12:43:50 INF summary channel=stable package=web status=published tag=web@0.4.2 took=0.5s version="0.4.1 -> 0.4.2"
-12:43:50 INF done cancelled=0 failed=0 held=0 published=2 skipped=0 took=0.6s unchanged=0
-```
-
-The `web` package starts building while `core` is still publishing. It waits for `core` to finish before its own
-publish. That ordering is the only reason the versions it just wrote resolve.
+The root hook updates `Directory.Packages.props` from the plan. dispat then packs and pushes `core`. The
+`web` version and build stages wait for that push, and restore uses the version in the shared file once it
+is available on the configured feed.
 
 ## Worth knowing
 

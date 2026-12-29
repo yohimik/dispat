@@ -44,6 +44,9 @@ Update its archive URL with a targeted [replace rule](../configuration/autoversi
 preserves the repository, archive syntax and desired revision. Do not expect the scanner to derive this graph edge
 or the dependency writer to rebuild an arbitrary URL.
 
+When a game build downloads an extension archive by Git tag, make the tag available in the extension's
+publish stage and set `isBuildWaitingPublish: true` on the extension provider. See [the build boundary](./release-integration.md#choose-the-build-boundary).
+
 The installable version of an extension may come from a Git tag while `game.project` describes its demo. Decide
 which deliverable dispat is releasing before rewriting the demo’s version. Keep native build, artifact validation
 and store publication in the existing pipeline. See [game development](./game.md), [Steam](./steam.md) and

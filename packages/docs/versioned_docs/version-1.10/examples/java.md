@@ -22,6 +22,7 @@ dispat.json
   "spaces": {
     "libs": {
       "path": "libs",
+      "isBuildWaitingPublish": true,
       "flow": {"build": "verify", "publish": "deploy"},
       "autoVersion": {"enabled": true}
     },
@@ -37,6 +38,10 @@ dispat.json
 dispat writes the new version into each `pom.xml` during the version stage. It does this before `mvn` ever runs, so the
 artifact Maven builds already carries the right coordinates. You do not need a `-Dversion` flag, `versions:set`, or a
 `${revision}` property.
+
+These examples run Maven separately in each package. Configure the service to resolve the library from the
+repository where `mvn deploy` publishes it. The waiting flag on `libs` makes the service wait for that publish
+before its version and build stages.
 
 ## A release
 
@@ -96,25 +101,21 @@ coordinates keep their own colon and need no escaping.
 
 ## If your modules inherit their version from a parent
 
-Many multi-module builds give each module its `<version>` through the parent instead of declaring one. dispat then has
-nothing to write in the module. Put the parent's version in the version stage yourself:
+When the library is itself a Maven reactor, make `libs/core` its root directory. The reactor's root POM owns
+the version, and its modules inherit that version. Add the script below to the main configuration's `scripts`
+object:
 
-```json title="dispat.json (parent-managed versions)"
+```json
 {
-  "scripts": {
-    "set-version": "mvn -B versions:set -DnewVersion=$DISPAT_NEW_VERSION -DprocessAllModules=true -DgenerateBackupPoms=false"
-  },
-  "spaces": {
-    "libs": {
-      "path": "libs",
-      "flow": {"version": "set-version", "build": "verify", "publish": "deploy"}
-    }
-  }
+  "set-version": "mvn -B versions:set -DnewVersion=$DISPAT_NEW_VERSION -DprocessAllModules=true -DgenerateBackupPoms=false"
 }
 ```
 
-You can use a `flow.version` script and `autoVersion` together. The block reconciles what it can parse. The script then
-runs and sees the already-reconciled files.
+Set `spaces.libs.flow.version: set-version` in the same configuration. Keep `libs`'s waiting flag and the existing
+`api -> core` edge. The build and deploy still run from `libs/core`, so the service waits for the reactor's
+deploy before it can verify against its artifacts. If the reactor deploys a different coordinate from the one
+declared by its root POM, set `manifestNames` on `core` to include the coordinate the service consumes and
+check the edge with [`dispat compute`](../cli/compute.md).
 
 ## Worth knowing
 

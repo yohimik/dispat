@@ -96,12 +96,19 @@ that exact text. Normalising the text would cause disagreements with the engine.
 Put both files inside a `Config/` folder so dispat recognises them. A `DefaultEngine.ini` anywhere else acts as
 configuration, not a manifest.
 
+When a project uses a plugin from the checkout, its build can use the provider's local output. If it downloads
+a newly released plugin archive, declare the dependency in dispat and set `isBuildWaitingPublish: true` on the
+plugin provider. Its publish stage must make the archive and any tag used to find it available before the project
+build starts. See [the build boundary](./release-integration.md#choose-the-build-boundary).
+
 ## Plugins have no versions, and that is fine
 
 An Unreal descriptor names a plugin and stops there:
 
 ```json
-"Plugins": [{ "Name": "AcmeNet", "Enabled": true }]
+{
+  "Plugins": [{ "Name": "AcmeNet", "Enabled": true }]
+}
 ```
 
 The descriptor lacks version text because the engine resolves a plugin by name against the project and the engine

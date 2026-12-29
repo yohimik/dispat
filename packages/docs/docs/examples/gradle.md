@@ -27,6 +27,7 @@ dispat.json
   "spaces": {
     "libs": {
       "path": "libs",
+      "isBuildWaitingPublish": true,
       "flow": {"publish": "publish-lib"},
       "autoVersion": {
         "enabled": true,
@@ -43,19 +44,17 @@ dispat.json
     }
   },
   "packages": {
-    "core": {"manifestNames": ["com.acme:core"]}
-  }
+    "core": {"manifestNames": ["com.acme:core"]},
+    "app": {"dependencies": ["core"]}
+  },
+  "commit": {"enabled": true, "include": ["gradle/libs.versions.toml"]}
 }
 ```
 
-Package scripts start in `libs/core` or `apps/app`. Each command moves to the repository root to run its Gradle
-wrapper and selects the intended module explicitly. The `beforeAll` hook already runs at the root.
-
-Run [`dispat compute`](../cli/compute.md) and review the `app -> core` dependency before releasing. If the app resolves
-`core` from a Maven repository, also set `isBuildWaitingPublish: true` on the `libs` space so the app waits for the new
-coordinate to be published. A local project dependency can build against the checkout instead.
-
-Three settings connect the Gradle files to the release plan:
+Package scripts start in `libs/core` or `apps/app` and move to the repository root to use the Gradle wrapper.
+The app declares a dependency on `core` and resolves the catalog coordinate through the Maven repository
+configured for `:libs:core:publish`. The waiting flag on `libs` makes the app wait for that publication.
+For a local Gradle project dependency, leave the flag false and build against the checkout.
 
 **`manifestNames`.** Set this to connect your package folder to its Gradle coordinate. A Gradle build script declares
 dependencies as coordinates like `com.acme:core`, but your package sits in a folder called `core`. Stating the
@@ -69,34 +68,15 @@ writer does not handle. The literal replacement updates it using `{previous}` an
 
 ## A release
 
-```console
-$ git commit -m "feat(core)^: coroutine-friendly api"
-$ dispat
-12:46:52 INF release started root=.
-12:46:52 INF ● changed baselineFromInitials=true bump=minor channel=stable dueToProviders=[] ownCommits=1 package=core reason=direct space=libs version="1.2.0 -> 1.3.0"
-12:46:52 INF ● changed baselineFromInitials=true bump=patch channel=stable dependsOn=["core"] dueToProviders=["core"] ownCommits=0 package=app reason="propagated from core" space=apps version="0.4.1 -> 0.4.2"
-12:46:52 INF release plan ready held=0 packages=2 releasing=2
-12:46:52 INF gradle/libs.versions.toml stage=beforeAll
-12:46:52 INF   applied  dependencies  com.acme:core  1.3.0 stage=beforeAll
-12:46:52 INF 1 manifest(s): 1 applied, 0 skipped, 0 missing stage=beforeAll
-12:46:52 INF file reconciled file=build.gradle.kts occurrences=1 package=core stage=version version=1.3.0
-12:46:52 INF version succeeded package=core stage=version version=1.3.0
-12:46:52 INF publish started package=core stage=publish version=1.3.0
-12:46:52 INF cd ../.. && ./gradlew :libs:core:publish -Pversion=1.3.0 package=core stage=publish version=1.3.0
-12:46:52 INF manifest reconciled manifest=build.gradle.kts package=app ranges=1 stage=version version=0.4.2 versionWritten=true
-12:46:52 INF version succeeded package=app stage=version version=0.4.2
-12:46:52 INF build started package=app stage=build version=0.4.2
-12:46:52 INF build succeeded package=app stage=build version=0.4.2
-12:46:52 INF published package=core stage=publish tag=core@1.3.0 version=1.3.0
-12:46:52 INF published package=app stage=publish tag=app@0.4.2 version=0.4.2
-12:46:52 INF done cancelled=0 failed=0 held=0 published=2 skipped=0 took=0.5s unchanged=0
+```sh
+git commit -m "feat(core)^: coroutine-friendly api"
+dispat status
+dispat release
 ```
 
-Look at `ranges=1` in the output for the app. This shows the coordinate in its `dependencies { }` block moving to
-`com.acme:core:1.3.0`. The `file reconciled` log on the library means the `replace` rule wrote `version = "1.3.0"` into
-its build script.
-
-The catalog belongs to the repository rather than to any one package. It moves once during the `beforeAll` stage.
+The `beforeAll` hook pins the catalog to the planned library version. dispat then versions and publishes
+`core` before the app's version and build stages. The app can assemble once the new coordinate is visible in
+its configured repository. For example, with `core` moving to `1.3.0`, the catalog becomes:
 
 ```toml
 [versions]
