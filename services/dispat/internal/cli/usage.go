@@ -426,7 +426,7 @@ command composes the whole fleet as it is now.`,
 			"verify-deployment compares the runtime code of the marketplace, stake vault, jury, escrow, reputation and settlement library with this build, their immutables and wiring with each other, the vault's jury pin and the treasury, names each check and exits 1 on a mismatch (staking is refused on such a deployment); " +
 			"pool [jobId] [--reward <amount>] measures the juror pool; case <action> <jobId> runs one step of a bonded job or its case: status, challenge [digest], escalate, finalize, expire, draw, " +
 			"claim-seat, seat, vote [digest|no-inputs], rule, appeal, close, resolve, or next for whichever permissionless step is due. " +
-			"vote commits a digest while commits are open and reveals the journaled vote after. Every step is refused with its reason before anything is signed.\n\n" +
+			"vote commits a digest while commits are open and reveals the journaled vote after. If preflight finds that the contract would refuse the step, the command gives the reason without signing a transaction or spending gas for that step. The invocation may still recover an earlier transaction.\n\n" +
 			"--network <name> uses that entry of miner.sonic.networks instead of miner.sonic.network, for example to serve a testnet.",
 		flags: []string{"reward", config.NetworkFlag},
 	},
