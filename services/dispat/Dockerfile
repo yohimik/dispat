@@ -288,6 +288,7 @@ COPY tests/integration /src/tests/integration
 COPY tools /src/tools
 COPY packages/cli/dispat.yaml /src/packages/cli/dispat.yaml
 COPY packages/docs/dispat.yaml /src/packages/docs/dispat.yaml
+COPY tests/experiments/dispat.yaml /src/tests/experiments/dispat.yaml
 COPY packages/docs/demo/fixtures /src/packages/docs/demo/fixtures
 # go.work.sum beside go.work: without ./tools the workspace's sums are the
 # modules' go.sum files and this one, and a sum missing from all of them sends
@@ -359,6 +360,7 @@ RUN apk add --no-cache git && git --version
 COPY tests/integration /src/tests/integration
 COPY packages/cli/dispat.yaml /src/packages/cli/dispat.yaml
 COPY packages/docs/dispat.yaml /src/packages/docs/dispat.yaml
+COPY tests/experiments/dispat.yaml /src/tests/experiments/dispat.yaml
 
 # The suite resolves the pkg/* modules through a workspace, exactly as the
 # checkout does: the pins in tests/integration/go.mod are only as fresh as the

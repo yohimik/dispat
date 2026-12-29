@@ -174,6 +174,7 @@ COPY --from=src-production --chown=gopher:gopher /src/services/dispat ./services
 COPY --chown=gopher:gopher tests/integration ./tests/integration
 COPY --chown=gopher:gopher packages/cli/dispat.yaml ./packages/cli/dispat.yaml
 COPY --chown=gopher:gopher packages/docs/dispat.yaml ./packages/docs/dispat.yaml
+COPY --chown=gopher:gopher tests/experiments/dispat.yaml ./tests/experiments/dispat.yaml
 COPY --chown=gopher:gopher packages/docs/demo/fixtures ./packages/docs/demo/fixtures
 COPY --chown=gopher:gopher services/dispat/Dockerfile ./services/dispat/Dockerfile
 
