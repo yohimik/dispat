@@ -70,18 +70,26 @@ func newWorkerClaimAheadFixture(t *testing.T) *workerClaimAheadFixture {
 		return ChoreographyReceipt{}, errors.New(claimAheadTestLostAnswer)
 	}
 	for _, task := range []string{claimAheadTestRunning, "other:build"} {
+		taskBinding := binding
+		if task != claimAheadTestRunning {
+			// Its running command certifies the second token but is not a
+			// predecessor of work in this run.
+			taskBinding.Run += "-other"
+		}
 		lease, ok, err := base.worker.NodeSlots.TryReserve(t.Context(),
-			handoverTestIntentFor(binding, base.worker.Node, task, 1))
+			handoverTestIntentFor(taskBinding, base.worker.Node, task, 1))
 		require.NoError(t, err)
 		require.True(t, ok)
 		base.worker.slots <- struct{}{}
+		branch := FormatChoreographyTaskBranch(taskBinding.Run, task)
+		running := &claimedTask{assignment: Assignment{Header: Header{Run: taskBinding.Run,
+			Generation: taskBinding.Generation, Task: task, Attempt: 1, Branch: branch}},
+			tip: ChainTip{Branch: branch}, claimed: strings.Repeat("9", 40),
+			slotLease: lease, commandEnd: make(chan struct{})}
+		running.reportPhase(KindBuild, true)
+		t.Cleanup(base.worker.registerClaim(running))
 		if task == claimAheadTestRunning {
-			fixture.running = &claimedTask{assignment: Assignment{Header: Header{Run: binding.Run,
-				Generation: binding.Generation, Task: task, Attempt: 1,
-				Branch: FormatChoreographyTaskBranch(binding.Run, task)}},
-				tip: ChainTip{Branch: FormatChoreographyTaskBranch(binding.Run, task)}, claimed: strings.Repeat("9", 40),
-				slotLease: lease, commandEnd: make(chan struct{})}
-			t.Cleanup(base.worker.registerClaim(fixture.running))
+			fixture.running = running
 		}
 	}
 	return fixture
