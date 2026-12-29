@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
@@ -39,11 +40,6 @@ const (
 	// a seat) may be at most a quarter of the dependable tickets: a hostile share of the seated pool then stays
 	// at or below 1/5, under the 0.34 break-even of a false challenge at 70 % honest turnout.
 	positionedShareDenominator = 4
-	// dependableBondAge is how old bond must be at a job's creation to count as dependable. Three days exceed the
-	// longest challenge window (72 h), so no bond placed after a job was disclosed is dependable for a job created
-	// within its window; with the 21-day unbonding, bond positioned for one job is held at least 24 days. Longer
-	// ages slow new jurors; three days keep a new juror dependable well inside one unbonding period.
-	dependableBondAge = 72 * time.Hour
 	// Values: dependable tickets, the aged block, the other tickets, the largest wallet, the seat lock, voted and
 	// seated seats of past juries.
 	shallowPoolFormat = "the juror pool for this job holds %d dependable seat-equivalents outside its parties (bonded since block %d, at its creation and now) and %d more that are not, the largest wallet %d, at a %s seat lock; past juries had %d of %d seated seats reveal a vote (seats, not tickets claimed): a bonded job needs 64 dependable, the rest at most a quarter of them, no wallet above a tenth and 9/10 of seats voting (allowShallowPool lowers only the 64, to 32)"
@@ -57,6 +53,10 @@ const (
 
 // announcedOffer decodes an announced offer and accepts it only when it hashes to the job's recipe.
 func announcedOffer(location string, job marketapi.JobView) (Work, error) {
+	return announcedOfferFor(location, job, legacyMiningTiming.Job)
+}
+
+func announcedOfferFor(location string, job marketapi.JobView, timing chainprofile.JobTiming) (Work, error) {
 	encoded, ok := strings.CutPrefix(location, offerLocationPrefix)
 	if !ok {
 		return Work{}, errors.New(invalidOfferError)
@@ -70,7 +70,7 @@ func announcedOffer(location string, job marketapi.JobView) (Work, error) {
 		return Work{}, errors.New(invalidOfferError)
 	}
 	work.JobID = job.ID
-	spec, err := jobSpec(work)
+	spec, err := jobSpecFor(work, timing)
 	if err != nil || wireDigest(spec.Recipe) != job.Recipe || wireDigest(spec.Policy) != job.Policy {
 		return Work{}, errors.New(invalidOfferError)
 	}
@@ -184,12 +184,16 @@ func (market *marketplace) Advance(ctx context.Context, id string) (string, erro
 // seedStep names what DispatJury.draw does now: past the round's seed deadline it lapses the round, past the
 // hash horizon it reschedules the seed block, after the seed block it records the seed; before, nothing is due.
 func seedStep(head, now uint64, r marketapi.RoundView) string {
+	return seedStepWithin(head, now, r, legacyMiningTiming.SeedLookupBlocks)
+}
+
+func seedStepWithin(head, now uint64, r marketapi.RoundView, lookupBlocks uint64) string {
 	switch {
 	case now >= r.SeedDeadline:
 		return seedLapseStep
 	case head <= r.DrawBlock:
 		return nothingDueStep
-	case head-r.DrawBlock >= legacyProfile.Seed.LookupBlocks:
+	case head-r.DrawBlock >= lookupBlocks:
 		return seedRescheduleStep
 	}
 	return seedDrawStep
@@ -210,7 +214,7 @@ func (market *marketplace) advanceCase(ctx context.Context, hash string, now uin
 		if err != nil {
 			return "", err
 		}
-		step := seedStep(head, now, r)
+		step := seedStepWithin(head, now, r, market.MiningTiming().SeedLookupBlocks)
 		if step == nothingDueStep {
 			return step, nil
 		}
@@ -400,7 +404,7 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 	} else if frozenTime, err = client.BlockTime(ctx, created); err != nil {
 		return PoolReport{}, err
 	}
-	if report.AgedBlock, err = client.BlockAt(ctx, frozenTime-min(frozenTime, uint64(dependableBondAge/time.Second)), report.FrozenBlock-1); err != nil {
+	if report.AgedBlock, err = client.BlockAt(ctx, frozenTime-min(frozenTime, uint64(market.MiningTiming().Job.DependableBondAge/time.Second)), report.FrozenBlock-1); err != nil {
 		return PoolReport{}, err
 	}
 	for wallet, live := range bonds {

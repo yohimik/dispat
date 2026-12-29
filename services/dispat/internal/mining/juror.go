@@ -30,10 +30,6 @@ const (
 )
 
 const (
-	// A first scan, and an input search, look this many blocks back.
-	dutyLookbackBlocks = 4096
-	// A juror whose re-execution keeps failing votes NO_INPUTS this long before its commit window closes.
-	jurorCommitMargin = 10 * time.Minute
 	// DispatJury.JUROR_LOCK_MULTIPLE: a seat locks this many fees.
 	jurorLockMultiple      = 11
 	missingInputsError     = "no announced offer for this bonded job hashes to its recipe"
@@ -227,7 +223,7 @@ func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacit
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(paced(dutyInterval)):
+		case <-time.After(paced(d.market.MiningTiming().DutyInterval)):
 		}
 	}
 }
@@ -475,7 +471,8 @@ func (d *duty) serveJury(ctx context.Context) error {
 	}
 	from := state.Next
 	if from == 0 || from > head+1 {
-		from = max(head, dutyLookbackBlocks) - dutyLookbackBlocks
+		lookback := d.market.MiningTiming().DutyLookbackBlocks
+		from = head - min(head, lookback)
 	}
 	if from <= head {
 		seeded, err := client.SeededCases(ctx, from, head)
@@ -667,7 +664,7 @@ func (market *marketplace) isAppealBarred(current marketapi.CaseView, wallet str
 func (d *duty) fits(current marketapi.CaseView, r marketapi.RoundView, job marketapi.JobView, now uint64) bool {
 	commitEnd := r.ClaimEnd + current.VotingSeconds
 	start := max(now, r.ClaimEnd) + uint64(d.work.backlog()/time.Second)
-	return start+job.TimeoutSeconds+uint64(jurorCommitMargin/time.Second) <= commitEnd
+	return start+job.TimeoutSeconds+uint64(d.market.MiningTiming().Job.JurorCommitMargin/time.Second) <= commitEnd
 }
 
 // verdictFor is the digest a seated juror commits, once its re-execution beside the loop finished. It reports
@@ -680,7 +677,7 @@ func (d *duty) verdictFor(ctx context.Context, id string, job marketapi.JobView,
 	if done && err == nil {
 		return digest, true, nil
 	}
-	if now+uint64(jurorCommitMargin/time.Second) > r.CommitEnd {
+	if now+uint64(d.market.MiningTiming().Job.JurorCommitMargin/time.Second) > r.CommitEnd {
 		d.work.forget(id)
 		if errors.Is(err, errMissingInputs) || !exists {
 			log.Warn().Msg("no announced offer hashes to the recipe, voting NO_INPUTS")
@@ -700,7 +697,7 @@ func (d *duty) verdictFor(ctx context.Context, id string, job marketapi.JobView,
 	if err != nil {
 		return [32]byte{}, false, err
 	}
-	deadline := time.Unix(int64(r.CommitEnd), 0).Add(-jurorCommitMargin)
+	deadline := time.Unix(int64(r.CommitEnd), 0).Add(-d.market.MiningTiming().Job.JurorCommitMargin)
 	d.work.start(ctx, key, deadline, time.Duration(job.TimeoutSeconds)*time.Second, func(ctx context.Context) ([32]byte, error) {
 		return d.decide(ctx, job, first, head, log)
 	})
@@ -711,7 +708,7 @@ func (d *duty) verdictFor(ctx context.Context, id string, job marketapi.JobView,
 // commits; with no such offer it returns errMissingInputs.
 func (d *duty) verdict(ctx context.Context, job marketapi.JobView, r marketapi.RoundView, head uint64, log zerolog.Logger) ([32]byte, error) {
 	// Announcements come with the challenge or the escalation, a few blocks before the first seed block, or later.
-	from := max(r.DrawBlock, dutyLookbackBlocks) - dutyLookbackBlocks
+	from := r.DrawBlock - min(r.DrawBlock, d.market.MiningTiming().DutyLookbackBlocks)
 	locations, err := d.market.client.Announcements(ctx, job.ID, from, head)
 	if err != nil {
 		return [32]byte{}, err
@@ -721,7 +718,7 @@ func (d *duty) verdict(ctx context.Context, job marketapi.JobView, r marketapi.R
 		if strings.HasPrefix(locations[i], sourceLocationPrefix) {
 			continue
 		}
-		work, err := announcedOffer(locations[i], job)
+		work, err := announcedOfferFor(locations[i], job, d.market.MiningTiming().Job)
 		if err != nil {
 			log.Debug().Err(err).Msg("ignored an announced offer")
 			continue

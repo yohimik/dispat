@@ -11,23 +11,18 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 )
 
 // The marketplace refuses bonded jobs outside these bounds: MINIMUM_STAKE_MULTIPLE, MAXIMUM_STAKE_MULTIPLE,
 // MINIMUM_CHALLENGE_SECONDS and MAXIMUM_CHALLENGE_SECONDS.
 const (
-	minimumStakeMultiple    = 3
-	maximumStakeMultiple    = 19
-	defaultStakeMultiple    = 9
-	minimumDisclosureWindow = 10 * time.Minute
-	maximumDisclosureWindow = 24 * time.Hour
-	minimumChallengeWindow  = time.Hour
-	maximumChallengeWindow  = 72 * time.Hour
+	minimumStakeMultiple = 3
+	maximumStakeMultiple = 19
+	defaultStakeMultiple = 9
 	// The payout, and so the delivery, waits for the window: the shortest one keeps runs short.
-	defaultChallengeWindow = time.Hour
 	// A committed miner of a bonded job has this long to disclose once admission closes; a network failure past
 	// it costs stake, so it is longer than the pinned minute (DispatMarketplace allows 10 minutes to 1 day).
-	bondedDisclosureWindow      = 15 * time.Minute
 	defaultChallengeProbability = 0.2
 	stakeMultipleError          = "bonded.stakeMultiple must be between 3 and 19"
 	trioStakeMultipleError      = "bonded.stakeMultiple must be at least 5 for a three-miner quorum (verification.requiredMatches 3): a lower lock cannot pay a silent committer's charge"
@@ -87,7 +82,11 @@ func CheckBondedMode() error {
 // probability q the client re-executes, and the quorum loses stakeMultiple times its share when caught, so
 // cheating is unprofitable only while q > 1/(1+stakeMultiple).
 func ParseBonded(cfg *models.BondedConfig) (Bonded, error) {
-	b := Bonded{StakeMultiple: defaultStakeMultiple, ChallengeWindow: defaultChallengeWindow}
+	return parseBonded(cfg, legacyMiningTiming.Job)
+}
+
+func parseBonded(cfg *models.BondedConfig, timing chainprofile.JobTiming) (Bonded, error) {
+	b := Bonded{StakeMultiple: defaultStakeMultiple, ChallengeWindow: timing.DefaultChallengeWindow}
 	if cfg == nil {
 		cfg = &models.BondedConfig{}
 	}
@@ -99,7 +98,7 @@ func ParseBonded(cfg *models.BondedConfig) (Bonded, error) {
 	}
 	if cfg.ChallengeWindow != "" {
 		window, err := models.ParseTaskDuration(cfg.ChallengeWindow)
-		if err != nil || window < minimumChallengeWindow || window > maximumChallengeWindow {
+		if err != nil || window < timing.MinimumChallengeWindow || window > timing.MaximumChallengeWindow {
 			return b, errors.New(challengeWindowError)
 		}
 		b.ChallengeWindow = window

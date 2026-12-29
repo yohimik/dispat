@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
@@ -52,6 +53,10 @@ type marketplace struct {
 	// allowShallowPool offers or accepts bonded jobs whatever the juror pool; log reports that risk.
 	allowShallowPool bool
 	log              zerolog.Logger
+}
+
+func (market *marketplace) MiningTiming() chainprofile.MiningTiming {
+	return miningTimingOf(market.client)
 }
 
 func (market *marketplace) Close() { market.client.Close() }
@@ -145,13 +150,6 @@ func checkJournal(ctx context.Context, network models.SonicConfig, log zerolog.L
 	return factory.CheckJournal(ctx, networkConnection(network, ""), log)
 }
 
-func networkConnection(config models.SonicConfig, limit string) marketapi.Connection {
-	return marketapi.Connection{
-		ChainID: config.ChainID, Marketplace: config.Marketplace, RPCEnv: config.RPCEnv,
-		SignerEnv: config.SignerEnv, GasLimit: limit,
-	}
-}
-
 func connect(ctx context.Context, factory marketapi.Factoryx, cfg models.SonicConfig, limit string, log zerolog.Logger) (marketapi.Runtimex, error) {
 	if factory == nil {
 		return nil, errors.New(chainPolicyError)
@@ -160,8 +158,12 @@ func connect(ctx context.Context, factory marketapi.Factoryx, cfg models.SonicCo
 }
 
 func jobSpec(work Work) (marketapi.JobCommitment, error) {
+	return jobSpecFor(work, legacyMiningTiming.Job)
+}
+
+func jobSpecFor(work Work, timing chainprofile.JobTiming) (marketapi.JobCommitment, error) {
 	terms := work.Terms
-	if time.Duration(terms.TimeoutSeconds)*time.Second > maximumJobTimeout {
+	if time.Duration(terms.TimeoutSeconds)*time.Second > timing.MaximumTimeout {
 		return marketapi.JobCommitment{}, errors.New(jobBoundsError)
 	}
 	if work.ID == "" || work.Run == "" || work.Task == "" || work.Index < 0 || work.Index >= work.Count || int64(work.Index) > math.MaxUint32 || work.Attempt < 1 || work.Attempt > maxJobAttempts || work.ExpiresAt <= 0 || terms.TimeoutSeconds <= 0 || terms.MinimumReputation < 0 || terms.MinimumReputation > maximumReputationPoints || terms.Matches < 1 || terms.Matches > terms.MaximumMiners || terms.MaximumMiners > 3 || terms.Matches == 1 && terms.MaximumMiners != 1 {
@@ -173,8 +175,8 @@ func jobSpec(work Work) (marketapi.JobCommitment, error) {
 	}
 	window := time.Duration(terms.ChallengeWindowSeconds) * time.Second
 	disclosure := time.Duration(terms.DisclosureWindowSeconds) * time.Second
-	if terms.IsBonded && (gross.Cmp(minimumBondedReward) < 0 || disclosure < minimumDisclosureWindow || disclosure > maximumDisclosureWindow || terms.Matches < 2 || terms.MaximumMiners != terms.Matches || terms.MinimumReputation != 0 ||
-		terms.StakeMultiple < minimumStakeMultiple || terms.StakeMultiple > maximumStakeMultiple || window < minimumChallengeWindow || window > maximumChallengeWindow) ||
+	if terms.IsBonded && (gross.Cmp(minimumBondedReward) < 0 || disclosure < timing.MinimumDisclosureWindow || disclosure > timing.MaximumDisclosureWindow || terms.Matches < 2 || terms.MaximumMiners != terms.Matches || terms.MinimumReputation != 0 ||
+		terms.StakeMultiple < minimumStakeMultiple || terms.StakeMultiple > maximumStakeMultiple || window < timing.MinimumChallengeWindow || window > timing.MaximumChallengeWindow) ||
 		!terms.IsBonded && (terms.StakeMultiple != 0 || terms.ChallengeWindowSeconds != 0 || terms.DisclosureWindowSeconds != 0) {
 		return marketapi.JobCommitment{}, errors.New(invalidWorkError)
 	}
@@ -197,11 +199,11 @@ func jobSpec(work Work) (marketapi.JobCommitment, error) {
 }
 
 func (market *marketplace) Open(ctx context.Context, work Work) (string, error) {
-	spec, err := jobSpec(work)
+	spec, err := jobSpecFor(work, market.MiningTiming().Job)
 	if err != nil {
 		return "", err
 	}
-	if time.Until(time.Unix(work.ExpiresAt, 0)) > maximumJobLifetime {
+	if time.Until(time.Unix(work.ExpiresAt, 0)) > market.MiningTiming().Job.MaximumLifetime {
 		return "", errors.New(jobBoundsError)
 	}
 	if spec.Bonded {
@@ -243,7 +245,7 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 	if err := checkJobID(work.JobID); err != nil {
 		return Offer{}, "", err
 	}
-	spec, err := jobSpec(work)
+	spec, err := jobSpecFor(work, market.MiningTiming().Job)
 	if err != nil {
 		return Offer{}, "", err
 	}

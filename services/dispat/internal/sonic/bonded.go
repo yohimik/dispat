@@ -877,7 +877,7 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 	if err := c.bonded(ctx); err != nil {
 		return nil, err
 	}
-	path, err := c.journalPath(c.stake.Hex() + ".pool")
+	path, err := c.journalPath(c.scanCursorName(c.stake.Hex(), ".pool"))
 	if err != nil {
 		return nil, err
 	}
@@ -915,7 +915,7 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 		bonds[event.Account.Hex()] = event.Bond
 		return nil
 	}
-	confirmed := confirmedBlock(head)
+	confirmed := c.confirmedBlock(head)
 	var recent []ethereumLog
 	err = c.scanLogs(ctx, logScan{address: c.stake, topics: [][]common.Hash{{bonded}}, from: pool.Next, to: head,
 		isWanted: func(topic common.Hash) bool { return topic == bonded },
@@ -951,7 +951,9 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 
 // confirmedBlock is the last block a journaled scan keeps its place after. Later blocks are read again on every
 // scan: an endpoint behind a load balancer may serve their events late, and a reorganisation may replace them.
-func confirmedBlock(head uint64) uint64 { return head - min(head, scanConfirmationBlocks) }
+func (c *Client) confirmedBlock(head uint64) uint64 {
+	return head - min(head, c.miningTiming().ScanConfirmations)
+}
 
 // CreatedBlock is the block a job was created in: every round of its case counts bonds as they stood before it.
 func (c *Client) CreatedBlock(ctx context.Context, id [32]byte) (uint64, error) {
@@ -998,8 +1000,6 @@ func (c *Client) Balance(ctx context.Context) (*big.Int, error) {
 const (
 	// participationRounds is how many of the latest seated jury rounds the participation measure keeps.
 	participationRounds = 64
-	// scanConfirmationBlocks is how far behind the head the journaled juror pool and turnout cursors stay.
-	scanConfirmationBlocks = 64
 )
 
 // RoundTurnout is one seated jury round: its seats and how many of them revealed a vote. Before RevealEnd the
@@ -1026,7 +1026,7 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 	if err := c.bonded(ctx); err != nil {
 		return nil, err
 	}
-	path, err := c.journalPath(c.jury.Hex() + ".turnout")
+	path, err := c.journalPath(c.scanCursorName(c.jury.Hex(), ".turnout"))
 	if err != nil {
 		return nil, err
 	}
@@ -1069,7 +1069,7 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 		}
 		return nil
 	}
-	confirmed := confirmedBlock(head)
+	confirmed := c.confirmedBlock(head)
 	var recent []ethereumLog
 	err = c.scanLogs(ctx, logScan{address: c.jury, topics: [][]common.Hash{{drawn, revealed}}, from: cursor.Next, to: head,
 		isWanted: func(topic common.Hash) bool { return topic == drawn || topic == revealed },

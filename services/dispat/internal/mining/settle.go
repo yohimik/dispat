@@ -7,20 +7,10 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 )
 
 const (
-	// settlementFallbackDelay is how long a miner leaves an acceptable quorum to the job's client, counted from the
-	// first time this process found it acceptable. The client reads the job every pollInterval and its acceptance
-	// confirms within seconds on Sonic, so this leaves it many attempts; it stays far below the deadline buffer and
-	// the delivery window, so a miner whose client is gone is still paid well inside the job.
-	settlementFallbackDelay = 30 * time.Second
-	// settlementRankStep is how much longer each further matching miner waits than the one before it: long enough
-	// for that miner's acceptance to confirm, so the next one reads the job paid and sends nothing.
-	settlementRankStep = 15 * time.Second
-	// settlementExpiryMargin is how long before the job's expiry every miner settles whatever its rank: the contract
-	// accepts only before the expiry, and one transaction needs this long to land.
-	settlementExpiryMargin = 20 * time.Second
 	// lastSettlementRank is the rank of the last of DispatVerification.MAXIMUM_ASSIGNMENTS matching miners: a miner
 	// that cannot read its rank waits as long as that one.
 	lastSettlementRank        = 2
@@ -45,9 +35,13 @@ var settlementFallbackOverride string
 
 // settlementDelays are the fallback delay and the rank step to wait instead of the constants.
 func settlementDelays() (delay, step time.Duration) {
+	return settlementDelaysFor(legacyMiningTiming.Job)
+}
+
+func settlementDelaysFor(timing chainprofile.JobTiming) (delay, step time.Duration) {
 	shorter, err := time.ParseDuration(settlementFallbackOverride)
-	if err != nil || shorter <= 0 || shorter >= settlementFallbackDelay {
-		return settlementFallbackDelay, settlementRankStep
+	if err != nil || shorter <= 0 || shorter >= timing.FallbackDelay {
+		return timing.FallbackDelay, timing.FallbackRankStep
 	}
 	return shorter, shorter / 2
 }
@@ -64,9 +58,13 @@ type SettlementRank struct {
 // fallback delay and one rank step per miner ahead of it, and near the expiry whatever its rank. Both times are on
 // this process's clock.
 func fallbackAt(seen time.Time, rank int, expiresAt time.Time) (at time.Time, isNearExpiry bool) {
-	delay, step := settlementDelays()
+	return fallbackAtFor(seen, rank, expiresAt, legacyMiningTiming.Job)
+}
+
+func fallbackAtFor(seen time.Time, rank int, expiresAt time.Time, timing chainprofile.JobTiming) (at time.Time, isNearExpiry bool) {
+	delay, step := settlementDelaysFor(timing)
 	at = seen.Add(delay + time.Duration(rank)*step)
-	latest := expiresAt.Add(-settlementExpiryMargin)
+	latest := expiresAt.Add(-timing.ExpiryMargin)
 	if at.After(latest) {
 		return latest, true
 	}
@@ -133,7 +131,7 @@ func (s *fallbackSettler) settle(ctx context.Context) error {
 			// stale read any more, so the operator is told once why this miner does not settle.
 			s.rank = nil
 			event := s.log.Debug()
-			if last, _ := fallbackAt(s.seen, lastSettlementRank, expiry); !now.Before(last) && !s.isUnlistedAnnounced {
+			if last, _ := fallbackAtFor(s.seen, lastSettlementRank, expiry, miningTimingOf(s.chain).Job); !now.Before(last) && !s.isUnlistedAnnounced {
 				s.isUnlistedAnnounced = true
 				event = s.log.Info()
 			}
@@ -142,7 +140,7 @@ func (s *fallbackSettler) settle(ctx context.Context) error {
 		}
 		rank, matching = s.rank.Rank, s.rank.Matching
 	}
-	at, isNearExpiry := fallbackAt(s.seen, rank, expiry)
+	at, isNearExpiry := fallbackAtFor(s.seen, rank, expiry, miningTimingOf(s.chain).Job)
 	if now.Before(at) {
 		if !at.Equal(s.deferredUntil) {
 			s.deferredUntil = at

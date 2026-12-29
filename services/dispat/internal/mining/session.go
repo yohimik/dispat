@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"golang.org/x/sync/errgroup"
@@ -75,6 +76,9 @@ type Session struct {
 	admission                time.Duration
 	timeout, limit, attempts int
 	slots                    *semaphore.Weighted
+	timingOnce               sync.Once
+	plannedTiming            chainprofile.MiningTiming
+	timingErr                error
 	once                     sync.Once
 	key                      ed25519.PrivateKey
 	chain                    Chainx
@@ -157,6 +161,13 @@ func (s *Session) Execute(ctx context.Context, t Task) error {
 		s.key, s.initErr = signingKey(s.cfg.IdentityKeyEnv)
 		if s.initErr == nil && s.cfg.Sonic != nil {
 			s.chain, s.initErr = OpenChain(ctx, s.cfg, s.log, s.factory)
+			if s.initErr == nil {
+				s.initErr = s.checkPostingTiming()
+				if s.initErr != nil {
+					s.chain.Close()
+					s.chain = nil
+				}
+			}
 		}
 		if recoverer, ok := s.chain.(openedRecoverx); ok {
 			recoverer.RecoverOpened(ctx, s.log)
@@ -358,6 +369,10 @@ func (s *Session) terms(rule models.Mining, pool models.MinerPool, count int) (O
 }
 
 func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, pool models.MinerPool, count int) (Offer, error) {
+	timing, err := s.postingTiming(cfg)
+	if err != nil {
+		return Offer{}, err
+	}
 	t := Offer{IsPrivate: cfg.Visibility != publicVisibility || pool.Visibility == privateVisibility, Matches: 1, MaximumMiners: 1, MinimumReputation: 1, TimeoutSeconds: s.timeout, Reward: zeroReward}
 	if v := s.cfg.Verification; v != nil {
 		t.Matches, t.MaximumMiners = v.RequiredMatches, v.MaximumMiners
@@ -400,7 +415,7 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		if err := CheckBondedMode(); err != nil {
 			return t, err
 		}
-		bonded, err := ParseBonded(cfg.Bonded)
+		bonded, err := parseBonded(cfg.Bonded, timing.Job)
 		if err != nil {
 			return t, err
 		}
@@ -412,7 +427,7 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		}
 		t.IsBonded, t.StakeMultiple, t.MinimumReputation = true, bonded.StakeMultiple, 0
 		t.ChallengeWindowSeconds = int(bonded.ChallengeWindow / time.Second)
-		t.DisclosureWindowSeconds = int(bondedDisclosureWindow / time.Second)
+		t.DisclosureWindowSeconds = int(timing.Job.DefaultDisclosureWindow / time.Second)
 	}
 	if gross.Sign() > 0 {
 		if s.cfg.Rewards == nil {
@@ -452,8 +467,8 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	if s.isRelease && !t.IsPrivate && t.Matches < minimumReleaseMatches {
 		return t, errors.New(unverifiedReleaseError)
 	}
-	lifetime := t.lifetime(s.admission)
-	if s.cfg.Sonic != nil && (time.Duration(t.TimeoutSeconds)*time.Second > maximumJobTimeout || lifetime > maximumJobLifetime) {
+	lifetime := t.lifetimeFor(s.admission, timing.Job)
+	if s.cfg.Sonic != nil && (time.Duration(t.TimeoutSeconds)*time.Second > timing.Job.MaximumTimeout || lifetime > timing.Job.MaximumLifetime) {
 		return t, errors.New(jobBoundsError)
 	}
 	return t, nil

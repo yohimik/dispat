@@ -270,14 +270,15 @@ type JurorReport struct {
 }
 
 // Juror reports the signer's juror position for a reward. Open cases are read from the seeds of the latest
-// dutyLookbackBlocks blocks and from the journaled votes.
+// blocks allowed by the selected profile and from the journaled votes.
 func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 	client := d.market.client
 	stake, err := client.StakeStatus(ctx, "")
 	if err != nil {
 		return JurorReport{}, err
 	}
-	report := JurorReport{Stake: stake, SeatLockWei: seatLock(gross), ScannedBlocks: dutyLookbackBlocks}
+	lookback := d.market.MiningTiming().DutyLookbackBlocks
+	report := JurorReport{Stake: stake, SeatLockWei: seatLock(gross), ScannedBlocks: lookback}
 	if tickets := new(big.Int).Div(stake.JurorBondWei, report.SeatLockWei); tickets.IsUint64() {
 		report.Tickets = tickets.Uint64()
 	}
@@ -285,7 +286,7 @@ func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 	if err != nil {
 		return JurorReport{}, err
 	}
-	seeded, err := client.SeededCases(ctx, max(head, dutyLookbackBlocks)-dutyLookbackBlocks, head)
+	seeded, err := client.SeededCases(ctx, head-min(head, lookback), head)
 	if err != nil {
 		return JurorReport{}, err
 	}
@@ -382,12 +383,16 @@ func (d *Desk) Case(ctx context.Context, id string) (CaseReport, error) {
 			return CaseReport{}, err
 		}
 	}
-	report.Next = report.due(unixNow())
+	report.Next = report.dueWithSeedLookup(unixNow(), d.market.MiningTiming().SeedLookupBlocks)
 	return report, nil
 }
 
 // due names the permissionless step the chain accepts at the given time, as Advance would send it.
 func (r CaseReport) due(at uint64) string {
+	return r.dueWithSeedLookup(at, legacyMiningTiming.SeedLookupBlocks)
+}
+
+func (r CaseReport) dueWithSeedLookup(at, lookupBlocks uint64) string {
 	switch r.Job.Status {
 	case jobStatusOpen:
 		if at >= r.Job.ExpiresAt {
@@ -398,15 +403,15 @@ func (r CaseReport) due(at uint64) string {
 			return "finalize"
 		}
 	case jobStatusDisputed:
-		return r.dueInCase(at)
+		return r.dueInCase(at, lookupBlocks)
 	}
 	return nothingDueStep
 }
 
-func (r CaseReport) dueInCase(at uint64) string {
+func (r CaseReport) dueInCase(at, lookupBlocks uint64) string {
 	switch r.Case.Phase {
 	case marketapi.CaseSeeding:
-		if step := seedStep(r.Head, at, r.Round); step != nothingDueStep {
+		if step := seedStepWithin(r.Head, at, r.Round, lookupBlocks); step != nothingDueStep {
 			return step
 		}
 	case marketapi.CaseClaiming:
@@ -550,7 +555,7 @@ func (d *Desk) Draw(ctx context.Context, id string) (string, error) {
 	if err := requirePhase(r, marketapi.CaseSeeding); err != nil {
 		return "", err
 	}
-	if seedStep(r.Head, unixNow(), r.Round) == nothingDueStep {
+	if seedStepWithin(r.Head, unixNow(), r.Round, d.market.MiningTiming().SeedLookupBlocks) == nothingDueStep {
 		return "", fmt.Errorf(seedBlockFormat, r.Round.DrawBlock, r.Head)
 	}
 	return d.market.client.Draw(d.market.budget(ctx, r.Job), r.hash())

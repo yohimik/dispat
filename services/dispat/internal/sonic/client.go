@@ -24,6 +24,7 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/rs/zerolog"
 
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
 
@@ -63,6 +64,7 @@ type Account struct {
 }
 
 type Client struct {
+	timing                     chainprofile.MiningTiming
 	cfg                        Config
 	rpc                        *ethclient.Client
 	chainID                    *big.Int

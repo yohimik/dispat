@@ -38,7 +38,7 @@ func ServeClientDuty(ctx context.Context, cfg *models.MarketplaceConfig, log zer
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(paced(dutyInterval)):
+		case <-time.After(paced(market.MiningTiming().DutyInterval)):
 		}
 	}
 }

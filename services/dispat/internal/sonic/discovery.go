@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	initialRangeBlocks     = 2048
 	logPageBlocks          = 256
 	maximumRecentJobs      = 128
 	discoveryTimeout       = 2 * time.Minute
@@ -90,8 +89,9 @@ func (c *Client) loadCursor(ctx context.Context, path string, head uint64) (even
 		return eventCursor{}, 0, err
 	}
 	from := c.cfg.FirstBlock
-	if from == 0 && head >= initialRangeBlocks {
-		from = head - initialRangeBlocks + 1
+	lookback := c.miningTiming().DiscoveryLookbackBlocks
+	if from == 0 && head >= lookback {
+		from = head - lookback + 1
 	}
 	return eventCursor{}, from, nil
 }

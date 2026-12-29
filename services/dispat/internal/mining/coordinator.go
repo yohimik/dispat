@@ -82,7 +82,7 @@ type round struct {
 	// sample decides whether a bonded payout is re-executed; reexecute runs it. Both are nil for pinned jobs.
 	sample    func() bool
 	reexecute func(context.Context, Work) ([32]byte, error)
-	// finalPollInterval overrides bondedPollInterval in tests.
+	// finalPollInterval overrides the profile's bonded poll in tests.
 	finalPollInterval time.Duration
 	// firstSeen is when this node first saw each Git-only outcome, by ref name and commit.
 	firstSeen map[outcomeRef]time.Time
@@ -110,7 +110,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 	r.secret = secret
 	r.job.Recipient = *public
 	t := r.job.Terms
-	r.job.ExpiresAt = time.Now().Add(t.lifetime(admission)).Unix()
+	r.job.ExpiresAt = time.Now().Add(t.lifetimeFor(admission, miningTimingOf(r.chain).Job)).Unix()
 	r.delivery = ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(r.job.ExpiresAt, 0))
 	defer cancel()
@@ -487,7 +487,7 @@ func (r *round) admit(ctx context.Context, count int) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(miningTimingOf(r.chain).PollInterval):
 		}
 	}
 }
@@ -581,7 +581,7 @@ func (r *round) awaitOutcome(ctx context.Context, a assignment, into *[]byte) er
 		}
 		select {
 		case <-wait.Done():
-		case <-time.After(pollInterval):
+		case <-time.After(miningTimingOf(r.chain).PollInterval):
 		}
 	}
 }
@@ -696,7 +696,7 @@ func (r *round) finalPoll() time.Duration {
 	if r.finalPollInterval != 0 {
 		return r.finalPollInterval
 	}
-	return paced(bondedPollInterval)
+	return paced(miningTimingOf(r.chain).BondedPollInterval)
 }
 
 // awaitFinal finalizes an unchallenged bonded payout once its window has passed; anyone may, so a miner can be
@@ -816,7 +816,7 @@ func (r *round) escalate(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return failure
-		case <-time.After(pollInterval):
+		case <-time.After(miningTimingOf(r.chain).PollInterval):
 		}
 	}
 }
@@ -851,7 +851,7 @@ func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(miningTimingOf(r.chain).PollInterval):
 		}
 	}
 }
@@ -918,7 +918,7 @@ func (r *round) collectPaid(ctx context.Context, hash [32]byte) (outcome, error)
 		select {
 		case <-wait.Done():
 			return outcome{}, r.undelivered(ctx, invalid, pending)
-		case <-time.After(pollInterval):
+		case <-time.After(miningTimingOf(r.chain).PollInterval):
 		}
 	}
 	return outcome{}, r.undelivered(ctx, invalid, pending)
@@ -999,7 +999,7 @@ func (s *Session) partition(ctx context.Context, job Work) (outcome, error) {
 	log := s.log.With().Str("run", job.Run).Str("task", job.Task).Int("partition", job.Index).Int("attempt", job.Attempt).Logger()
 	r := round{factory: s.factory, mailbox: m, chain: s.chain, job: job, log: log, keys: s.cfg.MinerKeys}
 	if job.Terms.IsBonded {
-		bonded, err := ParseBonded(s.cfg.Bonded)
+		bonded, err := parseBonded(s.cfg.Bonded, miningTimingOf(s.chain).Job)
 		if err != nil {
 			return empty, err
 		}

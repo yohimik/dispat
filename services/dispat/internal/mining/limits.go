@@ -5,16 +5,13 @@ package mining
 
 import (
 	"math/big"
-	"time"
 
 	"github.com/yohimik/dispat/pkg/models"
 )
 
 // The marketplace contract refuses longer jobs: MAXIMUM_TIMEOUT_SECONDS and MAXIMUM_LIFETIME_SECONDS.
 const (
-	maximumJobTimeout  = 24 * time.Hour
-	maximumJobLifetime = 7 * 24 * time.Hour
-	jobBoundsError     = "Sonic job timeout must be at most one day and its expiry at most seven days ahead"
+	jobBoundsError = "Sonic job timeout must be at most one day and its expiry at most seven days ahead"
 )
 
 // Job states as the Sonic marketplace reports them.

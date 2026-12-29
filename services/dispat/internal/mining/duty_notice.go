@@ -11,8 +11,6 @@ import (
 )
 
 const (
-	// appealWindow is DispatJury.APPEAL_SECONDS: an appeal may follow a first-round ruling for a day after its reveals.
-	appealWindow = 24 * time.Hour
 	// Values: the job, the time the duty runs to at least, the job.
 	openCaseDutyFormat = "bonded job %s has an open jury case: keep `dispat marketplace duty` running from this project with the same signer until at least %s, and then until `dispat marketplace case status %s` shows the job final: it records the seed, appeals a ruling that upholds what this project challenged and collects what the case returns"
 	// Values: the job, the end of its challenge window, the job.
@@ -82,16 +80,20 @@ func (market *marketplace) pendingDuty(ctx context.Context, job marketapi.JobVie
 	if err != nil {
 		return pendingDuty{}, err
 	}
-	return pendingDuty{Job: job.ID, Until: caseDutyEnd(current, round), HasCase: true}, nil
+	return pendingDuty{Job: job.ID, Until: caseDutyEndWithAppeal(current, round, market.MiningTiming().AppealWindow), HasCase: true}, nil
 }
 
 // caseDutyEnd is the latest deadline the case holds now: the round's seed deadline, a day after the challenge or
 // appeal that opened it, its reveal end and, after a first round's reveals, the appeal window. Later rounds can
 // move it on; the warning says so.
 func caseDutyEnd(current marketapi.CaseView, round marketapi.RoundView) uint64 {
+	return caseDutyEndWithAppeal(current, round, legacyMiningTiming.AppealWindow)
+}
+
+func caseDutyEndWithAppeal(current marketapi.CaseView, round marketapi.RoundView, appeal time.Duration) uint64 {
 	end := max(round.SeedDeadline, round.RevealEnd, current.AppealEnd)
 	if current.Round == 0 && round.RevealEnd != 0 {
-		end = max(end, round.RevealEnd+uint64(appealWindow/time.Second))
+		end = max(end, round.RevealEnd+uint64(appeal/time.Second))
 	}
 	return end
 }

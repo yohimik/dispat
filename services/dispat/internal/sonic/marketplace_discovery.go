@@ -106,22 +106,22 @@ type marketplaceDiscoveryRPCx interface {
 }
 
 type marketplaceDiscovery struct {
-	deployment     marketplace.DeploymentRef
-	asset          marketplace.AssetRef
-	market, escrow common.Address
-	firstBlock     uint64
-	chainID        *big.Int
-	jobs           *bindings.Marketplace
-	rpc            marketplaceDiscoveryRPCx
-	call           func(context.Context, any, string, ...any) error
-	ancestry       marketplaceDiscoveryAncestry
+	deployment           marketplace.DeploymentRef
+	asset                marketplace.AssetRef
+	market, escrow       common.Address
+	firstBlock, lookback uint64
+	chainID              *big.Int
+	jobs                 *bindings.Marketplace
+	rpc                  marketplaceDiscoveryRPCx
+	call                 func(context.Context, any, string, ...any) error
+	ancestry             marketplaceDiscoveryAncestry
 }
 
 var _ marketplace.Discoveryx = (*marketplaceDiscovery)(nil)
 
 func newMarketplaceDiscovery(client *Client, deployment marketplace.DeploymentRef, asset marketplace.AssetRef) *marketplaceDiscovery {
 	return &marketplaceDiscovery{deployment: deployment, asset: asset, market: client.market, escrow: client.escrow,
-		firstBlock: client.cfg.FirstBlock, chainID: client.chainID, jobs: client.jobs, rpc: client.rpc, call: client.rpc.Client().CallContext}
+		firstBlock: client.cfg.FirstBlock, lookback: client.miningTiming().DiscoveryLookbackBlocks, chainID: client.chainID, jobs: client.jobs, rpc: client.rpc, call: client.rpc.Client().CallContext}
 }
 
 type marketplaceDiscoveryPage struct {
@@ -238,8 +238,12 @@ func (discovery *marketplaceDiscovery) openPage(ctx context.Context, request mar
 	}
 	firstBlock := discovery.firstBlock
 	height := anchor.Number.Uint64()
-	if height >= initialRangeBlocks {
-		firstBlock = max(firstBlock, height-initialRangeBlocks+1)
+	lookback := discovery.lookback
+	if lookback == 0 {
+		lookback = legacyMiningTiming.DiscoveryLookbackBlocks
+	}
+	if height >= lookback {
+		firstBlock = max(firstBlock, height-lookback+1)
 	}
 	return marketplaceDiscoveryPage{anchor: anchor, firstBlock: firstBlock, cursor: request.After, kind: kind, limit: request.Limit}, nil
 }

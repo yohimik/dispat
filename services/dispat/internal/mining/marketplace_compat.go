@@ -18,11 +18,10 @@ var noInputsDigest = [32]byte{
 	0xad, 0xae, 0x81, 0x8b, 0x4c, 0x92, 0x38, 0x0f, 0x7d, 0x82, 0x28, 0xa9, 0xa0, 0xb0, 0x6c, 0x90,
 }
 
-var (
-	legacyProfile      = chainprofile.LegacySonic()
-	dutyInterval       = legacyProfile.Timing.DutyInterval
-	bondedPollInterval = legacyProfile.Timing.BondedPollInterval
-)
+var legacyProfile = chainprofile.LegacySonic()
+
+// Git-only polling retains the released default independently of the selected chain.
+var pollInterval = legacyProfile.Timing.PollInterval
 
 var legacyRewardTerms = marketapi.RewardTerms{
 	CommissionBasisPoints: legacyProfile.Economics.CommissionBPS,

@@ -5,15 +5,15 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"strings"
 	"time"
+
+	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
 const (
-	// acceptanceWindow is DispatMarketplace.ACCEPTANCE_SECONDS: after the disclosure window, the time left to pay.
-	acceptanceWindow = time.Minute
 	// jobIDPrefix starts a job ID as the chain client writes it.
 	jobIDPrefix = "0x"
 	// Values: the offer's job ID.
@@ -43,10 +43,14 @@ type Offer struct {
 // bonded job also keeps its disclosure and acceptance windows after the last execution, which the marketplace
 // refuses to cut short, so its lifetime covers them.
 func (t Offer) lifetime(admission time.Duration) time.Duration {
+	return t.lifetimeFor(admission, legacyMiningTiming.Job)
+}
+
+func (t Offer) lifetimeFor(admission time.Duration, timing chainprofile.JobTiming) time.Duration {
 	rounds := time.Duration(1 + t.MaximumMiners - t.Matches)
-	lifetime := rounds*(time.Duration(t.TimeoutSeconds)*time.Second+admission) + deadlineBuffer
+	lifetime := rounds*(time.Duration(t.TimeoutSeconds)*time.Second+admission) + timing.DeadlineBuffer
 	if t.IsBonded {
-		lifetime += time.Duration(t.DisclosureWindowSeconds)*time.Second + acceptanceWindow
+		lifetime += time.Duration(t.DisclosureWindowSeconds)*time.Second + timing.AcceptanceWindow
 	}
 	return lifetime
 }

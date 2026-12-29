@@ -38,7 +38,6 @@ const (
 )
 
 const (
-	pollInterval          = 2 * time.Second
 	defaultCPU            = 100
 	defaultMemoryBytes    = 1 << 30
 	defaultProcesses      = 128
@@ -48,11 +47,6 @@ const (
 	invalidSourceError    = "miner requires an explicit Git project URL and a pinned Docker workload"
 	// An offer carries the first node's own platform, so a miner serves only first nodes of its architecture.
 	foreignPlatformFormat = "offer is for %s and this miner executes only %s: an offer carries its first node's platform"
-	// The contract needs two minutes after the last commit deadline for disclosure and acceptance; the rest is
-	// slack for the open transaction, the offer push and the last confirmation.
-	deadlineBuffer = 5 * time.Minute
-	// A miner stops its command early enough to send the commit transaction before the on-chain deadline.
-	commitMargin = 30 * time.Second
 	// A paid miner keeps settling and delivering for this long after the job's expiry.
 	deliveryGrace           = 10 * time.Minute
 	claimInfix              = "/claim/"
@@ -431,7 +425,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		if err != nil {
 			return err
 		}
-		deadline = min(deadline, confirmed) - int64(commitMargin/time.Second)
+		deadline = min(deadline, confirmed) - int64(miningTimingOf(chain).Job.CommitMargin/time.Second)
 	}
 	if deadline <= time.Now().Unix() {
 		return errors.New(expiredAssignmentError)
@@ -573,7 +567,7 @@ type paidDelivery struct {
 	log        zerolog.Logger
 	// settling tells this process's duty sweep that the job's settlement is driven here; nil in tests.
 	settling *settlingJobs
-	// poll is pollInterval, and now time.Now, outside tests. The delivery's deadline is on the real clock: a test's
+	// poll uses the chain profile, and now time.Now, outside tests. The delivery's deadline is on the real clock: a test's
 	// clock starts from it.
 	poll time.Duration
 	now  func() time.Time
@@ -589,7 +583,7 @@ func (d paidDelivery) deliver(ctx context.Context) error {
 	}
 	poll := d.poll
 	if poll == 0 {
-		poll = pollInterval
+		poll = miningTimingOf(d.chain).PollInterval
 	}
 	for {
 		status, paid, err := d.chain.Settlement(ctx, d.job.JobID)
@@ -637,7 +631,7 @@ func awaitCommitments(ctx context.Context, chain Chainx, job Work) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(miningTimingOf(chain).PollInterval):
 		}
 	}
 }
@@ -651,7 +645,7 @@ func awaitDisclosure(ctx context.Context, chain Chainx, id string) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(miningTimingOf(chain).PollInterval):
 		}
 	}
 }

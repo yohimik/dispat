@@ -21,6 +21,8 @@ type Asset struct {
 
 type Timing struct {
 	PollInterval, DutyInterval, BondedPollInterval time.Duration
+	ReceiptPollInterval                            time.Duration
+	DutyLookbackBlocks, DiscoveryLookbackBlocks    uint64
 	// MinBlockInterval and MaxBlockInterval bound a healthy head for the timing proof.
 	MinBlockInterval, MaxBlockInterval time.Duration
 	// ScanConfirmations is the journal replay depth, separate from finality evidence.
@@ -62,6 +64,7 @@ type Profile struct {
 	Timing                 Timing
 	Seed                   Seed
 	Economics              Economics
+	JobTiming              JobTiming
 }
 
 // LegacySonic supplies the existing native Sonic display units, economics and client cadence. A user's old
@@ -72,12 +75,14 @@ func LegacySonic() Profile {
 		PaymentAsset: Asset{ID: "native", Symbol: "S", Decimals: 18},
 		Timing: Timing{
 			PollInterval: 2 * time.Second, DutyInterval: 30 * time.Second, BondedPollInterval: 30 * time.Second,
-			ScanConfirmations: 64,
+			ReceiptPollInterval: time.Second, ScanConfirmations: 64,
+			DutyLookbackBlocks: 4096, DiscoveryLookbackBlocks: LegacyDiscoveryLookbackBlocks,
 		},
 		Seed: Seed{
 			Source: "blockhash", DelayBlocks: 5, LookupBlocks: 256, Deadline: 24 * time.Hour,
 			ClaimWindow: time.Hour, CommitWindow: 25 * time.Hour, RevealWindow: time.Hour, AppealWindow: 24 * time.Hour,
 		},
+		JobTiming: legacyJobTiming(),
 		Economics: Economics{
 			CommissionBPS: 3500, JurorFeeBPS: 500,
 			MinimumGross: "32", MinimumNet: "20", MinimumBondedGross: "2000000000000000000",
@@ -121,7 +126,7 @@ func identifier(value string) bool {
 
 func (t Timing) validate() error {
 	if t.MinBlockInterval <= 0 || t.MaxBlockInterval < t.MinBlockInterval ||
-		t.PollInterval <= 0 || t.DutyInterval <= 0 || t.BondedPollInterval <= 0 ||
+		t.PollInterval <= 0 || t.DutyInterval <= 0 || t.BondedPollInterval <= 0 || t.ReceiptPollInterval < 0 ||
 		t.ScanConfirmations == 0 || t.FinalityBound <= 0 {
 		return fmt.Errorf("invalid chain timing, confirmation depth or finality bound")
 	}

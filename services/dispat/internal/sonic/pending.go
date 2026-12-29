@@ -35,23 +35,21 @@ const (
 	// baseFeeHeadroomMultiplier is how many base fees a dynamic-fee replacement allows for, as go-ethereum's binding
 	// does for a first signing.
 	baseFeeHeadroomMultiplier = 2
-	// receiptPollInterval is how often a send reads the receipts of its journaled transactions while it waits.
-	receiptPollInterval      = time.Second
-	pendingTransactionFormat = "%w: %s"
-	droppedTransactionError  = "Sonic transaction dropped during recovery"
-	droppedTransactionFormat = "%w: transaction %s at nonce %d can never be mined because another transaction used its nonce. Read the chain and decide again"
-	unverifiedDropFormat     = "%w: the endpoint reports that nonce %d was used but could not verify whether the earlier transaction took effect (%s). Check the chain before retrying"
-	endpointUnavailableError = "Sonic transaction not signed: the endpoint gave no answer while it was prepared"
-	pendingRecordReadError   = "Sonic journal cannot read its replaced transactions: %w"
-	pendingCheckMessage      = "Checked the pending Sonic transaction"
-	pendingDecisionMessage   = "Decided on the pending Sonic transaction"
-	droppedRecordMessage     = "Dropped a journaled Sonic transaction after its nonce was used"
-	replacedRecordMessage    = "Replaced an under-priced Sonic transaction at the same nonce"
-	supersededRecordMessage  = "Signed this operation at the nonce of a journaled Sonic transaction the node no longer holds"
-	unaffordableMessage      = "An under-priced Sonic transaction cannot be outbid within the gas limits; it waits"
-	orphanReplacedMessage    = "Removed a replaced Sonic transaction whose pending journal is gone"
-	forgottenSettledMessage  = "Dropped a settled Sonic transaction: a later transaction on its job was mined"
-	resentRecordMessage      = "Sent the journaled Sonic transaction again: the node no longer holds it"
+	pendingTransactionFormat  = "%w: %s"
+	droppedTransactionError   = "Sonic transaction dropped during recovery"
+	droppedTransactionFormat  = "%w: transaction %s at nonce %d can never be mined because another transaction used its nonce. Read the chain and decide again"
+	unverifiedDropFormat      = "%w: the endpoint reports that nonce %d was used but could not verify whether the earlier transaction took effect (%s). Check the chain before retrying"
+	endpointUnavailableError  = "Sonic transaction not signed: the endpoint gave no answer while it was prepared"
+	pendingRecordReadError    = "Sonic journal cannot read its replaced transactions: %w"
+	pendingCheckMessage       = "Checked the pending Sonic transaction"
+	pendingDecisionMessage    = "Decided on the pending Sonic transaction"
+	droppedRecordMessage      = "Dropped a journaled Sonic transaction after its nonce was used"
+	replacedRecordMessage     = "Replaced an under-priced Sonic transaction at the same nonce"
+	supersededRecordMessage   = "Signed this operation at the nonce of a journaled Sonic transaction the node no longer holds"
+	unaffordableMessage       = "An under-priced Sonic transaction cannot be outbid within the gas limits; it waits"
+	orphanReplacedMessage     = "Removed a replaced Sonic transaction whose pending journal is gone"
+	forgottenSettledMessage   = "Dropped a settled Sonic transaction: a later transaction on its job was mined"
+	resentRecordMessage       = "Sent the journaled Sonic transaction again: the node no longer holds it"
 )
 
 // ErrPendingTransaction is another operation's transaction of this signer that may still be mined: nothing was
@@ -451,7 +449,7 @@ func (c *Client) recoverPending(ctx context.Context, record *pendingRecord, send
 
 // awaitPending waits for a receipt of any of the record's transactions until the send's deadline.
 func (c *Client) awaitPending(ctx context.Context, record *pendingRecord, p payment, settled []settledRecord) pendingOutcome {
-	ticker := time.NewTicker(receiptPollInterval)
+	ticker := time.NewTicker(c.miningTiming().ReceiptPollInterval)
 	defer ticker.Stop()
 	for {
 		for _, j := range record.all() {
