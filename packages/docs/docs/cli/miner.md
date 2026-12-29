@@ -92,8 +92,9 @@ when that capacity is exhausted.
 
 ## Bonded job steps
 
-`dispat miner case <action> <jobId>` takes one step of a bonded job or of its case. Each step first reads the job and
-refuses, with the reason, a step the contract would refuse, so a refusal costs no gas.
+`dispat miner case <action> <jobId>` takes one step of a bonded job or of its case. The command reads the job
+and gives the reason when it refuses a step the contract would refuse. It signs no transaction and spends no
+gas for that step. The same invocation may still recover an earlier transaction.
 
 | Action | What it does |
 | --- | --- |
