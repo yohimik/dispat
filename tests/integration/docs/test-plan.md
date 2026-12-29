@@ -110,7 +110,7 @@ integration suite itself.
    not disturb a second run covering the same repository. `cancel_workspace_test.go` covers the phase before any of
    that: composing an inherited workspace can wait a few seconds for the live pin of a source the enclosing release is
    recording, and that wait answers the interrupt rather than its own bound.
-9. **The script frames** (`hooks_test.go`): every stage sits inside a frame of hooks, and the frames nest: nine
+9. **The script frames** (`hooks_test.go`, `artifact_environment_test.go`): every stage sits inside a frame of hooks, and the frames nest: nine
    per-package hooks around the version, build and publish stages, the announce frame after a publish, the
    `flow.onFail` / `flow.onSkip` outcome scripts, the once-per-space login gate, and the run-level bracket around the
    whole thing. What these prove is *authority* rather than mere ordering: a hook before the point of no return may
@@ -840,6 +840,7 @@ plausible release instead of an error, so dispat tracks them together in one sui
 | `TestHooksOnFailAndOnSkipOutcomeScripts`              | When a prepublication gate fails, `flow.onFail` runs for the failed package with `DISPAT_FAILED_STAGE` and `DISPAT_ERROR`, `flow.onSkip` runs for blocked consumers with `DISPAT_BLOCKED_BY`, and published packages trigger neither. An `onFail` sequence continues even if its initial command fails. |
 | `TestHooksRevertOnFailAppliesAfterBeforeAllOnSkip` | When a consumer's beforeAll hook modifies its folder and the provider beforePublish gate fails after it, dispat rolls back the skipped consumer directory. A marker the hook writes, and the failing gate waits for, makes that order a fact the test asserts. |
 | `TestHooksScriptOutputsCarryAcrossStagesAndHooks`     | Environment variables export across stages and hooks: a `beforeBuild` *hook* export passes to build and publish stages, build exports pass to publish with `DISPAT_OUTPUTS` preserving order, and `onFail` receives the hook export **and** exports from the failed build. |
+| `TestArtifactEnvironmentTwinNamesReachShellDockerAndPlacedTasks` | OS scripts, the Docker CLI environment and a placed worker build write both spellings through one file. Publication reads every matching value, source and index under both families. |
 | `TestHooksRunLevelHooks`                              | Run-level hooks execute in order from the monorepo root against a real remote. The `postAll` hook inspects run outcomes and workspaces, while quiet runs skip commit and push hooks because those phases never execute. |
 | `TestHooksRunLevelHooksAreTheReleasesOwn` | Running `dispat commit --tag --push` creates commits, tags, and pushes without triggering run-level hooks, while `dispat release` executes all seven hooks once. Run hooks attach to the release lifecycle, whereas step commands are directly invoked by external flows. |
 | `TestHooksFailingBeforeAllStopsTheReleaseBeforeAnyPackagePublishes` | A failing `run.beforeAll` gate refuses a release of a provider and its consumer with exit 1 and the "beforeAll hook failed, refusing to release" error before anything is built, published or tagged; with the gate passing both release. |

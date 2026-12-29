@@ -149,7 +149,7 @@ type OutputFault struct {
 
 // Error is the sentence a reader is owed: what happened, and which rule.
 func (f *OutputFault) Error() string {
-	return fmt.Sprintf("execution: the build output set was refused (%s)", f.Reason)
+	return fmt.Sprintf("execution: the build artifact set was refused (%s)", f.Reason)
 }
 
 // refuseOutputs is the one place a fault is built, so that every refusal in
@@ -328,7 +328,7 @@ func writeOutputTree(ctx context.Context, request CaptureRequest, present []stri
 		plumbing := gitx.NewPlumbing(request.Git)
 		empty := plumbing.MakeTree(ctx, nil)
 		if err := plumbing.Err(); err != nil {
-			return "", fmt.Errorf("execution: capturing the outputs of %s: %w", request.Dir, err)
+			return "", fmt.Errorf("execution: capturing the artifacts of %s: %w", request.Dir, err)
 		}
 		return empty, nil
 	}
@@ -360,7 +360,7 @@ func writeOutputTree(ctx context.Context, request CaptureRequest, present []stri
 		tree = plumbing.ResolveSubtree(ctx, repositoryTree, request.PackagePath)
 	}
 	if err := plumbing.Err(); err != nil {
-		return "", fmt.Errorf("execution: capturing the build outputs of %s: %w", request.Dir, err)
+		return "", fmt.Errorf("execution: capturing the build artifacts of %s: %w", request.Dir, err)
 	}
 	return tree, nil
 }

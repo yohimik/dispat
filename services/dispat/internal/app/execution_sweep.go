@@ -277,7 +277,7 @@ func (a *App) finishSweepDispatch(ctx context.Context, coordinator *execution.Co
 	if ctx.Err() == nil {
 		mergeErr = coordinator.MergeSweepOutputs(ctx)
 		if mergeErr != nil {
-			a.logError("run outputs could not be merged", mergeErr)
+			a.logError("run artifacts could not be merged", mergeErr)
 		}
 	} else {
 		logbridge.FromZerolog(a.log).Warn("run outputs not merged: the sweep was interrupted",

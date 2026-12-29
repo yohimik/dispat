@@ -137,6 +137,12 @@ awk 'BEGIN { for (name in ENVIRON) if (name ~ /^DISPAT_/) printf "%s=%s%c", name
 	}
 	for _, environment := range []map[string]string{minerEnv, jurorEnv} {
 		delete(environment, "DISPAT_ASSIGNMENT_ID")
+		require.Contains(t, environment, "DISPAT_ARTIFACT")
+		require.Equal(t, environment["DISPAT_OUTPUT"], environment["DISPAT_ARTIFACT"])
+		require.Contains(t, environment, "DISPAT_ARTIFACTS")
+		require.Equal(t, environment["DISPAT_OUTPUTS"], environment["DISPAT_ARTIFACTS"])
+		delete(environment, "DISPAT_ARTIFACT")
+		delete(environment, "DISPAT_ARTIFACTS")
 		delete(environment, "DISPAT_OUTPUT")
 		require.Equal(t, expected, environment)
 	}

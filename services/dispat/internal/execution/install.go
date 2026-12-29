@@ -439,16 +439,16 @@ func stageOneFile(request InstallRequest, reader *gitx.ObjectReader, entry Manif
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("execution: preparing the folder of a staged build output: %w", err)
+		return fmt.Errorf("execution: preparing the folder of a staged build artifact: %w", err)
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, resolveEntryMode(entry.Mode))
 	if err != nil {
-		return fmt.Errorf("execution: writing a staged build output: %w", err)
+		return fmt.Errorf("execution: writing a staged build artifact: %w", err)
 	}
 	hash := sha256.New()
 	_, readErr := reader.ReadBlob(oid, io.MultiWriter(file, hash), entry.Size)
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("execution: closing a staged build output: %w", err)
+		return fmt.Errorf("execution: closing a staged build artifact: %w", err)
 	}
 	if readErr != nil {
 		return describeReadFailure(readErr)
@@ -470,10 +470,10 @@ func stageSymlinks(request InstallRequest) error {
 			return err
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return fmt.Errorf("execution: preparing the folder of a staged build output: %w", err)
+			return fmt.Errorf("execution: preparing the folder of a staged build artifact: %w", err)
 		}
 		if err := os.Symlink(filepath.FromSlash(entry.Target), path); err != nil {
-			return fmt.Errorf("execution: writing a staged build output link: %w", err)
+			return fmt.Errorf("execution: writing a staged build artifact link: %w", err)
 		}
 	}
 	return nil
@@ -625,7 +625,7 @@ func replaceOneRoot(request InstallRequest, root string) (replacedOutput, error)
 	if err := request.move(staged, destination); err != nil {
 		restoreRootAside(request, destination, aside)
 		return replacedOutput{}, &stagedRenameError{
-			err: fmt.Errorf("execution: installing the build output root %s: %w", root, err)}
+			err: fmt.Errorf("execution: installing the build artifact root %s: %w", root, err)}
 	}
 	return replacedOutput{destination: destination, aside: aside}, nil
 }
@@ -689,7 +689,7 @@ func moveRootAside(request InstallRequest, destination string) (string, error) {
 	}
 	aside := formatAsidePath(destination)
 	if err := request.move(destination, aside); err != nil {
-		return "", fmt.Errorf("execution: moving the previous build output root aside: %w", err)
+		return "", fmt.Errorf("execution: moving the previous build artifact root aside: %w", err)
 	}
 	return aside, nil
 }
@@ -756,7 +756,7 @@ func mergeStagedEntries(ctx context.Context, request InstallRequest) error {
 		return err
 	}
 	if outputLog := executionLogger(request.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
-		outputLog.Debug("outputs merged",
+		outputLog.Debug("artifacts merged",
 			logger.Str("package", request.Manifest.Package),
 			logger.Int("files", request.Manifest.Files),
 			logger.Int64("bytes", request.Manifest.Bytes))

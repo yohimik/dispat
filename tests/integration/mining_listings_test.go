@@ -181,6 +181,12 @@ func requireMiningListingsRunnerEnv(t *testing.T, local, mined map[string]string
 	for _, environment := range []map[string]string{local, mined} {
 		require.Contains(t, environment, "DISPAT_OUTPUTS")
 		require.Empty(t, environment["DISPAT_OUTPUTS"], "no inherited outputs")
+		require.Contains(t, environment, "DISPAT_ARTIFACT")
+		require.Equal(t, environment["DISPAT_OUTPUT"], environment["DISPAT_ARTIFACT"])
+		require.Contains(t, environment, "DISPAT_ARTIFACTS")
+		require.Equal(t, environment["DISPAT_OUTPUTS"], environment["DISPAT_ARTIFACTS"])
+		delete(environment, "DISPAT_ARTIFACT")
+		delete(environment, "DISPAT_ARTIFACTS")
 		delete(environment, "DISPAT_OUTPUT")
 		delete(environment, "DISPAT_OUTPUTS")
 		delete(environment, "DISPAT_INTERNAL_RUNTIME_IMAGE")

@@ -240,7 +240,7 @@ func (a *App) readExport(targets []string) stepExport {
 	// wins over the inherited variable. Winning means replacing: the two
 	// spellings of one export must not concatenate into a doubled attachment
 	// list, and the surviving list is deduplicated for the same reason.
-	if path := os.Getenv(release.OutputEnvVar); path != "" {
+	if path := release.ArtifactFileFromEnv(); path != "" {
 		if data, err := os.ReadFile(path); err == nil {
 			for _, line := range strings.Split(string(data), "\n") {
 				if v, ok := strings.CutPrefix(line, plan.GitHubExport+"="); ok {

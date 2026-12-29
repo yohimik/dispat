@@ -55,7 +55,7 @@ func buildKeyLabel(level, key string) string {
 // rather than the two halves, so no level can come to be held to one of the
 // rules and not the other.
 func validateBuildKeys(level string, outputs, platforms []string) error {
-	if err := validateBuildOutputs(buildKeyLabel(level, "buildOutputs"), outputs); err != nil {
+	if err := validateBuildOutputs(buildKeyLabel(level, "buildArtifacts"), outputs); err != nil {
 		return WithDiagnostic(DiagnosticExecution, err)
 	}
 	if err := validateBuildPlatforms(buildKeyLabel(level, "buildPlatforms"), platforms); err != nil {
@@ -86,7 +86,7 @@ func validateBuildOutputs(label string, outputs []string) error {
 		return nil
 	}
 	return fmt.Errorf(
-		"%s: %q and %q are one build output root, or one inside the other; a root travels whole, "+
+		"%s: %q and %q are one build artifact root, or one inside the other; a root travels whole, "+
 			"so the narrower entry is already covered by the wider one",
 		label, outputs[owner], outputs[other])
 }
@@ -101,23 +101,23 @@ func cleanBuildOutput(label, declared string) (string, error) {
 	case rootShapeSound:
 		return clean, nil
 	case rootShapeEmpty:
-		return "", fmt.Errorf("%s: an empty path names no build output", label)
+		return "", fmt.Errorf("%s: an empty path names no build artifact", label)
 	case rootShapeNul:
-		return "", fmt.Errorf("%s: a build output path holds no NUL byte", label)
+		return "", fmt.Errorf("%s: a build artifact path holds no NUL byte", label)
 	case rootShapeBackslash:
 		return "", fmt.Errorf(
-			"%s: %q is written with backslashes; build outputs are slash-separated on every platform", label, declared)
+			"%s: %q is written with backslashes; build artifacts are slash-separated on every platform", label, declared)
 	case rootShapeColon:
 		return "", fmt.Errorf(
-			"%s: %q holds a colon; a build output names a path inside the package folder, never a drive or a remote",
+			"%s: %q holds a colon; a build artifact names a path inside the package folder, never a drive or a remote",
 			label, declared)
 	case rootShapeAbsolute:
-		return "", fmt.Errorf("%s: %q is absolute; build outputs are relative to the package folder", label, declared)
+		return "", fmt.Errorf("%s: %q is absolute; build artifacts are relative to the package folder", label, declared)
 	case rootShapeParent:
 		return "", fmt.Errorf(
 			"%s: %q leaves the package folder; a package declares its own outputs and no one else's", label, declared)
 	case rootShapeGitFolder:
-		return "", fmt.Errorf("%s: %q reaches into %s; a build output is a build product, not repository metadata",
+		return "", fmt.Errorf("%s: %q reaches into %s; a build artifact is a build product, not repository metadata",
 			label, declared, gitFolderName)
 	default:
 		// A root is installed by replacing the folder it names, so the package
@@ -316,7 +316,7 @@ func (d *discovery) checkBuildOutputRootsHoldNoPackage(roots []declaredOutputRoo
 		}
 		nested := d.pkgs[i]
 		return WithDiagnostic(DiagnosticExecution, fmt.Errorf(
-			"config: buildOutputs: package %q declares %q (%s), which holds the folder of package %q (%s); "+
+			"config: buildArtifacts: package %q declares %q (%s), which holds the folder of package %q (%s); "+
 				"a declared build output is installed whole, so it cannot contain another package",
 			root.packageName, root.declared, d.repositoryPath(root.path),
 			nested.Name, d.repositoryPath(nested.Dir)))
@@ -418,7 +418,7 @@ func collectDeclaredOutputRoots(pkgs []*model.Package) []declaredOutputRoot {
 // collision neither file mentions.
 func (d *discovery) refuseOverlappingOutputs(owner, other declaredOutputRoot) error {
 	return WithDiagnostic(DiagnosticExecution, fmt.Errorf(
-		"config: buildOutputs: package %q declares %q (%s) and package %q declares %q (%s); %s, "+
+		"config: buildArtifacts: package %q declares %q (%s) and package %q declares %q (%s); %s, "+
 			"and a declared build output is captured and installed whole, so one folder cannot have two owners",
 		owner.packageName, owner.declared, d.repositoryPath(owner.path),
 		other.packageName, other.declared, d.repositoryPath(other.path),

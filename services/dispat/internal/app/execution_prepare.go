@@ -84,7 +84,7 @@ func (a *App) reportPreparedProviders(coordinator *execution.Coordinator) {
 			logger.Str("package", record.Package),
 			logger.Str("task", record.Task),
 			logger.Str("computation", record.Computation),
-			logger.Str("outputs", record.Outputs),
+			logger.Str("artifacts", record.Outputs),
 			logger.Str("publication", record.Publication),
 		}
 		if record.Node != "" && record.Node != a.sender.Node {

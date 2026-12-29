@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/yohimik/dispat/services/dispat/internal/envname"
 )
 
 const (
@@ -98,6 +100,7 @@ func (r *DockerRuntime) environment(env []string) (dockerEnvironment, error) {
 	if err != nil {
 		return result, err
 	}
+	var canonicalOutput bool
 	for _, pair := range pairs {
 		name, value := pair.name, pair.value
 		if err := r.validateDockerPair(name, value); err != nil {
@@ -114,7 +117,10 @@ func (r *DockerRuntime) environment(env []string) (dockerEnvironment, error) {
 	}
 	for _, pair := range append(pairs, r.minerListings.entries...) {
 		name, value := pair.name, pair.value
-		if name == dockerOutputEnv {
+		switch {
+		case name == envname.ArtifactFile:
+			result.output, canonicalOutput = value, true
+		case name == dockerOutputEnv && !canonicalOutput:
 			result.output = value
 		}
 		if name == DockerImageEnv {

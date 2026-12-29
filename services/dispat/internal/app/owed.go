@@ -6,7 +6,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/rs/zerolog"
 
@@ -60,7 +59,7 @@ func (a *App) reportOwedAtHead(ctx context.Context, pl *plan.Plan) error {
 // covers only the invoking package, so asking again would refuse the very
 // run that releases the consumer next.
 func (a *App) refuseOwedTag(ctx context.Context, pl *plan.Plan, covered []string) error {
-	if os.Getenv(release.OutputEnvVar) != "" {
+	if release.ArtifactFileFromEnv() != "" {
 		return nil
 	}
 	isHeadReached, readErr := a.resolveHeadReach(ctx, pl)

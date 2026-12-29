@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/yohimik/dispat/services/dispat/internal/envname"
 )
 
 const (
@@ -177,13 +179,14 @@ func (r *DockerRuntime) buildArgs(ctx context.Context, task dockerTask, builder 
 			env[key] = value
 		}
 	}
-	for _, key := range []string{"DISPAT_PACKAGE", "DISPAT_NEW_VERSION", "DISPAT_OUTPUT_DIST_DIR", "DISPAT_TEST_LANE", "DISPAT_TEST_REQUIRE_ALL"} {
+	for _, key := range []string{"DISPAT_PACKAGE", "DISPAT_NEW_VERSION", "DISPAT_TEST_LANE", "DISPAT_TEST_REQUIRE_ALL"} {
 		if _, ok := env[key]; !ok {
 			if value, ok := os.LookupEnv(key); ok {
 				env[key] = value
 			}
 		}
 	}
+	resolveBuildArtifactDir(env)
 	if env["DISPAT_TEST_REQUIRE_ALL"] == "" {
 		env["DISPAT_TEST_REQUIRE_ALL"] = "false"
 	}
@@ -392,4 +395,23 @@ func dockerCache(root, dir, flag, spec string) (string, error) {
 		return "", errInvalidDockerCache
 	}
 	return strings.Join(parts, ","), nil
+}
+
+// resolveBuildArtifactDir gives explicit task bindings priority over host defaults.
+func resolveBuildArtifactDir(env map[string]string) {
+	const canonical = envname.ArtifactPrefix + "DIST_DIR"
+	const legacy = envname.OutputPrefix + "DIST_DIR"
+	value, ok := env[canonical]
+	if !ok {
+		value, ok = env[legacy]
+	}
+	if !ok {
+		value, ok = os.LookupEnv(canonical)
+	}
+	if !ok {
+		value, ok = os.LookupEnv(legacy)
+	}
+	if ok {
+		env[canonical], env[legacy] = value, value
+	}
 }

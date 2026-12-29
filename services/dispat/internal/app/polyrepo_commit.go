@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -175,7 +174,7 @@ func (w *workspaceCommitWork) resolve(_ context.Context, rel *plan.Release) (tas
 				return err
 			}
 		}
-		if out := os.Getenv(release.OutputEnvVar); out != "" {
+		if out := release.ArtifactFileFromEnv(); out != "" {
 			if err = exportPackageCommit(ctx, pinnedHead(pin), out, rel.Pkg.Name); err != nil {
 				return err
 			}
@@ -199,7 +198,7 @@ func (w *workspaceCommitWork) resolve(_ context.Context, rel *plan.Release) (tas
 		token = ""
 		// A nested step exports its source pin; the outer recorder owns the
 		// checkpoint after the entire publish stage has succeeded.
-		if os.Getenv(release.OutputEnvVar) == "" && !r.repo.Control {
+		if release.ArtifactFileFromEnv() == "" && !r.repo.Control {
 			checkpointTag := ""
 			if w.opts.Tag {
 				checkpointTag = tag

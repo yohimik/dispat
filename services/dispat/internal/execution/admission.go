@@ -203,7 +203,7 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 		if isRemote {
 			fields = append(fields, logger.Str("worker", produced.node))
 		}
-		outputLog.Info("outputs admitted", fields...)
+		outputLog.Info("artifacts admitted", fields...)
 	}
 	return nil
 }
@@ -212,14 +212,14 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 // what it interrupted: the admission of a frame's outputs, of a sweep task's
 // outputs, or the merge of a sweep set that was already admitted.
 const (
-	admissionInterruptedErrorFormat      = "execution: the build outputs of %s are not admitted, the admission was interrupted: %w: %w"
+	admissionInterruptedErrorFormat      = "execution: the build artifacts of %s are not admitted, the admission was interrupted: %w: %w"
 	sweepAdmissionInterruptedErrorFormat = "execution: the outputs %s reported are not admitted, the admission was interrupted: %w: %w"
-	sweepMergeInterruptedErrorFormat     = "execution: the outputs of %s were admitted and not merged, the merge was interrupted: %w: %w"
+	sweepMergeInterruptedErrorFormat     = "execution: the artifacts of %s were admitted and not merged, the merge was interrupted: %w: %w"
 )
 
 // admissionInterruptedMessage is the debug line of an admission, a capture or
 // a sweep's merge that a cancellation or a deadline stopped.
-const admissionInterruptedMessage = "output admission interrupted"
+const admissionInterruptedMessage = "artifact admission interrupted"
 
 // describeFailedAdmission is a rejection of the set, unless the context ended
 // before the admission found a rule the set breaks. Such a set may be valid,
@@ -274,13 +274,13 @@ func (c *Coordinator) refuseOutputSet(task, node string, reason OutputReason, er
 		if c.isAnotherNode(node) {
 			fields = append(fields, logger.Str("worker", node))
 		}
-		outputLog.Warn("outputs rejected", append(fields,
+		outputLog.Warn("artifacts rejected", append(fields,
 			logger.Str("reason", string(reason)), logger.Str("code", CodeIntegrity),
 			logger.Str("category", CategoryIntegrity))...)
 	}
 	return NewIdentifiedDiagnostic(Identity{Run: c.Run, Worker: node, Task: task, Attempt: 1},
 		CodeIntegrity, CategoryIntegrity,
-		"the build outputs %s reported cannot be used (%s): %w", task, reason, err)
+		"the build artifacts %s reported cannot be used (%s): %w", task, reason, err)
 }
 
 // installLocally puts an admitted set into this machine's own checkout of the

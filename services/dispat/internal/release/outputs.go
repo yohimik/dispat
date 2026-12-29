@@ -29,7 +29,12 @@ import (
 // DISPAT_EXPORT_GITHUB (plan.GitHubExport), which travels under its full name
 // and gates the package's GitHub release; every other DISPAT_-prefixed name
 // is reserved and rejected, so a typo cannot shadow the DISPAT_* environment.
-const OutputEnvVar = "DISPAT_OUTPUT"
+const OutputEnvVar = envname.OutputFile
+
+// ArtifactFileFromEnv locates the current sequence's capture file.
+func ArtifactFileFromEnv() string {
+	return envname.ArtifactValue(os.LookupEnv, envname.ArtifactFile, envname.OutputFile)
+}
 
 // parseOutputs reads one sequence's output file. A line is NAME=value with
 // NAME a valid environment variable name, optionally spelled with the
@@ -64,7 +69,7 @@ func parseOutputLines(data []byte, source string) ([]plan.Output, error) {
 		}
 		if !ok {
 			return nil, fmt.Errorf("%s line %d: want [%s]NAME=value or %s=value, got %q",
-				OutputEnvVar, i+1, plan.OutputEnvPrefix, plan.GitHubExport, line)
+				envname.ArtifactFile, i+1, envname.ArtifactPrefix, plan.GitHubExport, line)
 		}
 		if at, dup := index[name]; dup {
 			out[at].Value, out[at].Source = value, source
@@ -82,12 +87,13 @@ func parseOutputLines(data []byte, source string) ([]plan.Output, error) {
 // bare name passes as is. ok is false for anything that is not a valid
 // environment variable name after the mapping.
 func normalizeOutputName(name string) (string, bool) {
-	switch {
-	case name == plan.GitHubExport:
+	if name == plan.GitHubExport {
 		return name, true
-	case strings.HasPrefix(name, plan.OutputEnvPrefix):
-		name = strings.TrimPrefix(name, plan.OutputEnvPrefix)
-	case strings.HasPrefix(name, plan.ReservedEnvPrefix):
+	}
+	if plain, found := envname.ArtifactName(name); found {
+		return plain, envname.IsValid(plain)
+	}
+	if strings.HasPrefix(name, plan.ReservedEnvPrefix) {
 		return "", false
 	}
 	return name, envname.IsValid(name)
@@ -206,7 +212,7 @@ func foldExports(outs []plan.Output) []plan.Output {
 func (s Sequence) capture(ctx context.Context, source string) (outs []plan.Output, seqErr, parseErr error) {
 	f, err := os.CreateTemp("", "dispat-output-*")
 	if err != nil {
-		return nil, fmt.Errorf("creating the %s file: %w", OutputEnvVar, err), nil
+		return nil, fmt.Errorf("creating the %s file: %w", envname.ArtifactFile, err), nil
 	}
 	file := f.Name()
 	// Closed immediately and reopened by parseOutputs: the script writes to
@@ -215,7 +221,7 @@ func (s Sequence) capture(ctx context.Context, source string) (outs []plan.Outpu
 	_ = f.Close()
 	defer os.Remove(file)
 
-	s.Env = append(s.Env, OutputEnvVar+"="+file)
+	s.Env = append(s.Env, OutputEnvVar+"="+file, envname.ArtifactFile+"="+file)
 	seqErr = s.Run(ctx)
 	// parseOutputs is all-or-nothing: on a malformed line nothing is returned.
 	outs, parseErr = parseOutputs(file, source)

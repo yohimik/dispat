@@ -42,7 +42,7 @@ func (a *App) mine(ctx context.Context, session *mining.Session, pl *plan.Plan, 
 		return true, nil, errors.New("OS override cannot authorize a remote miner")
 	}
 	if len(rel.Outputs) > 0 || len(space.Env) > 0 || space.RunOnly.ResolveBuild() == public.RunOnlyChoreographer {
-		return true, nil, errors.New("cannot establish a self-contained mining input from linked sources, inherited outputs, configured environment or a pinned choreographer")
+		return true, nil, errors.New("cannot establish a self-contained mining input from linked sources, inherited artifact values, configured environment or a pinned choreographer")
 	}
 	t := mining.Task{Name: rel.Pkg.Name + ":" + name, Commands: commands, Dir: rel.Pkg.Dir, Rule: *policy, Runtime: selection.resolve()}
 	if a.workspace != nil {

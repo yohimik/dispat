@@ -534,6 +534,7 @@ func mergePackageOverride(sc SpaceConfig, po PackageConfig) SpaceConfig {
 	// be able to narrow a list its space stated rather than add to it.
 	if po.BuildOutputs != nil {
 		sc.BuildOutputs = po.BuildOutputs
+		sc.BuildArtifacts = po.BuildOutputs
 	}
 	if po.BuildPlatforms != nil {
 		sc.BuildPlatforms = po.BuildPlatforms
@@ -650,6 +651,7 @@ func rootDefaults(c *File) SpaceConfig {
 		AliasTags:             c.AliasTags,
 		Webhooks:              c.Webhooks,
 		BuildOutputs:          c.BuildOutputs,
+		BuildArtifacts:        c.BuildOutputs,
 		BuildPlatforms:        c.BuildPlatforms,
 		RunOnly:               c.RunOnly,
 		Runtime:               c.Runtime, Runtimes: c.Runtimes, Mining: c.Mining,
@@ -678,6 +680,7 @@ func spaceAsOverride(sc SpaceConfig) PackageConfig {
 		AliasTags:             sc.AliasTags,
 		Webhooks:              sc.Webhooks,
 		BuildOutputs:          sc.BuildOutputs,
+		BuildArtifacts:        sc.BuildOutputs,
 		BuildPlatforms:        sc.BuildPlatforms,
 		RunOnly:               sc.RunOnly,
 		Runtime:               sc.Runtime, Runtimes: sc.Runtimes, Mining: sc.Mining,
@@ -728,6 +731,7 @@ func spaceOverride(f SpaceFile) PackageConfig {
 		AliasTags:             f.AliasTags,
 		Webhooks:              f.Webhooks,
 		BuildOutputs:          f.BuildOutputs,
+		BuildArtifacts:        f.BuildOutputs,
 		BuildPlatforms:        f.BuildPlatforms,
 		RunOnly:               f.RunOnly,
 		Runtime:               f.Runtime, Runtimes: f.Runtimes, Mining: f.Mining,

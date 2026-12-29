@@ -1,5 +1,11 @@
 package config
 
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
+
 // The config language, written out: every object the file may hold, and every
 // key it may hold it under.
 //
@@ -40,6 +46,8 @@ func decodeSpaceFile(src map[string]any, dst *SpaceFile) error {
 // fileFields is the root object: everything a monorepo states once, plus the
 // repository-wide defaults for the space-shaped keys.
 func fileFields(dst *File) fields {
+	build := artifactAlias(&dst.BuildArtifacts, &dst.BuildOutputs, strs, slices.Equal[[]string])
+	run := artifactAlias(&dst.RunArtifacts, &dst.RunOutputs, runOutputMap, equalRunArtifacts)
 	return fields{
 		"polyrepo":              flag(&dst.Polyrepo),
 		"configs":               strs(&dst.Configs),
@@ -65,7 +73,8 @@ func fileFields(dst *File) fields {
 		"tagformat":             str(&dst.TagFormat),
 		"aliastags":             objList(&dst.AliasTags, aliasTagFields),
 		"webhooks":              objList(&dst.Webhooks, webhookFields),
-		"buildoutputs":          strs(&dst.BuildOutputs),
+		"buildartifacts":        build,
+		"buildoutputs":          build,
 		"buildplatforms":        strs(&dst.BuildPlatforms),
 		"mining":                obj(&dst.Mining, miningFields),
 		"runtime":               runtimeSetting(&dst.Runtime),
@@ -89,12 +98,14 @@ func fileFields(dst *File) fields {
 		"parser":                obj(&dst.Parser, parserFields),
 		"miner":                 obj(&dst.Miner, minerConfigFields),
 		"execution":             obj(&dst.Execution, executionFields),
-		"runoutputs":            runOutputMap(&dst.RunOutputs),
+		"runartifacts":          run,
+		"runoutputs":            run,
 	}
 }
 
 // spaceConfigFields is one entry of the root `spaces` map.
 func spaceConfigFields(dst *SpaceConfig) fields {
+	build := artifactAlias(&dst.BuildArtifacts, &dst.BuildOutputs, strs, slices.Equal[[]string])
 	return fields{
 		"path":                  pathList(&dst.Path),
 		"isbuildwaitingpublish": stageRelation(&dst.IsBuildWaitingPublish),
@@ -104,7 +115,8 @@ func spaceConfigFields(dst *SpaceConfig) fields {
 		"tagformat":             str(&dst.TagFormat),
 		"aliastags":             objList(&dst.AliasTags, aliasTagFields),
 		"webhooks":              objList(&dst.Webhooks, webhookFields),
-		"buildoutputs":          strs(&dst.BuildOutputs),
+		"buildartifacts":        build,
+		"buildoutputs":          build,
 		"buildplatforms":        strs(&dst.BuildPlatforms),
 		"mining":                obj(&dst.Mining, miningFields),
 		"runtime":               runtimeSetting(&dst.Runtime),
@@ -131,6 +143,7 @@ func spaceConfigFields(dst *SpaceConfig) fields {
 // spaceFileFields is the top-level object of a config file sitting inside a
 // space folder: spaceConfigFields without `path`, which the folder already is.
 func spaceFileFields(dst *SpaceFile) fields {
+	build := artifactAlias(&dst.BuildArtifacts, &dst.BuildOutputs, strs, slices.Equal[[]string])
 	return fields{
 		"isbuildwaitingpublish": stageRelation(&dst.IsBuildWaitingPublish),
 		"publish":               obj(&dst.Publish, publishFields),
@@ -139,7 +152,8 @@ func spaceFileFields(dst *SpaceFile) fields {
 		"tagformat":             str(&dst.TagFormat),
 		"aliastags":             objList(&dst.AliasTags, aliasTagFields),
 		"webhooks":              objList(&dst.Webhooks, webhookFields),
-		"buildoutputs":          strs(&dst.BuildOutputs),
+		"buildartifacts":        build,
+		"buildoutputs":          build,
 		"buildplatforms":        strs(&dst.BuildPlatforms),
 		"mining":                obj(&dst.Mining, miningFields),
 		"runtime":               runtimeSetting(&dst.Runtime),
@@ -173,6 +187,7 @@ func spaceFileFields(dst *SpaceFile) fields {
 // consumer-keyed object the file and a space hold, the consumer being the
 // package itself.
 func packageConfigFields(dst *PackageConfig) fields {
+	build := artifactAlias(&dst.BuildArtifacts, &dst.BuildOutputs, strs, slices.Equal[[]string])
 	return fields{
 		"path":                  str(&dst.Path),
 		"src":                   str(&dst.Src),
@@ -184,7 +199,8 @@ func packageConfigFields(dst *PackageConfig) fields {
 		"tagformat":             str(&dst.TagFormat),
 		"aliastags":             objList(&dst.AliasTags, aliasTagFields),
 		"webhooks":              objList(&dst.Webhooks, webhookFields),
-		"buildoutputs":          strs(&dst.BuildOutputs),
+		"buildartifacts":        build,
+		"buildoutputs":          build,
 		"buildplatforms":        strs(&dst.BuildPlatforms),
 		"mining":                obj(&dst.Mining, miningFields),
 		"runtime":               runtimeSetting(&dst.Runtime),
@@ -494,4 +510,26 @@ func parserLimitsFields(dst *ParserLimitsConfig) fields {
 		"scopetermsperunit": num(&dst.ScopeTermsPerUnit),
 		"messagebytes":      num(&dst.MessageBytes),
 	}
+}
+
+// artifactAlias uses the same decoder for the two names at one object level.
+// DecodeObject skips null values and already refuses folded duplicates.
+func artifactAlias[T any](canonical, legacy *T, decode func(*T) setter, equal func(T, T) bool) setter {
+	var first string
+	return func(val any, at string) error {
+		var decoded T
+		if err := decode(&decoded)(val, at); err != nil {
+			return err
+		}
+		if first != "" && !equal(*canonical, decoded) {
+			return fmt.Errorf("%s and %s must have equal values", first, at)
+		}
+		first = at
+		*canonical, *legacy = decoded, decoded
+		return nil
+	}
+}
+
+func equalRunArtifacts(first, second map[string][]string) bool {
+	return maps.EqualFunc(first, second, slices.Equal[[]string])
 }

@@ -747,7 +747,7 @@ func (p preparedRun) run(attempt context.Context, assignment string, checkStorag
 		if err := file.Close(); err != nil {
 			return outcome{}, err
 		}
-		env = append(env, "DISPAT_OUTPUT="+path, "DISPAT_OUTPUTS=")
+		env = append(env, "DISPAT_OUTPUT="+path, "DISPAT_OUTPUTS=", "DISPAT_ARTIFACT="+path, "DISPAT_ARTIFACTS=")
 	}
 	commands := job.Commands
 	if len(commands) == 0 {

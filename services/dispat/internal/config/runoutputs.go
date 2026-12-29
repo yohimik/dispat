@@ -44,7 +44,7 @@ func runOutputMap(dst *map[string][]string) setter {
 // list holding no root twice or one inside another.
 func validateRunOutputs(c *File) error {
 	for _, script := range sortedKeys(c.RunOutputs) {
-		label := fmt.Sprintf("runOutputs[%q]", script)
+		label := fmt.Sprintf("runArtifacts[%q]", script)
 		if err := validateRunOutputRoots(label, c.RunOutputs[script]); err != nil {
 			return WithDiagnostic(DiagnosticExecution, err)
 		}
@@ -71,7 +71,7 @@ func validateRunOutputRoots(label string, roots []string) error {
 		label, roots[owner], roots[other])
 }
 
-// cleanRunOutput holds one root to the rules a build output root is held to,
+// cleanRunOutput holds one root to the rules a build artifact root is held to,
 // worded for a path relative to the repository root.
 func cleanRunOutput(label, declared string) (string, error) {
 	clean, fault := findRootShapeFault(declared)
@@ -81,21 +81,21 @@ func cleanRunOutput(label, declared string) (string, error) {
 	case rootShapeEmpty:
 		return "", fmt.Errorf("%s: an empty path names no folder", label)
 	case rootShapeNul:
-		return "", fmt.Errorf("%s: a run output path holds no NUL byte", label)
+		return "", fmt.Errorf("%s: a run artifact path holds no NUL byte", label)
 	case rootShapeBackslash:
 		return "", fmt.Errorf(
-			"%s: %q is written with backslashes; run outputs are slash-separated on every platform", label, declared)
+			"%s: %q is written with backslashes; run artifacts are slash-separated on every platform", label, declared)
 	case rootShapeColon:
 		return "", fmt.Errorf(
-			"%s: %q holds a colon; a run output names a folder inside the repository, never a drive or a remote",
+			"%s: %q holds a colon; a run artifact names a folder inside the repository, never a drive or a remote",
 			label, declared)
 	case rootShapeAbsolute:
-		return "", fmt.Errorf("%s: %q is absolute; run outputs are relative to the repository root", label, declared)
+		return "", fmt.Errorf("%s: %q is absolute; run artifacts are relative to the repository root", label, declared)
 	case rootShapeParent:
 		return "", fmt.Errorf("%s: %q leaves the repository; a sweep writes inside the checkout it runs in",
 			label, declared)
 	case rootShapeGitFolder:
-		return "", fmt.Errorf("%s: %q reaches into %s; a run output is what a script wrote, not repository metadata",
+		return "", fmt.Errorf("%s: %q reaches into %s; a run artifact is what a script wrote, not repository metadata",
 			label, declared, gitFolderName)
 	default:
 		return "", fmt.Errorf(
@@ -104,13 +104,13 @@ func cleanRunOutput(label, declared string) (string, error) {
 }
 
 // checkRunOutputRoots refuses a declared sweep root that is a package folder,
-// holds one, or overlaps a package's declared build output root, in every
+// holds one, or overlaps a package's declared build artifact root, in every
 // repository a swept package may belong to.
 //
 // A package folder is refused because what comes back is merged into the
 // orchestrator's checkout, and a sweep writing into a package's own folder
-// would be a sweep editing sources. A build output root is refused because the
-// two keys install differently: a build output root is replaced whole, a
+// would be a sweep editing sources. A build artifact root is refused because the
+// two keys install differently: a build artifact root is replaced whole, a
 // sweep's root is merged file by file, and one folder cannot be both.
 //
 // The roots are resolved against the repository of each package rather than
@@ -139,7 +139,7 @@ func checkRunOutputRoots(runOutputs map[string][]string, pkgs []*model.Package, 
 
 // isAnySweepRootDeclared reports whether any script declares a root. A script
 // listed with no roots asks nothing, and answering it would cost the package
-// folder index and every package's build output roots.
+// folder index and every package's build artifact roots.
 func isAnySweepRootDeclared(runOutputs map[string][]string) bool {
 	for _, declared := range runOutputs {
 		if len(declared) > 0 {
@@ -160,7 +160,7 @@ type runOutputRoot struct {
 
 // sweepRootChecks is what every declared sweep root is held against: the
 // packages, their folders indexed once for all the roots, and their declared
-// build output roots.
+// build artifact roots.
 type sweepRootChecks struct {
 	pkgs    []*model.Package
 	folders packageFolderIndex
@@ -175,7 +175,7 @@ func (c sweepRootChecks) check(root runOutputRoot) error {
 	named := func(path string) string { return formatRepositoryPath(root.repositoryRoot, path) }
 	if i, isHeld := c.folders.findFirstWithin(folded, nil); isHeld {
 		p := c.pkgs[i]
-		return fmt.Errorf("config: runOutputs[%q]: %q (%s) is or holds the folder of package %q (%s); "+
+		return fmt.Errorf("config: runArtifacts[%q]: %q (%s) is or holds the folder of package %q (%s); "+
 			"what a sweep carries back is merged into the checkout, so its roots must not reach a package's sources",
 			root.script, root.declared, named(folder), p.Name, named(p.Dir))
 	}
@@ -183,8 +183,8 @@ func (c sweepRootChecks) check(root runOutputRoot) error {
 		if !isFolderWithin(build.folded, folded) && !isFolderWithin(folded, build.folded) {
 			continue
 		}
-		return fmt.Errorf("config: runOutputs[%q]: %q (%s) overlaps the build output %q of package %q (%s); "+
-			"a build output root is replaced whole and a sweep's root is merged file by file, so one folder cannot be both",
+		return fmt.Errorf("config: runArtifacts[%q]: %q (%s) overlaps the build artifact %q of package %q (%s); "+
+			"a build artifact root is replaced whole and a sweep's root is merged file by file, so one folder cannot be both",
 			root.script, root.declared, named(folder), build.declared, build.packageName, named(build.path))
 	}
 	return nil

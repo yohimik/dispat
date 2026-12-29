@@ -179,7 +179,7 @@ func (s RunSummary) Summarize(log zerolog.Logger) {
 			fields := []logger.Field{
 				logger.Str("run", s.Run), logger.Str("package", line.Package), logger.Str("stage", line.Stage),
 				logger.Str("task", line.Task), logger.Int("attempt", line.Attempt),
-				logger.Str("computation", line.Computation), logger.Str("outputs", line.Outputs),
+				logger.Str("computation", line.Computation), logger.Str("artifacts", line.Outputs),
 				logger.Str("publication", line.Publication), logger.Str("recording", line.Recording),
 			}
 			isHere := line.Node == "" || line.Node == s.Local
@@ -211,7 +211,7 @@ func (s RunSummary) Summarize(log zerolog.Logger) {
 				logger.Str("package", blocked.Package),
 				logger.Str("blockedBy", blocked.Reason),
 				logger.Str("computation", "none"),
-				logger.Str("outputs", OutputsNone),
+				logger.Str("artifacts", OutputsNone),
 				logger.Str("publication", PublicationNone),
 				logger.Str("recording", RecordingNone))
 		}

@@ -231,7 +231,7 @@ func (w *commitWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 				}
 			}
 		}
-		if out := os.Getenv(release.OutputEnvVar); out != "" {
+		if out := release.ArtifactFileFromEnv(); out != "" {
 			if err := exportPackageCommit(ctx, w.git, out, name); err != nil {
 				return fmt.Errorf("exporting the commit pin failed: %w", err)
 			}

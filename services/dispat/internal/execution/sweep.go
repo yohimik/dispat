@@ -188,7 +188,7 @@ func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attemp
 			conflict.first, task, conflict.path))
 	}
 	if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
-		outputLog.Info("outputs admitted",
+		outputLog.Info("artifacts admitted",
 			logger.Str("run", c.Run),
 			logger.Str("task", task),
 			logger.Str("worker", result.Node),
@@ -235,12 +235,12 @@ func (c *Coordinator) refuseSweepOutputs(task, node string, reason OutputReason,
 		if node != "" {
 			fields = append(fields, logger.Str("worker", node))
 		}
-		outputLog.Warn("outputs rejected", append(fields,
+		outputLog.Warn("artifacts rejected", append(fields,
 			logger.Str("reason", string(reason)), logger.Str("code", CodeIntegrity),
 			logger.Str("category", CategoryIntegrity))...)
 	}
 	return NewIdentifiedDiagnostic(Identity{Run: c.Run, Worker: node, Task: task},
-		CodeIntegrity, CategoryIntegrity, "the outputs %s reported cannot be merged (%s): %w", task, reason, err)
+		CodeIntegrity, CategoryIntegrity, "the artifacts %s reported cannot be merged (%s): %w", task, reason, err)
 }
 
 // describeFailedSweepAdmission is the refusal of a sweep's set, unless the
@@ -286,7 +286,7 @@ func (c *Coordinator) reportSweepMerge(ctx context.Context, set *sweepSet, err e
 		return c.refuseSweepOutputs(set.task, set.node, OutputFaultReason(err), err)
 	}
 	if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
-		outputLog.Info("outputs merged",
+		outputLog.Info("artifacts merged",
 			logger.Str("run", c.Run),
 			logger.Str("task", set.task),
 			logger.Str("worker", set.node),

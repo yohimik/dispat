@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/envname"
 	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
@@ -135,15 +136,30 @@ func (p *workspacePins) remember(owner string, rel *plan.Release, pin string) er
 	if p.values == nil {
 		p.values = make(map[string]string)
 	}
-	p.values["DISPAT_OUTPUT_"+plan.PackageCommitExportPrefix+plan.EnvKey(rel.Pkg.Name)] = pin
+	name := plan.PackageCommitExportPrefix + plan.EnvKey(rel.Pkg.Name)
+	p.values[name] = pin
 	return nil
 }
 
 func (p *workspacePins) environment(env []string) []string {
 	p.mu.Lock()
-	pairs := make([]string, 0, len(p.values)+len(env))
-	for key, pin := range p.values {
-		pairs = append(pairs, key+"="+pin)
+	pairs := make([]string, 0, 2*len(p.values)+len(env))
+	explicit := make(map[string]string, len(env))
+	for _, pair := range env {
+		if key, value, ok := strings.Cut(pair, "="); ok {
+			explicit[key] = value
+		}
+	}
+	for name, pin := range p.values {
+		canonical, legacy := envname.ArtifactPrefix+name, envname.OutputPrefix+name
+		value, ok := explicit[canonical]
+		if !ok {
+			value, ok = explicit[legacy]
+		}
+		if ok {
+			pin = value
+		}
+		pairs = append(pairs, canonical+"="+pin, legacy+"="+pin)
 	}
 	live := p.live
 	p.mu.Unlock()

@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/yohimik/dispat/services/dispat/internal/envname"
 )
 
 const (
@@ -57,15 +59,17 @@ func Pins(root, configPath string, env []string) (map[string][]string, error) {
 		}
 	}
 	add := func(name, value string) { addOwner(owners[name], value) }
-	for name, value := range values {
-		if name, ok := strings.CutPrefix(name, "DISPAT_OUTPUT_"); ok {
-			add(name, value)
-		}
+	lookup := func(key string) (string, bool) {
+		value, ok := values[key]
+		return value, ok
 	}
-	// Two commands in one shell share the live output file before the outer
-	// sequence merges it into the environment. Ignore unrelated malformed
-	// exports here; the normal sequence parser reports them at its usual point.
-	if path := values["DISPAT_OUTPUT"]; path != "" {
+	for name := range owners {
+		value := envname.ArtifactValue(lookup, envname.ArtifactPrefix+name, envname.OutputPrefix+name)
+		add(name, value)
+	}
+	// Two commands in one shell share a live capture file before the sequence
+	// merges it into the environment. The sequence parser reports malformed lines.
+	if path := envname.ArtifactValue(lookup, envname.ArtifactFile, envname.OutputFile); path != "" {
 		f, err := os.Open(path)
 		if err != nil {
 			return nil, err
@@ -74,7 +78,7 @@ func Pins(root, configPath string, env []string) (map[string][]string, error) {
 		reader := bufio.NewReader(f)
 		maxLine := 0
 		for name := range owners {
-			maxLine = max(maxLine, len("DISPAT_OUTPUT_")+len(name)+1+64+1)
+			maxLine = max(maxLine, len(envname.ArtifactPrefix)+len(name)+1+64+1)
 		}
 		var line []byte
 		oversized := false
@@ -92,7 +96,10 @@ func Pins(root, configPath string, env []string) (map[string][]string, error) {
 			if readErr == nil { // an unfinished concurrent write is not evidence
 				name, value, ok := strings.Cut(strings.TrimSuffix(string(line), "\n"), "=")
 				if ok && !oversized {
-					add(strings.TrimPrefix(name, "DISPAT_OUTPUT_"), value)
+					if plain, prefixed := envname.ArtifactName(name); prefixed {
+						name = plain
+					}
+					add(name, value)
 				}
 			}
 			line, oversized = line[:0], false

@@ -13,6 +13,8 @@ package plan
 import (
 	"strconv"
 	"strings"
+
+	"github.com/yohimik/dispat/services/dispat/internal/envname"
 )
 
 // PackageEnvVar names the package a per-package script or hook is running
@@ -59,7 +61,7 @@ const (
 // OutputEnvPrefix is what an exported script output is published under;
 // scripts may also spell the name with this prefix already attached in their
 // export line.
-const OutputEnvPrefix = "DISPAT_OUTPUT_"
+const OutputEnvPrefix = envname.OutputPrefix
 
 // OutputSourceEnvPrefix is where an export's provenance is published:
 // DISPAT_OUTPUT_SOURCE_<NAME>=<package>:<stage>.
@@ -160,19 +162,20 @@ func (r *Release) Vars() []string {
 // directive to the GitHub recorder, not an ordinary output.
 func (r *Release) OutputVars() []string {
 	names := make([]string, 0, len(r.Outputs))
-	env := make([]string, 0, len(r.Outputs)*2+1)
+	env := make([]string, 0, len(r.Outputs)*4+2)
 	for _, o := range r.Outputs {
 		if strings.HasPrefix(o.Name, ReservedEnvPrefix) { // GitHubExport
 			env = append(env, o.Name+"="+o.Value)
 			continue
 		}
 		names = append(names, o.Name)
-		env = append(env, OutputEnvPrefix+o.Name+"="+o.Value)
+		env = append(env, OutputEnvPrefix+o.Name+"="+o.Value, envname.ArtifactPrefix+o.Name+"="+o.Value)
 		if o.Source != "" {
-			env = append(env, OutputSourceEnvPrefix+o.Name+"="+o.Source)
+			env = append(env, OutputSourceEnvPrefix+o.Name+"="+o.Source, envname.ArtifactPrefix+"SOURCE_"+o.Name+"="+o.Source)
 		}
 	}
-	return append(env, "DISPAT_OUTPUTS="+strings.Join(names, " "))
+	listing := strings.Join(names, " ")
+	return append(env, "DISPAT_OUTPUTS="+listing, "DISPAT_ARTIFACTS="+listing)
 }
 
 func boolVar(b bool) string {

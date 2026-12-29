@@ -516,7 +516,7 @@ func (a *App) logWorkspace(pkgs []*model.Package, deps []model.Dependency, exclu
 				// the one place a reader can check what the ladder resolved to
 				// without starting a release.
 				if len(s.BuildOutputs) > 0 {
-					fields = append(fields, logger.Strs("buildOutputs", s.BuildOutputs))
+					fields = append(fields, logger.Strs("buildArtifacts", s.BuildOutputs))
 				}
 				if len(s.BuildPlatforms) > 0 {
 					fields = append(fields, logger.Strs("buildPlatforms", s.BuildPlatforms))

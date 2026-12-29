@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yohimik/dispat/services/dispat/internal/envname"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -20,7 +21,8 @@ func RemapOutputEnvironment(env []string, mappings []OutputPathMapping) []string
 	converted := make([]string, len(env))
 	for index, pair := range env {
 		name, value, ok := strings.Cut(pair, "=")
-		if !ok || !strings.HasPrefix(name, "DISPAT_OUTPUT_") {
+		_, artifact := envname.ArtifactName(name)
+		if !ok || !artifact {
 			converted[index] = pair
 			continue
 		}
