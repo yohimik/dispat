@@ -1,5 +1,20 @@
 # Changelog
 
+## pkg/models/v1.11.0-rc.12 (2026-12-29)
+
+### Fixes
+
+- accept the first node's run-on setting ([780134b](https://github.com/yohimik/dispat/commit/780134bdb41db569e3fe3b226c7259f275ba83b3)) (by yohimik, GPT-6 (Codex))
+  Keep omission distinct from false and show the configured preference
+  in status. Validate the boolean at the entry and reject it on a linked
+  peer or package policy.
+
+### Authors
+
+- yohimik
+- GPT-6 (Codex)
+
+
 ## pkg/models/v1.11.0-rc.11 (2026-12-28)
 
 ### Features
