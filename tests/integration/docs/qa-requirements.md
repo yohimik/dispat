@@ -119,6 +119,7 @@ repository exclusion are all in this set.
 | PLN-18 | no | Fleet planning | An unscoped link or follow commit keeps W131 and explains the declared scope that avoids it. | `TestFleetInertUnitNamesTheLinkRemedy` | mapped |
 | PLN-19 | no | Fleet planning | Declaring links alongside release and using chore(links) on both sides avoids W131. | `TestFleetInertUnitSilencedByADeclaredScope` | mapped |
 | PLN-20 | yes | Experiment records follow the selected release reach | A docs-only change plans docs alone. A harness change with `^` plans experiments and docs. An Alpine change with `^` or a service change with `+2` reaches experiments and docs. | `TestExperimentReleasePlanReachesDocsFromAnImageOrHarness` | mapped |
+| PLN-21 | yes | A KDE record and page update only their release packages | A checked-in KDE record and its harness change, followed by a docs page update, plans experiments and docs only. The CLI, service, models, images and infrastructure stay unchanged, and status writes no tags. | `TestKDERecordAndPagePlanOnlyExperimentsAndDocs` | mapped |
 
 ## Versioning
 
