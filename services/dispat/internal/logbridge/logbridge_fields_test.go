@@ -31,7 +31,7 @@ const (
 	fieldFalseValue     = false
 	fieldNullJSON       = `"key":null`
 	fieldLoggerPath     = "github.com/yohimik/kit/pkg/logger"
-	fieldLoggerVersion  = "v1.0.0-rc.2"
+	fieldLoggerVersion  = "v1.0.0-rc.3"
 	fieldVersionMessage = "kit logger changed from %s to %s. Compare field.go constructors with TestBridgeWritesEveryKitFieldKindAsKitDoes and update both the table and version"
 	fieldMissingMessage = "expected kit logger %s in test build dependencies"
 )
