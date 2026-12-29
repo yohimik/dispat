@@ -15,10 +15,10 @@ require (
 	github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.3
 	github.com/yohimik/dispat/pkg/writer v1.2.2-rc.3
 	github.com/yohimik/kit/pkg/clock v1.0.0-rc.2
-	github.com/yohimik/kit/pkg/config v1.0.0-rc.2
+	github.com/yohimik/kit/pkg/config v1.0.0-rc.3
 	github.com/yohimik/kit/pkg/flags v1.0.0-rc.1
 	github.com/yohimik/kit/pkg/graceful v1.0.0-rc.2
-	github.com/yohimik/kit/pkg/logger v1.0.0-rc.2
+	github.com/yohimik/kit/pkg/logger v1.0.0-rc.3
 	golang.org/x/crypto v0.36.0
 	golang.org/x/sync v0.16.0
 	golang.org/x/sys v0.47.0
