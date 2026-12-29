@@ -32,26 +32,30 @@ const EMPTY_CLASS_NAME = '';
 const EMPTY_ANNOUNCEMENT = '';
 const MISSING_PROVIDER_ERROR = 'HeroCarousel requires HeroCarouselProvider';
 const MODEL_URL = 'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/SPEC.md#1311-complexity-and-scale';
+const TIMING_URL = '/next/comparison/#planning-and-release-time';
 const RECOVERY_URL = '/reference/releasing/recovery';
 const TOKEN_COUNT_URL = '/next/internals/experiments#release-review-input-tokens';
 
 const SLIDES: ReadonlyArray<HeroSlide> = [
   {
-    id: 'release',
-    section: 'RELEASE RECOVERY',
-    title: 'Resume an interrupted release',
+    id: 'speed',
+    section: 'PLANNING AND RELEASE',
+    title: 'Plan and release in seconds',
     body: (
       <>
-        <p className={styles.lead}>If a send stops halfway, finish it without hitting the same people twice.</p>
-        <ul className={styles.facts}>
-          <li>On retry, dispat skips versions with a release record.</li>
-          <li>dispat tags a release after its publish succeeds.</li>
-          <li>If the registry has the version but its tag is missing, dispat adopts it only after verifying the artifact.</li>
-        </ul>
+        <p className={styles.lead}>
+          In one run per tool on the 41-package fixture, <code>dispat status</code> took 0.007 s,
+          Changesets 0.063 s, and Lerna 0.80 s (over 10× as long as dispat).
+        </p>
+        <p className={styles.notation}>Plan commands differ. Nx’s command also runs builds.</p>
+        <p className={styles.notation}>
+          Releasing the same 41 packages took 5.23 s with dispat, 20.26 s with Nx and 28.52 s
+          with Lerna, one run each.
+        </p>
       </>
     ),
-    link: RECOVERY_URL,
-    linkText: 'Read about recovery and retries',
+    link: TIMING_URL,
+    linkText: 'Compare planning and release times',
   },
   {
     id: 'tokens',
@@ -69,6 +73,23 @@ const SLIDES: ReadonlyArray<HeroSlide> = [
     ),
     link: TOKEN_COUNT_URL,
     linkText: 'Read the token counts and method',
+  },
+  {
+    id: 'release',
+    section: 'RELEASE RECOVERY',
+    title: 'Resume an interrupted release',
+    body: (
+      <>
+        <p className={styles.lead}>If a send stops halfway, finish it without hitting the same people twice.</p>
+        <ul className={styles.facts}>
+          <li>On retry, dispat skips versions with a release record.</li>
+          <li>dispat tags a release after its publish succeeds.</li>
+          <li>If the registry has the version but its tag is missing, dispat adopts it only after verifying the artifact.</li>
+        </ul>
+      </>
+    ),
+    link: RECOVERY_URL,
+    linkText: 'Read about recovery and retries',
   },
   {
     id: 'math',
