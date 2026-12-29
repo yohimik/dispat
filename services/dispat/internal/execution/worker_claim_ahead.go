@@ -6,8 +6,6 @@ package execution
 import (
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 )
 
@@ -33,8 +31,6 @@ const (
 	claimAheadPredecessorLog      = "aheadOf"
 	claimAheadUnsettledLogField   = "predecessorUnsettled"
 	claimAheadMismatchErrorFormat = "execution: claim held ahead names lease %s, not its intent %s"
-	claimAheadNoCandidates        = 0
-	claimAheadFirstCandidate      = 0
 )
 
 // workerClaimAhead is a pending claim's state as a claim held ahead: the
@@ -98,6 +94,10 @@ func (t *claimedTask) commandEndState() (bool, bool) {
 func (t *claimedTask) handOverAheadSlot() bool {
 	t.slotMu.Lock()
 	defer t.slotMu.Unlock()
+	return t.handOverAheadSlotLocked()
+}
+
+func (t *claimedTask) handOverAheadSlotLocked() bool {
 	if t.commandEnd == nil || t.slotLease.ID == workerReturnNoIdentity || t.slotSettled ||
 		t.isSlotHandedOver || t.isSlotReleasePassed || t.isProcessGroupEnded || t.isAheadTried {
 		return false
@@ -167,35 +167,125 @@ func (w *Worker) hasClaimAhead() bool {
 	return false
 }
 
-// aheadPredecessor is a running task of the run a claim may be held ahead
-// of, the first by name where there are several, or nil.
-func (w *Worker) aheadPredecessor(run *workerCompiledRun) *claimedTask {
+// lockRunningClaimSlots proves that each charged local token belongs to a
+// distinct live lease with a running command. Only the poll takes new tokens;
+// task goroutines may end commands, unregister claims, or return tokens.
+func (w *Worker) lockRunningClaimSlots() ([]*claimedTask, func()) {
 	w.claims.Lock()
-	defer w.claims.Unlock()
-	var candidates []*claimedTask
-	for _, task := range w.claimed {
-		if task.assignment.Run != run.binding.Run || task.assignment.Generation != run.binding.Generation ||
-			task.commandEnd == nil {
-			continue
+	capacity := cap(w.slots)
+	var running []*claimedTask
+	unlock := func() {
+		for _, task := range running {
+			task.slotMu.Unlock()
 		}
-		if isEnded, _ := task.commandEndState(); isEnded {
-			continue
-		}
-		task.slotMu.Lock()
-		isFree := task.slotLease.ID != workerReturnNoIdentity && !task.slotSettled && !task.isSlotHandedOver &&
-			!task.isProcessGroupEnded && !task.isAheadTried
-		task.slotMu.Unlock()
-		if isFree {
-			candidates = append(candidates, task)
-		}
+		w.claims.Unlock()
 	}
-	if len(candidates) == claimAheadNoCandidates {
+	if capacity == workerRuntimeNoActiveWork || len(w.slots) != capacity {
+		unlock()
+		return nil, nil
+	}
+	leases := make(map[string]struct{}, capacity)
+	for _, task := range w.claimed {
+		_, _, isStarted := task.readProgress()
+		if !isStarted || task.commandEnd == nil {
+			continue
+		}
+		select {
+		case <-task.commandEnd:
+			continue
+		default:
+		}
+		// Slot settlement can hold this mutex while writing the journal.
+		// A busy owner cannot certify this snapshot; never wait on it.
+		if !task.slotMu.TryLock() {
+			unlock()
+			return nil, nil
+		}
+		if !task.ownsRunningClaimSlotLocked() {
+			task.slotMu.Unlock()
+			continue
+		}
+		running = append(running, task)
+		if _, exists := leases[task.slotLease.ID]; exists {
+			unlock()
+			return nil, nil
+		}
+		leases[task.slotLease.ID] = struct{}{}
+	}
+	if len(running) != capacity || len(w.slots) != capacity {
+		unlock()
+		return nil, nil
+	}
+	return running, unlock
+}
+
+// ownsRunningClaimSlotLocked checks the ownership and end of a started
+// command while its slot mutex is held.
+func (t *claimedTask) ownsRunningClaimSlotLocked() bool {
+	if t.slotLease.ID == workerReturnNoIdentity || t.slotLease.Intent.Weight <= workerRuntimeNoActiveWork ||
+		t.slotSettled || t.isSlotHandedOver || t.isSlotReleasePassed || t.isProcessGroupEnded ||
+		t.isBetweenCommandSequences {
+		return false
+	}
+	select {
+	case <-t.commandEnd:
+		return false
+	default:
+		return true
+	}
+}
+
+// aheadPredecessor returns the first eligible running task by name in this
+// run, where running commands hold every local slot.
+func (w *Worker) aheadPredecessor(run *workerCompiledRun) *claimedTask {
+	running, unlock := w.lockRunningClaimSlots()
+	if unlock == nil {
 		return nil
 	}
-	slices.SortFunc(candidates, func(left, right *claimedTask) int {
-		return strings.Compare(left.assignment.Task, right.assignment.Task)
-	})
-	return candidates[claimAheadFirstCandidate]
+	defer unlock()
+	var predecessor *claimedTask
+	for _, task := range running {
+		if task.assignment.Run != run.binding.Run || task.assignment.Generation != run.binding.Generation ||
+			task.isAheadTried {
+			continue
+		}
+		if predecessor == nil || task.assignment.Task < predecessor.assignment.Task {
+			predecessor = task
+		}
+	}
+	return predecessor
+}
+
+// handOverRunningClaimSlot checks the whole node again after proposal
+// preparation. No slot or claim lock crosses into the journal.
+func (w *Worker) handOverRunningClaimSlot(predecessor *claimedTask) bool {
+	running, unlock := w.lockRunningClaimSlots()
+	if unlock == nil {
+		return false
+	}
+	defer unlock()
+	for _, task := range running {
+		if task == predecessor {
+			return task.handOverAheadSlotLocked()
+		}
+	}
+	return false
+}
+
+// notifyClaimAheadOnCommandStart gives the poll a feed-only turn when the
+// last reserved slot starts its command, without waiting for the mailbox timer.
+func (w *Worker) notifyClaimAheadOnCommandStart() {
+	if len(w.slots) != cap(w.slots) {
+		return
+	}
+	w.claims.Lock()
+	defer w.claims.Unlock()
+	for _, task := range w.claimed {
+		if task.claimsAhead {
+			w.notifyFeed()
+			return
+		}
+	}
 }
 
 // pickClaimAhead proposes a claim held ahead where the run admits one and the
@@ -240,7 +330,7 @@ func (w *Worker) pickClaimAhead(ctx context.Context, run *workerCompiledRun) (bo
 // predecessor's lease weight.
 func (w *Worker) reserveAheadProposal(ctx context.Context, run *workerCompiledRun, selected ChoreographyReadyTask,
 	claim *workerCompiledClaim, predecessor *claimedTask) (compiledReservation, error) {
-	if !predecessor.handOverAheadSlot() {
+	if !w.handOverRunningClaimSlot(predecessor) {
 		return compiledReservationSlotsFull, nil
 	}
 	intent, err := w.formatNodeSlotIntent(compiledPlaceholderAssignment(w.Node, run, selected), run.channel, claim.proposal)

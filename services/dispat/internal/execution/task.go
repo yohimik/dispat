@@ -399,6 +399,7 @@ type taskFrameOptions struct {
 // from what the ones before it produced.
 func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcome {
 	task, assignment, dir, log := opts.Task, opts.Assignment, opts.Dir, opts.Log
+	task.markBetweenCommandSequences(true)
 	if err := assignment.Frame.checkRuntimes(); err != nil {
 		log.Error().Err(err).Msg(assignmentRuntimeError)
 		return taskOutcome{status: StatusFailed, failedPart: release.PartInputs}
@@ -451,7 +452,7 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 		log.Info().Str("stage", part.stage).Int("commands", len(part.commands)).Msg("stage started")
 		// The node waits on this command, so its folders are made now.
 		w.makeObjectFoldersAtFirstCommand()
-		exported, err := sequence.RunCollectingOutputs(ctx, assignment.Package.Name+":"+part.stage)
+		exported, err := w.runClaimCommandSequence(ctx, task, sequence, assignment.Package.Name+":"+part.stage)
 		release.RemapCapturedOutputs(exported, mappings)
 		release.MergeOutputs(carried, exported)
 		release.MergeOutputs(produced, exported)
@@ -464,6 +465,30 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 			exports:          produced.Outputs}
 	}
 	return taskOutcome{status: StatusSucceeded, exports: produced.Outputs}
+}
+
+// markBetweenCommandSequences changes the live state consulted by admission,
+// without changing the sticky progress used by cancellation and recovery.
+func (t *claimedTask) markBetweenCommandSequences(isBetween bool) {
+	if t == nil || t.commandEnd == nil {
+		return
+	}
+	t.slotMu.Lock()
+	t.isBetweenCommandSequences = isBetween
+	t.slotMu.Unlock()
+}
+
+func (w *Worker) runClaimCommandSequence(ctx context.Context, task *claimedTask, sequence release.Sequence, source string) ([]plan.Output, error) {
+	if task == nil || task.commandEnd == nil {
+		return sequence.RunCollectingOutputs(ctx, source)
+	}
+	task.markBetweenCommandSequences(false)
+	defer task.markBetweenCommandSequences(true)
+	_, _, isStarted := task.readProgress()
+	if isStarted {
+		w.notifyClaimAheadOnCommandStart()
+	}
+	return sequence.RunCollectingOutputs(ctx, source)
 }
 
 // resolveExitStatus is the exit status of the command behind a frame failure,

@@ -98,11 +98,16 @@ type claimedTask struct {
 	// stopped. isSlotReleasePassed records that the task goroutine skipped
 	// or made its slot release, and isAheadTried that a claim was proposed
 	// ahead of the task once; slotMu guards the three flags.
-	commandEnd            chan struct{}
-	commandEndOnce        sync.Once
-	isCommandEndUnsettled bool
-	isSlotReleasePassed   bool
-	isAheadTried          bool
+	// isBetweenCommandSequences keeps the sticky command-start bit from
+	// certifying a slot while the frame prepares, reports or unwinds. It is
+	// set before runFrame publishes that bit and cleared only in a runner
+	// call. slotMu guards it alongside the hand-over flags.
+	isBetweenCommandSequences bool
+	commandEnd                chan struct{}
+	commandEndOnce            sync.Once
+	isCommandEndUnsettled     bool
+	isSlotReleasePassed       bool
+	isAheadTried              bool
 	// isCommandRefused, fixed before the task goroutine starts, makes runTask
 	// report the attempt as failed before its inputs without a command: the
 	// claim held ahead of a task whose process group is not known stopped.
