@@ -1,5 +1,25 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.18 (2026-12-29)
+
+### Fixes
+
+- name both positions for a choreographer build ([77104c0](https://github.com/yohimik/dispat/commit/77104c0960d4ca41e129cef20e9d0a3329f9b228)) (by yohimik, GPT-6)
+  Use the build and publish pair in section 28.2. The scalar expands to
+  both positions and refuses choreographer publication, as vector 13
+  already requires. Check the three scalars and nine pairs in the model.
+
+- count a fresh dependency that determines a stale refusal ([5455908](https://github.com/yohimik/dispat/commit/5455908bb8266921c4c54f0f4c856e76a6aa22d1)) (by yohimik, GPT-6)
+  A signed dependency can determine a pending proposal's stale refusal without
+  another refusal record. Count that decision when its event became durable
+  after the wait began, and check the boundary against vector 67.
+
+### Authors
+
+- yohimik
+- GPT-6
+
+
 ## specs/ccme-spec/v3.1.0-rc.17 (2026-12-28)
 
 ### Fixes
