@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 )
 
 const (
@@ -46,8 +45,8 @@ const (
 )
 
 func SplitReward(gross *big.Int, winners int) (fee *big.Int, shares []*big.Int, err error) {
-	quote, err := sonic.Estimate(gross, winners)
-	return quote.CommissionWei, quote.RankedWei, err
+	quote, err := legacyEstimate(gross, winners)
+	return quote.Commission, quote.Ranked, err
 }
 
 func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer) error {
@@ -105,9 +104,9 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 	if reward.Sign() == 0 {
 		return nil
 	}
-	payout, err := sonic.MinimumShare(reward, job.MaximumMiners)
+	payout, err := legacyRewardTerms.MinimumShare(reward, job.MaximumMiners)
 	if err != nil {
-		return err
+		return legacyRewardAmountError(err)
 	}
 	payout.Sub(payout, gas)
 	if payout.Sign() <= 0 {

@@ -3,6 +3,7 @@
 package mining
 
 import (
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"testing"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
 
@@ -50,7 +50,7 @@ func TestThePoolCheckReadsTheFrozenPoolAndRefusesPositionedBond(t *testing.T) {
 		liveTickets += int(new(big.Int).Div(bond, seatLock(gross)).Int64())
 	}
 	require.Equal(t, minimumPoolTickets, liveTickets, "the live pool shows only the honest wallets: the old check passed")
-	created, err := market.client.CreatedBlock(t.Context(), id)
+	created, err := market.client.CreatedBlock(t.Context(), id.Hex())
 	require.NoError(t, err)
 	_, err = market.checkPool(t.Context(), gross, created, true, zerolog.Nop(), client.Hex(), miner.Hex())
 	require.ErrorContains(t, err, "holds 64 dependable seat-equivalents outside its parties")
@@ -66,7 +66,7 @@ func TestThePoolCheckReadsTheFrozenPoolAndRefusesPositionedBond(t *testing.T) {
 // turnout. Only rounds past their reveal deadline count.
 func TestAJuryMidVoteDoesNotCountAsAbsent(t *testing.T) {
 	const now = 1000
-	rounds := []sonic.RoundTurnout{{Round: 0, Seats: 5, Voted: 5, RevealEnd: now - 1}, {Round: 0, Seats: 5, Voted: 0, RevealEnd: now + 1}}
+	rounds := []marketapi.RoundTurnout{{Round: 0, Seats: 5, Voted: 5, RevealEnd: now - 1}, {Round: 0, Seats: 5, Voted: 0, RevealEnd: now + 1}}
 	seats, voted := finalTurnout(rounds, now)
 	require.Equal(t, 5, seats)
 	require.Equal(t, 5, voted)

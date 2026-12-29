@@ -10,7 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
 
@@ -36,13 +36,13 @@ func TestClosingARunNamesEveryJobThatStillNeedsTheClientDuty(t *testing.T) {
 	var logs bytes.Buffer
 	session := &Session{chain: client.market, log: zerolog.New(&logs)}
 	session.Close()
-	end, err := client.market.client.ChallengeEnd(t.Context(), challengeable)
+	end, err := client.market.client.ChallengeEnd(t.Context(), challengeable.Hex())
 	require.NoError(t, err)
 	_, rounds := f.node.Case(disputed)
 	require.Empty(t, rounds[0], "nobody sits yet")
-	current, err := client.market.client.Case(t.Context(), disputed)
+	current, err := client.market.client.Case(t.Context(), disputed.Hex())
 	require.NoError(t, err)
-	round, err := client.market.client.JuryRound(t.Context(), disputed, current.Round)
+	round, err := client.market.client.JuryRound(t.Context(), disputed.Hex(), current.Round)
 	require.NoError(t, err)
 	output := logs.String()
 	require.Contains(t, output, `"level":"warn"`)
@@ -54,10 +54,10 @@ func TestClosingARunNamesEveryJobThatStillNeedsTheClientDuty(t *testing.T) {
 func TestTheCaseDutyRunsPastEveryDeadlineTheCaseHolds(t *testing.T) {
 	const seedDeadline, revealEnd, appealEnd = 1000, 5000, 9000
 	day := uint64(appealWindow.Seconds())
-	require.Equal(t, uint64(seedDeadline), caseDutyEnd(sonic.Case{}, sonic.JuryRound{SeedDeadline: seedDeadline}))
-	require.Equal(t, revealEnd+day, caseDutyEnd(sonic.Case{}, sonic.JuryRound{SeedDeadline: seedDeadline, RevealEnd: revealEnd}), "a first round's ruling may be appealed for a day")
-	require.Equal(t, uint64(revealEnd), caseDutyEnd(sonic.Case{Round: 1, AppealEnd: seedDeadline}, sonic.JuryRound{SeedDeadline: seedDeadline, RevealEnd: revealEnd}), "an appeal round ends with its reveals")
-	require.Equal(t, uint64(appealEnd), caseDutyEnd(sonic.Case{AppealEnd: appealEnd}, sonic.JuryRound{}))
+	require.Equal(t, uint64(seedDeadline), caseDutyEnd(marketapi.CaseView{}, marketapi.RoundView{SeedDeadline: seedDeadline}))
+	require.Equal(t, revealEnd+day, caseDutyEnd(marketapi.CaseView{}, marketapi.RoundView{SeedDeadline: seedDeadline, RevealEnd: revealEnd}), "a first round's ruling may be appealed for a day")
+	require.Equal(t, uint64(revealEnd), caseDutyEnd(marketapi.CaseView{Round: 1, AppealEnd: seedDeadline}, marketapi.RoundView{SeedDeadline: seedDeadline, RevealEnd: revealEnd}), "an appeal round ends with its reveals")
+	require.Equal(t, uint64(appealEnd), caseDutyEnd(marketapi.CaseView{AppealEnd: appealEnd}, marketapi.RoundView{}))
 }
 
 // TestTheEndOfRunNoticeReportsADroppedRead drops each chain read of the end-of-run duty notice in turn: the run

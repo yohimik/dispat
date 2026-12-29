@@ -14,7 +14,6 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 )
 
 const (
@@ -77,7 +76,7 @@ func parseBondedCaps(economics *models.MinerEconomics) (bondedCaps, error) {
 // check refuses a bonded job above the miner's reward or stake multiple cap.
 func (caps bondedCaps) check(job Offer, reward *big.Int) error {
 	if caps.maximumReward != nil && reward.Cmp(caps.maximumReward) > 0 {
-		return fmt.Errorf(bondedRewardCapFormat, sonic.FormatAmount(reward), sonic.FormatAmount(caps.maximumReward))
+		return fmt.Errorf(bondedRewardCapFormat, formatAmount(reward), formatAmount(caps.maximumReward))
 	}
 	if caps.maximumStakeMultiple != 0 && job.StakeMultiple > caps.maximumStakeMultiple {
 		return fmt.Errorf(stakeMultipleCapFormat, job.StakeMultiple, caps.maximumStakeMultiple)
@@ -150,11 +149,11 @@ func (l *exposureLedger) admit(ctx context.Context, chain Chainx, id string, job
 	}
 	bound := new(big.Int).Div(job.DependableJurorBondWei, big.NewInt(l.caps.exposureMultiple))
 	if total.Cmp(bound) > 0 {
-		return fmt.Errorf(clientExposureFormat, job.ClientWallet, sonic.FormatAmount(total), sonic.FormatAmount(reward),
-			sonic.FormatAmount(job.DependableJurorBondWei), l.caps.exposureMultiple, sonic.FormatAmount(bound))
+		return fmt.Errorf(clientExposureFormat, job.ClientWallet, formatAmount(total), formatAmount(reward),
+			formatAmount(job.DependableJurorBondWei), l.caps.exposureMultiple, formatAmount(bound))
 	}
 	l.pending[id] = exposureEntry{Job: id, Client: job.ClientWallet, Reward: reward}
-	l.log.Debug().Str("job", id).Str("client", job.ClientWallet).Str("rewards", sonic.FormatAmount(total)).Str("bound", sonic.FormatAmount(bound)).
+	l.log.Debug().Str("job", id).Str("client", job.ClientWallet).Str("rewards", formatAmount(total)).Str("bound", formatAmount(bound)).
 		Msg("bonded job within the client's exposure bound")
 	return nil
 }

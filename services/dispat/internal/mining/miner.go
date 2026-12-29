@@ -18,6 +18,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
@@ -81,6 +82,7 @@ type pickup struct {
 	id, ref string
 }
 type miner struct {
+	factory   marketapi.Factoryx
 	manifests manifestCache
 	cfg       *models.MinerConfig
 	log       zerolog.Logger
@@ -145,7 +147,7 @@ func capacity(cfg *models.MinerConfig) (minerCapacity, int, error) {
 	return limits, count, nil
 }
 
-func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) error {
+func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger, factories ...marketapi.Factoryx) error {
 	if cfg == nil || cfg.Repositories == nil || len(cfg.Repositories.Include) == 0 || cfg.Name == "" {
 		return errors.New(invalidSourceError)
 	}
@@ -153,7 +155,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	if err != nil {
 		return err
 	}
-	if err := checkMinerJournal(ctx, cfg, log); err != nil {
+	if err := checkMinerJournal(ctx, cfg, log, factories...); err != nil {
 		return err
 	}
 	key, err := signingKey(cfg.IdentityKeyEnv)
@@ -187,14 +189,14 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	if err != nil {
 		return err
 	}
-	m := miner{cfg: cfg, log: log, limits: limits, exposure: newExposureLedger(caps, log), settling: newSettlingJobs()}
+	m := miner{factory: configuredFactory(factories), cfg: cfg, log: log, limits: limits, exposure: newExposureLedger(caps, log), settling: newSettlingJobs()}
 	workers.Go(func() {
-		if err := resumeReveals(ctx, cfg, log); err != nil {
+		if err := resumeReveals(ctx, cfg, log, m.factory); err != nil {
 			log.Warn().Err(err).Msg("journaled Sonic reveals not resumed")
 		}
 	})
 	workers.Go(func() {
-		if err := serveDuty(ctx, cfg, limits, m.settling, log); err != nil {
+		if err := serveDuty(ctx, cfg, limits, m.settling, log, m.factory); err != nil {
 			log.Warn().Err(err).Msg("bonded jobs and jury duty not served")
 		}
 	})
@@ -334,7 +336,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		if err := checkJobID(job.JobID); err != nil {
 			return err
 		}
-		chain, err = MinerChain(ctx, m.cfg, m.log)
+		chain, err = MinerChain(ctx, m.cfg, m.log, m.factory)
 		if err != nil {
 			return err
 		}
@@ -352,7 +354,19 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		// Never rely on client-supplied scores or gas costs.
 		terms.MinimumReputation, terms.MinerScore, terms.ClientScore, terms.EstimatedGas = 0, 0, 0, ""
 	}
-	if err := Eligible(m.cfg, p.repo, terms); err != nil {
+	eligibilityConfig := m.cfg
+	// Eligibility compares the atom scale common to the signed legacy offer.
+	// Use the locally configured ceiling normalized by the selected backend.
+	if gas, ok := chain.(interface{ configuredGasBudget() string }); ok && m.cfg.Economics != nil {
+		if normalized := gas.configuredGasBudget(); normalized != m.cfg.Economics.MaximumGasPerAttempt {
+			config := *m.cfg
+			economics := *m.cfg.Economics
+			economics.MaximumGasPerAttempt = normalized
+			config.Economics = &economics
+			eligibilityConfig = &config
+		}
+	}
+	if err := Eligible(eligibilityConfig, p.repo, terms); err != nil {
 		return err
 	}
 	if terms.IsBonded && chain != nil {

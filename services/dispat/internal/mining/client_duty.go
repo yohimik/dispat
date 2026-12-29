@@ -7,10 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
 // ServeClientDuty keeps every job this project signer opened moving until it is final, whoever acts on it: it
@@ -18,16 +17,16 @@ import (
 // horizon, seats, rules, closes and resolves, finalizes a payout after its window, refunds the escrow an ended job
 // leaves, and appeals a ruling that upholds a digest its own challenge disputed. Its state is the signer's journal,
 // so a restart resumes every job.
-func ServeClientDuty(ctx context.Context, cfg *models.MarketplaceConfig, log zerolog.Logger) error {
+func ServeClientDuty(ctx context.Context, cfg *models.MarketplaceConfig, log zerolog.Logger, factories ...marketapi.Factoryx) error {
 	if err := CheckBondedMode(); err != nil {
 		return err
 	}
 	if cfg != nil && cfg.Sonic != nil {
-		if err := checkJournal(ctx, *cfg.Sonic, log); err != nil {
+		if err := checkJournal(ctx, *cfg.Sonic, log, factories...); err != nil {
 			return err
 		}
 	}
-	chain, err := OpenChain(ctx, cfg, log)
+	chain, err := OpenChain(ctx, cfg, log, factories...)
 	if err != nil {
 		return err
 	}
@@ -80,10 +79,10 @@ func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) 
 		return
 	}
 	for _, raw := range ids {
-		id := common.Hash(raw).Hex()
+		id := raw
 		jobLog := log.With().Str("job", id).Logger()
 		job, err := market.client.Job(ctx, id)
-		if err != nil && !errors.Is(err, sonic.ErrUnknownJob) {
+		if err != nil && !errors.Is(err, marketapi.ErrUnknownJob) {
 			jobLog.Warn().Err(err).Msg("opened Sonic job not read")
 			continue
 		}
@@ -116,9 +115,9 @@ func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) 
 // compensation waits for the window and the next passes finalize it. A silenced job can be disputed before the
 // next pass, by the silent miner's challenge, and its escrow stays cancelled: a disputed job is tried too, and the
 // chain's refusal to estimate the refund of an escrow that is not cancelled means there is nothing to take yet.
-func (market *marketplace) refundSilenced(ctx context.Context, job sonic.Job, log zerolog.Logger) {
-	refunded, err := market.refundDeposit(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(job.ID), job.ID)
-	if errors.Is(err, sonic.ErrRejectedEstimate) && job.Status == jobStatusDisputed {
+func (market *marketplace) refundSilenced(ctx context.Context, job marketapi.JobView, log zerolog.Logger) {
+	refunded, err := market.refundDeposit(market.client.WithBudget(ctx, job.Run, market.rewardBudget), job.ID)
+	if errors.Is(err, marketapi.ErrRejectedEstimate) && job.Status == jobStatusDisputed {
 		log.Trace().Msg("disputed bonded job's escrow not cancelled, nothing to refund")
 		return
 	}
@@ -134,15 +133,15 @@ func (market *marketplace) refundSilenced(ctx context.Context, job sonic.Job, lo
 // appealUpheld appeals a first-round ruling that upholds the paid digest against the digest this client's own
 // re-execution produced (zero for a challenge sent by hand without one, which disputes the paid digest as such): without the client's appeal a third of the tickets would let garbage stand far more often.
 // The chain refuses a second appeal, and the duty reads the case before each attempt.
-func (market *marketplace) appealUpheld(ctx context.Context, job sonic.Job, own [32]byte, log zerolog.Logger) {
-	id := common.HexToHash(job.ID)
+func (market *marketplace) appealUpheld(ctx context.Context, job marketapi.JobView, own [32]byte, log zerolog.Logger) {
+	id := job.ID
 	current, err := market.client.Case(ctx, id)
 	if err != nil {
 		log.Warn().Err(err).Msg("case of a challenged bonded job not read")
 		return
 	}
 	isUpheld := current.FirstVerdict == current.Paid && current.Paid != own
-	if sonic.CasePhase(current.Phase) != sonic.CaseRuled || current.Round != 0 || !isUpheld || unixNow() >= current.AppealEnd {
+	if current.Phase != marketapi.CaseRuled || current.Round != 0 || !isUpheld || unixNow() >= current.AppealEnd {
 		return
 	}
 	if _, err := market.client.Appeal(market.budget(ctx, job), id); err != nil {

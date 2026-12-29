@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"os"
 	"strings"
 	"time"
@@ -342,7 +343,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	}
 
 	executor := a.newReleaseExecutor(pl, fleet, gh, runner, obs, coordinator)
-	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true)
+	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true, sonic.MarketplaceFactory{})
 	defer session.Close()
 	if session != nil {
 		executor.MineStage = func(ctx context.Context, rel *plan.Release, stage release.Stage, commands []string) (bool, error) {

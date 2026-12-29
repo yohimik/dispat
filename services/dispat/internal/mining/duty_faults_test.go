@@ -5,6 +5,7 @@ package mining
 import (
 	"bytes"
 	"context"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
 
@@ -58,7 +58,7 @@ func TestAJurorReportsEveryDroppedReadInEveryPhaseOfACase(t *testing.T) {
 	var logs bytes.Buffer
 	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.New(&logs))
 	defer d.work.stop()
-	d.decide = func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error) {
+	d.decide = func(context.Context, marketapi.JobView, marketapi.RoundView, uint64, zerolog.Logger) ([32]byte, error) {
 		return [32]byte(common.HexToHash("0xbad")), nil
 	}
 	serve := func() error { return d.serveJury(t.Context()) }
@@ -137,7 +137,7 @@ func TestTheMinerDutyReportsEveryDroppedRead(t *testing.T) {
 	silenced := common.HexToHash("0x7c2")
 	f.node.AddJob(sonictest.JobOptions{ID: silenced, Client: common.HexToAddress("0xc1"), Miners: []common.Address{common.HexToAddress("0x02")}, Reward: (*hexutil.Big)(sonictest.Wei(2)),
 		Status: sonictest.StatusSilenced, Result: common.HexToHash("0xbad"), DisclosedAgo: 60})
-	_, err := market.client.CommitResult(t.Context(), sonic.Result{JobID: silenced, Digest: common.HexToHash("0x900d"), Salt: common.HexToHash("0x5a17")})
+	_, err := market.client.CommitResult(t.Context(), marketapi.PendingResult{JobID: silenced.Hex(), Digest: common.HexToHash("0x900d"), Salt: common.HexToHash("0x5a17")})
 	require.Error(t, err, "a silenced job takes no commitment")
 	pending, err := market.client.PendingReveals(t.Context())
 	require.NoError(t, err)

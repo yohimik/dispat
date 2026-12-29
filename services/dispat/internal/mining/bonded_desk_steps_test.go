@@ -4,6 +4,7 @@ package mining
 
 import (
 	"context"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -132,7 +133,7 @@ func TestEveryCaseStepRefusesAJobInAnotherStateAndNamesIt(t *testing.T) {
 
 func openMinerDesk(t *testing.T, cfg *models.MinerConfig) *Desk {
 	t.Helper()
-	desk, err := OpenMinerDesk(t.Context(), cfg, zerolog.Nop())
+	desk, err := OpenMinerDesk(t.Context(), cfg, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(t, err)
 	t.Cleanup(desk.Close)
 	return desk

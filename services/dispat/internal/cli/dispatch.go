@@ -29,6 +29,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
 )
 
@@ -1057,7 +1058,7 @@ func (r *runner) runConfigured() int {
 		ctx, stop := r.interrupts.interruptibleContext()
 		defer stop()
 		if r.inv.cmd == cmdMiner && len(r.inv.args) == 1 {
-			err = mining.Serve(ctx, cfg.Miner, log)
+			err = mining.Serve(ctx, cfg.Miner, log, sonic.MarketplaceFactory{})
 		} else {
 			err = runSonicCommand(ctx, sonicInvocation{args: r.inv.args, reward: *r.o.sonicReward}, cfg, log)
 		}

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"testing"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -75,7 +75,7 @@ func TestTheOfferAnnouncedToAJuryHashesToTheRecipe(t *testing.T) {
 	require.NoError(t, err)
 	location, err := offerLocation(work)
 	require.NoError(t, err)
-	job := sonic.Job{ID: common.HexToHash("0x02").Hex(), Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex()}
+	job := marketapi.JobView{ID: common.HexToHash("0x02").Hex(), Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex()}
 	offer, err := announcedOffer(location, job)
 	require.NoError(t, err)
 	require.Equal(t, job.ID, offer.JobID, "a juror digests the offer under the job it judges")

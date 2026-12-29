@@ -11,10 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
 // Refusals of the bonded commands. Each names the state that refuses the step and what changes it.
@@ -78,11 +77,11 @@ type Desk struct {
 }
 
 // OpenMinerDesk signs with the miner's key; the miner's bonds are bounded per job by one challenge and one appeal.
-func OpenMinerDesk(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) (*Desk, error) {
+func OpenMinerDesk(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger, factories ...marketapi.Factoryx) (*Desk, error) {
 	if err := CheckBondedMode(); err != nil {
 		return nil, err
 	}
-	chain, err := MinerChain(ctx, cfg, log)
+	chain, err := MinerChain(ctx, cfg, log, factories...)
 	if err != nil {
 		return nil, err
 	}
@@ -91,11 +90,11 @@ func OpenMinerDesk(ctx context.Context, cfg *models.MinerConfig, log zerolog.Log
 
 // OpenProjectDesk signs with the project's key; its bonds count against rewards.maximumPerRun of the job's run,
 // like its rewards.
-func OpenProjectDesk(ctx context.Context, cfg *models.MarketplaceConfig, log zerolog.Logger) (*Desk, error) {
+func OpenProjectDesk(ctx context.Context, cfg *models.MarketplaceConfig, log zerolog.Logger, factories ...marketapi.Factoryx) (*Desk, error) {
 	if err := CheckBondedMode(); err != nil {
 		return nil, err
 	}
-	chain, err := OpenChain(ctx, cfg, log)
+	chain, err := OpenChain(ctx, cfg, log, factories...)
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +114,12 @@ func (d *Desk) DepositStake(ctx context.Context, wei *big.Int) (string, error) {
 		return "", err
 	}
 	if wei.Cmp(balance) > 0 {
-		return "", fmt.Errorf(depositBalanceFormat, sonic.FormatAmount(wei), sonic.FormatAmount(balance))
+		return "", fmt.Errorf(depositBalanceFormat, formatAmount(wei), formatAmount(balance))
 	}
 	return d.market.client.DepositStake(ctx, wei)
 }
 
-func (d *Desk) StakeStatus(ctx context.Context, wallet string) (sonic.StakeStatus, error) {
+func (d *Desk) StakeStatus(ctx context.Context, wallet string) (marketapi.StakeView, error) {
 	return d.market.client.StakeStatus(ctx, wallet)
 }
 
@@ -130,7 +129,7 @@ func (d *Desk) RequestStakeWithdrawal(ctx context.Context, wei *big.Int) (string
 		return "", err
 	}
 	if wei.Cmp(status.FreeWei) > 0 {
-		return "", fmt.Errorf(withdrawFreeFormat, sonic.FormatAmount(wei), sonic.FormatAmount(status.FreeWei), sonic.FormatAmount(status.LockedWei), sonic.FormatAmount(status.JurorBondWei))
+		return "", fmt.Errorf(withdrawFreeFormat, formatAmount(wei), formatAmount(status.FreeWei), formatAmount(status.LockedWei), formatAmount(status.JurorBondWei))
 	}
 	return d.market.client.RequestStakeWithdrawal(ctx, wei)
 }
@@ -144,7 +143,7 @@ func (d *Desk) WithdrawStake(ctx context.Context, recipient string) (string, err
 	isMatured := status.UnbondingWei.Sign() > 0 && unixNow() >= status.UnbondingAt
 	if !isMatured && status.CreditWei.Sign() == 0 {
 		if status.UnbondingWei.Sign() > 0 {
-			return "", fmt.Errorf(immatureWithdrawalFormat, sonic.FormatAmount(status.UnbondingWei), formatTime(status.UnbondingAt))
+			return "", fmt.Errorf(immatureWithdrawalFormat, formatAmount(status.UnbondingWei), formatTime(status.UnbondingAt))
 		}
 		return "", errors.New(nothingToWithdrawError)
 	}
@@ -162,7 +161,7 @@ func (d *Desk) SetJurorBond(ctx context.Context, wei *big.Int) (string, error) {
 	case wei.Cmp(status.JurorBondWei) == 0:
 		return "", errors.New(unchangedBondError)
 	case wei.Sign() > 0 && wei.Cmp(status.MinimumJurorWei) < 0:
-		return "", fmt.Errorf(jurorBondMinimumFormat, sonic.FormatAmount(status.MinimumJurorWei))
+		return "", fmt.Errorf(jurorBondMinimumFormat, formatAmount(status.MinimumJurorWei))
 	}
 	// A rise takes the releasing bond back first; a cut starts a release and never needs free stake.
 	increase := new(big.Int).Sub(wei, status.JurorBondWei)
@@ -172,7 +171,7 @@ func (d *Desk) SetJurorBond(ctx context.Context, wei *big.Int) (string, error) {
 		}
 	}
 	if increase.Sub(increase, status.ReleasingWei).Cmp(status.FreeWei) > 0 {
-		return "", fmt.Errorf(jurorBondFreeFormat, sonic.FormatAmount(wei), sonic.FormatAmount(increase), sonic.FormatAmount(status.FreeWei))
+		return "", fmt.Errorf(jurorBondFreeFormat, formatAmount(wei), formatAmount(increase), formatAmount(status.FreeWei))
 	}
 	return d.market.client.SetJurorBond(ctx, wei)
 }
@@ -187,17 +186,17 @@ func (d *Desk) ReleaseJurorBond(ctx context.Context) (string, error) {
 		return "", errors.New(noReleasingBondError)
 	}
 	if unixNow() < status.ReleaseAt {
-		return "", fmt.Errorf(releaseNotDueFormat, sonic.FormatAmount(status.ReleasingWei), formatTime(status.ReleaseAt))
+		return "", fmt.Errorf(releaseNotDueFormat, formatAmount(status.ReleasingWei), formatTime(status.ReleaseAt))
 	}
 	if new(big.Int).Add(status.JurorBondWei, status.ReleasingWei).Cmp(status.SeatLockedWei) <= 0 {
-		return "", fmt.Errorf(releaseLockedFormat, sonic.FormatAmount(status.ReleasingWei), sonic.FormatAmount(status.SeatLockedWei))
+		return "", fmt.Errorf(releaseLockedFormat, formatAmount(status.ReleasingWei), formatAmount(status.SeatLockedWei))
 	}
 	releasable, err := d.market.client.ReleasableBond(ctx)
 	if err != nil {
 		return "", err
 	}
 	if releasable.Sign() == 0 {
-		return "", fmt.Errorf(releaseReservedFormat, sonic.FormatAmount(status.ReleasingWei))
+		return "", fmt.Errorf(releaseReservedFormat, formatAmount(status.ReleasingWei))
 	}
 	return d.market.client.ReleaseJurorBond(ctx)
 }
@@ -215,7 +214,7 @@ func (d *Desk) Unbond(ctx context.Context) (string, error) {
 }
 
 // VerifyDeployment reads every deployment check of the configured bonded market.
-func (d *Desk) VerifyDeployment(ctx context.Context) ([]sonic.DeploymentCheck, error) {
+func (d *Desk) VerifyDeployment(ctx context.Context) ([]marketapi.DeploymentCheck, error) {
 	return d.market.client.VerifyDeployment(ctx)
 }
 
@@ -252,7 +251,7 @@ func JurorBondSlack(bond, gross *big.Int) (slack, floor *big.Int) {
 // JurorCase is one open case and the seats this wallet holds in its current round.
 type JurorCase struct {
 	JobID       string
-	Phase       sonic.CasePhase
+	Phase       marketapi.CasePhase
 	Round       uint8
 	Seats       int
 	HasVote     bool
@@ -262,7 +261,7 @@ type JurorCase struct {
 // JurorReport is a juror's position: its stake, the tickets its bond buys at a reward's seat lock, its open cases
 // and the turnout of past juries.
 type JurorReport struct {
-	Stake         sonic.StakeStatus
+	Stake         marketapi.StakeView
 	SeatLockWei   *big.Int
 	Tickets       uint64
 	Cases         []JurorCase
@@ -294,7 +293,7 @@ func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 	if err != nil {
 		return JurorReport{}, err
 	}
-	ids := map[[32]byte]bool{}
+	ids := map[string]bool{}
 	for _, round := range seeded {
 		ids[round.JobID] = false
 	}
@@ -310,7 +309,7 @@ func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 		if err != nil {
 			return JurorReport{}, err
 		}
-		if phase := sonic.CasePhase(current.Phase); phase == sonic.CaseFinal || phase == sonic.CaseNone {
+		if phase := current.Phase; phase == marketapi.CaseFinal || phase == marketapi.CaseNone {
 			continue
 		}
 		seats, err := client.Seats(ctx, id, current.Round)
@@ -323,7 +322,7 @@ func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 				held++
 			}
 		}
-		report.Cases = append(report.Cases, JurorCase{JobID: common.Hash(id).Hex(), Phase: sonic.CasePhase(current.Phase), Round: current.Round, Seats: held, HasVote: hasVote,
+		report.Cases = append(report.Cases, JurorCase{JobID: id, Phase: current.Phase, Round: current.Round, Seats: held, HasVote: hasVote,
 			SeatLockWei: new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))})
 	}
 	slices.SortFunc(report.Cases, func(a, b JurorCase) int { return strings.Compare(a.JobID, b.JobID) })
@@ -337,11 +336,11 @@ func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 
 // CaseReport is a bonded job and, once disputed, its case: what a person needs to decide the next step.
 type CaseReport struct {
-	Job          sonic.Job
+	Job          marketapi.JobView
 	ChallengeEnd uint64
 	HasCase      bool
-	Case         sonic.Case
-	Round        sonic.JuryRound
+	Case         marketapi.CaseView
+	Round        marketapi.RoundView
 	Seats        []string
 	Head         uint64
 	// Next is the permissionless step due now, if any: what the next command would send.
@@ -349,7 +348,7 @@ type CaseReport struct {
 }
 
 // PhaseName names a case phase for people.
-func PhaseName(phase sonic.CasePhase) string {
+func PhaseName(phase marketapi.CasePhase) string {
 	names := [...]string{"none", "seeding", "claiming", "voting", "ruled", "final"}
 	if int(phase) < len(names) {
 		return names[phase]
@@ -364,7 +363,7 @@ func (d *Desk) Case(ctx context.Context, id string) (CaseReport, error) {
 		return CaseReport{}, err
 	}
 	report := CaseReport{Job: job}
-	hash := common.HexToHash(job.ID)
+	hash := job.ID
 	if report.ChallengeEnd, err = client.ChallengeEnd(ctx, hash); err != nil {
 		return CaseReport{}, err
 	}
@@ -374,7 +373,7 @@ func (d *Desk) Case(ctx context.Context, id string) (CaseReport, error) {
 	if report.Case, err = client.Case(ctx, hash); err != nil {
 		return CaseReport{}, err
 	}
-	report.HasCase = sonic.CasePhase(report.Case.Phase) != sonic.CaseNone
+	report.HasCase = report.Case.Phase != marketapi.CaseNone
 	if report.HasCase {
 		if report.Round, err = client.JuryRound(ctx, hash, report.Case.Round); err != nil {
 			return CaseReport{}, err
@@ -405,24 +404,24 @@ func (r CaseReport) due(at uint64) string {
 }
 
 func (r CaseReport) dueInCase(at uint64) string {
-	switch sonic.CasePhase(r.Case.Phase) {
-	case sonic.CaseSeeding:
+	switch r.Case.Phase {
+	case marketapi.CaseSeeding:
 		if step := seedStep(r.Head, at, r.Round); step != nothingDueStep {
 			return step
 		}
-	case sonic.CaseClaiming:
+	case marketapi.CaseClaiming:
 		if at >= r.Round.ClaimEnd {
 			return "seat"
 		}
-	case sonic.CaseVoting:
+	case marketapi.CaseVoting:
 		if at >= r.Round.RevealEnd {
 			return "rule"
 		}
-	case sonic.CaseRuled:
+	case marketapi.CaseRuled:
 		if at >= r.Case.AppealEnd {
 			return "close"
 		}
-	case sonic.CaseFinal:
+	case marketapi.CaseFinal:
 		if at >= r.Case.AppealEnd {
 			return "resolve"
 		}
@@ -430,19 +429,19 @@ func (r CaseReport) dueInCase(at uint64) string {
 	return nothingDueStep
 }
 
-func requireStatus(job sonic.Job, statuses ...string) error {
+func requireStatus(job marketapi.JobView, statuses ...string) error {
 	if slices.Contains(statuses, job.Status) {
 		return nil
 	}
 	return fmt.Errorf(jobStatusFormat, job.ID, job.Status, strings.Join(statuses, " or "))
 }
 
-func requirePhase(r CaseReport, phase sonic.CasePhase) error {
+func requirePhase(r CaseReport, phase marketapi.CasePhase) error {
 	if err := requireStatus(r.Job, jobStatusDisputed); err != nil {
 		return err
 	}
-	if sonic.CasePhase(r.Case.Phase) != phase {
-		return fmt.Errorf(casePhaseFormat, r.Job.ID, PhaseName(sonic.CasePhase(r.Case.Phase)), PhaseName(phase))
+	if r.Case.Phase != phase {
+		return fmt.Errorf(casePhaseFormat, r.Job.ID, PhaseName(r.Case.Phase), PhaseName(phase))
 	}
 	return nil
 }
@@ -461,7 +460,7 @@ func notAfter(r CaseReport, deadline uint64) error {
 	return nil
 }
 
-func (r CaseReport) hash() common.Hash { return common.HexToHash(r.Job.ID) }
+func (r CaseReport) hash() string { return r.Job.ID }
 
 // Challenge bonds the first jury's fees against the paid digest inside the challenge window. A project keeps an
 // appeal bond besides it and journals the challenge first, with the digest its own run produced when given, so
@@ -477,7 +476,7 @@ func (d *Desk) Challenge(ctx context.Context, id, digest string) (string, error)
 	if unixNow() >= r.ChallengeEnd {
 		return "", fmt.Errorf(challengeWindowClosedFormat, r.Job.ID, formatTime(r.ChallengeEnd))
 	}
-	var own common.Hash
+	var own [32]byte
 	if digest != "" {
 		if own, err = parseVote(digest); err != nil {
 			return "", err
@@ -548,7 +547,7 @@ func (d *Desk) Draw(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := requirePhase(r, sonic.CaseSeeding); err != nil {
+	if err := requirePhase(r, marketapi.CaseSeeding); err != nil {
 		return "", err
 	}
 	if seedStep(r.Head, unixNow(), r.Round) == nothingDueStep {
@@ -564,7 +563,7 @@ func (d *Desk) ClaimSeats(ctx context.Context, id string, log zerolog.Logger) ([
 	if err != nil {
 		return nil, err
 	}
-	if err := requirePhase(r, sonic.CaseClaiming); err != nil {
+	if err := requirePhase(r, marketapi.CaseClaiming); err != nil {
 		return nil, err
 	}
 	if err := notAfter(r, r.Round.ClaimEnd); err != nil {
@@ -610,7 +609,7 @@ func (d *Desk) Seat(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := requirePhase(r, sonic.CaseClaiming); err != nil {
+	if err := requirePhase(r, marketapi.CaseClaiming); err != nil {
 		return "", err
 	}
 	if err := notBefore(r, r.Round.ClaimEnd); err != nil {
@@ -626,7 +625,7 @@ func (d *Desk) Vote(ctx context.Context, id, digest string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := requirePhase(r, sonic.CaseVoting); err != nil {
+	if err := requirePhase(r, marketapi.CaseVoting); err != nil {
 		return "", err
 	}
 	wallet, err := d.market.client.Address()
@@ -654,21 +653,22 @@ func (d *Desk) Vote(ctx context.Context, id, digest string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !slices.ContainsFunc(votes, func(vote sonic.PendingVote) bool { return vote.JobID == r.hash() && vote.Round == r.Case.Round }) {
+	if !slices.ContainsFunc(votes, func(vote marketapi.VoteRecord) bool { return vote.JobID == r.hash() && vote.Round == r.Case.Round }) {
 		return "", fmt.Errorf(noJournaledVoteFormat, r.Job.ID)
 	}
 	return d.market.client.RevealVote(ctx, r.hash())
 }
 
-func parseVote(raw string) (common.Hash, error) {
+func parseVote(raw string) ([32]byte, error) {
 	if raw == NoInputsVote {
-		return sonic.NoInputs, nil
+		return noInputsDigest, nil
 	}
 	value := strings.TrimPrefix(raw, "0x")
-	if len(value) != 2*common.HashLength || strings.Trim(strings.ToLower(value), "0123456789abcdef") != "" || common.HexToHash(value) == (common.Hash{}) {
-		return common.Hash{}, fmt.Errorf(invalidDigestFormat, raw)
+	digest, err := parseWireDigest(value)
+	if err != nil {
+		return [32]byte{}, fmt.Errorf(invalidDigestFormat, raw)
 	}
-	return common.HexToHash(value), nil
+	return digest, nil
 }
 
 func (d *Desk) Rule(ctx context.Context, id string) (string, error) {
@@ -676,7 +676,7 @@ func (d *Desk) Rule(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := requirePhase(r, sonic.CaseVoting); err != nil {
+	if err := requirePhase(r, marketapi.CaseVoting); err != nil {
 		return "", err
 	}
 	if err := notBefore(r, r.Round.RevealEnd); err != nil {
@@ -691,7 +691,7 @@ func (d *Desk) Appeal(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := requirePhase(r, sonic.CaseRuled); err != nil {
+	if err := requirePhase(r, marketapi.CaseRuled); err != nil {
 		return "", err
 	}
 	if err := notAfter(r, r.Case.AppealEnd); err != nil {
@@ -712,7 +712,7 @@ func (d *Desk) CloseCase(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := requirePhase(r, sonic.CaseRuled); err != nil {
+	if err := requirePhase(r, marketapi.CaseRuled); err != nil {
 		return "", err
 	}
 	if err := notBefore(r, r.Case.AppealEnd); err != nil {
@@ -727,7 +727,7 @@ func (d *Desk) Resolve(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := requirePhase(r, sonic.CaseFinal); err != nil {
+	if err := requirePhase(r, marketapi.CaseFinal); err != nil {
 		return "", err
 	}
 	if err := notBefore(r, r.Case.AppealEnd); err != nil {

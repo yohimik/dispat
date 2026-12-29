@@ -193,13 +193,13 @@ func paidGitQuorum(t *testing.T, conf sonic.Config, clients []*sonic.Client, tre
 		workers = append(workers, &models.MinerConfig{Name: env, IdentityKeyEnv: id, SignerEnv: env, Sonic: network, Economics: &models.MinerEconomics{MaximumGasPerAttempt: "0.1 S"}, Repositories: &models.MinerRepositories{Include: []models.MinerRepository{{URL: project, ArtifactsRepository: artifacts, ProjectKey: projectKey}}}})
 	}
 	log := zerolog.New(os.Stderr)
-	session := mining.NewSession(dir, &models.ExecutionConfig{Decentralized: market, Timeouts: &models.ExecutionTimeoutsConfig{Admission: 45, Task: 45}}, log, false)
+	session := mining.NewSession(dir, &models.ExecutionConfig{Decentralized: market, Timeouts: &models.ExecutionTimeoutsConfig{Admission: 45, Task: 45}}, log, false, sonic.MarketplaceFactory{})
 	defer session.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	defer cancel()
 	done := make(chan error, len(workers))
 	for _, worker := range workers {
-		go func() { done <- mining.Serve(ctx, worker, log) }()
+		go func() { done <- mining.Serve(ctx, worker, log, sonic.MarketplaceFactory{}) }()
 	}
 	started := time.Now()
 	err := session.Execute(ctx, mining.Task{Name: "compiler:test", Dir: dir, Commands: []string{"test -z \"$LOCAL_FIRST_NODE$LOCAL_MINER_A$LOCAL_MINER_B\" && test ! -e /var/run/docker.sock && cat input > output"}, Outputs: []string{"output"}, Runtime: &models.Runtime{Type: "docker", Image: image}})

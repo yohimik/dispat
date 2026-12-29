@@ -4,6 +4,7 @@ package mining
 
 import (
 	"bytes"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestTheSeedStepFollowsTheDeadlineAndTheHashHorizon(t *testing.T) {
-	r := sonic.JuryRound{DrawBlock: 100, SeedDeadline: 5000}
+	r := marketapi.RoundView{DrawBlock: 100, SeedDeadline: 5000}
 	for _, c := range []struct {
 		head, now uint64
 		want      string
@@ -35,7 +36,7 @@ func TestAThreeMinerQuorumNeedsAStakeMultipleOfFive(t *testing.T) {
 // TestAPoolWhoseCapacityIsReservedIsRefusedInWords pins R5's gate: a 10 S job reserves 176 fees (88 S) and is
 // refused while open jobs reserve the rest of the bond that can back it, or while that bond is being released.
 func TestAPoolWhoseCapacityIsReservedIsRefusedInWords(t *testing.T) {
-	capacity := sonic.PoolCapacity{FrozenWei: sonictest.Wei(176), BondedWei: sonictest.Wei(176), ReservedWei: sonictest.Wei(89), NeedWei: sonictest.Wei(88)}
+	capacity := marketapi.PoolCapacity{FrozenWei: sonictest.Wei(176), BondedWei: sonictest.Wei(176), ReservedWei: sonictest.Wei(89), NeedWei: sonictest.Wei(88)}
 	report := PoolReport{SeatLockWei: sonictest.Wei(1), IsNew: true, Capacity: capacity, Tickets: 100, Largest: 5}
 	err := report.Check(true)
 	require.ErrorContains(t, err, "the juror pool's capacity is exhausted (ShallowPool): open bonded jobs reserve 89 S of the 176 S", "the override never relaxes the chain's own gate")
@@ -105,7 +106,7 @@ func TestAMinerLoopLapsesASeedNobodyDrewForADay(t *testing.T) {
 	require.NoError(t, market.RememberBonded(t.Context(), id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
 	f.node.Mine(300)
 	newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.Nop()).sweep(t.Context())
-	r, err := market.client.JuryRound(t.Context(), id, 0)
+	r, err := market.client.JuryRound(t.Context(), id.Hex(), 0)
 	require.NoError(t, err)
 	require.Equal(t, uint16(1), r.Reschedules, "a seed block past the hash horizon is rescheduled by the miner's loop")
 	f.node.Rewind(86400)
@@ -178,7 +179,7 @@ func TestEveryLoopDrawsAgainAfterADrawThatLandedPastTheHorizon(t *testing.T) {
 			f.node.Mine(6)
 			f.node.Delay("jury.draw", 300)
 			pass()
-			r, err := reader.client.JuryRound(t.Context(), id, 0)
+			r, err := reader.client.JuryRound(t.Context(), id.Hex(), 0)
 			require.NoError(t, err)
 			require.Equal(t, uint16(1), r.Reschedules, "the late draw only rescheduled the seed")
 			current, _ := f.node.Case(id)

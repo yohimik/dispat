@@ -139,7 +139,7 @@ func runBonded(ctx context.Context, inv sonicInvocation, cfg *config.File, proje
 		if project == nil || project.Sonic == nil {
 			return errors.New(missingSonicConfig)
 		}
-		return mining.ServeClientDuty(ctx, project, log)
+		return mining.ServeClientDuty(ctx, project, log, sonic.MarketplaceFactory{})
 	}
 	desk, err := openDesk(ctx, command, cfg, project, log)
 	if err != nil {
@@ -165,12 +165,12 @@ func openDesk(ctx context.Context, command string, cfg *config.File, project *pu
 		if cfg.Miner == nil || cfg.Miner.Sonic == nil {
 			return nil, errors.New(missingSonicConfig)
 		}
-		return mining.OpenMinerDesk(ctx, cfg.Miner, log)
+		return mining.OpenMinerDesk(ctx, cfg.Miner, log, sonic.MarketplaceFactory{})
 	}
 	if project == nil || project.Sonic == nil || project.Rewards == nil {
 		return nil, errors.New(missingSonicConfig)
 	}
-	return mining.OpenProjectDesk(ctx, project, log)
+	return mining.OpenProjectDesk(ctx, project, log, sonic.MarketplaceFactory{})
 }
 
 func parsePositiveAmount(raw string) (*big.Int, error) {
@@ -331,7 +331,7 @@ func runVerify(ctx context.Context, desk *mining.Desk, log zerolog.Logger) error
 		}
 		log.Info().Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", true).Msg("deployment check")
 	}
-	if sonic.IsBuildTreasuryPaid(checks) {
+	if sonic.IsRuntimeBuildTreasuryPaid(checks) {
 		log.Info().Msg(sonic.BuildTreasuryPaidMessage)
 	}
 	if len(failed) > 0 {
@@ -460,7 +460,7 @@ func logCase(ctx context.Context, desk *mining.Desk, id string, log zerolog.Logg
 		event = event.Time("challengeEnd", unix(report.ChallengeEnd))
 	}
 	if report.HasCase {
-		event = event.Str("phase", mining.PhaseName(sonic.CasePhase(report.Case.Phase))).Uint8("round", report.Case.Round).Uint64("seedBlock", report.Round.DrawBlock).
+		event = event.Str("phase", mining.PhaseName(report.Case.Phase)).Uint8("round", report.Case.Round).Uint64("seedBlock", report.Round.DrawBlock).
 			Int("seats", len(report.Seats)).Bool("unseated", report.Round.IsUnseated).Str("fee", sonic.FormatAmount(report.Case.Fee)).Hex("verdict", report.Case.Verdict[:])
 		for name, at := range map[string]uint64{"claimEnd": report.Round.ClaimEnd, "commitEnd": report.Round.CommitEnd, "revealEnd": report.Round.RevealEnd, "appealEnd": report.Case.AppealEnd} {
 			if at != 0 {

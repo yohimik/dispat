@@ -4,6 +4,7 @@ package mining
 
 import (
 	"context"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"runtime"
 	"testing"
 	"time"
@@ -13,7 +14,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
 
@@ -34,8 +34,8 @@ func TestReexecutionsRunBesideTheCallerBoundedAndStopWithoutLeaks(t *testing.T) 
 	before := runtime.NumGoroutine()
 	w := newReexecutions(1)
 	release := make(chan struct{})
-	slow := reexecutionKey{job: [32]byte{1}}
-	queued := reexecutionKey{job: [32]byte{2}}
+	slow := reexecutionKey{job: (common.Hash{1}).Hex()}
+	queued := reexecutionKey{job: (common.Hash{2}).Hex()}
 	started := make(chan struct{})
 	w.start(t.Context(), slow, time.Now().Add(time.Hour), time.Hour, func(ctx context.Context) ([32]byte, error) {
 		close(started)
@@ -73,7 +73,7 @@ func TestReexecutionsRunBesideTheCallerBoundedAndStopWithoutLeaks(t *testing.T) 
 	w.forget(slow.job)
 	exists, _, _, _ = w.result(slow)
 	require.False(t, exists, "a forgotten case can run again")
-	cut := reexecutionKey{job: [32]byte{3}}
+	cut := reexecutionKey{job: (common.Hash{3}).Hex()}
 	w.start(t.Context(), cut, time.Now().Add(time.Hour), time.Hour, func(ctx context.Context) ([32]byte, error) {
 		<-ctx.Done()
 		return [32]byte{}, ctx.Err()
@@ -93,7 +93,7 @@ func TestReexecutionsRunBesideTheCallerBoundedAndStopWithoutLeaks(t *testing.T) 
 func TestReexecutionPastItsDeadlineIsCancelled(t *testing.T) {
 	w := newReexecutions(1)
 	defer w.stop()
-	key := reexecutionKey{job: [32]byte{4}}
+	key := reexecutionKey{job: (common.Hash{4}).Hex()}
 	w.start(t.Context(), key, time.Now().Add(50*time.Millisecond), time.Hour, func(ctx context.Context) ([32]byte, error) {
 		<-ctx.Done()
 		return [32]byte{}, ctx.Err()
@@ -127,7 +127,7 @@ func TestAJurorServesOtherCasesWhileARunIsSlowAndCommitsWhenItEnds(t *testing.T)
 	defer d.work.stop()
 	release := make(chan struct{})
 	started := make(chan struct{}, 2)
-	d.decide = func(ctx context.Context, job sonic.Job, _ sonic.JuryRound, _ uint64, _ zerolog.Logger) ([32]byte, error) {
+	d.decide = func(ctx context.Context, job marketapi.JobView, _ marketapi.RoundView, _ uint64, _ zerolog.Logger) ([32]byte, error) {
 		started <- struct{}{}
 		select {
 		case <-release:
@@ -160,7 +160,7 @@ func TestAJurorDoesNotClaimASeatWhoseRunCannotFinishAfterItsBacklog(t *testing.T
 	f.node.Bond(juror, sonictest.Wei(12))
 	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop())
 	defer d.work.stop()
-	d.decide = func(ctx context.Context, _ sonic.Job, _ sonic.JuryRound, _ uint64, _ zerolog.Logger) ([32]byte, error) {
+	d.decide = func(ctx context.Context, _ marketapi.JobView, _ marketapi.RoundView, _ uint64, _ zerolog.Logger) ([32]byte, error) {
 		<-ctx.Done()
 		return [32]byte{}, ctx.Err()
 	}
@@ -182,12 +182,13 @@ func TestAJurorRunsAFailedReexecutionAgainAndVotesNoInputsAtTheCommitMargin(t *t
 	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop())
 	defer d.work.stop()
 	calls := make(chan struct{}, 8)
-	d.decide = func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error) {
+	d.decide = func(context.Context, marketapi.JobView, marketapi.RoundView, uint64, zerolog.Logger) ([32]byte, error) {
 		calls <- struct{}{}
 		return [32]byte{}, errMissingInputs
 	}
-	id := common.HexToHash("0x41")
-	seatedCase(t, f, d, id, 60)
+	caseHash := common.HexToHash("0x41")
+	id := caseHash.Hex()
+	seatedCase(t, f, d, caseHash, 60)
 	f.node.Rewind(3601)
 	require.NoError(t, d.serveJury(t.Context()))
 	require.NoError(t, d.serveJury(t.Context()))
@@ -213,7 +214,7 @@ func TestAJurorAloneSeatsVotesRulesAndClosesACaseWhileAnotherCasesRunIsSlow(t *t
 	defer d.work.stop()
 	slow, fast := common.HexToHash("0x51"), common.HexToHash("0x52")
 	started := make(chan struct{}, 1)
-	d.decide = func(ctx context.Context, job sonic.Job, _ sonic.JuryRound, _ uint64, _ zerolog.Logger) ([32]byte, error) {
+	d.decide = func(ctx context.Context, job marketapi.JobView, _ marketapi.RoundView, _ uint64, _ zerolog.Logger) ([32]byte, error) {
 		if job.ID != slow.Hex() {
 			return [32]byte(common.HexToHash("0xbad")), nil
 		}
@@ -243,7 +244,7 @@ func TestAJurorAloneSeatsVotesRulesAndClosesACaseWhileAnotherCasesRunIsSlow(t *t
 	f.node.Rewind(revealWindowSeconds)
 	serve()
 	require.Equal(t, 1, countSent(f.node, "jury.rule", juror))
-	exists, done, _, _ := d.work.result(reexecutionKey{job: slow})
+	exists, done, _, _ := d.work.result(reexecutionKey{job: slow.Hex()})
 	require.True(t, exists && !done, "the slow case's run is still going")
 	f.node.Rewind(appealWindowSeconds)
 	serve()

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestAJurorWhoseRunKeepsFailingVotesNoInputsAndSaysWhy(t *testing.T) {
 	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.New(&logs))
 	defer d.work.stop()
 	broken := errors.New("the runtime refused the image")
-	d.decide = func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error) {
+	d.decide = func(context.Context, marketapi.JobView, marketapi.RoundView, uint64, zerolog.Logger) ([32]byte, error) {
 		return [32]byte{}, broken
 	}
 	id := common.HexToHash("0x42")
@@ -40,11 +41,17 @@ func TestAJurorWhoseRunKeepsFailingVotesNoInputsAndSaysWhy(t *testing.T) {
 	f.node.Rewind(claimWindowSeconds)
 	require.NoError(t, d.serveJury(t.Context()))
 	require.NoError(t, d.serveJury(t.Context()))
-	require.Eventually(t, func() bool { _, done, _, _ := d.work.result(reexecutionKey{job: id}); return done }, reexecutionWait, time.Millisecond)
+	require.Eventually(t, func() bool { _, done, _, _ := d.work.result(reexecutionKey{job: id.Hex()}); return done }, reexecutionWait, time.Millisecond)
 	f.node.Rewind(commitMarginRewindSeconds)
 	require.NoError(t, d.serveJury(t.Context()))
 	require.Equal(t, 1, countSent(f.node, "jury.commitVote", juror))
-	votes, err := market.client.PendingVotes(t.Context())
+	observedVotes, err := market.client.PendingVotes(t.Context())
+	votes := make([]sonic.PendingVote, len(observedVotes))
+	for i, observed := range observedVotes {
+		votes[i].JobID = common.HexToHash(observed.JobID)
+		votes[i].Round = observed.Round
+		votes[i].Digest = common.Hash(observed.Digest)
+	}
 	require.NoError(t, err)
 	require.Len(t, votes, 1)
 	require.Equal(t, sonic.NoInputs, votes[0].Digest)
@@ -76,7 +83,7 @@ func TestAJurorIgnoresAnnouncementsThatAreNotTheJobsOffer(t *testing.T) {
 	require.NoError(t, d.serveJury(t.Context()))
 	job, err := market.client.Job(t.Context(), id.Hex())
 	require.NoError(t, err)
-	round, err := market.client.JuryRound(t.Context(), id, 0)
+	round, err := market.client.JuryRound(t.Context(), id.Hex(), 0)
 	require.NoError(t, err)
 	head, err := market.client.Head(t.Context())
 	require.NoError(t, err)

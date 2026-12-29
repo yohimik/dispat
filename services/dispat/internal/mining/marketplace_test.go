@@ -21,6 +21,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/models"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
@@ -133,7 +134,13 @@ func newMarketFixture(t *testing.T) marketFixture {
 		Terms: Offer{Reward: "1 S", TimeoutSeconds: 30, Matches: 2, MaximumMiners: 3, MinimumReputation: 10, ClientScore: 99, MinerScore: 99, EstimatedGas: "0 S"}}
 	spec, err := jobSpec(work)
 	require.NoError(t, err)
-	view := marketView{job: bindings.DispatMarketplaceJob{Spec: spec, Client: common.Address{4}, Status: 1}, assignment: bindings.DispatVerificationAssignment{Phase: 2, Deadline: 1999999999}, funded: true, completed: 100}
+	wireSpec := bindings.MarketTypesJobSpec{
+		Run: spec.Run, Task: spec.Task, Partition: spec.Partition, Attempt: spec.Attempt, Recipe: spec.Recipe, Policy: spec.Policy,
+		Timeout: spec.Timeout, ExpiresAt: spec.ExpiresAt, MinimumReputation: spec.MinimumReputation, Matches: spec.Matches,
+		MaximumMiners: spec.MaximumMiners, Reward: spec.Reward, Bonded: spec.Bonded, StakeMultiple: spec.StakeMultiple,
+		ChallengeWindow: spec.ChallengeWindow, DisclosureWindow: spec.DisclosureWindow,
+	}
+	view := marketView{job: bindings.DispatMarketplaceJob{Spec: wireSpec, Client: common.Address{4}, Status: 1}, assignment: bindings.DispatVerificationAssignment{Phase: 2, Deadline: 1999999999}, funded: true, completed: 100}
 	jobs, err := bindings.MarketplaceMetaData.ParseABI()
 	require.NoError(t, err)
 	escrow, err := bindings.EscrowMetaData.ParseABI()
@@ -156,10 +163,10 @@ func newMarketFixture(t *testing.T) marketFixture {
 	require.NoError(t, err)
 	t.Setenv("TEST_PROJECT_KEY", hexutil.Encode(crypto.FromECDSA(projectKey)))
 	chain := &models.SonicConfig{ChainID: 146, Marketplace: common.Address{1}.Hex(), RPCEnv: "TEST_MARKET_RPC", SignerEnv: "TEST_PROJECT_KEY"}
-	miner, err := MinerChain(t.Context(), &models.MinerConfig{Sonic: chain, SignerEnv: "TEST_MINER_KEY", Economics: &models.MinerEconomics{MaximumGasPerAttempt: "0.000000000000000001 S"}}, zerolog.Nop())
+	miner, err := MinerChain(t.Context(), &models.MinerConfig{Sonic: chain, SignerEnv: "TEST_MINER_KEY", Economics: &models.MinerEconomics{MaximumGasPerAttempt: "0.000000000000000001 S"}}, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(t, err)
 	t.Cleanup(miner.Close)
-	project, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: chain, Rewards: &models.RewardConfig{MaximumPerRun: "0.5 S", MaximumGasPerRun: "1 S", MaximumCommission: "35%"}}, zerolog.Nop())
+	project, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: chain, Rewards: &models.RewardConfig{MaximumPerRun: "0.5 S", MaximumGasPerRun: "1 S", MaximumCommission: "35%"}}, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(t, err)
 	t.Cleanup(project.Close)
 	return marketFixture{node: node, work: work, view: view, project: project.(*marketplace), miner: miner.(*marketplace), wallet: wallet}
@@ -177,8 +184,8 @@ func TestInspectReconcilesSonicTermsAndRejectsUnsafeAssignments(t *testing.T) {
 	p := proposal{Offer: "oid", Name: "worker", Wallet: wallet}
 	p.WalletSignature, err = f.miner.signProposal(p, "git-key")
 	require.NoError(t, err)
-	require.True(t, verifyProposal(p, "git-key"))
-	require.False(t, verifyProposal(p, "another-key"))
+	require.True(t, verifyProposal(p, "git-key", sonic.MarketplaceFactory{}))
+	require.False(t, verifyProposal(p, "another-key", sonic.MarketplaceFactory{}))
 	for _, tc := range []struct {
 		name, reason string
 		change       func(*Work, *marketView)
@@ -320,6 +327,7 @@ func TestSonicAdmissionRequiresWalletProofAndCompletedJobs(t *testing.T) {
 	peer := roundPeer(t)
 	ctx := t.Context()
 	r := round{mailbox: project, chain: f.project, job: f.work, advert: nonce(), log: zerolog.Nop(), seen: map[string]bool{}}
+	r.factory = sonic.MarketplaceFactory{}
 	r.job.MinimumCompletedJobs = 101
 	p := proposal{Offer: r.advert, Name: "builder", Wallet: f.wallet}
 	ref := r.job.ID + "/pending/"
@@ -360,10 +368,10 @@ func TestOpenChainComparesTheCeilingWithTheDeployedCommission(t *testing.T) {
 	f.node.view.Store(view)
 	chain := &models.SonicConfig{ChainID: 146, Marketplace: common.Address{1}.Hex(), RPCEnv: "TEST_MARKET_RPC", SignerEnv: "TEST_PROJECT_KEY"}
 	rewards := &models.RewardConfig{MaximumPerRun: "0.5 S", MaximumGasPerRun: "1 S", MaximumCommission: "35%"}
-	_, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: chain, Rewards: rewards}, zerolog.Nop())
+	_, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: chain, Rewards: rewards}, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.ErrorContains(t, err, "commission")
 	rewards.MaximumCommission = "40%"
-	project, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: chain, Rewards: rewards}, zerolog.Nop())
+	project, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: chain, Rewards: rewards}, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(t, err)
 	project.Close()
 }
@@ -373,21 +381,33 @@ func TestRestartedMinerResumesOnlyLiveJournaledReveals(t *testing.T) {
 	ctx := t.Context()
 	result := sonic.Result{JobID: common.HexToHash(f.work.JobID), Digest: [32]byte{1}, Salt: [32]byte{2}}
 	// The salt reaches the journal before the commit transaction is signed.
-	_, err := f.miner.client.CommitResult(ctx, result)
+	intent := marketapi.PendingResult{JobID: common.Hash(result.JobID).Hex(), Digest: result.Digest, Salt: result.Salt}
+	_, err := f.miner.client.CommitResult(ctx, intent)
 	require.Error(t, err)
-	pending, err := f.miner.client.PendingReveals(t.Context())
+	observeReveals := func() ([]sonic.Result, error) {
+		observed, err := f.miner.client.PendingReveals(t.Context())
+		if observed == nil {
+			return nil, err
+		}
+		pending := make([]sonic.Result, len(observed))
+		for i, reveal := range observed {
+			pending[i] = sonic.Result{JobID: common.HexToHash(reveal.JobID), Digest: reveal.Digest, Salt: reveal.Salt}
+		}
+		return pending, err
+	}
+	pending, err := observeReveals()
 	require.NoError(t, err)
 	require.Equal(t, []sonic.Result{result}, pending)
 	state := f.view
 	state.assignment.Phase = uint8(sonic.PhaseCommitted)
 	f.node.view.Store(state)
-	require.Error(t, f.miner.resumeReveal(ctx, f.wallet, result), "this loopback RPC accepts no transaction")
-	pending, err = f.miner.client.PendingReveals(t.Context())
+	require.Error(t, f.miner.resumeReveal(ctx, f.wallet, intent), "this loopback RPC accepts no transaction")
+	pending, err = observeReveals()
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "an undisclosed commitment stays journaled")
 	f.node.view.Store(f.view)
-	require.NoError(t, f.miner.resumeReveal(ctx, f.wallet, result))
-	pending, err = f.miner.client.PendingReveals(t.Context())
+	require.NoError(t, f.miner.resumeReveal(ctx, f.wallet, intent))
+	pending, err = observeReveals()
 	require.NoError(t, err)
 	require.Empty(t, pending, "a commitment that never reached the chain is forgotten")
 }

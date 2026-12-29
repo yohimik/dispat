@@ -4,6 +4,7 @@ package mining
 
 import (
 	"bytes"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
@@ -38,8 +40,21 @@ func newPinnedChain(t *testing.T) *pinnedChain {
 	project, _ := f.projectDesk("PROJECT", "50 S")
 	c := &pinnedChain{f: f, project: project.market}
 	for _, name := range []string{"FIRST", "SECOND", "THIRD"} {
-		miner, address := f.minerDesk(name)
-		c.miners, c.at = append(c.miners, miner.market.client), append(c.at, address)
+		cfg, address := f.minerConfig(name)
+		network := minerNetwork(cfg)
+		gas, err := models.ParseSonicAmount(cfg.Economics.MaximumGasPerAttempt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		miner, err := sonic.NewClient(t.Context(), sonic.Config{
+			ChainID: network.ChainID, Marketplace: network.Marketplace, RPCEnv: network.RPCEnv,
+			SignerEnv: network.SignerEnv, MaximumGasWei: gas, Log: zerolog.Nop(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(miner.Close)
+		c.miners, c.at = append(c.miners, miner), append(c.at, address)
 	}
 	return c
 }
@@ -47,7 +62,7 @@ func newPinnedChain(t *testing.T) *pinnedChain {
 // open places a pinned job of 10 S that needs matches of maximum miners.
 func (c *pinnedChain) open(partition uint32, matches, maximum uint8) common.Hash {
 	t := c.f.t
-	spec := sonic.JobSpec{Reward: sonictest.Wei(10), Matches: matches, MaximumMiners: maximum, Timeout: pinnedTimeoutSeconds, Attempt: 1, Partition: partition,
+	spec := marketapi.JobCommitment{Reward: sonictest.Wei(10), Matches: matches, MaximumMiners: maximum, Timeout: pinnedTimeoutSeconds, Attempt: 1, Partition: partition,
 		ExpiresAt: uint64(time.Now().Add(pinnedLifetime).Unix()), Run: common.HexToHash(pinnedRunID), Task: common.HexToHash("0x7a"),
 		Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 	id, _, err := c.project.client.OpenJob(sonic.WithBudget(t.Context(), pinnedRunID, c.project.rewardBudget), spec)
@@ -156,7 +171,7 @@ func TestARestartedFirstNodeRecoversOnlyTheEscrowsThatEnded(t *testing.T) {
 	c.confirm(running, 0)
 	elapsed := c.open(1, 1, 1)
 	c.f.node.Fail("market.openJob")
-	spec := sonic.JobSpec{Reward: sonictest.Wei(10), Matches: 1, MaximumMiners: 1, Timeout: pinnedTimeoutSeconds, Attempt: 1, Partition: 2,
+	spec := marketapi.JobCommitment{Reward: sonictest.Wei(10), Matches: 1, MaximumMiners: 1, Timeout: pinnedTimeoutSeconds, Attempt: 1, Partition: 2,
 		ExpiresAt: uint64(time.Now().Add(pinnedLifetime).Unix()), Run: common.HexToHash(pinnedRunID), Task: common.HexToHash("0x7a"),
 		Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 	lost, _, err := c.project.client.OpenJob(sonic.WithBudget(ctx, pinnedRunID, c.project.rewardBudget), spec)

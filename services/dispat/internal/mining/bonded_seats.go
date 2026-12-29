@@ -5,8 +5,7 @@ package mining
 import (
 	"context"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
 // The seat table's outcomes, as DispatJury.settleSeat applies them once the case is final.
@@ -32,7 +31,7 @@ type SeatOutcome struct {
 // unless another digest than the paid one won; the paid digest's voters lose their lock when another digest
 // won, other losing voters and absent seats three fees.
 func (d *Desk) SeatOutcomes(ctx context.Context, r CaseReport) ([]SeatOutcome, error) {
-	if !r.HasCase || sonic.CasePhase(r.Case.Phase) != sonic.CaseFinal {
+	if !r.HasCase || r.Case.Phase != marketapi.CaseFinal {
 		return nil, nil
 	}
 	client := d.market.client
@@ -79,13 +78,13 @@ func roundVerdicts(rounds [][]string, votes map[uint8]map[string][32]byte) (verd
 }
 
 func voteName(vote [32]byte) string {
-	switch common.Hash(vote) {
-	case common.Hash{}:
+	switch vote {
+	case [32]byte{}:
 		return absentVoteName
-	case sonic.NoInputs:
+	case noInputsDigest:
 		return NoInputsVote
 	}
-	return common.Hash(vote).Hex()
+	return wireDigest(vote)
 }
 
 // strictMajority is DispatJury.winner: a digest other than NO_INPUTS that more than half the seats revealed.
@@ -93,7 +92,7 @@ func strictMajority(seats []string, votes map[string][32]byte) [32]byte {
 	counts := map[[32]byte]int{}
 	for _, juror := range seats {
 		vote := votes[juror]
-		if vote != [32]byte{} && common.Hash(vote) != sonic.NoInputs {
+		if vote != [32]byte{} && vote != noInputsDigest {
 			counts[vote]++
 		}
 	}
@@ -110,9 +109,9 @@ func seatOutcome(vote, strict, paid [32]byte) string {
 	switch {
 	case vote == [32]byte{}:
 		return seatAbsent
-	case common.Hash(vote) == sonic.NoInputs && hasWinner && strict != paid:
+	case vote == noInputsDigest && hasWinner && strict != paid:
 		return seatLostFees
-	case common.Hash(vote) == sonic.NoInputs:
+	case vote == noInputsDigest:
 		return seatReturned
 	case hasWinner && vote != strict && vote == paid:
 		return seatLostLock

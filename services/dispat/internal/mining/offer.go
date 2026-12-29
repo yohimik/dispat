@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"strings"
 	"time"
@@ -104,4 +105,11 @@ type Chainx interface {
 	Dispute(context.Context, string, string, [32]byte) error
 	Commitments(context.Context, string) (int, error)
 	RecordDisagreement(context.Context, string) error
+}
+
+func configuredFactory(factories []marketapi.Factoryx) marketapi.Factoryx {
+	if len(factories) == 1 {
+		return factories[0]
+	}
+	return nil
 }

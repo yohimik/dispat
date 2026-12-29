@@ -17,8 +17,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
 )
@@ -67,6 +67,7 @@ type pendingDutyReporterx interface {
 }
 
 type Session struct {
+	factory                  marketapi.Factoryx
 	images                   sync.Map // per-run image reference -> func() (imagePins,error)
 	root, run                string
 	log                      zerolog.Logger
@@ -82,7 +83,7 @@ type Session struct {
 	isRelease bool
 }
 
-func NewSession(root string, x *models.ExecutionConfig, log zerolog.Logger, release bool) *Session {
+func NewSession(root string, x *models.ExecutionConfig, log zerolog.Logger, release bool, factories ...marketapi.Factoryx) *Session {
 	if x == nil || x.Decentralized == nil {
 		return nil
 	}
@@ -100,7 +101,7 @@ func NewSession(root string, x *models.ExecutionConfig, log zerolog.Logger, rele
 		}
 	}
 	times := x.ResolveTimeouts()
-	return &Session{isRelease: release, root: root, attempts: x.ResolveMaxAttempts(), run: nonce(), log: log, cfg: cfg, admission: time.Duration(times.Admission) * time.Second, timeout: times.Task, limit: limit, slots: semaphore.NewWeighted(int64(limit))}
+	return &Session{factory: configuredFactory(factories), isRelease: release, root: root, attempts: x.ResolveMaxAttempts(), run: nonce(), log: log, cfg: cfg, admission: time.Duration(times.Admission) * time.Second, timeout: times.Task, limit: limit, slots: semaphore.NewWeighted(int64(limit))}
 }
 
 // Close tells the user which bonded jobs still need `dispat marketplace duty`, then closes the chain. The report
@@ -123,7 +124,7 @@ func (s *Session) CheckJournal(ctx context.Context) error {
 	if s == nil || s.cfg.Sonic == nil {
 		return nil
 	}
-	return checkJournal(ctx, *s.cfg.Sonic, s.log)
+	return checkJournal(ctx, *s.cfg.Sonic, s.log, s.factory)
 }
 
 func (s *Session) IsRequired(rule *models.Mining) bool {
@@ -155,7 +156,7 @@ func (s *Session) Execute(ctx context.Context, t Task) error {
 	s.once.Do(func() {
 		s.key, s.initErr = signingKey(s.cfg.IdentityKeyEnv)
 		if s.initErr == nil && s.cfg.Sonic != nil {
-			s.chain, s.initErr = OpenChain(ctx, s.cfg, s.log)
+			s.chain, s.initErr = OpenChain(ctx, s.cfg, s.log, s.factory)
 		}
 		if recoverer, ok := s.chain.(openedRecoverx); ok {
 			recoverer.RecoverOpened(ctx, s.log)
@@ -428,12 +429,12 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		return t, errors.New(indivisibleTaskBudgetError)
 	}
 	if t.IsBonded && share.Cmp(minimumBondedReward) < 0 {
-		return t, fmt.Errorf(bondedRewardErrorFormat, sonic.FormatAmount(share))
+		return t, fmt.Errorf(bondedRewardErrorFormat, formatAmount(share))
 	}
-	if _, err := sonic.Estimate(share, t.MaximumMiners); err != nil {
+	if _, err := legacyEstimate(share, t.MaximumMiners); err != nil {
 		return t, err
 	}
-	t.Reward = sonic.FormatAmount(share)
+	t.Reward = formatAmount(share)
 	if t.IsBonded {
 		// Bonds are charged to the run budget like rewards: leave room to challenge and appeal every job once.
 		bonds := new(big.Int).Mul(clientBondReserve(share), big.NewInt(int64(count)))

@@ -40,6 +40,7 @@ func miningSourceFields(dst *public.MiningSource) fields {
 	return fields{"url": str(&dst.URL), "visibility": str(&dst.Visibility), "artifactsrepository": str(&dst.ArtifactsRepository), "artifactsvisibility": str(&dst.ArtifactsVisibility)}
 }
 func marketplaceConfigFields(dst *public.MarketplaceConfig) fields {
+	sonic, chain := chainSelectors(&dst.Sonic)
 	return fields{
 		"identitykeyenv":      str(&dst.IdentityKeyEnv),
 		"repositories":        objMap(&dst.Repositories, miningSourceFields),
@@ -57,7 +58,8 @@ func marketplaceConfigFields(dst *public.MarketplaceConfig) fields {
 		"scheduling":          obj(&dst.Scheduling, schedulingFields),
 		"verification":        obj(&dst.Verification, verificationFields),
 		"rewards":             obj(&dst.Rewards, rewardConfigFields),
-		"sonic":               obj(&dst.Sonic, sonicConfigFields),
+		"sonic":               sonic,
+		"chain":               chain,
 		"pools":               objMap(&dst.Pools, minerPoolFields),
 	}
 }
@@ -108,12 +110,14 @@ func shardsFields(dst *public.Shards) fields {
 	}
 }
 func minerConfigFields(dst *public.MinerConfig) fields {
+	sonic, chain := chainSelectors(&dst.Sonic)
 	return fields{
 		"name":             str(&dst.Name),
 		"identitykeyenv":   str(&dst.IdentityKeyEnv),
 		"signerenv":        str(&dst.SignerEnv),
 		"payoutwallet":     str(&dst.PayoutWallet),
-		"sonic":            obj(&dst.Sonic, sonicConfigFields),
+		"sonic":            sonic,
+		"chain":            chain,
 		"repositories":     obj(&dst.Repositories, minerRepositoriesFields),
 		"concurrency":      positiveMiningCount(&dst.Concurrency),
 		"maxtryduration":   str(&dst.MaxTryDuration),

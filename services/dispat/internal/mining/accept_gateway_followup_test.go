@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 )
 
 const acceptGatewayRPCEnv = "FAKE_SONIC_ACCEPT_GATEWAY_RPC"
@@ -52,7 +53,7 @@ func TestStuckFollowupAcceptGatewayFailureIsLoggedWithoutSend(t *testing.T) {
 	cfg, _ := j.f.minerConfig("LATE_ACCEPT")
 	cfg.Sonic.RPCEnv = acceptGatewayRPCEnv
 	var logs bytes.Buffer
-	chain, err := MinerChain(t.Context(), cfg, zerolog.New(&logs))
+	chain, err := MinerChain(t.Context(), cfg, zerolog.New(&logs), sonic.MarketplaceFactory{})
 	require.NoError(t, err)
 	t.Cleanup(chain.Close)
 

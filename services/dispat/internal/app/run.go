@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"sort"
 	"strings"
 	"time"
@@ -14,9 +13,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
+	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 )
 
 // Run script error policies: what a failing package does to its dependents
@@ -200,7 +201,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		return err
 	}
 
-	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false)
+	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false, sonic.MarketplaceFactory{})
 	defer session.Close()
 	work := &scriptWork{session: session,
 		app: a, pl: pl, name: name, args: opts.Args, onError: opts.OnError,
@@ -571,5 +572,5 @@ func newSweepPolicy(onError string, coordinator *execution.Coordinator, broker *
 // before it takes a lock, writes a ref, logs that it started or announces anything: a refused command has done
 // nothing. The check only reads the journal.
 func (a *App) checkMarketplaceJournal(ctx context.Context, isRelease bool) error {
-	return mining.NewSession(a.root, a.cfg.Execution, a.log, isRelease).CheckJournal(ctx)
+	return mining.NewSession(a.root, a.cfg.Execution, a.log, isRelease, sonic.MarketplaceFactory{}).CheckJournal(ctx)
 }

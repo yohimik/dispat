@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -59,6 +60,7 @@ const (
 )
 
 type round struct {
+	factory         marketapi.Factoryx
 	approvalStarted bool
 	*mailbox
 	log      zerolog.Logger
@@ -457,7 +459,7 @@ func (r *round) admit(ctx context.Context, count int) error {
 				}
 			}
 			if r.chain != nil {
-				if !verifyProposal(p, key) {
+				if !verifyProposal(p, key, r.factory) {
 					continue
 				}
 				if err := verifyMinerHistory(ctx, r.chain, p.Wallet, r.job.MinimumCompletedJobs); err != nil {
@@ -995,7 +997,7 @@ func (s *Session) partition(ctx context.Context, job Work) (outcome, error) {
 		return empty, err
 	}
 	log := s.log.With().Str("run", job.Run).Str("task", job.Task).Int("partition", job.Index).Int("attempt", job.Attempt).Logger()
-	r := round{mailbox: m, chain: s.chain, job: job, log: log, keys: s.cfg.MinerKeys}
+	r := round{factory: s.factory, mailbox: m, chain: s.chain, job: job, log: log, keys: s.cfg.MinerKeys}
 	if job.Terms.IsBonded {
 		bonded, err := ParseBonded(s.cfg.Bonded)
 		if err != nil {

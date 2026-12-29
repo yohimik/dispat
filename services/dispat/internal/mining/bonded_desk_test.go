@@ -3,6 +3,7 @@
 package mining
 
 import (
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"testing"
 
@@ -74,7 +75,7 @@ func (f *bondedFake) minerConfig(name string) (*models.MinerConfig, common.Addre
 
 func (f *bondedFake) minerDesk(name string) (*Desk, common.Address) {
 	cfg, address := f.minerConfig(name)
-	desk, err := OpenMinerDesk(f.t.Context(), cfg, zerolog.Nop())
+	desk, err := OpenMinerDesk(f.t.Context(), cfg, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(f.t, err)
 	f.t.Cleanup(desk.Close)
 	return desk, address
@@ -84,7 +85,7 @@ func (f *bondedFake) projectDesk(name, budget string) (*Desk, common.Address) {
 	env, address := f.key(name)
 	network := f.sonicConfig()
 	network.SignerEnv = env
-	desk, err := OpenProjectDesk(f.t.Context(), &models.MarketplaceConfig{Sonic: network, Rewards: &models.RewardConfig{MaximumPerRun: budget, MaximumGasPerRun: "1 S"}}, zerolog.Nop())
+	desk, err := OpenProjectDesk(f.t.Context(), &models.MarketplaceConfig{Sonic: network, Rewards: &models.RewardConfig{MaximumPerRun: budget, MaximumGasPerRun: "1 S"}}, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(f.t, err)
 	f.t.Cleanup(desk.Close)
 	return desk, address
@@ -206,10 +207,12 @@ func TestAConvictedMinerAppealsFromItsReserveThroughTheChain(t *testing.T) {
 
 func TestAMinerBudgetHoldsOneChallengeAndOneAppealPerBondedJob(t *testing.T) {
 	gross := sonictest.Wei(100)
-	job := sonic.Job{ID: common.HexToHash("0x01").Hex(), Bonded: true, RewardWei: gross}
+	job := marketapi.JobView{ID: common.HexToHash("0x01").Hex(), Bonded: true, RewardWei: gross}
 	limit := new(big.Int).Add(challengeBond(gross), appealBond(gross))
 	require.Equal(t, sonictest.Wei(80).String(), limit.String(), "5 + 11 fees of 5 S")
-	require.NotNil(t, (&marketplace{}).budget(t.Context(), job))
+	f := newBondedFake(t)
+	miner, _ := f.minerDesk("MINER")
+	require.NotNil(t, miner.market.budget(t.Context(), job))
 }
 
 func TestBondedModeOverrideRefusesEveryDesk(t *testing.T) {
@@ -218,9 +221,9 @@ func TestBondedModeOverrideRefusesEveryDesk(t *testing.T) {
 	bondedModeOverride = bondedModeRefused
 	t.Cleanup(func() { bondedModeOverride = previous })
 	cfg, _ := f.minerConfig("REFUSED")
-	_, err := OpenMinerDesk(t.Context(), cfg, zerolog.Nop())
+	_, err := OpenMinerDesk(t.Context(), cfg, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.EqualError(t, err, bondedModeRefusedError)
-	_, err = OpenProjectDesk(t.Context(), &models.MarketplaceConfig{Sonic: f.sonicConfig(), Rewards: &models.RewardConfig{}}, zerolog.Nop())
+	_, err = OpenProjectDesk(t.Context(), &models.MarketplaceConfig{Sonic: f.sonicConfig(), Rewards: &models.RewardConfig{}}, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.EqualError(t, err, bondedModeRefusedError)
 	require.EqualError(t, CheckBondedMode(), bondedModeRefusedError)
 }
@@ -228,7 +231,7 @@ func TestBondedModeOverrideRefusesEveryDesk(t *testing.T) {
 func TestABondedJobIsPostedOnlyWithItsChallengeAndAppealReserve(t *testing.T) {
 	f := newBondedFake(t)
 	client, _ := f.projectDesk("CLIENT", "3 S")
-	spec := sonic.JobSpec{Reward: sonictest.Wei(2), Run: common.HexToHash("0x7e")}
+	spec := marketapi.JobCommitment{Reward: sonictest.Wei(2), Run: common.HexToHash("0x7e")}
 	err := client.market.checkPostingReserve(t.Context(), spec)
 	require.EqualError(t, err, "a bonded job of 2 S is posted only with 1.6 S more for a challenge and an appeal of it: rewards.maximumPerRun has 3 S left for this run and the wallet holds 1000 S")
 	rich, _ := f.projectDesk("RICH", "3.6 S")

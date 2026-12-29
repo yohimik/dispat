@@ -5,6 +5,7 @@ package mining
 import (
 	"context"
 	"fmt"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"os"
 	"strings"
@@ -69,7 +70,7 @@ func TestTheMinersAndTheJurorsDigestAgreeForEverySpellingOfTheJobID(t *testing.T
 			offer.JobID = written
 			spec, err := jobSpec(offer)
 			require.NoError(t, err)
-			job := sonic.Job{ID: canonical, Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex()}
+			job := marketapi.JobView{ID: canonical, Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex()}
 			location, err := offerLocation(offer)
 			require.NoError(t, err)
 			announced, err := announcedOffer(location, job)
@@ -229,9 +230,9 @@ func TestAJuryUpholdsHonestMinersWhoServedAnOfferThatSpelledItsJobIDOtherwise(t 
 
 	d := newDuty(h.juror, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop())
 	defer d.work.stop()
-	d.decide = func(ctx context.Context, job sonic.Job, _ sonic.JuryRound, head uint64, _ zerolog.Logger) ([32]byte, error) {
+	d.decide = func(ctx context.Context, job marketapi.JobView, _ marketapi.RoundView, head uint64, _ zerolog.Logger) ([32]byte, error) {
 		// verdict without the container: the newest announced offer that hashes to the recipe, digested as rerun.
-		locations, err := d.market.client.Announcements(ctx, common.HexToHash(job.ID), 0, head)
+		locations, err := d.market.client.Announcements(ctx, job.ID, 0, head)
 		if err != nil {
 			return [32]byte{}, err
 		}

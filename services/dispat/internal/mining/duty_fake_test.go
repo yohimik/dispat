@@ -3,6 +3,7 @@
 package mining
 
 import (
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"slices"
 	"testing"
@@ -32,7 +33,7 @@ func disputedJob(t *testing.T, f *bondedFake, id common.Hash, client common.Addr
 func (f *bondedFake) minerMarket(name string, isJuror bool) (*marketplace, common.Address) {
 	cfg, address := f.minerConfig(name)
 	cfg.Juror = isJuror
-	chain, err := MinerChain(f.t.Context(), cfg, zerolog.Nop())
+	chain, err := MinerChain(f.t.Context(), cfg, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(f.t, err)
 	f.t.Cleanup(chain.Close)
 	return chain.(*marketplace), address
@@ -67,7 +68,13 @@ func TestAJurorRestartedBeforeItVotedStillServesItsSeat(t *testing.T) {
 	restarted := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop())
 	require.NoError(t, restarted.serveJury(t.Context()))
 	require.Equal(t, 1, countSent(f.node, "jury.commitVote", juror), "the restarted juror votes NO_INPUTS before its window closes")
-	votes, err := market.client.PendingVotes(t.Context())
+	observedVotes, err := market.client.PendingVotes(t.Context())
+	votes := make([]sonic.PendingVote, len(observedVotes))
+	for i, observed := range observedVotes {
+		votes[i].JobID = common.HexToHash(observed.JobID)
+		votes[i].Round = observed.Round
+		votes[i].Digest = common.Hash(observed.Digest)
+	}
 	require.NoError(t, err)
 	require.Len(t, votes, 1)
 	require.Equal(t, sonic.NoInputs, votes[0].Digest)
@@ -98,7 +105,7 @@ func TestAMinerDutyDrawsACaseAThirdWalletOpenedOnItsJob(t *testing.T) {
 // partition only after the last one ended.
 func openBondedJob(t *testing.T, market *marketplace, reward int64) common.Hash {
 	t.Helper()
-	spec := sonic.JobSpec{Reward: sonictest.Wei(reward), Bonded: true, Matches: 2, MaximumMiners: 2, StakeMultiple: 9, ChallengeWindow: 3600, Timeout: 60, Attempt: 1, Partition: uint32(reward), DisclosureWindow: 900,
+	spec := marketapi.JobCommitment{Reward: sonictest.Wei(reward), Bonded: true, Matches: 2, MaximumMiners: 2, StakeMultiple: 9, ChallengeWindow: 3600, Timeout: 60, Attempt: 1, Partition: uint32(reward), DisclosureWindow: 900,
 		ExpiresAt: uint64(time.Now().Add(time.Hour).Unix()), Run: common.HexToHash("0x7e"), Task: common.HexToHash("0x7a"), Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 	id, _, err := market.client.OpenJob(sonic.WithBudget(t.Context(), common.Hash(spec.Run).Hex(), market.rewardBudget), spec)
 	require.NoError(t, err)
@@ -147,7 +154,7 @@ func TestTheClientDutyDrawsACaseOnItsJobAndAppealsAnUpheldChallenge(t *testing.T
 	require.Equal(t, [32]byte(paid), current.FirstVerdict)
 	network := f.sonicConfig()
 	network.SignerEnv = "FAKE_SONIC_KEY_CLIENT"
-	restarted, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: network, Rewards: &models.RewardConfig{MaximumPerRun: "50 S", MaximumGasPerRun: "1 S"}}, zerolog.Nop())
+	restarted, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: network, Rewards: &models.RewardConfig{MaximumPerRun: "50 S", MaximumGasPerRun: "1 S"}}, zerolog.Nop(), sonic.MarketplaceFactory{})
 	require.NoError(t, err)
 	t.Cleanup(restarted.Close)
 	restarted.(*marketplace).sweepClient(t.Context(), zerolog.Nop())

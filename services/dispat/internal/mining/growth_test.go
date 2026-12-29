@@ -5,6 +5,7 @@ package mining
 import (
 	"context"
 	"fmt"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"math/big"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestTheJurorDutyForgetsEveryCaseItClosed(t *testing.T) {
 	f.node.Bond(juror, sonictest.Wei(12))
 	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop())
 	defer d.work.stop()
-	d.decide = func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error) {
+	d.decide = func(context.Context, marketapi.JobView, marketapi.RoundView, uint64, zerolog.Logger) ([32]byte, error) {
 		return [32]byte(common.HexToHash("0xbad")), nil
 	}
 	serve := func() {
@@ -127,7 +128,7 @@ func openGrowthJob(t *testing.T, market *marketplace, partition uint32) common.H
 	require.NoError(t, err)
 	now, err := market.client.BlockTime(ctx, head)
 	require.NoError(t, err)
-	spec := sonic.JobSpec{Reward: sonictest.Wei(2), Bonded: true, Matches: 2, MaximumMiners: 2, StakeMultiple: 9, ChallengeWindow: 3600, Timeout: 60, Attempt: 1, Partition: partition, DisclosureWindow: 900,
+	spec := marketapi.JobCommitment{Reward: sonictest.Wei(2), Bonded: true, Matches: 2, MaximumMiners: 2, StakeMultiple: 9, ChallengeWindow: 3600, Timeout: 60, Attempt: 1, Partition: partition, DisclosureWindow: 900,
 		ExpiresAt: now + 3600, Run: common.HexToHash("0x7e"), Task: common.HexToHash("0x7a"), Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 	id, _, err := market.client.OpenJob(sonic.WithBudget(ctx, common.Hash(spec.Run).Hex(), market.rewardBudget), spec)
 	require.NoError(t, err)

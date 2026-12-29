@@ -5,6 +5,7 @@ package mining
 import (
 	"bytes"
 	"encoding/json"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"io"
 	"math/big"
 	"net/http"
@@ -182,18 +183,18 @@ func newQuorumJob(t *testing.T, matches, miners int) *raceJob {
 	env, wallet := f.key("CLIENT")
 	network := f.sonicConfig()
 	network.SignerEnv = env
-	chain, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: network, Rewards: &models.RewardConfig{MaximumPerRun: "50 S", MaximumGasPerRun: "1 S"}}, log)
+	chain, err := OpenChain(t.Context(), &models.MarketplaceConfig{Sonic: network, Rewards: &models.RewardConfig{MaximumPerRun: "50 S", MaximumGasPerRun: "1 S"}}, log, sonic.MarketplaceFactory{})
 	require.NoError(t, err)
 	t.Cleanup(chain.Close)
 	j.client, j.wallet = chain.(*marketplace), wallet
 	for i := range miners {
 		cfg, address := f.minerConfig("MINER" + string(rune('A'+i)))
-		chain, err := MinerChain(t.Context(), cfg, log)
+		chain, err := MinerChain(t.Context(), cfg, log, sonic.MarketplaceFactory{})
 		require.NoError(t, err)
 		t.Cleanup(chain.Close)
 		j.miners, j.wallets = append(j.miners, chain.(*marketplace)), append(j.wallets, address)
 	}
-	spec := sonic.JobSpec{Reward: sonictest.Wei(10), Matches: uint8(matches), MaximumMiners: uint8(miners), Timeout: raceTimeoutSeconds, Attempt: 1,
+	spec := marketapi.JobCommitment{Reward: sonictest.Wei(10), Matches: uint8(matches), MaximumMiners: uint8(miners), Timeout: raceTimeoutSeconds, Attempt: 1,
 		ExpiresAt: uint64(time.Now().Add(raceLifetime).Unix()), Run: common.HexToHash(raceRunID), Task: common.HexToHash("0x7a"),
 		Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 	id, _, err := j.client.client.OpenJob(sonic.WithBudget(t.Context(), raceRunID, j.client.rewardBudget), spec)
@@ -239,7 +240,14 @@ func (j *raceJob) opened(t *testing.T) [][32]byte {
 	t.Helper()
 	ids, err := j.client.client.OpenedJobs(t.Context())
 	require.NoError(t, err)
-	return ids
+	if ids == nil {
+		return nil
+	}
+	hashes := make([][32]byte, len(ids))
+	for i, id := range ids {
+		hashes[i] = common.HexToHash(id)
+	}
+	return hashes
 }
 
 func TestAnAcceptanceTheOtherPartyAlreadyMadeSendsNothingAndIsSuccess(t *testing.T) {

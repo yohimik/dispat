@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,7 @@ func TestMinerStartIsRefusedByAJournalAnotherMarketplaceHolds(t *testing.T) {
 	cfg.Repositories = &models.MinerRepositories{Include: []models.MinerRepository{{URL: "http://example.invalid/repo"}}}
 	ctx, cancel := context.WithTimeout(t.Context(), journalStartTimeout)
 	defer cancel()
-	requireJournalRefusal(t, Serve(ctx, cfg, zerolog.Nop()), dir)
+	requireJournalRefusal(t, Serve(ctx, cfg, zerolog.Nop(), sonic.MarketplaceFactory{}), dir)
 	require.Empty(t, f.node.Sent(), "nothing is signed")
 }
 
@@ -65,7 +66,7 @@ func TestRunSessionStartIsRefusedByAJournalAnotherMarketplaceHolds(t *testing.T)
 	network := f.sonicConfig()
 	network.SignerEnv = env
 	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
-	requireJournalRefusal(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false).CheckJournal(t.Context()), dir)
+	requireJournalRefusal(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false, sonic.MarketplaceFactory{}).CheckJournal(t.Context()), dir)
 	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), true).CheckJournal(t.Context()), "releases open no marketplace job")
 }
 
@@ -79,7 +80,7 @@ func TestClientDutyStartIsRefusedByAJournalAnotherMarketplaceHolds(t *testing.T)
 	cfg := &models.MarketplaceConfig{Sonic: network, Rewards: &models.RewardConfig{MaximumGasPerRun: "1 S"}}
 	ctx, cancel := context.WithTimeout(t.Context(), journalStartTimeout)
 	defer cancel()
-	err := ServeClientDuty(ctx, cfg, zerolog.Nop())
+	err := ServeClientDuty(ctx, cfg, zerolog.Nop(), sonic.MarketplaceFactory{})
 	if err != nil && strings.Contains(err.Error(), bondedModeRefusedError) {
 		t.Skip(bondedModeRefusedError)
 	}
@@ -94,7 +95,7 @@ func TestAStartWithoutASignerKeyIsNotRefusedByTheJournal(t *testing.T) {
 	network.SignerEnv = "FAKE_SONIC_KEY_ABSENT"
 	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
 	var logs bytes.Buffer
-	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs).Level(zerolog.DebugLevel), false).CheckJournal(t.Context()))
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs).Level(zerolog.DebugLevel), false, sonic.MarketplaceFactory{}).CheckJournal(t.Context()))
 	require.Contains(t, logs.String(), `"level":"debug"`)
 	require.Contains(t, logs.String(), "Sonic journal not checked at start")
 }
@@ -108,14 +109,14 @@ func TestARunStartLeavesTheJournalAsItFoundIt(t *testing.T) {
 	network.SignerEnv = env
 	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
 	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "dispat", "sonic")
-	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false).CheckJournal(t.Context()))
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false, sonic.MarketplaceFactory{}).CheckJournal(t.Context()))
 	require.NoDirExists(t, dir)
 
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	marker := filepath.Join(dir, fmt.Sprintf("%d-%s.marketplace", sonictest.ChainID, signer.Hex()))
 	bound := []byte(`"` + heldJournalMarketplace.Hex() + `"`)
 	require.NoError(t, os.WriteFile(marker, bound, 0o600))
-	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false).CheckJournal(t.Context()))
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false, sonic.MarketplaceFactory{}).CheckJournal(t.Context()))
 	data, err := os.ReadFile(marker)
 	require.NoError(t, err)
 	require.Equal(t, string(bound), string(data), "the binding stays with the idle marketplace")
@@ -137,7 +138,7 @@ func TestARunStartWarnsOnceOfAnUnboundJournalsRecords(t *testing.T) {
 	prefix := filepath.Join(dir, fmt.Sprintf("%d-%s", sonictest.ChainID, signer.Hex()))
 	require.NoError(t, os.WriteFile(prefix+"-"+common.HexToHash("0x77").Hex()+".reveal", []byte(`{}`), 0o600))
 	var logs bytes.Buffer
-	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs), false).CheckJournal(t.Context()))
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs), false, sonic.MarketplaceFactory{}).CheckJournal(t.Context()))
 	message := "the Sonic journal " + dir + " holds 1 job records written before it was bound to a marketplace; " +
 		"the first marketplace that writes to it takes them: finish those jobs with their marketplace first"
 	require.Equal(t, 1, strings.Count(logs.String(), message), logs.String())

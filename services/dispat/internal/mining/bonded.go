@@ -16,11 +16,9 @@ import (
 // The marketplace refuses bonded jobs outside these bounds: MINIMUM_STAKE_MULTIPLE, MAXIMUM_STAKE_MULTIPLE,
 // MINIMUM_CHALLENGE_SECONDS and MAXIMUM_CHALLENGE_SECONDS.
 const (
-	minimumStakeMultiple = 3
-	maximumStakeMultiple = 19
-	defaultStakeMultiple = 9
-	// bondedPollInterval paces the first node while a bonded payout waits for its window.
-	bondedPollInterval      = 30 * time.Second
+	minimumStakeMultiple    = 3
+	maximumStakeMultiple    = 19
+	defaultStakeMultiple    = 9
 	minimumDisclosureWindow = 10 * time.Minute
 	maximumDisclosureWindow = 24 * time.Hour
 	minimumChallengeWindow  = time.Hour

@@ -4,11 +4,13 @@ package mining
 
 import (
 	"fmt"
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/require"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
@@ -23,10 +25,13 @@ func TestAMinerClaimsAndCommitsOnlyWhatItsFreeStakeCanLock(t *testing.T) {
 	market := desk.market
 	id := common.HexToHash("0x57a")
 	f.node.OpenJob(sonictest.JobOptions{ID: id, Client: common.HexToAddress("0xc1"), Reward: (*hexutil.Big)(sonictest.Wei(2))})
-	best, err := market.client.StakeFor(ctx, id, 0)
+	ref := marketapi.JobRef{Deployment: market.client.Deployment(), Token: id.Hex()}
+	bestStake, err := market.client.RequiredStake(ctx, ref, 0)
 	require.NoError(t, err)
-	second, err := market.client.StakeFor(ctx, id, 1)
+	secondStake, err := market.client.RequiredStake(ctx, ref, 1)
 	require.NoError(t, err)
+	best, _ := new(big.Int).SetString(bestStake.BaseUnits(), 10)
+	second, _ := new(big.Int).SetString(secondStake.BaseUnits(), 10)
 	require.Positive(t, best.Cmp(second), "the first rank locks the most")
 	f.node.Deposit(address, second)
 	require.EqualError(t, market.checkStake(ctx, id.Hex()), fmt.Sprintf(insufficientStakeFormat, sonic.FormatAmount(best), sonic.FormatAmount(second)))

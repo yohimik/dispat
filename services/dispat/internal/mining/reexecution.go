@@ -15,7 +15,7 @@ const defaultJuryReexecutions = 1
 
 // reexecutionKey names one round's re-execution of one case.
 type reexecutionKey struct {
-	job   [32]byte
+	job   string
 	round uint8
 }
 
@@ -100,7 +100,7 @@ func (w *reexecutions) result(key reexecutionKey) (exists, done bool, digest [32
 
 // forget cancels and drops the re-executions of a case, so a failed run can start again or a finished case
 // holds nothing.
-func (w *reexecutions) forget(job [32]byte) {
+func (w *reexecutions) forget(job string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for key, run := range w.runs {

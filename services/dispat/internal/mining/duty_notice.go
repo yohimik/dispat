@@ -6,9 +6,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
 const (
@@ -52,7 +51,7 @@ func (market *marketplace) pendingDuties(ctx context.Context) ([]pendingDuty, er
 	}
 	var duties []pendingDuty
 	for _, raw := range ids {
-		id := common.Hash(raw).Hex()
+		id := raw
 		job, err := market.client.Job(ctx, id)
 		if err != nil {
 			return nil, err
@@ -69,8 +68,8 @@ func (market *marketplace) pendingDuties(ctx context.Context) ([]pendingDuty, er
 	return duties, nil
 }
 
-func (market *marketplace) pendingDuty(ctx context.Context, job sonic.Job) (pendingDuty, error) {
-	hash := common.HexToHash(job.ID)
+func (market *marketplace) pendingDuty(ctx context.Context, job marketapi.JobView) (pendingDuty, error) {
+	hash := job.ID
 	if job.Status != jobStatusDisputed {
 		end, err := market.client.ChallengeEnd(ctx, hash)
 		return pendingDuty{Job: job.ID, Until: end}, err
@@ -89,7 +88,7 @@ func (market *marketplace) pendingDuty(ctx context.Context, job sonic.Job) (pend
 // caseDutyEnd is the latest deadline the case holds now: the round's seed deadline, a day after the challenge or
 // appeal that opened it, its reveal end and, after a first round's reveals, the appeal window. Later rounds can
 // move it on; the warning says so.
-func caseDutyEnd(current sonic.Case, round sonic.JuryRound) uint64 {
+func caseDutyEnd(current marketapi.CaseView, round marketapi.RoundView) uint64 {
 	end := max(round.SeedDeadline, round.RevealEnd, current.AppealEnd)
 	if current.Round == 0 && round.RevealEnd != 0 {
 		end = max(end, round.RevealEnd+uint64(appealWindow/time.Second))

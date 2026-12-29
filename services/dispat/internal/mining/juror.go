@@ -3,7 +3,6 @@
 package mining
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -15,11 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 )
 
 // Why the duty sweep leaves a disputed job this miner was paid for unappealed.
@@ -32,8 +30,6 @@ const (
 )
 
 const (
-	// dutyInterval paces the bonded sweep and jury duty; their windows are hours long.
-	dutyInterval = 30 * time.Second
 	// A first scan, and an input search, look this many blocks back.
 	dutyLookbackBlocks = 4096
 	// A juror whose re-execution keeps failing votes NO_INPUTS this long before its commit window closes.
@@ -180,15 +176,15 @@ type duty struct {
 	// identityKeyEnv names the miner's Git signing key, used to deliver held results.
 	identityKeyEnv string
 	// cases are the juries this juror sits on.
-	cases map[[32]byte]bool
+	cases map[string]bool
 	// revealed and claimed hold round + 1 once that round's vote was revealed or its tickets claimed.
-	revealed, claimed map[[32]byte]uint8
-	appealed          map[[32]byte]bool
+	revealed, claimed map[string]uint8
+	appealed          map[string]bool
 	// appealReasons holds why the sweep last left a disputed job unappealed, so each reason is traced once.
-	appealReasons map[[32]byte]string
+	appealReasons map[string]string
 	// work runs this juror's re-executions beside the loop; decide is the re-execution it runs, verdict outside tests.
 	work   *reexecutions
-	decide func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error)
+	decide func(context.Context, marketapi.JobView, marketapi.RoundView, uint64, zerolog.Logger) ([32]byte, error)
 	// settling holds the jobs a live assignment of this process settles; settlers are the fallback settlers of the
 	// open journaled pinned jobs the sweep settles itself, after a restart.
 	settling *settlingJobs
@@ -198,18 +194,18 @@ type duty struct {
 }
 
 func newDuty(market *marketplace, limits minerCapacity, cfg *models.MinerConfig, log zerolog.Logger) *duty {
-	d := &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{},
-		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}, appealReasons: map[[32]byte]string{}, work: newReexecutions(cfg.JuryReexecutions),
+	d := &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[string]bool{},
+		revealed: map[string]uint8{}, claimed: map[string]uint8{}, appealed: map[string]bool{}, appealReasons: map[string]string{}, work: newReexecutions(cfg.JuryReexecutions),
 		settlers: map[string]*fallbackSettler{}, now: time.Now}
 	d.decide = d.verdict
 	return d
 }
 
-func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, settling *settlingJobs, log zerolog.Logger) error {
+func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, settling *settlingJobs, log zerolog.Logger, factories ...marketapi.Factoryx) error {
 	if cfg.Sonic == nil || cfg.Economics == nil {
 		return nil
 	}
-	chain, err := MinerChain(ctx, cfg, log)
+	chain, err := MinerChain(ctx, cfg, log, factories...)
 	if err != nil {
 		return err
 	}
@@ -264,15 +260,15 @@ func (d *duty) sweep(ctx context.Context) {
 			}
 			log.Info().Bool("bonded", job.Bonded).Msg("delivered paid journaled artifacts")
 		}
-		if errors.Is(err, sonic.ErrUnknownJob) || err == nil && (job.Status == jobStatusAccepted || job.Status == jobStatusCancelled || job.Status == jobStatusExpired) {
+		if errors.Is(err, marketapi.ErrUnknownJob) || err == nil && (job.Status == jobStatusAccepted || job.Status == jobStatusCancelled || job.Status == jobStatusExpired) {
 			if err == nil {
 				log.Info().Str("status", job.Status).Bool("bonded", job.Bonded).Msg("journaled job final, its record removed")
 			}
 			if err := d.market.ForgetBonded(ctx, id); err != nil {
 				log.Warn().Err(err).Msg("bonded job record not removed")
 			}
-			delete(d.appealed, common.HexToHash(id))
-			delete(d.appealReasons, common.HexToHash(id))
+			delete(d.appealed, id)
+			delete(d.appealReasons, id)
 			continue
 		}
 		settling[id] = true
@@ -283,7 +279,7 @@ func (d *duty) sweep(ctx context.Context) {
 		if job.Status == jobStatusOpen && !job.Bonded && record.Delivery != nil {
 			d.settleFallback(ctx, id, job, record.Delivery.Hash, log)
 		}
-		hash := common.HexToHash(id)
+		hash := id
 		if job.Status == jobStatusDisputed && record.Delivery == nil {
 			d.leaveUnappealed(hash, log, appealWithoutDelivery, nil)
 		}
@@ -304,7 +300,7 @@ func (d *duty) sweep(ctx context.Context) {
 // miner restarted after its reveal is still paid before the expiry: it counts from the first acceptable sweep after
 // the restart. A job a live assignment of this process settles is left to it, and an elapsed one to advance, which
 // expires it.
-func (d *duty) settleFallback(ctx context.Context, id string, job sonic.Job, hash [32]byte, log zerolog.Logger) {
+func (d *duty) settleFallback(ctx context.Context, id string, job marketapi.JobView, hash [32]byte, log zerolog.Logger) {
 	if d.settling.isHeld(id) || !d.now().Before(time.Unix(int64(job.ExpiresAt), 0)) {
 		return
 	}
@@ -354,7 +350,7 @@ func (d *duty) challengeSilenced(ctx context.Context) {
 		return
 	}
 	for _, result := range pending {
-		id := common.Hash(result.JobID).Hex()
+		id := result.JobID
 		log := d.log.With().Str("job", id).Logger()
 		job, err := client.Job(ctx, id)
 		if err != nil {
@@ -384,7 +380,7 @@ func (d *duty) challengeSilenced(ctx context.Context) {
 
 // appealConviction appeals a first-round conviction of the digest this miner committed after its own double run
 // agreed: without the honest side's appeal a third of the jury's tickets would make a false challenge pay.
-func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job, committed [32]byte, log zerolog.Logger) (isAppealed bool) {
+func (d *duty) appealConviction(ctx context.Context, id string, job marketapi.JobView, committed [32]byte, log zerolog.Logger) (isAppealed bool) {
 	if d.appealed[id] {
 		d.leaveUnappealed(id, log, appealAlreadySent, nil)
 		return false
@@ -396,7 +392,7 @@ func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job,
 	}
 	isConviction := current.Paid == committed && current.FirstVerdict != committed
 	switch {
-	case sonic.CasePhase(current.Phase) != sonic.CaseRuled:
+	case current.Phase != marketapi.CaseRuled:
 		d.leaveUnappealed(id, log, appealUnruled, &current)
 		return false
 	case !isConviction:
@@ -417,7 +413,7 @@ func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job,
 
 // leaveUnappealed traces at debug why the sweep leaves a disputed job unappealed, once per change of reason, with
 // the case values it compared when it read the case.
-func (d *duty) leaveUnappealed(id [32]byte, log zerolog.Logger, reason string, current *sonic.Case) {
+func (d *duty) leaveUnappealed(id string, log zerolog.Logger, reason string, current *marketapi.CaseView) {
 	if d.appealReasons[id] == reason {
 		return
 	}
@@ -425,7 +421,7 @@ func (d *duty) leaveUnappealed(id [32]byte, log zerolog.Logger, reason string, c
 	event := log.Debug().Str("reason", reason)
 	if current != nil {
 		event = event.Uint8("phase", uint8(current.Phase)).Uint8("round", current.Round).Uint64("appealEnd", current.AppealEnd).
-			Int64("now", time.Now().Unix()).Str("paid", common.Hash(current.Paid).Hex()).Str("firstVerdict", common.Hash(current.FirstVerdict).Hex())
+			Int64("now", time.Now().Unix()).Str("paid", wireDigest(current.Paid)).Str("firstVerdict", wireDigest(current.FirstVerdict))
 	}
 	event.Msg("disputed bonded job not appealed by this miner")
 }
@@ -506,7 +502,7 @@ func (d *duty) serveJury(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	journaled := map[[32]byte]sonic.PendingVote{}
+	journaled := map[string]marketapi.VoteRecord{}
 	for _, vote := range votes {
 		journaled[vote.JobID] = vote
 		d.cases[vote.JobID] = true
@@ -515,7 +511,7 @@ func (d *duty) serveJury(ctx context.Context) error {
 		vote, hasVote := journaled[id]
 		done, err := d.judge(ctx, id, head, vote, hasVote)
 		if err != nil {
-			d.log.Warn().Err(err).Str("job", common.Hash(id).Hex()).Msg("jury seat not served")
+			d.log.Warn().Err(err).Str("job", id).Msg("jury seat not served")
 			continue
 		}
 		if done {
@@ -531,24 +527,24 @@ func (d *duty) serveJury(ctx context.Context) error {
 	return d.saveDuty(ctx, client, state.Next)
 }
 
-func (d *duty) saveDuty(ctx context.Context, client *sonic.Client, next uint64) error {
-	state := sonic.DutyState{Next: next}
+func (d *duty) saveDuty(ctx context.Context, client marketapi.Runtimex, next uint64) error {
+	state := marketapi.DutyProgress{Next: next}
 	for id := range d.cases {
 		state.Cases = append(state.Cases, id)
 	}
-	slices.SortFunc(state.Cases, func(a, b [32]byte) int { return bytes.Compare(a[:], b[:]) })
+	slices.Sort(state.Cases)
 	return client.SaveDutyState(ctx, state)
 }
 
 // judge serves one case: it claims the signer's winning tickets while claims are open, re-executes and commits
 // when it holds a seat, reveals the journaled vote, and moves the case on like anyone may. It reports when the
 // case no longer concerns this juror.
-func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.PendingVote, hasVote bool) (bool, error) {
+func (d *duty) judge(ctx context.Context, id string, head uint64, vote marketapi.VoteRecord, hasVote bool) (bool, error) {
 	client := d.market.client
-	hex := common.Hash(id).Hex()
+	hex := id
 	log := d.log.With().Str("job", hex).Logger()
 	job, err := client.Job(ctx, hex)
-	if errors.Is(err, sonic.ErrUnknownJob) {
+	if errors.Is(err, marketapi.ErrUnknownJob) {
 		return true, nil
 	}
 	if err != nil {
@@ -571,8 +567,8 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	}
 	now := uint64(time.Now().Unix())
 	ctx = d.market.budget(ctx, job)
-	phase := sonic.CasePhase(current.Phase)
-	if phase == sonic.CaseSeeding {
+	phase := current.Phase
+	if phase == marketapi.CaseSeeding {
 		isHolder, err := d.holdsTicket(ctx, id, wallet, current)
 		if err != nil || !isHolder {
 			return !isHolder && !hasVote, err
@@ -580,7 +576,7 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 		d.advance(ctx, hex, log)
 		return false, nil
 	}
-	if phase == sonic.CaseClaiming && now < r.ClaimEnd && d.claimed[id] != current.Round+1 {
+	if phase == marketapi.CaseClaiming && now < r.ClaimEnd && d.claimed[id] != current.Round+1 {
 		if d.market.isAppealBarred(current, wallet) {
 			// The appellant has no seat to claim in its appeal: its tickets would only waste estimates.
 			d.claimed[id] = current.Round + 1
@@ -616,7 +612,7 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 		return false, err
 	}
 	isSeated := slices.Contains(seated, wallet)
-	if phase == sonic.CaseVoting && isSeated {
+	if phase == marketapi.CaseVoting && isSeated {
 		switch {
 		case now < r.CommitEnd && (!hasVote || vote.Round != current.Round):
 			digest, isReady, err := d.verdictFor(ctx, id, job, current.Round, r, head, now, log)
@@ -637,12 +633,12 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	}
 	d.advance(ctx, hex, log)
 	// Past its claims, a round where this juror holds no seat and has no vote to reveal is no longer its duty.
-	return phase >= sonic.CaseVoting && !isSeated && !hasVote, nil
+	return phase >= marketapi.CaseVoting && !isSeated && !hasVote, nil
 }
 
 // holdsTicket reports whether the wallet's bond buys a ticket in the case's round: its bond before the job was
 // created, at most what it can still lock, covers a seat lock, and it did not sit in the first round of an appeal.
-func (d *duty) holdsTicket(ctx context.Context, id [32]byte, wallet string, current sonic.Case) (bool, error) {
+func (d *duty) holdsTicket(ctx context.Context, id string, wallet string, current marketapi.CaseView) (bool, error) {
 	client := d.market.client
 	before, err := client.BondBefore(ctx, wallet, current.CreatedBlock)
 	if err != nil {
@@ -662,13 +658,13 @@ func (d *duty) holdsTicket(ctx context.Context, id [32]byte, wallet string, curr
 
 // isAppealBarred reports the wallet DispatJury.claimSeat refuses in an appeal whatever its ticket: the appellant.
 // Its other tickets than those that sat in the first round may sit (sonic.Client.BestTickets leaves those out).
-func (market *marketplace) isAppealBarred(current sonic.Case, wallet string) bool {
-	return current.Round == 1 && strings.EqualFold(current.Appellant.Hex(), wallet)
+func (market *marketplace) isAppealBarred(current marketapi.CaseView, wallet string) bool {
+	return current.Round == 1 && strings.EqualFold(current.Appellant, wallet)
 }
 
 // fits reports whether a seat's re-execution, queued after the runs already waiting, can finish before the round's
 // commit deadline: there is no honest vote for a run that ran out of time, so such a seat is not claimed.
-func (d *duty) fits(current sonic.Case, r sonic.JuryRound, job sonic.Job, now uint64) bool {
+func (d *duty) fits(current marketapi.CaseView, r marketapi.RoundView, job marketapi.JobView, now uint64) bool {
 	commitEnd := r.ClaimEnd + current.VotingSeconds
 	start := max(now, r.ClaimEnd) + uint64(d.work.backlog()/time.Second)
 	return start+job.TimeoutSeconds+uint64(jurorCommitMargin/time.Second) <= commitEnd
@@ -678,7 +674,7 @@ func (d *duty) fits(current sonic.Case, r sonic.JuryRound, job sonic.Job, now ui
 // isReady false while the run is queued or running. A run that failed is started again with the announcements seen
 // by then; at the commit margin without a digest the juror votes NO_INPUTS, which upholds a challenged digest and
 // is neutral in an escalation.
-func (d *duty) verdictFor(ctx context.Context, id [32]byte, job sonic.Job, round uint8, r sonic.JuryRound, head, now uint64, log zerolog.Logger) (_ [32]byte, isReady bool, _ error) {
+func (d *duty) verdictFor(ctx context.Context, id string, job marketapi.JobView, round uint8, r marketapi.RoundView, head, now uint64, log zerolog.Logger) (_ [32]byte, isReady bool, _ error) {
 	key := reexecutionKey{job: id, round: round}
 	exists, done, digest, err := d.work.result(key)
 	if done && err == nil {
@@ -688,10 +684,10 @@ func (d *duty) verdictFor(ctx context.Context, id [32]byte, job sonic.Job, round
 		d.work.forget(id)
 		if errors.Is(err, errMissingInputs) || !exists {
 			log.Warn().Msg("no announced offer hashes to the recipe, voting NO_INPUTS")
-			return sonic.NoInputs, true, nil
+			return noInputsDigest, true, nil
 		}
 		log.Error().Err(err).Msg("re-execution did not succeed before the commit deadline, voting NO_INPUTS")
-		return sonic.NoInputs, true, nil
+		return noInputsDigest, true, nil
 	}
 	if exists && !done {
 		return [32]byte{}, false, nil
@@ -713,10 +709,10 @@ func (d *duty) verdictFor(ctx context.Context, id [32]byte, job sonic.Job, round
 
 // verdict re-executes the newest announced offer that hashes to the recipe and returns the digest an honest miner
 // commits; with no such offer it returns errMissingInputs.
-func (d *duty) verdict(ctx context.Context, job sonic.Job, r sonic.JuryRound, head uint64, log zerolog.Logger) ([32]byte, error) {
+func (d *duty) verdict(ctx context.Context, job marketapi.JobView, r marketapi.RoundView, head uint64, log zerolog.Logger) ([32]byte, error) {
 	// Announcements come with the challenge or the escalation, a few blocks before the first seed block, or later.
 	from := max(r.DrawBlock, dutyLookbackBlocks) - dutyLookbackBlocks
-	locations, err := d.market.client.Announcements(ctx, common.HexToHash(job.ID), from, head)
+	locations, err := d.market.client.Announcements(ctx, job.ID, from, head)
 	if err != nil {
 		return [32]byte{}, err
 	}

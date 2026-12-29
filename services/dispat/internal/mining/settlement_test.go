@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -64,6 +65,7 @@ func TestSilentMinerIsTimedOutAndReplacedWithinTheJob(t *testing.T) {
 	f := newMarketFixture(t)
 	chain := &settlementChain{}
 	r := settlementRound(t, chain)
+	r.factory = sonic.MarketplaceFactory{}
 	silent, replacement := roundPeer(t), roundPeer(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()

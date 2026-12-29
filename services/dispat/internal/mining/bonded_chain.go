@@ -13,9 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
-	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
 )
 
 const (
@@ -28,11 +27,9 @@ const (
 	invalidExposureLedgerFormat = "the miner's journal of bonded jobs per client is invalid: %w"
 	// A pool check asks for this many dependable seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
-	// blockhashHorizonBlocks is how far back the EVM serves a block hash: a later draw reschedules the seed.
-	blockhashHorizonBlocks = 256
-	seedDrawStep           = "draw"
-	seedRescheduleStep     = "reschedule"
-	seedLapseStep          = "lapse"
+	seedDrawStep       = "draw"
+	seedRescheduleStep = "reschedule"
+	seedLapseStep      = "lapse"
 	// Values: the reserve, the bonded jobs it covers, the wallet balance.
 	appealReserveFormat = "a bonded miner keeps an appeal bond per open bonded job in its wallet, %s for %d jobs with this one; it holds %s"
 	// Below this many tickets no override offers or accepts a bonded job.
@@ -59,7 +56,7 @@ const (
 )
 
 // announcedOffer decodes an announced offer and accepts it only when it hashes to the job's recipe.
-func announcedOffer(location string, job sonic.Job) (Work, error) {
+func announcedOffer(location string, job marketapi.JobView) (Work, error) {
 	encoded, ok := strings.CutPrefix(location, offerLocationPrefix)
 	if !ok {
 		return Work{}, errors.New(invalidOfferError)
@@ -74,7 +71,7 @@ func announcedOffer(location string, job sonic.Job) (Work, error) {
 	}
 	work.JobID = job.ID
 	spec, err := jobSpec(work)
-	if err != nil || common.Hash(spec.Recipe).Hex() != job.Recipe || common.Hash(spec.Policy).Hex() != job.Policy {
+	if err != nil || wireDigest(spec.Recipe) != job.Recipe || wireDigest(spec.Policy) != job.Policy {
 		return Work{}, errors.New(invalidOfferError)
 	}
 	return work, nil
@@ -85,7 +82,7 @@ func (market *marketplace) AnnounceInputs(ctx context.Context, id, location stri
 	if err != nil {
 		return err
 	}
-	_, err = market.client.AnnounceInputs(market.budget(ctx, job), common.HexToHash(id), location)
+	_, err = market.client.AnnounceInputs(market.budget(ctx, job), id, location)
 	return err
 }
 
@@ -107,15 +104,15 @@ func (market *marketplace) challenge(ctx context.Context, id string) (string, er
 			return "", err
 		}
 	}
-	return market.client.Challenge(market.budget(ctx, job), common.HexToHash(id))
+	return market.client.Challenge(market.budget(ctx, job), id)
 }
 
 // checkPostingReserve refuses to post a bonded job unless the run budget and the wallet cover its reward and the
 // client's bond reserve for it, so every job posted can still be challenged and appealed.
-func (market *marketplace) checkPostingReserve(ctx context.Context, spec sonic.JobSpec) error {
+func (market *marketplace) checkPostingReserve(ctx context.Context, spec marketapi.JobCommitment) error {
 	reserve := clientBondReserve(spec.Reward)
 	need := new(big.Int).Add(spec.Reward, reserve)
-	spent, err := market.client.RewardSpent(common.Hash(spec.Run).Hex())
+	spent, err := market.client.RewardSpent(wireDigest(spec.Run))
 	if err != nil {
 		return err
 	}
@@ -125,14 +122,14 @@ func (market *marketplace) checkPostingReserve(ctx context.Context, spec sonic.J
 		return err
 	}
 	if left.Cmp(need) < 0 || balance.Cmp(need) < 0 {
-		return fmt.Errorf(postingReserveFormat, sonic.FormatAmount(spec.Reward), sonic.FormatAmount(reserve), sonic.FormatAmount(left), sonic.FormatAmount(balance))
+		return fmt.Errorf(postingReserveFormat, formatAmount(spec.Reward), formatAmount(reserve), formatAmount(left), formatAmount(balance))
 	}
 	return nil
 }
 
 // checkChallengeReserve refuses a client's challenge unless both the run budget and the wallet cover the
 // challenge bond and an appeal bond.
-func (market *marketplace) checkChallengeReserve(ctx context.Context, job sonic.Job) error {
+func (market *marketplace) checkChallengeReserve(ctx context.Context, job marketapi.JobView) error {
 	need := clientBondReserve(job.RewardWei)
 	spent, err := market.client.RewardSpent(job.Run)
 	if err != nil {
@@ -144,7 +141,7 @@ func (market *marketplace) checkChallengeReserve(ctx context.Context, job sonic.
 		return err
 	}
 	if left.Cmp(need) < 0 || balance.Cmp(need) < 0 {
-		return fmt.Errorf(challengeReserveFormat, sonic.FormatAmount(challengeBond(job.RewardWei)), sonic.FormatAmount(appealBond(job.RewardWei)), sonic.FormatAmount(left), sonic.FormatAmount(balance))
+		return fmt.Errorf(challengeReserveFormat, formatAmount(challengeBond(job.RewardWei)), formatAmount(appealBond(job.RewardWei)), formatAmount(left), formatAmount(balance))
 	}
 	return nil
 }
@@ -155,7 +152,7 @@ func (market *marketplace) Advance(ctx context.Context, id string) (string, erro
 		return "", err
 	}
 	ctx = market.budget(ctx, job)
-	hash := common.HexToHash(id)
+	hash := id
 	now := uint64(time.Now().Unix())
 	switch job.Status {
 	case jobStatusOpen:
@@ -186,19 +183,19 @@ func (market *marketplace) Advance(ctx context.Context, id string) (string, erro
 
 // seedStep names what DispatJury.draw does now: past the round's seed deadline it lapses the round, past the
 // hash horizon it reschedules the seed block, after the seed block it records the seed; before, nothing is due.
-func seedStep(head, now uint64, r sonic.JuryRound) string {
+func seedStep(head, now uint64, r marketapi.RoundView) string {
 	switch {
 	case now >= r.SeedDeadline:
 		return seedLapseStep
 	case head <= r.DrawBlock:
 		return nothingDueStep
-	case head >= r.DrawBlock+blockhashHorizonBlocks:
+	case head-r.DrawBlock >= legacyProfile.Seed.LookupBlocks:
 		return seedRescheduleStep
 	}
 	return seedDrawStep
 }
 
-func (market *marketplace) advanceCase(ctx context.Context, hash common.Hash, now uint64) (string, error) {
+func (market *marketplace) advanceCase(ctx context.Context, hash string, now uint64) (string, error) {
 	current, err := market.client.Case(ctx, hash)
 	if err != nil {
 		return "", err
@@ -207,8 +204,8 @@ func (market *marketplace) advanceCase(ctx context.Context, hash common.Hash, no
 	if err != nil {
 		return "", err
 	}
-	switch sonic.CasePhase(current.Phase) {
-	case sonic.CaseSeeding:
+	switch current.Phase {
+	case marketapi.CaseSeeding:
 		head, err := market.client.Head(ctx)
 		if err != nil {
 			return "", err
@@ -226,25 +223,25 @@ func (market *marketplace) advanceCase(ctx context.Context, hash common.Hash, no
 			return seedRescheduleStep, nil
 		}
 		return step, err
-	case sonic.CaseClaiming:
+	case marketapi.CaseClaiming:
 		if now < r.ClaimEnd {
 			return "", nil
 		}
 		_, err = market.client.SeatJury(ctx, hash)
 		return "seat", err
-	case sonic.CaseVoting:
+	case marketapi.CaseVoting:
 		if now < r.RevealEnd {
 			return "", nil
 		}
 		_, err = market.client.Rule(ctx, hash)
 		return "rule", err
-	case sonic.CaseRuled:
+	case marketapi.CaseRuled:
 		if now < current.AppealEnd {
 			return "", nil
 		}
 		_, err = market.client.CloseCase(ctx, hash)
 		return "close", err
-	case sonic.CaseFinal:
+	case marketapi.CaseFinal:
 		if now < current.AppealEnd {
 			return "", nil
 		}
@@ -259,12 +256,12 @@ func (market *marketplace) RememberBonded(ctx context.Context, id string, record
 	if err != nil {
 		return err
 	}
-	return market.client.RememberBonded(ctx, common.HexToHash(id), data)
+	return market.client.RememberBonded(ctx, id, data)
 }
 
 // UpdateBonded changes a journaled bonded record in place under the journal lock and keeps its other fields.
 func (market *marketplace) UpdateBonded(ctx context.Context, id string, update func(*bondedRecord)) error {
-	return market.client.UpdateBonded(ctx, common.HexToHash(id), func(data json.RawMessage) (json.RawMessage, error) {
+	return market.client.UpdateBonded(ctx, id, func(data json.RawMessage) (json.RawMessage, error) {
 		var record bondedRecord
 		if data != nil {
 			if err := json.Unmarshal(data, &record); err != nil {
@@ -287,13 +284,13 @@ func (market *marketplace) BondedRecords(ctx context.Context) (map[string]bonded
 		if err := json.Unmarshal(data, &record); err != nil {
 			return nil, err
 		}
-		records[common.Hash(id).Hex()] = record
+		records[id] = record
 	}
 	return records, nil
 }
 
 func (market *marketplace) ForgetBonded(ctx context.Context, id string) error {
-	return market.client.ForgetBonded(ctx, common.HexToHash(id))
+	return market.client.ForgetBonded(ctx, id)
 }
 
 func (market *marketplace) exposureEntries(ctx context.Context) ([]exposureEntry, error) {
@@ -337,7 +334,7 @@ type PoolReport struct {
 	Wallets                 int
 	// Capacity is DispatJury.admit's measure at FrozenBlock. IsNew marks a job not yet created: the client funds it in
 	// full when it opens it, so it is reserved then or refused (ShallowPool).
-	Capacity sonic.PoolCapacity
+	Capacity marketapi.PoolCapacity
 	IsNew    bool
 	// Seats and Voted sum the latest seated jury rounds: seats that revealed a vote among seats seated. Tickets that
 	// won and were never claimed are not recorded on chain.
@@ -366,14 +363,14 @@ func (p PoolReport) IsTurnedOut() bool {
 // only the ticket count, to hardPoolTickets.
 func (p PoolReport) Check(allowShallow bool) error {
 	if p.IsNew {
-		if err := p.Capacity.Check(); err != nil {
+		if err := p.Capacity.Check(formatAmount); err != nil {
 			return err
 		}
 	}
 	if p.IsDeep() || allowShallow && p.Tickets >= hardPoolTickets && p.isFair() {
 		return nil
 	}
-	return fmt.Errorf(shallowPoolFormat, p.Tickets, p.AgedBlock, p.Other, p.Largest, sonic.FormatAmount(p.SeatLockWei), p.Voted, p.Seats)
+	return fmt.Errorf(shallowPoolFormat, p.Tickets, p.AgedBlock, p.Other, p.Largest, formatAmount(p.SeatLockWei), p.Voted, p.Seats)
 }
 
 // DependableWei is the dependable bond in whole seat locks: bond that holds no ticket seats nobody.
@@ -454,19 +451,19 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 
 // capacity is what DispatJury.admit measures for a job of this reward created at the block: the client is the first
 // party, or the signer.
-func (market *marketplace) capacity(ctx context.Context, gross *big.Int, block uint64, parties []string) (sonic.PoolCapacity, error) {
+func (market *marketplace) capacity(ctx context.Context, gross *big.Int, block uint64, parties []string) (marketapi.PoolCapacity, error) {
 	client := ""
 	if len(parties) > 0 {
 		client = parties[0]
 	}
 	fee := new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize))
-	return market.client.PoolCapacity(ctx, sonic.CapacityRequest{Client: client, FeeWei: fee, CreatedBlock: block})
+	return market.client.PoolCapacity(ctx, marketapi.CapacityRequest{Client: client, FeeWei: fee, CreatedBlock: block})
 }
 
 // finalTurnout sums the seats and the revealed seats of the rounds whose reveal window has ended. A round whose
 // jurors may still reveal has no final turnout: counting it would read every jury mid-vote as absent and refuse
 // every bonded job while any case is open.
-func finalTurnout(rounds []sonic.RoundTurnout, now uint64) (seats, voted int) {
+func finalTurnout(rounds []marketapi.RoundTurnout, now uint64) (seats, voted int) {
 	for _, round := range rounds {
 		if now < round.RevealEnd {
 			continue
@@ -525,7 +522,7 @@ func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.In
 	}
 	for id := range records {
 		job, err := market.client.Job(ctx, id)
-		if errors.Is(err, sonic.ErrUnknownJob) {
+		if errors.Is(err, marketapi.ErrUnknownJob) {
 			continue
 		}
 		if err != nil {
@@ -534,7 +531,7 @@ func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.In
 		reserve.Add(reserve, appealBond(job.RewardWei))
 	}
 	if balance.Cmp(reserve) < 0 {
-		return fmt.Errorf(appealReserveFormat, sonic.FormatAmount(reserve), len(records)+1, sonic.FormatAmount(balance))
+		return fmt.Errorf(appealReserveFormat, formatAmount(reserve), len(records)+1, formatAmount(balance))
 	}
 	return nil
 }

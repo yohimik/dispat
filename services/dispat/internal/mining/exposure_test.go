@@ -76,7 +76,7 @@ func TestAMinerRefusesAJobWhosePoolHoldsNoTicketAtItsSeatLock(t *testing.T) {
 	f.node.AddJob(sonictest.JobOptions{ID: small, Client: client, Reward: (*hexutil.Big)(sonictest.Wei(2)), Status: sonictest.StatusOpen})
 	f.node.AddJob(sonictest.JobOptions{ID: large, Client: client, Reward: (*hexutil.Big)(sonictest.Wei(100)), Status: sonictest.StatusOpen})
 	for id, gross := range map[common.Hash]*big.Int{small: sonictest.Wei(2), large: sonictest.Wei(100)} {
-		created, err := market.client.CreatedBlock(t.Context(), id)
+		created, err := market.client.CreatedBlock(t.Context(), id.Hex())
 		require.NoError(t, err)
 		_, err = market.checkPool(t.Context(), gross, created, false, zerolog.Nop(), client.Hex(), miner.Hex())
 		if gross.Cmp(sonictest.Wei(2)) == 0 {
@@ -113,7 +113,7 @@ func TestTheClientExposureCapsAPoolOfOneOperatorUntilTheWindowEnds(t *testing.T)
 	for i, owner := range []common.Address{client, client, other} {
 		id := common.BigToHash(big.NewInt(int64(0x3001 + i)))
 		f.node.AddJob(sonictest.JobOptions{ID: id, Client: owner, Reward: (*hexutil.Big)(sonictest.Wei(100)), Status: sonictest.StatusOpen})
-		created, err := market.client.CreatedBlock(ctx, id)
+		created, err := market.client.CreatedBlock(ctx, id.Hex())
 		require.NoError(t, err)
 		report, err := market.checkPool(ctx, sonictest.Wei(100), created, false, zerolog.Nop(), owner.Hex(), miner.Hex())
 		require.NoError(t, err, "the operator's pool passes the pool check")
