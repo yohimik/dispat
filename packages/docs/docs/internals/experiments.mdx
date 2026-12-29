@@ -812,7 +812,9 @@ trial.
 <ExperimentsKDE />
 
 The small graph builds libkdegames before K Mines and KFourInLine. The large graph builds KTextEditor before
-Kate and KDevelop. KDE's stable Linux job uses a VM image named `suse-qt612` on KDE's runners. This experiment
+Kate and KDevelop. KTextEditor uses the tagged Frameworks 6.32.0 source. For Frameworks dependency archives,
+KDE's `@latest-kf6` rule selects the newest `master` catalogue entries at the input freeze. The input lock pins
+those archive identities independently of the KTextEditor source tag. KDE's stable Linux job uses a VM image named `suse-qt612` on KDE's runners. This experiment
 uses KDE's build-and-test script, options and dependency archives in the amd64
 `invent-registry.kde.org/sysadmin/ci-images/suse-qt612` container pinned by digest on our own host.
 The three schedules share that container, pinned sources and per-job vCPU and memory budgets. Each schedule runs
@@ -825,10 +827,15 @@ when the last dependant finishes KDE's build-and-test script. Each project durat
 end. The full process envelope includes the audits and cleanup after the build-and-test boundary. Detail medians are computed per metric. They can come from different
 runs and can overlap in time, so they do not add up to the end-to-end median.
 
-Both dependants must prove they used headers and libraries from the current provider during configuration, compilation,
-linking and runtime verification. Qualification also checks that missing, altered and shadowed provider artifacts are
-rejected. The scripts preserve the pinned KDE job's allowed failure policy. The runtime witness may be a separate
-post-test probe that can show loader resolution. The record distinguishes those probes from runtime checks performed by the test itself.
+Each dependant must show that it uses the current provider. The configuration check reads the CMake cache.
+For compilation, the verifier uses Ninja's dependency records or compiler dependency files to resolve and hash
+provider-owned headers against the provider manifest. Each dependant must reference at least one such header.
+For linking, the verifier reads the link command of each target that links the provider, checks the library path
+and hash against the same manifest, and inspects the binary's `NEEDED` entries with `readelf -d`.
+Runtime verification checks and hashes the library resolved in the test environment, either during the test or
+in a labelled post-test loader probe. The same checks apply in each schedule and cache condition. Qualification
+requires rejection of a missing, altered or shadowed provider, including a shadowing case where CMake and CTest succeed.
+The scripts preserve the pinned KDE job's allowed failure policy.
 
 This is a single-host experiment with two pinned graphs. It does not measure transfer over a real network or predict
 performance for other projects, machines or KDE's production runner fleet. Only the measurements and input identities

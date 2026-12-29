@@ -92,6 +92,7 @@ function validateInputs(inputs, requiredProjects) {
   check(Array.isArray(archives) && archives.length > 0, 'archive closure is empty');
   const seen = new Set();
   const covered = new Set();
+  const masterProjects = new Set();
   for (const entry of archives) {
     fields(entry, 'identifier channel version revision projects metadata archive', 'archive');
     check(token(entry.identifier) && channel(entry.channel) && token(entry.version) && oid(entry.revision) &&
@@ -103,11 +104,13 @@ function validateInputs(inputs, requiredProjects) {
     for (const project of entry.projects) {
       check(typeof project === 'string' && Object.hasOwn(pins, project), 'archive names an unknown project');
       covered.add(project);
+      if (entry.channel === 'master') masterProjects.add(project);
     }
     descriptor(entry.metadata, 'archive metadata');
     descriptor(entry.archive, 'archive payload');
   }
   check(requiredProjects.every(project => covered.has(project)), 'archive closure omits a project');
+  check(rows.small.some(project => masterProjects.has(project)), 'small dependency closure has no frozen master archive');
 }
 
 function validateJob(job, project, index, sample) {
