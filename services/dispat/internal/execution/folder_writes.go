@@ -31,6 +31,7 @@ import (
 	"sync"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -351,8 +352,11 @@ func (c *Coordinator) OpenFolderRegistration(request FolderRegistrationRequest) 
 		return 0
 	}
 	id := c.folderWrites.open(request, c.nextFolderWriteSequence())
-	c.Log.Trace().Str(folderWritePackageLogKey, request.Package).Str(folderWriteWriterLogKey, string(request.Writer)).
-		Msg(folderRegistrationOpenedLogText)
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(folderRegistrationOpenedLogText,
+			logger.Str(folderWritePackageLogKey, request.Package),
+			logger.Str(folderWriteWriterLogKey, string(request.Writer)))
+	}
 	return id
 }
 
@@ -404,9 +408,12 @@ func (c *Coordinator) CloseFolderRegistration(id FolderRegistrationID) {
 		return
 	}
 	paths := slices.Sorted(maps.Keys(registration.Contents))
-	c.Log.Debug().Str(folderWritePackageLogKey, registration.Package).
-		Str(folderWriteWriterLogKey, string(registration.Writer)).Strs(folderWritePathsLogKey, paths).
-		Msg(folderRegistrationClosedLogText)
+	if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(folderRegistrationClosedLogText,
+			logger.Str(folderWritePackageLogKey, registration.Package),
+			logger.Str(folderWriteWriterLogKey, string(registration.Writer)),
+			logger.Strs(folderWritePathsLogKey, paths))
+	}
 }
 
 // MarkPublicationCommandStarted records that a publication command starts in
@@ -425,8 +432,11 @@ func (c *Coordinator) MarkPublicationCommandStarted(command PublicationCommand) 
 		Folder: command.Folder, Nested: command.Nested, Checked: command.Checked,
 		CheckedAt: c.CaptureSequence(command.Checked),
 		Started:   c.nextFolderWriteSequence()})
-	c.Log.Trace().Str(folderWritePackageLogKey, command.Package).
-		Str(folderWriteFolderLogKey, command.Folder).Msg(publicationCommandStartedLogText)
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(publicationCommandStartedLogText,
+			logger.Str(folderWritePackageLogKey, command.Package),
+			logger.Str(folderWriteFolderLogKey, command.Folder))
+	}
 }
 
 // CapturePublicationCommandOutput is called once command has ended: under
@@ -451,9 +461,12 @@ func (c *Coordinator) CapturePublicationCommandOutput(ctx context.Context, comma
 	if err != nil {
 		return err
 	}
-	c.Log.Debug().Str(folderWritePackageLogKey, command.Package).
-		Str(folderWriteRepositoryLogKey, command.Repository).
-		Str(folderWriteAfterSnapshotLogKey, left).Msg(folderWriteOutputLogText)
+	if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(folderWriteOutputLogText,
+			logger.Str(folderWritePackageLogKey, command.Package),
+			logger.Str(folderWriteRepositoryLogKey, command.Repository),
+			logger.Str(folderWriteAfterSnapshotLogKey, left))
+	}
 	return nil
 }
 

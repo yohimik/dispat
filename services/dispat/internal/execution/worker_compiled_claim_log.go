@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -37,19 +38,25 @@ const (
 // signed release will requeue the task.
 func (w *Worker) logCompiledClaimRefusal(run *workerCompiledRun, receipt ChoreographyReceipt) {
 	if receipt.RefusalReason != ChoreographyRefusalCapacity {
-		w.Log.Debug().Str(compiledClaimLogRunField, run.binding.Run).
-			Str(compiledClaimLogTaskField, receipt.Task).
-			Str(compiledClaimLogReasonField, receipt.RefusalReason).Msg(compiledClaimRefusedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(compiledClaimRefusedMessage,
+				logger.Str(compiledClaimLogRunField, run.binding.Run),
+				logger.Str(compiledClaimLogTaskField, receipt.Task),
+				logger.Str(compiledClaimLogReasonField, receipt.RefusalReason))
+		}
 		return
 	}
 	resource := receipt.Budget
 	if receipt.CapacityScope == compiledCapacityScopeNode {
 		resource = w.Node
 	}
-	w.Log.Debug().Str(compiledClaimLogRunField, run.binding.Run).
-		Str(compiledClaimLogTaskField, receipt.Task).
-		Str(compiledClaimLogScopeField, receipt.CapacityScope).
-		Str(compiledClaimLogResourceField, resource).Msg(compiledClaimCapacityWaitMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(compiledClaimCapacityWaitMessage,
+			logger.Str(compiledClaimLogRunField, run.binding.Run),
+			logger.Str(compiledClaimLogTaskField, receipt.Task),
+			logger.Str(compiledClaimLogScopeField, receipt.CapacityScope),
+			logger.Str(compiledClaimLogResourceField, resource))
+	}
 }
 
 // warnHeldNodeCapacity explains a claim this node could not even propose
@@ -66,7 +73,10 @@ func (w *Worker) warnHeldNodeCapacity(ctx context.Context, warned bool) bool {
 	}
 	held, err := w.NodeSlots.Held(ctx)
 	if err != nil {
-		w.Log.Debug().Err(err).Msg(compiledClaimHeldUnreadableMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(compiledClaimHeldUnreadableMessage,
+				logger.Err(err))
+		}
 		return warned
 	}
 	now := time.Now()
@@ -82,16 +92,19 @@ func (w *Worker) warnHeldNodeCapacity(ctx context.Context, warned bool) bool {
 		if !isLogged {
 			continue
 		}
-		event := w.Log.Warn().Str(compiledClaimLogHeldRunField, lease.Intent.Run).
-			Str(compiledClaimLogHeldTaskField, lease.Intent.Task).
-			Int(compiledClaimLogHeldWeightField, lease.Intent.Weight)
-		if lease.Intent.Recovery != nil {
-			event = event.Str(compiledClaimLogHeldLedgerField, gitx.RedactURL(lease.Intent.Recovery.CanonicalEndpoint))
-		} else if lease.Intent.NativeRecovery != nil {
-			event = event.Str(compiledClaimLogHeldLedgerField, gitx.RedactURL(lease.Intent.NativeRecovery.CanonicalEndpoint))
+		if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			fields := []logger.Field{logger.Str(compiledClaimLogHeldRunField, lease.Intent.Run),
+				logger.Str(compiledClaimLogHeldTaskField, lease.Intent.Task),
+				logger.Int(compiledClaimLogHeldWeightField, lease.Intent.Weight)}
+			if lease.Intent.Recovery != nil {
+				fields = append(fields, logger.Str(compiledClaimLogHeldLedgerField, gitx.RedactURL(lease.Intent.Recovery.CanonicalEndpoint)))
+			} else if lease.Intent.NativeRecovery != nil {
+				fields = append(fields, logger.Str(compiledClaimLogHeldLedgerField, gitx.RedactURL(lease.Intent.NativeRecovery.CanonicalEndpoint)))
+			}
+			outputLog.Warn(compiledClaimHeldCapacityMessage, append(fields,
+				logger.Str(compiledClaimLogVerifyField, compiledClaimHeldCapacityVerify),
+				logger.Int(workerSuppressedRepeatsLogField, suppressed))...)
 		}
-		event.Str(compiledClaimLogVerifyField, compiledClaimHeldCapacityVerify).
-			Int(workerSuppressedRepeatsLogField, suppressed).Msg(compiledClaimHeldCapacityMessage)
 	}
 	return warned
 }

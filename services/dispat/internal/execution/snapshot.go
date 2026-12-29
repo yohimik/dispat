@@ -37,6 +37,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // Source is one repository a task's input closure needs: who it is in the run,
@@ -543,8 +544,12 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 	plumbing := gitx.NewPlumbing(git)
 	if commit, isUnchanged := s.reuse(source.Dir, tree); isUnchanged {
 		s.observeCapture(commit)
-		log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, tree).
-			Str(snapshotCommitLogField, commit).Msg(snapshotStateReusedMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(snapshotStateReusedMessage,
+				logger.Str(snapshotRepositoryLogField, source.Name),
+				logger.Str(snapshotTreeLogField, tree),
+				logger.Str(snapshotCommitLogField, commit))
+		}
 		return commit, nil
 	}
 	commit := plumbing.CommitTree(ctx, tree, []string{source.Head}, KindSnapshot)
@@ -553,8 +558,13 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 	}
 	s.remember(source.Dir, tree, commit)
 	s.observeCapture(commit)
-	log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, tree).
-		Str(snapshotCommitLogField, commit).Str(snapshotHeadLogField, source.Head).Msg(snapshotStatePreparedMessage)
+	if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(snapshotStatePreparedMessage,
+			logger.Str(snapshotRepositoryLogField, source.Name),
+			logger.Str(snapshotTreeLogField, tree),
+			logger.Str(snapshotCommitLogField, commit),
+			logger.Str(snapshotHeadLogField, source.Head))
+	}
 	return commit, nil
 }
 
@@ -598,11 +608,20 @@ func (s *snapshots) commitBaseline(ctx context.Context, request baselineCommit) 
 		if err := plumbing.Err(); err != nil {
 			return snapshotNoCommit, snapshotNoCommit, fmt.Errorf(snapshotStateWriteErrorFormat, source.Dir, err)
 		}
-		log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, baseline.tree).Str(snapshotCommitLogField, commit).
-			Str(snapshotHeadLogField, source.Head).Msg(snapshotStatePreparedMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(snapshotStatePreparedMessage,
+				logger.Str(snapshotRepositoryLogField, source.Name),
+				logger.Str(snapshotTreeLogField, baseline.tree),
+				logger.Str(snapshotCommitLogField, commit),
+				logger.Str(snapshotHeadLogField, source.Head))
+		}
 	} else {
-		log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, baseline.tree).Str(snapshotCommitLogField, commit).
-			Msg(snapshotPriorStateKeptMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(snapshotPriorStateKeptMessage,
+				logger.Str(snapshotRepositoryLogField, source.Name),
+				logger.Str(snapshotTreeLogField, baseline.tree),
+				logger.Str(snapshotCommitLogField, commit))
+		}
 	}
 	s.remember(source.Dir, baseline.tree, commit)
 	s.observeCapture(commit)
@@ -680,8 +699,11 @@ func writeStateTree(ctx context.Context, request stateTreeCapture) (string, erro
 		if attempt > 1 || ctx.Err() != nil {
 			return "", fmt.Errorf("execution: capturing the input state of %s: %w", source.Dir, err)
 		}
-		log.Debug().Err(err).Str("repository", source.Name).
-			Msg("the input state could not be hashed and is captured again")
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("the input state could not be hashed and is captured again",
+				logger.Err(err),
+				logger.Str("repository", source.Name))
+		}
 	}
 }
 
@@ -797,8 +819,12 @@ func copyRepositoryIndex(git *gitx.LocalGitx, real string) (string, func(), erro
 		if err := os.RemoveAll(folder); err != nil {
 			// A copy of somebody's working state left in a temporary folder is
 			// worth a line, and it is never worth failing a release over.
-			git.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("a temporary index was not removed")
+			if outputLog := executionLogger(git.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("a temporary index was not removed",
+					logger.Err(err),
+					logger.Str("code", CodeTransportRetained),
+					logger.Str("category", CategoryTransportCleanup))
+			}
 		}
 	}
 	for attempt := 1; ; attempt++ {

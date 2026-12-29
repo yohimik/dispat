@@ -39,6 +39,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // transportx is what a mailbox needs of a Git remote: the compare-and-swap
@@ -542,12 +543,21 @@ func (m *GitMailbox) Offer(ctx context.Context, branch, oid string) (pushResolut
 		// Remembered as observed at the value this run put there, so the next
 		// poll reports the branch only once the other side has moved it.
 		m.rememberObserved(branch, oid)
-		m.log.Debug().Str("branch", branch).Str("commit", oid).Msg("assignment created")
+		if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("assignment created",
+				logger.Str("branch", branch),
+				logger.Str("commit", oid))
+		}
 		return pushLanded, nil
 	}
 	resolution := m.resolveOwnPush(ctx, branch, oid, err)
-	m.log.Debug().Err(err).Str("branch", branch).Str("commit", oid).
-		Str("resolution", resolution.String()).Msg("the assignment push did not answer cleanly")
+	if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("the assignment push did not answer cleanly",
+			logger.Err(err),
+			logger.Str("branch", branch),
+			logger.Str("commit", oid),
+			logger.Str("resolution", resolution.String()))
+	}
 	return resolution, fmt.Errorf("execution: offering %s: %w", branch, err)
 }
 
@@ -614,14 +624,22 @@ func (m *GitMailbox) pushAdvance(ctx context.Context, branch, expectedOld, oid s
 				resolution: resolution, oid: oid,
 			}
 		}
-		m.log.Debug().Err(err).Str("branch", branch).Str("commit", oid).
-			Msg("the update landed although its push did not say so")
+		if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("the update landed although its push did not say so",
+				logger.Err(err),
+				logger.Str("branch", branch),
+				logger.Str("commit", oid))
+		}
 	}
 	// The value this party wrote, and never a tip the settling read found: a
 	// message the other party put on top of it is still to be delivered.
 	m.rememberObserved(branch, oid)
-	m.log.Debug().Str("branch", branch).Str("commit", oid).Str(messageKindLogField, string(kind)).
-		Msg("coordination branch advanced")
+	if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("coordination branch advanced",
+			logger.Str("branch", branch),
+			logger.Str("commit", oid),
+			logger.Str(messageKindLogField, string(kind)))
+	}
 	return nil
 }
 
@@ -697,8 +715,12 @@ func (m *GitMailbox) resolveOwnPush(ctx context.Context, branch, oid string, pus
 		}
 		isLanded, err := m.readOwnPush(ctx, branch, oid)
 		if err != nil {
-			m.log.Debug().Err(err).Str("branch", branch).Str("commit", oid).
-				Msg("the remote could not be read to settle a push")
+			if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("the remote could not be read to settle a push",
+					logger.Err(err),
+					logger.Str("branch", branch),
+					logger.Str("commit", oid))
+			}
 			continue
 		}
 		if isLanded {
@@ -924,7 +946,10 @@ func (m *GitMailbox) resolveMoved(pattern string, heads []gitx.RemoteHead,
 	for _, head := range heads {
 		present[head.Name] = true
 		if m.observed[head.Name] == head.OID {
-			m.log.Trace().Str("branch", head.Name).Msg("coordination branch unchanged")
+			if outputLog := executionLogger(m.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+				outputLog.Trace("coordination branch unchanged",
+					logger.Str("branch", head.Name))
+			}
 			continue
 		}
 		if isWanted != nil && !isWanted(head.Name) {
@@ -971,8 +996,11 @@ func (m *GitMailbox) dropVanished(ctx context.Context, vanished []string) {
 		m.onVanished(vanished)
 	}
 	if err := m.deleteLocalRefs(ctx, vanished); err != nil {
-		m.log.Debug().Err(err).Int("branches", len(vanished)).
-			Msg("the fetched refs of closed coordination branches were not removed")
+		if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("the fetched refs of closed coordination branches were not removed",
+				logger.Err(err),
+				logger.Int("branches", len(vanished)))
+		}
 	}
 }
 
@@ -995,8 +1023,11 @@ func (m *GitMailbox) fetchSeparately(ctx context.Context, moved []gitx.RemoteHea
 		// nothing about any branch, so none is quarantined or reported.
 		return nil, err
 	}
-	m.log.Debug().Err(batch).Int("branches", len(moved)).
-		Msg("the batched fetch failed, so the branches are fetched one at a time")
+	if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("the batched fetch failed, so the branches are fetched one at a time",
+			logger.Err(batch),
+			logger.Int("branches", len(moved)))
+	}
 	fetched := make([]gitx.RemoteHead, 0, len(moved))
 	for _, head := range moved {
 		if err := m.fetchRefs(ctx, []string{head.Name}); err != nil {
@@ -1038,14 +1069,23 @@ func (m *GitMailbox) quarantineBranch(head gitx.RemoteHead, err error) {
 	defer m.memo.Unlock()
 	m.observed[head.Name] = head.OID
 	if m.quarantined[head.Name] {
-		m.log.Trace().Err(err).Str("branch", head.Name).Str("commit", head.OID).
-			Msg("the coordination branch is still unreadable")
+		if outputLog := executionLogger(m.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace("the coordination branch is still unreadable",
+				logger.Err(err),
+				logger.Str("branch", head.Name),
+				logger.Str("commit", head.OID))
+		}
 		return
 	}
 	m.quarantined[head.Name] = true
-	m.log.Warn().Err(err).Str("branch", head.Name).Str("commit", head.OID).
-		Str("code", CodeTransportRetained).Str("category", CategoryTransportCleanup).
-		Msg("a coordination branch could not be fetched or handled; this fault is logged once")
+	if outputLog := executionLogger(m.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn("a coordination branch could not be fetched or handled; this fault is logged once",
+			logger.Err(err),
+			logger.Str("branch", head.Name),
+			logger.Str("commit", head.OID),
+			logger.Str("code", CodeTransportRetained),
+			logger.Str("category", CategoryTransportCleanup))
+	}
 }
 
 // Reconsider forgets what one branch was last seen at, so that the next poll
@@ -1107,7 +1147,11 @@ func (m *GitMailbox) fetchRefsFromRemote(ctx context.Context, branches []string)
 	defer m.releaseRefs()
 	err := m.remote.FetchRefs(ctx, m.endpoint, branches)
 	if err != nil && len(m.removeAbandonedRefLocks(ctx, branches).Removed) > 0 {
-		m.log.Debug().Err(err).Strs(mailboxBranchesLogField, branches).Msg(mailboxAbandonedRefLocksRetryMessage)
+		if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(mailboxAbandonedRefLocksRetryMessage,
+				logger.Err(err),
+				logger.Strs(mailboxBranchesLogField, branches))
+		}
 		err = m.remote.FetchRefs(ctx, m.endpoint, branches)
 	}
 	m.memo.Lock()
@@ -1205,10 +1249,16 @@ func (m *GitMailbox) removeAbandonedRefLocks(ctx context.Context, branches []str
 	}
 	sweep, err := m.plumbing.RemoveAbandonedRefLocks(ctx, branches, time.Now().Add(-abandonedRefLockAge))
 	if err != nil {
-		m.log.Debug().Err(err).Msg(mailboxAbandonedRefLocksFailedMessage)
+		if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(mailboxAbandonedRefLocksFailedMessage,
+				logger.Err(err))
+		}
 	}
 	if len(sweep.Removed) > 0 {
-		m.log.Info().Strs(mailboxRefsLogField, sweep.Removed).Msg(mailboxAbandonedRefLocksRemovedMessage)
+		if outputLog := executionLogger(m.log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info(mailboxAbandonedRefLocksRemovedMessage,
+				logger.Strs(mailboxRefsLogField, sweep.Removed))
+		}
 	}
 	return sweep
 }
@@ -1234,9 +1284,14 @@ func (m *GitMailbox) removeRetiredLockFiles() {
 	isRemoved, err := m.plumbing.RemoveRetiredLockFiles()
 	switch {
 	case err != nil:
-		m.log.Debug().Err(err).Msg(mailboxRetiredLockFilesFailedMessage)
+		if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(mailboxRetiredLockFilesFailedMessage,
+				logger.Err(err))
+		}
 	case isRemoved:
-		m.log.Trace().Msg(mailboxRetiredLockFilesRemovedMessage)
+		if outputLog := executionLogger(m.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(mailboxRetiredLockFilesRemovedMessage)
+		}
 	}
 }
 
@@ -1695,8 +1750,11 @@ func (m *GitMailbox) settleDeletes(ctx context.Context, outcomes []gitx.BranchOu
 		}
 		present, err := m.readPresentBranches(ctx, waiting)
 		if err != nil {
-			m.log.Debug().Err(err).Int("branches", len(waiting)).
-				Msg("the remote could not be read to settle a delete")
+			if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("the remote could not be read to settle a delete",
+					logger.Err(err),
+					logger.Int("branches", len(waiting)))
+			}
 			continue
 		}
 		for index, outcome := range outcomes {
@@ -1787,8 +1845,11 @@ func (m *GitMailbox) Withdraw(ctx context.Context, branch, expectedOld string) (
 		if err := m.deleteLocalRefs(ctx, []string{branch}); err != nil {
 			// The remote ref is gone, which is the whole of the fence; a
 			// fetched ref left in this store is unreachable garbage.
-			m.log.Debug().Err(err).Str("branch", branch).
-				Msg("the fetched ref of a revoked branch was not removed")
+			if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("the fetched ref of a revoked branch was not removed",
+					logger.Err(err),
+					logger.Str("branch", branch))
+			}
 		}
 		return true, nil
 	}

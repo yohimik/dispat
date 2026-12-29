@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -57,6 +58,9 @@ func (t *installTurn) wait(folder string, log zerolog.Logger) {
 	if t.mu.TryLock() {
 		return
 	}
-	log.Trace().Str(installTurnWaitingFolderLogKey, folder).Msg(installTurnWaitingLogText)
+	if outputLog := executionLogger(log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(installTurnWaitingLogText,
+			logger.Str(installTurnWaitingFolderLogKey, folder))
+	}
 	t.mu.Lock()
 }

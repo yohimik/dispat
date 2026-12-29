@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // UnsupportedDistributionModeErrorFormat is the one wording both sides use
@@ -43,9 +44,11 @@ func (w *Worker) refuseUnsupportedMode(err error) bool {
 	if version == workerRuntimeNoIdentity {
 		version = unsupportedModeUnknownVersion
 	}
-	w.Log.Error().Str(unsupportedModeCodeLogField, CodeConfiguration).
-		Err(fmt.Errorf(UnsupportedDistributionModeErrorFormat, w.Node, version, rejection.Mode)).
-		Msg(unsupportedModeRefusalMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(unsupportedModeRefusalMessage,
+			logger.Str(unsupportedModeCodeLogField, CodeConfiguration),
+			logger.Err(fmt.Errorf(UnsupportedDistributionModeErrorFormat, w.Node, version, rejection.Mode)))
+	}
 	return true
 }
 

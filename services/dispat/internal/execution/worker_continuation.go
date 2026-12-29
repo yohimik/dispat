@@ -10,9 +10,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A node that finishes a task sends one claim proposal for its next task
@@ -165,9 +165,13 @@ func (a *workerContinuationAhead) take(w *Worker, task *claimedTask) *workerCont
 		started := time.Now()
 		a.offer, a.isTaken = <-a.reply, true
 		if a.offer != nil {
-			w.Log.Debug().Str(ChoreographyRunLogField, task.assignment.Run).
-				Str(ChoreographyTaskLogField, task.assignment.Task).Str(continuationTargetLogField, a.offer.proposal.Task).
-				Dur(continuationWaitedLogField, time.Since(started)).Msg(continuationJoinedMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(continuationJoinedMessage,
+					logger.Str(ChoreographyRunLogField, task.assignment.Run),
+					logger.Str(ChoreographyTaskLogField, task.assignment.Task),
+					logger.Str(continuationTargetLogField, a.offer.proposal.Task),
+					logger.Duration(continuationWaitedLogField, time.Since(started)))
+			}
 		}
 	}
 	return a.offer
@@ -192,8 +196,12 @@ func (a *workerContinuationAhead) abandon(w *Worker, task *claimedTask) {
 		return
 	}
 	a.offer = nil
-	w.Log.Debug().Str(ChoreographyRunLogField, task.assignment.Run).Str(ChoreographyTaskLogField, task.assignment.Task).
-		Str(continuationTargetLogField, offer.proposal.Task).Msg(continuationUnsentMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(continuationUnsentMessage,
+			logger.Str(ChoreographyRunLogField, task.assignment.Run),
+			logger.Str(ChoreographyTaskLogField, task.assignment.Task),
+			logger.Str(continuationTargetLogField, offer.proposal.Task))
+	}
 	offer.outcome <- workerContinuationOutcome{isUnsent: true, evidenceOID: offer.proposal.ExpectedLedgerOID}
 	w.notifyFeed()
 }
@@ -202,8 +210,12 @@ func (a *workerContinuationAhead) abandon(w *Worker, task *claimedTask) {
 func (w *Worker) serveContinuationRequest(ctx context.Context, request *workerContinuationRequest) {
 	offer, err := w.offerContinuation(ctx, request.task)
 	if err != nil {
-		w.Log.Warn().Err(err).Str(ChoreographyRunLogField, request.task.assignment.Run).
-			Str(ChoreographyTaskLogField, request.task.assignment.Task).Msg(continuationNotAttachedReason)
+		if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(continuationNotAttachedReason,
+				logger.Err(err),
+				logger.Str(ChoreographyRunLogField, request.task.assignment.Run),
+				logger.Str(ChoreographyTaskLogField, request.task.assignment.Task))
+		}
 	}
 	request.reply <- offer
 }
@@ -251,10 +263,15 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 	// The checkout is made while the first node decides the continuation.
 	claim.checkout = w.materializeContinuationAhead(ctx, run, selected, finished)
 	run.pending[target] = claim
-	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, finished.assignment.Task).
-		Str(continuationTargetLogField, target).Str(ChoreographyReasonLogField, why).
-		Str(ChoreographyPickupLogField, claim.proposal.PickupID).
-		Dur(continuationReserveLogField, time.Since(reserveStarted)).Msg(continuationAttachedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(continuationAttachedMessage,
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(ChoreographyTaskLogField, finished.assignment.Task),
+			logger.Str(continuationTargetLogField, target),
+			logger.Str(ChoreographyReasonLogField, why),
+			logger.Str(ChoreographyPickupLogField, claim.proposal.PickupID),
+			logger.Duration(continuationReserveLogField, time.Since(reserveStarted)))
+	}
 	return &workerContinuationOffer{proposal: claim.proposal, outcome: outcome}, nil
 }
 
@@ -318,8 +335,13 @@ func (w *Worker) submitResultWithContinuation(ctx context.Context, task *claimed
 			outcome = workerContinuationOutcome{reply: reply, evidenceOID: receipt.OID}
 			return receipt, nil
 		}
-		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
-			Str(continuationTargetLogField, offer.proposal.Task).Msg(continuationUnsettledMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(continuationUnsettledMessage,
+				logger.Err(err),
+				logger.Str(ChoreographyRunLogField, prepared.Run),
+				logger.Str(ChoreographyTaskLogField, prepared.Task),
+				logger.Str(continuationTargetLogField, offer.proposal.Task))
+		}
 		if err != nil && ctx.Err() == nil && w.acknowledgeResultWithdrawal(ctx, task, task.claimed, w.Log) {
 			// The Result lost its task ref to a Cancel, so it was never
 			// accepted and no settlement can carry the continuation.
@@ -367,16 +389,22 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 		}
 	}
 	outcome := *state.answered
-	answerLog := func() *zerolog.Event {
-		log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task)
+	logAnswer := func(outcome, reason string) {
 		if state.isAnswerLogged {
-			log = log.Discard()
+			return
 		}
 		state.isAnswerLogged = true
-		return log
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			fields := []logger.Field{logger.Str(ChoreographyRunLogField, run.binding.Run),
+				logger.Str(ChoreographyTaskLogField, pending.proposal.Task), logger.Str(continuationOutcomeLogField, outcome)}
+			if outcome == continuationRefusedOutcome {
+				fields = append(fields, logger.Str(choreographyContinuationReasonLogField, reason))
+			}
+			outputLog.Debug(continuationAnsweredMessage, fields...)
+		}
 	}
 	if outcome.isUnsent {
-		answerLog().Str(continuationOutcomeLogField, continuationNotSentOutcome).Msg(continuationAnsweredMessage)
+		logAnswer(continuationNotSentOutcome, "")
 		evidenceOID := outcome.evidenceOID
 		if evidenceOID == workerReturnNoIdentity {
 			evidenceOID = run.frontier.Cursor().OID
@@ -396,20 +424,18 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 		state.answered = &outcome
 	}
 	receipt := outcome.reply.Receipt
-	log := answerLog()
 	switch {
 	case !outcome.reply.IsAnswered:
-		log.Str(continuationOutcomeLogField, continuationNotDecidedOutcome).Msg(continuationAnsweredMessage)
+		logAnswer(continuationNotDecidedOutcome, "")
 		return w.releaseContinuation(ctx, run, pending, outcome.evidenceOID)
 	case receipt.Refused:
-		log.Str(continuationOutcomeLogField, continuationRefusedOutcome).
-			Str(choreographyContinuationReasonLogField, receipt.RefusalReason).Msg(continuationAnsweredMessage)
+		logAnswer(continuationRefusedOutcome, receipt.RefusalReason)
 		if refresh, err := run.prepareClaimRefresh(pending.proposal, receipt); err == nil {
 			run.claimRefresh = refresh
 		}
 		return w.releaseContinuation(ctx, run, pending, receipt.FenceOID)
 	}
-	log.Str(continuationOutcomeLogField, continuationGrantedOutcome).Msg(continuationAnsweredMessage)
+	logAnswer(continuationGrantedOutcome, "")
 	return w.settleGrantedContinuation(ctx, run, pending, receipt)
 }
 
@@ -441,8 +467,11 @@ func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerComp
 				if outcome.reply.IsAnswered {
 					message = continuationClaimedByLedgerMessage
 				}
-				w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
-					Msg(message)
+				if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+					outputLog.Info(message,
+						logger.Str(ChoreographyRunLogField, run.binding.Run),
+						logger.Str(ChoreographyTaskLogField, pending.proposal.Task))
+				}
 			}
 			return outcome, isResolved, ledgerErr
 		}
@@ -455,8 +484,11 @@ func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerComp
 	}
 	outcome, isResolved, ledgerErr := w.settleContinuationByLedger(ctx, run, pending, query)
 	if isResolved {
-		w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
-			Msg(workerLedgerContinuationMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info(workerLedgerContinuationMessage,
+				logger.Str(ChoreographyRunLogField, run.binding.Run),
+				logger.Str(ChoreographyTaskLogField, pending.proposal.Task))
+		}
 		return outcome, isResolved, nil
 	}
 	return workerContinuationOutcome{}, workerReturnReceiptUnverified, errors.Join(err, ledgerErr)
@@ -474,11 +506,19 @@ func (w *Worker) releaseContinuation(ctx context.Context, run *workerCompiledRun
 	delete(run.pending, pending.proposal.Task)
 	run.frontier.ReturnContinuation(pending.proposal.Task)
 	if pending.isHandedOver {
-		w.Log.Warn().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
-			Str(ChoreographyPickupLogField, pending.proposal.PickupID).Msg(handoverReleasedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(handoverReleasedMessage,
+				logger.Str(ChoreographyRunLogField, run.binding.Run),
+				logger.Str(ChoreographyTaskLogField, pending.proposal.Task),
+				logger.Str(ChoreographyPickupLogField, pending.proposal.PickupID))
+		}
 	}
-	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
-		Str(ChoreographyPickupLogField, pending.proposal.PickupID).Msg(continuationReleasedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(continuationReleasedMessage,
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(ChoreographyTaskLogField, pending.proposal.Task),
+			logger.Str(ChoreographyPickupLogField, pending.proposal.PickupID))
+	}
 	return compiledClaimSettled, nil
 }
 
@@ -547,8 +587,11 @@ func (w *Worker) startGrantedAssignment(ctx context.Context, run *workerCompiled
 		w.reportUnstartedContinuation(ctx, run, pending, receipt, assignment, err)
 		return compiledClaimSettled, nil
 	}
-	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
-		Msg(continuationVerifiedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(continuationVerifiedMessage,
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(ChoreographyTaskLogField, proposal.Task))
+	}
 	// The start takes the checkout: one it does not start from is removed by
 	// it, and a later start makes its own.
 	granted.ahead, pending.checkout = pending.checkout, nil
@@ -612,7 +655,12 @@ func (w *Worker) reportUnstartedContinuation(ctx context.Context, run *workerCom
 	delete(run.pending, pending.proposal.Task)
 	log := w.Log.With().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, assignment.Task).
 		Int(ChoreographyAttemptLogField, assignment.Attempt).Logger()
-	log.Error().Err(cause).Str("code", CodeIntegrity).Str("category", CategoryIntegrity).Msg(continuationMismatchMessage)
+	if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(continuationMismatchMessage,
+			logger.Err(cause),
+			logger.Str("code", CodeIntegrity),
+			logger.Str("category", CategoryIntegrity))
+	}
 	task := &claimedTask{assignment: assignment, claimed: receipt.OID, slotLease: pending.lease, finalityCtx: ctx,
 		tip: ChainTip{OID: receipt.AssignmentOID, Branch: assignment.Branch, Kind: MessageAssignment}}
 	w.running.Add(1)
@@ -633,8 +681,12 @@ func (w *Worker) reportUnstartedContinuation(ctx context.Context, run *workerCom
 		}
 		if err != nil && !errors.Is(err, errResultWithdrawn) && !errors.Is(err, errResultDecidedElsewhere) {
 			w.rememberTaskReturnFailure(err)
-			log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
-				Msg(continuationReportFailedMsg)
+			if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(continuationReportFailedMsg,
+					logger.Err(err),
+					logger.Str("code", CodeTransport),
+					logger.Str("category", CategoryTransportCleanup))
+			}
 		}
 	}()
 }

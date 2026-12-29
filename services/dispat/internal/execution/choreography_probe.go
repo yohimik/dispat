@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"net/http"
 	"reflect"
 	"sync"
@@ -225,7 +226,10 @@ func (c *Coordinator) lockProbeReplies(node string) func() {
 	lock, _ := c.probeReplies.LoadOrStore(node, &sync.Mutex{})
 	mutex := lock.(*sync.Mutex)
 	mutex.Lock()
-	c.Log.Trace().Str(ChoreographyWorkerLogField, node).Msg(choreographyProbeReplyLockedMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(choreographyProbeReplyLockedMessage,
+			logger.Str(ChoreographyWorkerLogField, node))
+	}
 	return mutex.Unlock
 }
 

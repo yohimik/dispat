@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -121,8 +122,11 @@ func (c *Coordinator) closeChoreography(ctx context.Context) error {
 func (c *Coordinator) sealChoreographyRun(ctx context.Context) error {
 	_, err := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseNormalSeal)
 	if err == nil {
-		c.Log.Debug().Str(ChoreographyRunLogField, c.Run).Bool(choreographyCloseAbortedLogField, choreographyCloseNormalSeal).
-			Msg(choreographyCloseSealedMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyCloseSealedMessage,
+				logger.Str(ChoreographyRunLogField, c.Run),
+				logger.Bool(choreographyCloseAbortedLogField, choreographyCloseNormalSeal))
+		}
 		return nil
 	}
 	if _, abortErr := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseAbortedSeal); abortErr != nil {
@@ -130,12 +134,20 @@ func (c *Coordinator) sealChoreographyRun(ctx context.Context) error {
 			fmt.Errorf(choreographyCloseRefusedSealErrorFormat, err, abortErr))
 	}
 	if errors.Is(err, errChoreographyUnfinishedTask) {
-		c.Log.Debug().Err(err).Str(ChoreographyRunLogField, c.Run).Bool(choreographyCloseAbortedLogField, choreographyCloseAbortedSeal).
-			Msg(choreographyCloseAbortedSealMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyCloseAbortedSealMessage,
+				logger.Err(err),
+				logger.Str(ChoreographyRunLogField, c.Run),
+				logger.Bool(choreographyCloseAbortedLogField, choreographyCloseAbortedSeal))
+		}
 		return nil
 	}
-	c.Log.Warn().Err(err).Str(ChoreographyRunLogField, c.Run).Bool(choreographyCloseAbortedLogField, choreographyCloseAbortedSeal).
-		Msg(choreographyCloseDefectSealMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(choreographyCloseDefectSealMessage,
+			logger.Err(err),
+			logger.Str(ChoreographyRunLogField, c.Run),
+			logger.Bool(choreographyCloseAbortedLogField, choreographyCloseAbortedSeal))
+	}
 	return nil
 }
 

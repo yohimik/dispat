@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A node answers the probes it finds in the order of their names, so a probe
@@ -45,7 +46,11 @@ func (c *Coordinator) explainLeftoverProbes(ctx context.Context, node string, er
 	defer cancel()
 	heads, listErr := mailbox.remote.ListRemoteHeads(listCtx, mailbox.endpoint, FormatBranchPattern(node))
 	if listErr != nil {
-		c.Log.Debug().Err(listErr).Str(probeLeftoverWorkerField, node).Msg(probeLeftoverListedMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(probeLeftoverListedMessage,
+				logger.Err(listErr),
+				logger.Str(probeLeftoverWorkerField, node))
+		}
 		return explanation
 	}
 	owned := c.ownedBranchSet()
@@ -81,7 +86,10 @@ func (m *GitMailbox) unansweredProbes(ctx context.Context, heads []gitx.RemoteHe
 			fetched = append(fetched, gitx.BranchLease{Branch: head.Name, ExpectedOld: head.OID})
 		}
 		if err := m.Fetch(ctx, branches); err != nil {
-			m.log.Debug().Err(err).Msg(probeLeftoverListedMessage)
+			if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(probeLeftoverListedMessage,
+					logger.Err(err))
+			}
 			continue
 		}
 		for _, head := range batch {
@@ -91,7 +99,10 @@ func (m *GitMailbox) unansweredProbes(ctx context.Context, heads []gitx.RemoteHe
 		}
 	}
 	if err := m.forgetFetched(ctx, fetched); err != nil {
-		m.log.Debug().Err(err).Msg(probeLeftoverListedMessage)
+		if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(probeLeftoverListedMessage,
+				logger.Err(err))
+		}
 	}
 	return unanswered
 }

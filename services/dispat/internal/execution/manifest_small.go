@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -65,12 +66,18 @@ func captureSmallOutputs(ctx context.Context, request CaptureRequest, roots decl
 	}
 	set, reason := readSmallOutputSet(request, roots.present)
 	if reason != "" {
-		request.Git.Log.Trace().Str(ChoreographyReasonLogField, reason).Msg(smallOutputLeftToGitMessage)
+		if outputLog := executionLogger(request.Git.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(smallOutputLeftToGitMessage,
+				logger.Str(ChoreographyReasonLogField, reason))
+		}
 		return "", nil, OutputTotals{}, false, nil
 	}
 	tree, listing, err := request.Store.WriteFileTree(ctx, set.files)
 	if errors.Is(err, gitx.ErrFileTreeLeftToGit) {
-		request.Git.Log.Trace().Err(err).Msg(smallOutputLeftToGitMessage)
+		if outputLog := executionLogger(request.Git.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(smallOutputLeftToGitMessage,
+				logger.Err(err))
+		}
 		return "", nil, OutputTotals{}, false, nil
 	}
 	if err != nil {
@@ -93,8 +100,11 @@ func captureSmallOutputs(ctx context.Context, request CaptureRequest, roots decl
 		one.entry.SHA256 = digests[one.entry.Path]
 		entries = append(entries, one.entry)
 	}
-	request.Git.Log.Trace().Int(smallOutputFilesLogField, len(entries)).Str(smallOutputTreeLogField, tree).
-		Msg(smallOutputCapturedMessage)
+	if outputLog := executionLogger(request.Git.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(smallOutputCapturedMessage,
+			logger.Int(smallOutputFilesLogField, len(entries)),
+			logger.Str(smallOutputTreeLogField, tree))
+	}
 	return tree, entries, collector.totals, true, nil
 }
 

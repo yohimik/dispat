@@ -13,6 +13,7 @@ import (
 	"os"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -127,9 +128,12 @@ func (g *GitChoreographyPersist) persistAcceptedPickupResult(ctx context.Context
 	if err != nil {
 		// The decision is optional here: the coordinator decides the attempt
 		// from the accepted Result later, with its own read retry.
-		g.opts.Mailbox.log.Debug().Err(err).Str(ChoreographyRunLogField, g.opts.Binding.Run).
-			Str(ChoreographyTaskLogField, request.Proposal.Task).
-			Msg(choreographyPickupResultUndecidedMessage)
+		if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyPickupResultUndecidedMessage,
+				logger.Err(err),
+				logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+				logger.Str(ChoreographyTaskLogField, request.Proposal.Task))
+		}
 		return choreographyPickupResultNoIdentity, g.persistAtomic(ctx, accepted)
 	}
 	if !isDecided {
@@ -142,9 +146,12 @@ func (g *GitChoreographyPersist) persistAcceptedPickupResult(ctx context.Context
 	if !errors.Is(err, errChoreographyAtomicRefused) {
 		return choreographyPickupResultNoIdentity, err
 	}
-	g.opts.Mailbox.log.Debug().Err(err).Str(ChoreographyRunLogField, g.opts.Binding.Run).
-		Str(ChoreographyTaskLogField, decision.Task).
-		Msg(choreographyPickupResultFallbackMessage)
+	if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyPickupResultFallbackMessage,
+			logger.Err(err),
+			logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+			logger.Str(ChoreographyTaskLogField, decision.Task))
+	}
 	return choreographyPickupResultNoIdentity, g.persistAtomic(ctx, accepted)
 }
 

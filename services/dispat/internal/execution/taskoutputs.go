@@ -28,6 +28,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -91,7 +92,11 @@ func (w *Worker) installTaskInputs(ctx context.Context, assignmentOID string,
 		if err := InstallOutputSets(ctx, group.requests); err != nil {
 			return nil, nil, OutputFaultReason(err), err
 		}
-		log.Debug().Str("package", group.name).Int("sets", len(group.requests)).Msg("inputs installed")
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("inputs installed",
+				logger.Str("package", group.name),
+				logger.Int("sets", len(group.requests)))
+		}
 	}
 	return installed, proofs, taskInputMissingOutputReason, nil
 }
@@ -174,23 +179,35 @@ func (w *Worker) captureTaskOutputs(ctx context.Context, assignment Assignment, 
 		},
 	})
 	if err != nil {
-		log.Warn().Err(err).Str("reason", string(OutputFaultReason(err))).
-			Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
-			Msg("the task's declared outputs could not be captured")
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the task's declared outputs could not be captured",
+				logger.Err(err),
+				logger.Str("reason", string(OutputFaultReason(err))),
+				logger.Str("code", CodeIntegrity),
+				logger.Str("category", CategoryIntegrity))
+		}
 		outcome.status, outcome.failedPart = StatusFailed, release.PartOutputs
 		outcome.reason = OutputFaultReason(err)
 		return outcome
 	}
 	if err := checkManifestSize(manifest, assignment.Limits); err != nil {
-		log.Warn().Err(err).Str("reason", string(ReasonManifestOversize)).
-			Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
-			Msg("the task's declared outputs could not be described within the run's ceiling")
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the task's declared outputs could not be described within the run's ceiling",
+				logger.Err(err),
+				logger.Str("reason", string(ReasonManifestOversize)),
+				logger.Str("code", CodeIntegrity),
+				logger.Str("category", CategoryIntegrity))
+		}
 		outcome.status, outcome.failedPart = StatusFailed, release.PartOutputs
 		outcome.reason = ReasonManifestOversize
 		return outcome
 	}
-	log.Debug().Int("files", manifest.Files).Int64("bytes", manifest.Bytes).
-		Str("outputTree", manifest.OutputTree).Msg("outputs captured")
+	if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("outputs captured",
+			logger.Int("files", manifest.Files),
+			logger.Int64("bytes", manifest.Bytes),
+			logger.Str("outputTree", manifest.OutputTree))
+	}
 	outcome.outputs = manifest
 	return outcome
 }

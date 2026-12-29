@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -66,10 +67,15 @@ func (b *FirstNodeBroker) verifyPinnedClaimBindings(ctx context.Context, p Chore
 	if expected == p.FrameBindingsDigest {
 		return false, ChoreographyReceipt{}, nil
 	}
-	b.log.Error().Str(pinnedBindingCodeLogField, CodeIntegrity).Str(ChoreographyRunLogField, p.Run).
-		Str(ChoreographyTaskLogField, p.Task).Str(ChoreographyWorkerLogField, p.Node).
-		Str(pinnedBindingExpectedLogField, expected).Str(pinnedBindingProposedLogField, p.FrameBindingsDigest).
-		Msg(pinnedBindingMismatchMessage)
+	if outputLog := executionLogger(b.log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(pinnedBindingMismatchMessage,
+			logger.Str(pinnedBindingCodeLogField, CodeIntegrity),
+			logger.Str(ChoreographyRunLogField, p.Run),
+			logger.Str(ChoreographyTaskLogField, p.Task),
+			logger.Str(ChoreographyWorkerLogField, p.Node),
+			logger.Str(pinnedBindingExpectedLogField, expected),
+			logger.Str(pinnedBindingProposedLogField, p.FrameBindingsDigest))
+	}
 	receipt, err := b.refuseClaimLocked(ctx, p, ChoreographyRefusalBindingsMismatch)
 	if err == nil {
 		// A refusal that became stale before it could be written is not the
@@ -86,9 +92,13 @@ func (b *FirstNodeBroker) verifyPinnedClaimBindings(ctx context.Context, p Chore
 // run retires normally on this node.
 func (w *Worker) quarantineMismatchedBindings(run *workerCompiledRun, proposal ChoreographyClaimProposal) {
 	run.isQuarantined = true
-	w.Log.Error().Str(pinnedBindingCodeLogField, CodeIntegrity).Str(ChoreographyRunLogField, run.binding.Run).
-		Str(ChoreographyTaskLogField, proposal.Task).Str(pinnedBindingProposedLogField, proposal.FrameBindingsDigest).
-		Msg(pinnedBindingMismatchMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(pinnedBindingMismatchMessage,
+			logger.Str(pinnedBindingCodeLogField, CodeIntegrity),
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(ChoreographyTaskLogField, proposal.Task),
+			logger.Str(pinnedBindingProposedLogField, proposal.FrameBindingsDigest))
+	}
 }
 
 // formatPinnedFrameBindingsDigest is the digest a pinned-input claim carries

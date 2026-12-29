@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -232,7 +233,11 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 		c.choreographyBroker.mu.Unlock()
 		if wait := describeCompiledStageWait(waitingForPredecessor, claimOID); wait != lastWait {
 			lastWait = wait
-			c.Log.Debug().Str("task", taskID).Str("waitingFor", wait).Msg("the task waits")
+			if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("the task waits",
+					logger.Str("task", taskID),
+					logger.Str("waitingFor", wait))
+			}
 		}
 		if brokerFault != nil {
 			return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, brokerFault

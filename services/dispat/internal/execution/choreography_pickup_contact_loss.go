@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"time"
 )
 
@@ -109,9 +110,13 @@ func (b *FirstNodeBroker) MarkPickupContactLost(ctx context.Context,
 		return err
 	}
 	pickup.contactLost = choreographyPickupContactRecorded
-	b.log.Warn().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, taskID).
-		Str(ChoreographyWorkerLogField, pickup.node).Str(ChoreographyPickupLogField, pickupID).
-		Msg(choreographyContactLostMessage)
+	if outputLog := executionLogger(b.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(choreographyContactLostMessage,
+			logger.Str(ChoreographyRunLogField, b.binding.Run),
+			logger.Str(ChoreographyTaskLogField, taskID),
+			logger.Str(ChoreographyWorkerLogField, pickup.node),
+			logger.Str(ChoreographyPickupLogField, pickupID))
+	}
 	task.claim, task.cancel, task.result, task.owner =
 		choreographyPickupContactNoIdentity, choreographyPickupContactNoIdentity,
 		choreographyPickupContactNoIdentity, choreographyPickupContactNoIdentity

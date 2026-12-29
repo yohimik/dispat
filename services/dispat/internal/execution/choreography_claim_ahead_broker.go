@@ -3,6 +3,8 @@
 
 package execution
 
+import "github.com/yohimik/kit/pkg/logger"
+
 // Claims held ahead (SPEC §28.2, §28.3). In a compilation run whose
 // bootstrap signs them, a node whose capacity is all held by running
 // commands may propose one claim more and start its command as soon as one
@@ -61,8 +63,12 @@ func (b *FirstNodeBroker) chargeNodeClaimLocked(node string, task *indexedChoreo
 		b.claimsHeldAhead = make(map[string]choreographyClaimAhead)
 	}
 	b.claimsHeldAhead[node] = choreographyClaimAhead{task: task.spec.Task, claim: claim, weight: task.spec.Weight}
-	b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, task.spec.Task).
-		Str(ChoreographyWorkerLogField, node).Msg(choreographyClaimAheadAdmittedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyClaimAheadAdmittedMessage,
+			logger.Str(ChoreographyRunLogField, b.binding.Run),
+			logger.Str(ChoreographyTaskLogField, task.spec.Task),
+			logger.Str(ChoreographyWorkerLogField, node))
+	}
 }
 
 // releaseNodeClaimLocked releases a claim's charge on its node. The node's
@@ -85,6 +91,11 @@ func (b *FirstNodeBroker) releaseNodeClaimLocked(node string, task *indexedChore
 }
 
 func (b *FirstNodeBroker) logClaimAheadRelease(node, aheadTask, releasedTask, message string) {
-	b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, aheadTask).
-		Str(ChoreographyWorkerLogField, node).Str(choreographyReleasedTaskLogField, releasedTask).Msg(message)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(message,
+			logger.Str(ChoreographyRunLogField, b.binding.Run),
+			logger.Str(ChoreographyTaskLogField, aheadTask),
+			logger.Str(ChoreographyWorkerLogField, node),
+			logger.Str(choreographyReleasedTaskLogField, releasedTask))
+	}
 }

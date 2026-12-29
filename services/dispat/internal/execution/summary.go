@@ -35,6 +35,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The words a delegated task's computation is reported with.
@@ -173,37 +174,47 @@ func (s RunSummary) Summarize(log zerolog.Logger) {
 	if len(lines) == 0 {
 		return
 	}
-	for _, line := range lines {
-		event := log.Info().Str("run", s.Run).Str("package", line.Package).
-			Str("stage", line.Stage).Str("task", line.Task).Int("attempt", line.Attempt).
-			Str("computation", line.Computation).Str("outputs", line.Outputs).
-			Str("publication", line.Publication).Str("recording", line.Recording)
-		isHere := line.Node == "" || line.Node == s.Local
-		if !isHere {
-			event = event.Str("worker", line.Node)
+	if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		for _, line := range lines {
+			fields := []logger.Field{
+				logger.Str("run", s.Run), logger.Str("package", line.Package), logger.Str("stage", line.Stage),
+				logger.Str("task", line.Task), logger.Int("attempt", line.Attempt),
+				logger.Str("computation", line.Computation), logger.Str("outputs", line.Outputs),
+				logger.Str("publication", line.Publication), logger.Str("recording", line.Recording),
+			}
+			isHere := line.Node == "" || line.Node == s.Local
+			if !isHere {
+				fields = append(fields, logger.Str("worker", line.Node))
+			}
+			if line.Queued > 0 {
+				fields = append(fields, logger.Duration("queued", line.Queued))
+			}
+			if line.Ran > 0 {
+				fields = append(fields, logger.Duration("took", line.Ran))
+			}
+			if line.Files > 0 {
+				fields = append(fields, logger.Int("files", line.Files), logger.Int64("bytes", line.Bytes))
+			}
+			if line.Exports > 0 {
+				fields = append(fields, logger.Int("exports", line.Exports))
+			}
+			if line.Segment != summaryNoSegment {
+				fields = append(fields, logger.Str(ChoreographySegmentLogField, line.Segment))
+			}
+			outputLog.Info("task outcome", append(fields, logger.Bool("here", isHere))...)
 		}
-		if line.Queued > 0 {
-			event = event.Dur("queued", line.Queued)
-		}
-		if line.Ran > 0 {
-			event = event.Dur("took", line.Ran)
-		}
-		if line.Files > 0 {
-			event = event.Int("files", line.Files).Int64("bytes", line.Bytes)
-		}
-		if line.Exports > 0 {
-			event = event.Int("exports", line.Exports)
-		}
-		if line.Segment != summaryNoSegment {
-			event = event.Str(ChoreographySegmentLogField, line.Segment)
-		}
-		event.Bool("here", isHere).Msg("task outcome")
 	}
 	for _, blocked := range s.orderedBlocked() {
-		log.Info().Str("run", s.Run).Str("package", blocked.Package).
-			Str("blockedBy", blocked.Reason).Str("computation", "none").
-			Str("outputs", OutputsNone).Str("publication", PublicationNone).
-			Str("recording", RecordingNone).Msg("task outcome")
+		if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info("task outcome",
+				logger.Str("run", s.Run),
+				logger.Str("package", blocked.Package),
+				logger.Str("blockedBy", blocked.Reason),
+				logger.Str("computation", "none"),
+				logger.Str("outputs", OutputsNone),
+				logger.Str("publication", PublicationNone),
+				logger.Str("recording", RecordingNone))
+		}
 	}
 	s.reportTotals(log, lines)
 	s.reportMetrics(log, lines)
@@ -301,10 +312,17 @@ func (s RunSummary) reportTotals(log zerolog.Logger, lines []summaryLine) {
 			recorded++
 		}
 	}
-	log.Info().Str("run", s.Run).Int("tasks", len(lines)).Int("computed", computed).
-		Int("admitted", admitted).Int("published", published).Int("recorded", recorded).
-		Int("blocked", len(s.Blocked)).Str(ChoreographyModeLogField, s.DistributionMode).
-		Msg("distributed execution summary")
+	if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("distributed execution summary",
+			logger.Str("run", s.Run),
+			logger.Int("tasks", len(lines)),
+			logger.Int("computed", computed),
+			logger.Int("admitted", admitted),
+			logger.Int("published", published),
+			logger.Int("recorded", recorded),
+			logger.Int("blocked", len(s.Blocked)),
+			logger.Str(ChoreographyModeLogField, s.DistributionMode))
+	}
 }
 
 // reportMetrics is what the run cost, and nothing about what it saved.
@@ -329,14 +347,16 @@ func (s RunSummary) reportMetrics(log zerolog.Logger, lines []summaryLine) {
 			delegated++
 		}
 	}
-	event := log.Info().Str("run", s.Run).Dur("wall", s.Wall).Dur("queue", queued).
-		Dur("execution", ran).Int("files", files).Int64("bytes", bytes).
-		Int("delegated", delegated).Int("local", len(lines)-delegated).
-		Int("packages", len(executions)).Str(ChoreographyModeLogField, s.DistributionMode)
-	if s.Invocations > 0 {
-		event = event.Uint64("gitInvocations", s.Invocations)
+	if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		fields := []logger.Field{logger.Str("run", s.Run), logger.Duration("wall", s.Wall), logger.Duration("queue", queued),
+			logger.Duration("execution", ran), logger.Int("files", files), logger.Int64("bytes", bytes),
+			logger.Int("delegated", delegated), logger.Int("local", len(lines)-delegated),
+			logger.Int("packages", len(executions)), logger.Str(ChoreographyModeLogField, s.DistributionMode)}
+		if s.Invocations > 0 {
+			fields = append(fields, logger.Uint64("gitInvocations", s.Invocations))
+		}
+		outputLog.Info("execution metrics", fields...)
 	}
-	event.Msg("execution metrics")
 }
 
 // rememberTaskOutcome records what one placed task came to, which is the one

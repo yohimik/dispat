@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -75,7 +76,10 @@ func (l *unservedMailboxLog) fail(log zerolog.Logger, err error, now time.Time) 
 		l.causes = slices.Delete(l.causes, 0, 1)
 	}
 	l.causes = append(l.causes, &unservedMailboxCause{cause: cause, last: err, loggedAt: now})
-	log.Error().Err(err).Msg(workerMailboxUnservedLogMessage)
+	if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(workerMailboxUnservedLogMessage,
+			logger.Err(err))
+	}
 }
 
 // settle ends every cause, and counts the repeats of each that had any.
@@ -92,16 +96,27 @@ func (c *unservedMailboxCause) repeat(log zerolog.Logger, err error, now time.Ti
 	c.last = err
 	if now.Sub(c.loggedAt) < workerRepeatedWarningInterval {
 		c.repeats++
-		log.Debug().Err(err).Msg(workerMailboxUnservedLogMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(workerMailboxUnservedLogMessage,
+				logger.Err(err))
+		}
 		return
 	}
-	log.Error().Err(err).Int(workerSuppressedRepeatsLogField, c.repeats).Msg(workerMailboxUnservedLogMessage)
+	if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(workerMailboxUnservedLogMessage,
+			logger.Err(err),
+			logger.Int(workerSuppressedRepeatsLogField, c.repeats))
+	}
 	c.loggedAt, c.repeats = now, workerMailboxUnservedNoRepeats
 }
 
 // settle counts the cause's repeats not yet counted, if it had any.
 func (c *unservedMailboxCause) settle(log zerolog.Logger) {
 	if c.repeats != workerMailboxUnservedNoRepeats {
-		log.Warn().Err(c.last).Int(workerSuppressedRepeatsLogField, c.repeats).Msg(workerMailboxUnservedRepeatsLogMessage)
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(workerMailboxUnservedRepeatsLogMessage,
+				logger.Err(c.last),
+				logger.Int(workerSuppressedRepeatsLogField, c.repeats))
+		}
 	}
 }

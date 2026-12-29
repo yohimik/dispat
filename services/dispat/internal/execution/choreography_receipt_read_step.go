@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"github.com/yohimik/kit/pkg/logger"
 	"slices"
 )
 
@@ -170,8 +171,12 @@ func (g *GitChoreographyPersist) isReceiptTipHeld(ctx context.Context, branch, o
 		return true
 	}
 	reason := g.findReceiptTipHeldReason(ctx, branch, oid)
-	g.opts.Mailbox.log.Trace().Str(choreographyReceiptBranchLogField, branch).Str(choreographyReceiptTipLogField, oid).
-		Str(choreographyReceiptReasonLogField, reason).Msg(choreographyReceiptTipDecisionMessage)
+	if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(choreographyReceiptTipDecisionMessage,
+			logger.Str(choreographyReceiptBranchLogField, branch),
+			logger.Str(choreographyReceiptTipLogField, oid),
+			logger.Str(choreographyReceiptReasonLogField, reason))
+	}
 	return reason == choreographyReceiptTipIndexedReason || reason == choreographyReceiptTipReservationReason
 }
 

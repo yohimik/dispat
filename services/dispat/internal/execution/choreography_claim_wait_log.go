@@ -3,6 +3,8 @@
 
 package execution
 
+import "github.com/yohimik/kit/pkg/logger"
+
 const (
 	claimWaitLogRunField            = "run"
 	claimWaitLogTaskField           = "task"
@@ -86,10 +88,15 @@ func (l *compiledClaimWaitLog) observe(taskID string, waitingForPredecessor bool
 		return
 	}
 	l.logged = claimWaitLogged
-	l.coordinator.Log.Debug().Str(claimWaitLogRunField, l.coordinator.Run).
-		Str(claimWaitLogTaskField, taskID).Str(claimWaitLogWaitsForField, capacity.WaitsFor()).
-		Str(claimWaitLogBudgetField, capacity.Budget).Int(claimWaitLogBudgetUsedField, capacity.BudgetUsed).
-		Int(claimWaitLogBudgetCapacityField, capacity.BudgetCapacity).
-		Int(claimWaitLogWeightField, capacity.Weight).
-		Int(claimWaitLogFreeNodeSlotsField, capacity.FreeNodeSlots).Msg(claimWaitLogMessage)
+	if outputLog := executionLogger(l.coordinator.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(claimWaitLogMessage,
+			logger.Str(claimWaitLogRunField, l.coordinator.Run),
+			logger.Str(claimWaitLogTaskField, taskID),
+			logger.Str(claimWaitLogWaitsForField, capacity.WaitsFor()),
+			logger.Str(claimWaitLogBudgetField, capacity.Budget),
+			logger.Int(claimWaitLogBudgetUsedField, capacity.BudgetUsed),
+			logger.Int(claimWaitLogBudgetCapacityField, capacity.BudgetCapacity),
+			logger.Int(claimWaitLogWeightField, capacity.Weight),
+			logger.Int(claimWaitLogFreeNodeSlotsField, capacity.FreeNodeSlots))
+	}
 }

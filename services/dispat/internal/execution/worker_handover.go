@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A node whose slots are all busy can still send a continuation: its intent
@@ -91,8 +92,12 @@ func (w *Worker) releaseTaskSlot(task *claimedTask) {
 	task.slotMu.Unlock()
 	if !isHandedOver {
 		<-w.slots
-		w.Log.Trace().Str(ChoreographyRunLogField, task.assignment.Run).Str(ChoreographyTaskLogField, task.assignment.Task).
-			Int(ChoreographyAttemptLogField, task.assignment.Attempt).Msg(taskSlotReleasedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(taskSlotReleasedMessage,
+				logger.Str(ChoreographyRunLogField, task.assignment.Run),
+				logger.Str(ChoreographyTaskLogField, task.assignment.Task),
+				logger.Int(ChoreographyAttemptLogField, task.assignment.Attempt))
+		}
 	}
 	w.notifyPoll()
 }
@@ -104,10 +109,14 @@ func (w *Worker) releaseTaskSlot(task *claimedTask) {
 // meanwhile.
 func (w *Worker) reserveHandedOverProposal(ctx context.Context, run *workerCompiledRun,
 	selected ChoreographyReadyTask, claim *workerCompiledClaim, finished *claimedTask) (compiledReservation, error) {
-	log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).
-		Str(handoverFinishedLogField, finished.assignment.Task).Str(continuationTargetLogField, selected.Spec.Task)
+	logNotTaken := func() {
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(handoverNotTakenMessage, logger.Str(ChoreographyRunLogField, run.binding.Run),
+				logger.Str(handoverFinishedLogField, finished.assignment.Task), logger.Str(continuationTargetLogField, selected.Spec.Task))
+		}
+	}
 	if !finished.handOverSlot() {
-		log.Msg(handoverNotTakenMessage)
+		logNotTaken()
 		return compiledReservationSlotsFull, nil
 	}
 	intent, err := w.formatNodeSlotIntent(compiledPlaceholderAssignment(w.Node, run, selected), run.channel, claim.proposal)
@@ -122,7 +131,7 @@ func (w *Worker) reserveHandedOverProposal(ctx context.Context, run *workerCompi
 	}
 	if !available {
 		finished.takeBackSlot()
-		log.Msg(handoverNotTakenMessage)
+		logNotTaken()
 		return compiledReservationUnavailable, nil
 	}
 	if lease.ID != claim.proposal.LeaseIntentID {
@@ -133,8 +142,14 @@ func (w *Worker) reserveHandedOverProposal(ctx context.Context, run *workerCompi
 	}
 	claim.lease = lease
 	claim.isHandedOver = true
-	log.Str(ChoreographyPickupLogField, claim.proposal.PickupID).Int(compiledClaimLogHeldWeightField, lease.Intent.Weight).
-		Msg(handoverTakenMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(handoverTakenMessage,
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(handoverFinishedLogField, finished.assignment.Task),
+			logger.Str(continuationTargetLogField, selected.Spec.Task),
+			logger.Str(ChoreographyPickupLogField, claim.proposal.PickupID),
+			logger.Int(compiledClaimLogHeldWeightField, lease.Intent.Weight))
+	}
 	return compiledReservationHeld, nil
 }
 
@@ -145,5 +160,8 @@ func (w *Worker) warnRecoveredHandovers(ctx context.Context) {
 	if err != nil || count == workerRuntimeNoActiveWork {
 		return
 	}
-	w.Log.Warn().Int(handoverCountLogField, count).Msg(handoverRecoveredMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(handoverRecoveredMessage,
+			logger.Int(handoverCountLogField, count))
+	}
 }

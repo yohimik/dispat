@@ -31,6 +31,7 @@ package execution
 
 import (
 	"context"
+	"github.com/yohimik/kit/pkg/logger"
 	"slices"
 )
 
@@ -266,9 +267,12 @@ func (b *FirstNodeBroker) logPreparationStartLocked() {
 			held++
 		}
 	}
-	b.log.Debug().Int(choreographyPreparationLogTasksField, len(b.preparation.order)).
-		Int(choreographyPreparationLogWriterField, len(b.preparation.writers)).
-		Int(choreographyPreparationLogHeldField, held).Msg(choreographyPreparationStartedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyPreparationStartedMessage,
+			logger.Int(choreographyPreparationLogTasksField, len(b.preparation.order)),
+			logger.Int(choreographyPreparationLogWriterField, len(b.preparation.writers)),
+			logger.Int(choreographyPreparationLogHeldField, held))
+	}
 }
 
 // prepareReadyTasks prepares candidates one at a time until none is left or
@@ -291,7 +295,11 @@ func (b *FirstNodeBroker) prepareReadyTasks(ctx context.Context) {
 		b.evaluatePreparationLocked(name)
 		b.mu.Unlock()
 		if err != nil {
-			b.log.Debug().Err(err).Str(choreographyPreparationLogTaskField, name).Msg(choreographyPreparationFailedMessage)
+			if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(choreographyPreparationFailedMessage,
+					logger.Err(err),
+					logger.Str(choreographyPreparationLogTaskField, name))
+			}
 		}
 	}
 }
@@ -314,7 +322,10 @@ func (b *FirstNodeBroker) applyPreparationEventsLocked(ctx context.Context) {
 	for {
 		page, err := b.persist.ReadEvents(ctx, preparation.cursor, choreographyLedgerPageMaxEvents)
 		if err != nil {
-			b.log.Debug().Err(err).Msg(choreographyPreparationFeedMessage)
+			if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(choreographyPreparationFeedMessage,
+					logger.Err(err))
+			}
 			b.refreshPreparationLocked(ctx)
 			return
 		}
@@ -652,6 +663,9 @@ func (b *FirstNodeBroker) prepareReadyTask(ctx context.Context, name string) err
 		return err
 	}
 	task.frameReady, task.preparedInputOID = choreographyBrokerTaskFrameReady, resolved.PreparedInputOID
-	b.log.Debug().Str(choreographyPreparationLogTaskField, name).Msg(choreographyPreparedAheadMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyPreparedAheadMessage,
+			logger.Str(choreographyPreparationLogTaskField, name))
+	}
 	return nil
 }

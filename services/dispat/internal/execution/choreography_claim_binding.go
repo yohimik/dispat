@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A claim proposal is bound to the ledger position its node read. Under
@@ -267,18 +268,28 @@ func (b *FirstNodeBroker) judgeClaimBinding(ctx context.Context,
 	if err != nil {
 		return choreographyClaimVerdict{}, false, err
 	}
-	b.log.Trace().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-		Str(ChoreographyWorkerLogField, p.Node).Str(choreographyDependencyLogField, verdict.Changed).
-		Uint64(choreographyBoundSequenceLogField, verdict.Binding.Sequence).
-		Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence).Msg(choreographyClaimJudgedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(choreographyClaimJudgedMessage,
+			logger.Str(ChoreographyRunLogField, p.Run),
+			logger.Str(ChoreographyTaskLogField, p.Task),
+			logger.Str(ChoreographyWorkerLogField, p.Node),
+			logger.Str(choreographyDependencyLogField, verdict.Changed),
+			logger.Uint64(choreographyBoundSequenceLogField, verdict.Binding.Sequence),
+			logger.Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence))
+	}
 	return verdict, verdict.Scoped, nil
 }
 
 func (b *FirstNodeBroker) logStaleClaim(p ChoreographyClaimProposal, verdict choreographyClaimVerdict) {
-	b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-		Str(ChoreographyWorkerLogField, p.Node).Str(choreographyDependencyLogField, verdict.Changed).
-		Uint64(choreographyBoundSequenceLogField, verdict.Binding.Sequence).
-		Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence).Msg(choreographyClaimStaleMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyClaimStaleMessage,
+			logger.Str(ChoreographyRunLogField, p.Run),
+			logger.Str(ChoreographyTaskLogField, p.Task),
+			logger.Str(ChoreographyWorkerLogField, p.Node),
+			logger.Str(choreographyDependencyLogField, verdict.Changed),
+			logger.Uint64(choreographyBoundSequenceLogField, verdict.Binding.Sequence),
+			logger.Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence))
+	}
 }
 
 // logLookupStaleClaim names the dependency of a stale refusal that the
@@ -286,7 +297,7 @@ func (b *FirstNodeBroker) logStaleClaim(p ChoreographyClaimProposal, verdict cho
 // for one the decision judges. It judges the binding again only when debug
 // lines are written; a verdict it cannot read leaves the refusal line alone.
 func (b *FirstNodeBroker) logLookupStaleClaim(ctx context.Context, p ChoreographyClaimProposal) {
-	if !b.log.Debug().Enabled() {
+	if outputLog := executionLogger(b.log, logger.LevelDebug); !outputLog.IsEnabled(logger.LevelDebug) {
 		return
 	}
 	verdict, judged, err := b.judgeClaimBinding(ctx, p)
@@ -297,10 +308,15 @@ func (b *FirstNodeBroker) logLookupStaleClaim(ctx context.Context, p Choreograph
 }
 
 func (b *FirstNodeBroker) logLaterHeadAdmission(p ChoreographyClaimProposal, verdict choreographyClaimVerdict) {
-	b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-		Str(ChoreographyWorkerLogField, p.Node).Str(choreographyDependenciesLogField, choreographyCheckedDependencies).
-		Uint64(choreographyBoundSequenceLogField, verdict.Binding.Sequence).
-		Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence).Msg(choreographyClaimLaterHeadMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyClaimLaterHeadMessage,
+			logger.Str(ChoreographyRunLogField, p.Run),
+			logger.Str(ChoreographyTaskLogField, p.Task),
+			logger.Str(ChoreographyWorkerLogField, p.Node),
+			logger.Str(choreographyDependenciesLogField, choreographyCheckedDependencies),
+			logger.Uint64(choreographyBoundSequenceLogField, verdict.Binding.Sequence),
+			logger.Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence))
+	}
 }
 
 // changedBefore is changedSince for the events before start alone. Only a

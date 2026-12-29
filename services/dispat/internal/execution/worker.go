@@ -46,6 +46,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // mailboxx is the read-only Git view a serving node needs: see what moved,
@@ -325,10 +326,16 @@ func (w *Worker) Serve(ctx context.Context) string {
 		w.warnRecoveredHandovers(recoverCtx)
 		recoverErr := w.RecoverHeldNodeSlots(recoverCtx)
 		if recoverErr != nil {
-			w.Log.Warn().Err(recoverErr).Msg(workerRuntimeRecoverSlotsMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(workerRuntimeRecoverSlotsMessage,
+					logger.Err(recoverErr))
+			}
 		}
 		if held, err := w.NodeSlots.Held(recoverCtx); err != nil {
-			w.Log.Warn().Err(err).Msg(workerRuntimeRecoverSlotsMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(workerRuntimeRecoverSlotsMessage,
+					logger.Err(err))
+			}
 		} else {
 			if recoverErr == nil {
 				cleanTaskDirectory = len(held) == workerRuntimeNoActiveWork
@@ -346,12 +353,15 @@ func (w *Worker) Serve(ctx context.Context) string {
 	if cleanTaskDirectory {
 		w.clearTaskDir(filepath.Join(w.StateDir, taskWorkDir), w.Log)
 	}
-	started := w.Log.Info().Str("endpoint", gitx.RedactEndpoint(w.Endpoint)).
-		Int("concurrency", w.Report.Capacity).Str("stateDir", w.StateDir)
-	if access, isKnown := resolveMailboxAccess(ctx, w.Mailbox); isKnown {
-		started = started.Str(workerMailboxAccessLogField, access)
+	access, isKnown := resolveMailboxAccess(ctx, w.Mailbox)
+	if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		fields := []logger.Field{logger.Str("endpoint", gitx.RedactEndpoint(w.Endpoint)),
+			logger.Int("concurrency", w.Report.Capacity), logger.Str("stateDir", w.StateDir)}
+		if isKnown {
+			fields = append(fields, logger.Str(workerMailboxAccessLogField, access))
+		}
+		outputLog.Info("worker started", fields...)
 	}
-	started.Msg("worker started")
 	foldersCtx, stopFolders := context.WithCancel(ctx)
 	w.setObjectFoldersCtx(foldersCtx)
 	w.servingCtx = foldersCtx
@@ -366,11 +376,17 @@ func (w *Worker) Serve(ctx context.Context) string {
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		if err := w.refreshSealedCompiledRuns(drainCtx); err != nil {
-			w.Log.Warn().Err(err).Msg(compiledRetirementRefreshMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(compiledRetirementRefreshMessage,
+					logger.Err(err))
+			}
 		}
 		if err := w.drainCompiledRuns(drainCtx); err != nil {
 			w.refusal = err
-			w.Log.Error().Err(err).Msg(workerRuntimeDrainErrorMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(workerRuntimeDrainErrorMessage,
+					logger.Err(err))
+			}
 		}
 		stopDrain()
 	}
@@ -406,7 +422,10 @@ func (w *Worker) Serve(ctx context.Context) string {
 	}
 	w.closeReturnChannels()
 	w.unservedMailbox.settle(w.Log)
-	w.Log.Info().Str("reason", reason).Msg("worker stopped")
+	if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("worker stopped",
+			logger.Str("reason", reason))
+	}
 	return reason
 }
 
@@ -492,7 +511,10 @@ func (w *Worker) poll(ctx context.Context) string {
 				// not idle yet and the wait continues for what is left of it.
 				idle.Reset(remaining)
 			case <-next.C:
-				w.Log.Trace().Dur("interval", interval).Msg("polling the mailbox")
+				if outputLog := executionLogger(w.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+					outputLog.Trace("polling the mailbox",
+						logger.Duration("interval", interval))
+				}
 				isWaiting = false
 			case <-changeCheck:
 				isWaiting = !change.isChanged(ctx)
@@ -622,19 +644,27 @@ func (w *Worker) maintainIdleCache(ctx context.Context, now time.Time) {
 	defer done()
 	// Folders still being made would be pruned again as they are made.
 	if w.waitObjectFolders() {
-		w.Log.Debug().Msg(workerIdleCacheWaitedForFoldersMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(workerIdleCacheWaitedForFoldersMessage)
+		}
 	}
 	if mailbox, ok := w.Mailbox.(*GitMailbox); ok {
 		if _, err := mailbox.sweepAbandonedRefLocks(bounded); err != nil {
-			w.Log.Debug().Err(err).Msg(workerIdleCacheNotSweptMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(workerIdleCacheNotSweptMessage,
+					logger.Err(err))
+			}
 		}
 	}
 	started := time.Now()
 	if err := w.Cache.CollectGarbage(bounded); err != nil {
-		w.warnUnlessStopping(ctx).Err(err).Msg("the idle node's cache was not compacted")
+		w.warnUnlessStopping(ctx, err, "the idle node's cache was not compacted")
 		return
 	}
-	w.Log.Debug().Dur("took", time.Since(started)).Msg("the idle node's cache was compacted")
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("the idle node's cache was compacted",
+			logger.Duration("took", time.Since(started)))
+	}
 	w.remakeObjectFoldersAhead()
 }
 
@@ -748,7 +778,10 @@ func (w *Worker) tick(ctx context.Context) bool {
 	if errors.Is(err, errPollExpired) {
 		// Nothing is wrong with the store: the memo still says what was last
 		// read, so the next poll asks for the same branches again.
-		w.Log.Warn().Err(err).Msg("the poll of the mailbox ran out of time; the next poll tries again")
+		if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the poll of the mailbox ran out of time; the next poll tries again",
+				logger.Err(err))
+		}
 		return isProgress
 	}
 	w.isStorePrepared = false
@@ -1080,29 +1113,41 @@ func (w *Worker) clearLeftoverRefs(ctx context.Context) {
 	if isGitMailbox {
 		var err error
 		if lastKept, err = mailbox.claimStore(ctx); err != nil {
-			w.Log.Debug().Err(err).Msg(workerCacheNotClaimedMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(workerCacheNotClaimedMessage,
+					logger.Err(err))
+			}
 		}
 	}
 	cleared, err := w.Cache.ClearTransportRefs(ctx)
 	if err != nil && !lastKept.IsZero() && mailbox.awaitAbandonedRefLocks(ctx, lastKept) == nil {
-		w.Log.Debug().Err(err).Msg(workerLeftoverRefsRetryMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(workerLeftoverRefsRetryMessage,
+				logger.Err(err))
+		}
 		cleared, err = w.Cache.ClearTransportRefs(ctx)
 	}
 	if err != nil {
-		w.warnUnlessStopping(ctx).Err(err).Msg("the coordination refs an earlier process fetched were not removed")
+		w.warnUnlessStopping(ctx, err, "the coordination refs an earlier process fetched were not removed")
 		return
 	}
-	w.Log.Debug().Int("refs", cleared).Msg("the coordination refs an earlier process fetched were removed")
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("the coordination refs an earlier process fetched were removed",
+			logger.Int("refs", cleared))
+	}
 }
 
 // warnUnlessStopping is the event a failure that costs the node disk until a
 // later attempt succeeds is logged on: a warning, or a debug line once the
 // node is stopping, when the failure is the stop's doing.
-func (w *Worker) warnUnlessStopping(ctx context.Context) *zerolog.Event {
+func (w *Worker) warnUnlessStopping(ctx context.Context, err error, message string) {
+	level := logger.LevelWarn
 	if ctx.Err() != nil {
-		return w.Log.Debug()
+		level = logger.LevelDebug
 	}
-	return w.Log.Warn()
+	if outputLog := executionLogger(w.Log, level); outputLog.IsEnabled(level) {
+		outputLog.Log(level, message, logger.Err(err))
+	}
 }
 
 // handle decides what one moved branch is, and answers it when it is work
@@ -1118,8 +1163,11 @@ func (w *Worker) handle(ctx context.Context, head gitx.RemoteHead) (bool, error)
 }
 
 func (w *Worker) handleObservedHead(ctx context.Context, head gitx.RemoteHead, isProbeOnly bool) (bool, error) {
-	w.Log.Trace().Str("branch", head.Name).Str("commit", head.OID).
-		Msg("coordination branch inspected")
+	if outputLog := executionLogger(w.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace("coordination branch inspected",
+			logger.Str("branch", head.Name),
+			logger.Str("commit", head.OID))
+	}
 	if !IsBranchCarryingWork(head.Name) {
 		// A prepared input state and a relayed result both appear in the
 		// namespace addressed to this node, and neither is work: the first is a
@@ -1127,8 +1175,12 @@ func (w *Worker) handleObservedHead(ctx context.Context, head gitx.RemoteHead, i
 		// them would find no message of this protocol and report a branch this
 		// run created as an assignment nobody could read, which is a warning an
 		// operator cannot act on.
-		w.Log.Trace().Str("branch", head.Name).Str("commit", head.OID).
-			Str("kind", ResolveBranchKindHint(head.Name)).Msg("transport branch skipped")
+		if outputLog := executionLogger(w.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace("transport branch skipped",
+				logger.Str("branch", head.Name),
+				logger.Str("commit", head.OID),
+				logger.Str("kind", ResolveBranchKindHint(head.Name)))
+		}
 		return false, nil
 	}
 	tip, err := w.Mailbox.Inspect(ctx, head)
@@ -1190,9 +1242,14 @@ func (w *Worker) handleObservedHead(ctx context.Context, head gitx.RemoteHead, i
 	// The kinds that are not executed by this build belong to the gate that
 	// executes them. Leaving the branch untouched is what keeps the work
 	// queued for a node that can do it rather than consuming it here.
-	w.Log.Debug().Str("branch", tip.Branch).Str("kind", assignment.Kind).
-		Str("run", assignment.Run).Str("task", assignment.Task).Int("attempt", assignment.Attempt).
-		Msg("assignment inspected")
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("assignment inspected",
+			logger.Str("branch", tip.Branch),
+			logger.Str("kind", assignment.Kind),
+			logger.Str("run", assignment.Run),
+			logger.Str("task", assignment.Task),
+			logger.Int("attempt", assignment.Attempt))
+	}
 	return false, nil
 }
 
@@ -1214,8 +1271,12 @@ func (w *Worker) isStateOwned() bool {
 		return true
 	}
 	w.refusal = err
-	w.Log.Error().Err(err).Str("code", CodeConfiguration).Str("category", CategoryConfiguration).
-		Msg("the worker state folder is claimed by another process; this node stops claiming work")
+	if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error("the worker state folder is claimed by another process; this node stops claiming work",
+			logger.Err(err),
+			logger.Str("code", CodeConfiguration),
+			logger.Str("category", CategoryConfiguration))
+	}
 	return false
 }
 
@@ -1251,8 +1312,12 @@ func (w *Worker) takeTask(ctx context.Context, tip ChainTip, assignment Assignme
 		// memo, so that the next poll offers it to this node again: nobody
 		// else is going to move the branch on this node's behalf.
 		w.Mailbox.Reconsider(tip.Branch)
-		w.Log.Debug().Str("branch", tip.Branch).Str("run", assignment.Run).
-			Str("task", assignment.Task).Msg("assignment left queued: this node is full")
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("assignment left queued: this node is full",
+				logger.Str("branch", tip.Branch),
+				logger.Str("run", assignment.Run),
+				logger.Str("task", assignment.Task))
+		}
 		return workerRuntimeTaskNotClaimed, nil
 	}
 	channel, err := w.returnChannelForTask(ctx, tip, assignment)
@@ -1322,8 +1387,11 @@ func (w *Worker) takeTask(ctx context.Context, tip ChainTip, assignment Assignme
 	w.pendingReturn[tip.Branch] = &pendingReturnClaim{
 		tip: tip, assignment: assignment, proposal: proposal, lease: lease,
 	}
-	w.Log.Warn().Err(err).Str(workerRuntimeBranchLogField, tip.Branch).
-		Msg(workerRuntimeClaimUnsettledMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(workerRuntimeClaimUnsettledMessage,
+			logger.Err(err),
+			logger.Str(workerRuntimeBranchLogField, tip.Branch))
+	}
 	return workerRuntimeTaskNotClaimed, nil
 }
 
@@ -1349,9 +1417,15 @@ type claimedTaskStart struct {
 
 func (w *Worker) startClaimedTaskWith(start claimedTaskStart) (bool, error) {
 	ctx, tip, assignment, claimed, held := start.Context, start.Tip, start.Assignment, start.Claimed, start.Held
-	w.Log.Info().Str("branch", tip.Branch).Str("commit", claimed).
-		Str("run", assignment.Run).Str("task", assignment.Task).Int("attempt", assignment.Attempt).
-		Str("kind", assignment.Kind).Msg("task claimed")
+	if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("task claimed",
+			logger.Str("branch", tip.Branch),
+			logger.Str("commit", claimed),
+			logger.Str("run", assignment.Run),
+			logger.Str("task", assignment.Task),
+			logger.Int("attempt", assignment.Attempt),
+			logger.Str("kind", assignment.Kind))
+	}
 	// Remembered before the work starts: an attempt this node took on and then
 	// failed to report must not be taken on again.
 	if err := w.Seen.Record(assignment.Run, assignment.Task, assignment.Attempt, time.Now()); err != nil {
@@ -1404,8 +1478,12 @@ func (w *Worker) recoverTask(ctx context.Context, task *claimedTask) {
 	assignment := task.assignment
 	log := w.Log.With().Str("run", assignment.Run).Str("task", assignment.Task).
 		Int("attempt", assignment.Attempt).Str("branch", task.tip.Branch).Logger()
-	log.Error().Str("panic", fmt.Sprint(recovered)).Str("code", CodeIntegrity).
-		Str("category", CategoryIntegrity).Msg("the task failed unexpectedly")
+	if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error("the task failed unexpectedly",
+			logger.Str("panic", fmt.Sprint(recovered)),
+			logger.Str("code", CodeIntegrity),
+			logger.Str("category", CategoryIntegrity))
+	}
 	cancel, _, isCommandStarted := task.readProgress()
 	// The checkout goes once the run was told, where nothing of the task
 	// can still run in it: its command never started or its process group
@@ -1430,8 +1508,12 @@ func (w *Worker) recoverTask(ctx context.Context, task *claimedTask) {
 	}, nil)
 	if err != nil {
 		w.rememberTaskReturnFailure(err)
-		log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
-			Msg("the failed task could not be reported")
+		if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error("the failed task could not be reported",
+				logger.Err(err),
+				logger.Str("code", CodeTransport),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 	}
 }
 
@@ -1448,8 +1530,10 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 	outcome := w.runTask(bounded, task, log)
 	if outcome.unsettledEffects {
 		w.rememberTaskReturnFailure(script.ErrProcessGroupUnsettled)
-		log.Error().Err(script.ErrProcessGroupUnsettled).
-			Msg(workerRuntimeProcessGroupUnsettledMessage)
+		if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error(workerRuntimeProcessGroupUnsettledMessage,
+				logger.Err(script.ErrProcessGroupUnsettled))
+		}
 		return
 	}
 	task.markProcessGroupEnded()
@@ -1467,7 +1551,10 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		// The attempt is already terminal on the branch: a withdrawal this node
 		// acknowledged is the answer, and a result written on top of it would be
 		// a second answer to a question both parties have settled.
-		log.Info().Str("status", outcome.status).Msg("task finished")
+		if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info("task finished",
+				logger.Str("status", outcome.status))
+		}
 		return
 	}
 	if ctx.Err() != nil && outcome.status != StatusSucceeded {
@@ -1479,8 +1566,11 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		// clock: the work stopped because of the bound the run stated and not
 		// because of anything about the package (§28.6).
 		outcome.failedPart = release.PartDeadline
-		log.Warn().Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
-			Msg("the task reached the deadline its assignment stated and was ended here")
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the task reached the deadline its assignment stated and was ended here",
+				logger.Str("code", CodeIntegrity),
+				logger.Str("category", CategoryIntegrity))
+		}
 	}
 	exports := outcome.transportExports
 	if exports == nil {
@@ -1511,15 +1601,23 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 	}
 	if err != nil {
 		w.rememberTaskReturnFailure(err)
-		log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
-			Msg("the task result could not be reported")
+		if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error("the task result could not be reported",
+				logger.Err(err),
+				logger.Str("code", CodeTransport),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 		// The checkout is removed once this returns: the watch holds only
 		// the lease.
 		w.watchFailedReturn(task, log)
 		return
 	}
-	log.Info().Str("commit", reported).Str("status", outcome.status).
-		Int("strayWrites", outcome.strayWrites).Msg("task finished")
+	if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("task finished",
+			logger.Str("commit", reported),
+			logger.Str("status", outcome.status),
+			logger.Int("strayWrites", outcome.strayWrites))
+	}
 }
 
 // acknowledgeResultWithdrawal recognizes an exact Cancel that arrived after
@@ -1552,8 +1650,10 @@ func (w *Worker) acknowledgeResultWithdrawal(ctx context.Context, task *claimedT
 			return false
 		}
 	}
-	log.Debug().Str("commit", answer.OID).
-		Msg("the result lease lost to this attempt's withdrawal; acknowledging completed work")
+	if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("the result lease lost to this attempt's withdrawal; acknowledging completed work",
+			logger.Str("commit", answer.OID))
+	}
 	w.writeCancellationAcknowledgement(ctx, task, log)
 	return true
 }
@@ -1665,9 +1765,15 @@ func (w *Worker) answerProbeByReturn(ctx context.Context, tip ChainTip, assignme
 	if err := w.Seen.Record(assignment.Run, assignment.Task, assignment.Attempt, answeredAt); err != nil {
 		return err
 	}
-	w.Log.Info().Str(workerRuntimeBranchLogField, tip.Branch).Str(workerRuntimeCommitLogField, receipt.OID).
-		Str("run", assignment.Run).Str("task", assignment.Task).Int("attempt", assignment.Attempt).
-		Str(workerRuntimeStatusLogField, StatusSucceeded).Msg(workerRuntimePreflightDoneMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info(workerRuntimePreflightDoneMessage,
+			logger.Str(workerRuntimeBranchLogField, tip.Branch),
+			logger.Str(workerRuntimeCommitLogField, receipt.OID),
+			logger.Str("run", assignment.Run),
+			logger.Str("task", assignment.Task),
+			logger.Int("attempt", assignment.Attempt),
+			logger.Str(workerRuntimeStatusLogField, StatusSucceeded))
+	}
 	return nil
 }
 
@@ -1868,8 +1974,11 @@ func (w *Worker) reportIgnoredTip(tip ChainTip) {
 		// A commit carrying nothing of this protocol at all is a prepared
 		// input state, which is what the source of every dispatched task sits
 		// on and is an ordinary thing to find in a mailbox.
-		w.Log.Debug().Str("branch", tip.Branch).Str("commit", tip.OID).
-			Msg("input state inspected")
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("input state inspected",
+				logger.Str("branch", tip.Branch),
+				logger.Str("commit", tip.OID))
+		}
 		return
 	}
 	if tip.Kind == "" {
@@ -1880,16 +1989,25 @@ func (w *Worker) reportIgnoredTip(tip ChainTip) {
 		w.reportRejection(tip, ReasonChain)
 		return
 	}
-	w.Log.Debug().Str("branch", tip.Branch).Str("commit", tip.OID).
-		Str(messageKindLogField, string(tip.Kind)).Msg("assignment inspected")
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("assignment inspected",
+			logger.Str("branch", tip.Branch),
+			logger.Str("commit", tip.OID),
+			logger.Str(messageKindLogField, string(tip.Kind)))
+	}
 }
 
 // reportRejection writes the one line a refused message produces: which
 // branch, which commit, and why. Never what it said.
 func (w *Worker) reportRejection(tip ChainTip, reason RejectReason) {
-	w.Log.Warn().Str("branch", tip.Branch).Str("commit", tip.OID).
-		Str("reason", string(reason)).Str("code", CodeAuthority).Str("category", CategoryAuthority).
-		Msg("assignment rejected")
+	if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn("assignment rejected",
+			logger.Str("branch", tip.Branch),
+			logger.Str("commit", tip.OID),
+			logger.Str("reason", string(reason)),
+			logger.Str("code", CodeAuthority),
+			logger.Str("category", CategoryAuthority))
+	}
 }
 
 // FormatNodeReport is a node's description of itself, assembled once at

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"time"
 )
 
@@ -234,11 +235,14 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 		return err
 	}
 	task.tip, task.terminal, task.succeeded = oid, choreographyNoClaimTaskTerminal, choreographyNoClaimTaskFailed
-	b.log.Error().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, taskID).
-		Str(ChoreographyPlacementLogField, string(task.spec.Placement)).
-		Str(ChoreographyDeadlineLogField, b.admissionDeadlineUTC).
-		Str(choreographyLivenessCutoffLogField, laterChoreographyAnchor(deadline, livenessCutoff).UTC().Format(choreographyAdmissionTimeFormat)).
-		Msg(choreographyNoClaimExpiredMessage)
+	if outputLog := executionLogger(b.log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(choreographyNoClaimExpiredMessage,
+			logger.Str(ChoreographyRunLogField, b.binding.Run),
+			logger.Str(ChoreographyTaskLogField, taskID),
+			logger.Str(ChoreographyPlacementLogField, string(task.spec.Placement)),
+			logger.Str(ChoreographyDeadlineLogField, b.admissionDeadlineUTC),
+			logger.Str(choreographyLivenessCutoffLogField, laterChoreographyAnchor(deadline, livenessCutoff).UTC().Format(choreographyAdmissionTimeFormat)))
+	}
 	b.wakeBudgetWaiters()
 	if task.spec.Package != choreographyNoClaimNoIdentity && task.spec.Kind != string(KindPrepare) {
 		task.pendingNoClaim = choreographyNoClaimSettlementPending

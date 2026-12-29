@@ -9,6 +9,7 @@ package execution
 // signatures are never logged, and an endpoint carries no credential.
 
 import (
+	"github.com/yohimik/kit/pkg/logger"
 	"net/http"
 	"time"
 )
@@ -30,14 +31,23 @@ const (
 func (c *ChoreographyReturnClient) do(request *http.Request, kind MessageKind) (*http.Response, error) {
 	started := time.Now()
 	response, err := c.client.Do(request)
-	event := c.log.Trace().Str(returnExchangePathLogKey, request.URL.Path).Str(returnExchangeKindLogKey, string(kind)).
-		Int64(returnExchangeSentLogKey, request.ContentLength).Dur(returnExchangeTookLogKey, time.Since(started))
+	if outputLog := executionLogger(c.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		fields := []logger.Field{
+			logger.Str(returnExchangePathLogKey, request.URL.Path),
+			logger.Str(returnExchangeKindLogKey, string(kind)),
+			logger.Int64(returnExchangeSentLogKey, request.ContentLength),
+			logger.Duration(returnExchangeTookLogKey, time.Since(started)),
+			logger.Bool(returnExchangeAnsweredLogKey, err == nil),
+		}
+		if err == nil {
+			fields = append(fields, logger.Int(returnExchangeStatusLogKey, response.StatusCode),
+				logger.Int64(returnExchangeReceivedLogKey, response.ContentLength))
+		}
+		outputLog.Trace(returnExchangeLogMessage, fields...)
+	}
 	if err != nil {
-		event.Bool(returnExchangeAnsweredLogKey, false).Msg(returnExchangeLogMessage)
 		return nil, err
 	}
-	event.Bool(returnExchangeAnsweredLogKey, true).Int(returnExchangeStatusLogKey, response.StatusCode).
-		Int64(returnExchangeReceivedLogKey, response.ContentLength).Msg(returnExchangeLogMessage)
 	return response, nil
 }
 

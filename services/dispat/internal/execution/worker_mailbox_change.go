@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A mailbox that is a repository on this machine can tell whether its
@@ -165,22 +166,26 @@ func (w *workerChangeWatch) forgetLongStamped(isStamped bool) {
 // a reason its operator can remove, is a warning. Each state is logged at
 // its level the first time and at trace when the watch enters it again.
 func (w *workerChangeWatch) reportState(reason gitx.RefChangeStampReason, isStamped bool) {
-	level := zerolog.DebugLevel
+	level := logger.LevelDebug
 	if !isStamped && reason.IsInPlace {
-		level = zerolog.WarnLevel
+		level = logger.LevelWarn
 	}
 	if w.reportedStates[reason.Text] {
-		level = zerolog.TraceLevel
+		level = logger.LevelTrace
 	}
 	if w.reportedStates == nil {
 		w.reportedStates = make(map[string]bool)
 	}
 	w.reportedStates[reason.Text] = true
 	if isStamped {
-		w.log.WithLevel(level).Msg(workerChangeCheckEnabledMessage)
+		if outputLog := executionLogger(w.log, level); outputLog.IsEnabled(level) {
+			outputLog.Log(level, workerChangeCheckEnabledMessage)
+		}
 		return
 	}
-	w.log.WithLevel(level).Str(ChoreographyReasonLogField, reason.Text).Msg(workerChangeCheckDisabledMessage)
+	if outputLog := executionLogger(w.log, level); outputLog.IsEnabled(level) {
+		outputLog.Log(level, workerChangeCheckDisabledMessage, logger.Str(ChoreographyReasonLogField, reason.Text))
+	}
 }
 
 // settle judges the poll that just ran: progress resets the backoff, and a
@@ -194,7 +199,10 @@ func (w *workerChangeWatch) settle(isProgress bool) {
 		w.resetBackoff()
 	case isWokenByChange && w.backoffSteps < workerMaximumChangeBackoffSteps:
 		w.backoffSteps++
-		w.log.Trace().Int(workerChangeBackoffLogField, w.backoffSteps).Msg(workerChangeBackoffMessage)
+		if outputLog := executionLogger(w.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(workerChangeBackoffMessage,
+				logger.Int(workerChangeBackoffLogField, w.backoffSteps))
+		}
 	}
 }
 
@@ -206,12 +214,14 @@ func (w *workerChangeWatch) resetBackoff() {
 		return
 	}
 	w.backoffSteps = workerNoChangeBackoffSteps
-	level := zerolog.TraceLevel
+	level := logger.LevelTrace
 	if w.isAtRhythm {
-		level = zerolog.DebugLevel
+		level = logger.LevelDebug
 	}
 	w.isAtRhythm = false
-	w.log.WithLevel(level).Msg(workerChangeResetMessage)
+	if outputLog := executionLogger(w.log, level); outputLog.IsEnabled(level) {
+		outputLog.Log(level, workerChangeResetMessage)
+	}
 }
 
 // arm starts the checks of one poll period and answers their channel, or nil
@@ -232,17 +242,21 @@ func (w *workerChangeWatch) arm(pollInterval time.Duration) <-chan time.Time {
 	if w.interval >= pollInterval {
 		// Reaching the rhythm is a decision, said once; every poll period
 		// spent there after it is a trace line.
-		level := zerolog.TraceLevel
+		level := logger.LevelTrace
 		if !w.isAtRhythm {
-			level = zerolog.DebugLevel
+			level = logger.LevelDebug
 		}
 		w.isAtRhythm = true
-		w.log.WithLevel(level).Dur(workerPollIntervalLogField, pollInterval).
-			Int(workerChangeBackoffLogField, w.backoffSteps).Msg(workerChangeRhythmMessage)
+		if outputLog := executionLogger(w.log, level); outputLog.IsEnabled(level) {
+			outputLog.Log(level, workerChangeRhythmMessage, logger.Duration(workerPollIntervalLogField, pollInterval), logger.Int(workerChangeBackoffLogField, w.backoffSteps))
+		}
 		return nil
 	}
-	w.log.Trace().Dur(workerChangeIntervalLogField, w.interval).Dur(workerPollIntervalLogField, pollInterval).
-		Msg(workerChangeWaitMessage)
+	if outputLog := executionLogger(w.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(workerChangeWaitMessage,
+			logger.Duration(workerChangeIntervalLogField, w.interval),
+			logger.Duration(workerPollIntervalLogField, pollInterval))
+	}
 	return w.rearm()
 }
 
@@ -260,7 +274,9 @@ func (w *workerChangeWatch) isChanged(ctx context.Context) bool {
 	if isStamped && stamp == w.baseline {
 		return false
 	}
-	w.log.Trace().Msg(workerChangeSeenMessage)
+	if outputLog := executionLogger(w.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(workerChangeSeenMessage)
+	}
 	w.isWokenByChange = true
 	return true
 }

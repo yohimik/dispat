@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"io"
 	"os"
 	"time"
@@ -42,10 +43,15 @@ func (w *Worker) publishPreparedResult(ctx context.Context, pack workerResultPac
 	if pack.Result.Outputs != nil {
 		files = pack.Result.Outputs.Files
 	}
-	w.Log.Debug().Str(ChoreographyRunLogField, pack.Result.Run).Str(ChoreographyTaskLogField, pack.Result.Task).
-		Str(ChoreographyPickupLogField, pack.Result.PickupID).Int(ChoreographyFilesLogField, files).
-		Int64(ChoreographyBytesLogField, pack.ExportedBytes).Dur(ChoreographyTookLogField, time.Since(started)).
-		Msg(choreographyResultPackedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyResultPackedMessage,
+			logger.Str(ChoreographyRunLogField, pack.Result.Run),
+			logger.Str(ChoreographyTaskLogField, pack.Result.Task),
+			logger.Str(ChoreographyPickupLogField, pack.Result.PickupID),
+			logger.Int(ChoreographyFilesLogField, files),
+			logger.Int64(ChoreographyBytesLogField, pack.ExportedBytes),
+			logger.Duration(ChoreographyTookLogField, time.Since(started)))
+	}
 	return nil
 }
 

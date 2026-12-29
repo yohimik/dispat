@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"os"
 	"path/filepath"
 )
@@ -65,8 +66,11 @@ func moveStagingBeside(spec outputStagingSpec, request InstallRequest, failure e
 	if err != nil {
 		return InstallRequest{}, errors.Join(failure, err)
 	}
-	request.Log.Debug().Err(failure).Str("staging", sibling).
-		Msg("output staging moved beside the checkout: the private Git directory cannot rename into it")
+	if outputLog := executionLogger(request.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("output staging moved beside the checkout: the private Git directory cannot rename into it",
+			logger.Err(failure),
+			logger.Str("staging", sibling))
+	}
 	request.Staging = sibling
 	return request, nil
 }

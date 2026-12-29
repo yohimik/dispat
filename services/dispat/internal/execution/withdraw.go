@@ -27,6 +27,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const withdrawalNoRejectionReason = ""
@@ -247,8 +248,11 @@ func (t *claimedTask) readExpectedTip() string {
 func (w *Worker) observeWithdrawal(ctx context.Context, tip ChainTip) bool {
 	task := w.findWithdrawalClaim(tip)
 	if task == nil {
-		w.Log.Debug().Str("branch", tip.Branch).Str("commit", tip.OID).
-			Msg("withdrawn work this node is not running")
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("withdrawn work this node is not running",
+				logger.Str("branch", tip.Branch),
+				logger.Str("commit", tip.OID))
+		}
 		return false
 	}
 	if reason := w.checkWithdrawal(ctx, tip, task.tip, task.readExpectedTip(), task.assignment); reason != "" {
@@ -258,9 +262,14 @@ func (w *Worker) observeWithdrawal(ctx context.Context, tip ChainTip) bool {
 	if !task.withdraw(tip.OID) {
 		return false
 	}
-	w.Log.Info().Str("branch", tip.Branch).Str("commit", tip.OID).
-		Str("run", task.assignment.Run).Str("task", task.assignment.Task).
-		Int("attempt", task.assignment.Attempt).Msg("task withdrawn")
+	if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("task withdrawn",
+			logger.Str("branch", tip.Branch),
+			logger.Str("commit", tip.OID),
+			logger.Str("run", task.assignment.Run),
+			logger.Str("task", task.assignment.Task),
+			logger.Int("attempt", task.assignment.Attempt))
+	}
 	// The runner kills the process group on cancellation and waits for it,
 	// which is what makes the acknowledgement that follows a statement about a
 	// machine with nothing of this attempt running on it.
@@ -295,12 +304,20 @@ func (w *Worker) writeCancellationAcknowledgement(ctx context.Context, task *cla
 	})
 	if err != nil {
 		w.rememberTaskReturnFailure(err)
-		log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
-			Msg("the cancelled task could not be acknowledged")
+		if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error("the cancelled task could not be acknowledged",
+				logger.Err(err),
+				logger.Str("code", CodeTransport),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 		return
 	}
-	log.Info().Str("commit", written).Str("phase", phase).
-		Bool("commandStarted", isCommandStarted).Msg("cancellation acknowledged")
+	if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("cancellation acknowledged",
+			logger.Str("commit", written),
+			logger.Str("phase", phase),
+			logger.Bool("commandStarted", isCommandStarted))
+	}
 }
 
 // resolveCancelledPhase is the phase a withdrawn task reports when it never

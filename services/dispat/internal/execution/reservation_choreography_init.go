@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -134,7 +135,10 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		if slots, err = pushedAhead.complete(c.JoinPolicy.Authorized); err != nil {
 			return InitializedChoreography{}, err
 		}
-		c.Log.Debug().Int(choreographyRefsAheadLogField, pushedAhead.matched).Msg(choreographyRefsAheadUsedMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyRefsAheadUsedMessage,
+				logger.Int(choreographyRefsAheadLogField, pushedAhead.matched))
+		}
 	}
 	// Compiled pickup no longer needs an orchestrator-written offer slot.
 	for _, authorized := range c.authorizedWithoutSlotRoot(isPushedAhead) {
@@ -243,17 +247,27 @@ func (c *Coordinator) isLedgerProvenAbsent(ctx context.Context) bool {
 	}
 	heads, err := c.canonicalMailbox.remote.ListRemoteHeadsExact(ctx, c.CanonicalEndpoint, refused.branches)
 	if err != nil {
-		c.Log.Warn().Err(err).Strs(choreographyInitBranchesLogField, refused.branches).Msg(choreographyInitLedgerUnreadMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(choreographyInitLedgerUnreadMessage,
+				logger.Err(err),
+				logger.Strs(choreographyInitBranchesLogField, refused.branches))
+		}
 		return false
 	}
 	for _, head := range heads {
 		for _, branch := range refused.branches {
 			if head.Name == branch {
-				c.Log.Debug().Str(choreographyInitBranchesLogField, head.Name).Msg(choreographyInitLedgerPresentMessage)
+				if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+					outputLog.Debug(choreographyInitLedgerPresentMessage,
+						logger.Str(choreographyInitBranchesLogField, head.Name))
+				}
 				return false
 			}
 		}
 	}
-	c.Log.Debug().Strs(choreographyInitBranchesLogField, refused.branches).Msg(choreographyInitLedgerAbsentMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyInitLedgerAbsentMessage,
+			logger.Strs(choreographyInitBranchesLogField, refused.branches))
+	}
 	return true
 }

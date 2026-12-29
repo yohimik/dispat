@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"github.com/yohimik/kit/pkg/logger"
 	"sync/atomic"
 	"time"
 )
@@ -101,23 +102,32 @@ func (w *Worker) holdFeedWait(ctx context.Context, start feedWaitStart) {
 	wait := start.wait
 	defer close(wait.ended)
 	defer wait.isDone.Store(true)
-	w.Log.Debug().Str("run", start.request.Run).Uint64("cursor", start.request.Cursor.Sequence).
-		Msg("waiting for the run's next signed event to offer this node a task")
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("waiting for the run's next signed event to offer this node a task",
+			logger.Str("run", start.request.Run),
+			logger.Uint64("cursor", start.request.Cursor.Sequence))
+	}
 	for ctx.Err() == nil {
 		asked := time.Now()
 		page, err := start.client.WaitEvents(ctx, start.request)
 		if errors.Is(err, ErrChoreographyEventWaitUnsupported) {
 			start.channel.isEventWaitUnsupported.Store(true)
 			wait.isAnswering.Store(false)
-			w.Log.Debug().Str("run", start.request.Run).
-				Msg("the first node does not hold event requests; the feed is polled")
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("the first node does not hold event requests; the feed is polled",
+					logger.Str("run", start.request.Run))
+			}
 			w.notifyPoll()
 			return
 		}
 		if err != nil {
 			wait.isAnswering.Store(false)
 			if ctx.Err() == nil {
-				w.Log.Debug().Err(err).Str("run", start.request.Run).Msg("a held event request failed; the feed is polled")
+				if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+					outputLog.Debug("a held event request failed; the feed is polled",
+						logger.Err(err),
+						logger.Str("run", start.request.Run))
+				}
 			}
 			return
 		}
@@ -132,8 +142,10 @@ func (w *Worker) holdFeedWait(ctx context.Context, start feedWaitStart) {
 			// wake on events). Asking again at once would spin, so the node
 			// polls at its shortest interval, and the next poll asks again.
 			wait.isAnswering.Store(false)
-			w.Log.Debug().Str("run", start.request.Run).
-				Msg("the first node answered a held event request at once; the feed is polled")
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("the first node answered a held event request at once; the feed is polled",
+					logger.Str("run", start.request.Run))
+			}
 			return
 		}
 		wait.isAnswering.Store(true)

@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -80,7 +81,10 @@ func (s *sweepStager) enqueue(set *sweepSet) {
 		return
 	}
 	if s.accepted >= sweepBatchMaximumSets {
-		s.coordinator.Log.Trace().Str(sweepStageAheadTaskLogField, set.task).Msg(sweepStageAheadFullMessage)
+		if outputLog := executionLogger(s.coordinator.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(sweepStageAheadFullMessage,
+				logger.Str(sweepStageAheadTaskLogField, set.task))
+		}
 		return
 	}
 	if !s.isStarted {
@@ -143,12 +147,19 @@ func (s *sweepStager) stage(set *sweepSet, reader *gitx.ObjectReader) (stagedSwe
 		removeSweepStaging(request)
 		return stagedSweepSet{}, err
 	}
-	c.Log.Trace().Str(sweepStageAheadTaskLogField, set.task).Msg(sweepStagedAheadMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(sweepStagedAheadMessage,
+			logger.Str(sweepStageAheadTaskLogField, set.task))
+	}
 	return stagedSweepSet{request: request, spec: spec}, nil
 }
 
 func (s *sweepStager) leave(set *sweepSet, err error) {
-	s.coordinator.Log.Debug().Err(err).Str(sweepStageAheadTaskLogField, set.task).Msg(sweepStageAheadLeftMessage)
+	if outputLog := executionLogger(s.coordinator.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(sweepStageAheadLeftMessage,
+			logger.Err(err),
+			logger.Str(sweepStageAheadTaskLogField, set.task))
+	}
 }
 
 // dropStaged removes every set staged through a reader that did not end
@@ -157,7 +168,10 @@ func (s *sweepStager) dropStaged() {
 	if len(s.staged) == 0 {
 		return
 	}
-	s.coordinator.Log.Debug().Int(sweepBatchSetsLogField, len(s.staged)).Msg(sweepStageAheadDroppedMessage)
+	if outputLog := executionLogger(s.coordinator.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(sweepStageAheadDroppedMessage,
+			logger.Int(sweepBatchSetsLogField, len(s.staged)))
+	}
 	for task, staged := range s.staged {
 		removeSweepStaging(staged.request)
 		delete(s.staged, task)

@@ -28,6 +28,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"io"
 	"os"
 	"runtime/debug"
@@ -126,10 +127,15 @@ func (b *FirstNodeBroker) readResultAhead(ctx context.Context, ahead *choreograp
 	// the Result to its turn, whose request contains it.
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			b.log.Error().Err(fmt.Errorf(choreographyReadAheadPanicFormat, recovered)).
-				Str(ChoreographyTaskLogField, ahead.proposal.Task).Msg(choreographyReadAheadPanicMessage)
-			b.log.Debug().Str(choreographyReadAheadStackLogField, string(debug.Stack())).
-				Msg(choreographyReadAheadStackMessage)
+			if outputLog := executionLogger(b.log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(choreographyReadAheadPanicMessage,
+					logger.Err(fmt.Errorf(choreographyReadAheadPanicFormat, recovered)),
+					logger.Str(ChoreographyTaskLogField, ahead.proposal.Task))
+			}
+			if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(choreographyReadAheadStackMessage,
+					logger.Str(choreographyReadAheadStackLogField, string(debug.Stack())))
+			}
 		}
 	}()
 	ahead.isClaimed = ahead.persist.claimResultReadAhead(ahead.proposal)
@@ -138,8 +144,11 @@ func (b *FirstNodeBroker) readResultAhead(ctx context.Context, ahead *choreograp
 	}
 	isUnpacked, err := ahead.persist.unpackResultAhead(ctx, ahead.proposal, ahead.payload)
 	if err != nil {
-		b.log.Debug().Err(err).Str(ChoreographyTaskLogField, ahead.proposal.Task).
-			Msg(choreographyReadAheadFailedMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyReadAheadFailedMessage,
+				logger.Err(err),
+				logger.Str(ChoreographyTaskLogField, ahead.proposal.Task))
+		}
 	}
 	ahead.isUnpacked = isUnpacked
 	ahead.endUnpacking()

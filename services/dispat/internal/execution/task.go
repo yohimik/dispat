@@ -35,6 +35,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // workspaceContextPrefix is what a composed run carries to the commands it
@@ -146,8 +147,11 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	assignment := task.assignment
 	task.reportPhase(release.PartInputs, false)
 	if assignment.Package == nil || assignment.Frame == nil || len(assignment.Repositories) == 0 {
-		log.Warn().Str("code", CodeAuthority).Str("category", CategoryAuthority).
-			Msg("the assignment describes no frame to run")
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the assignment describes no frame to run",
+				logger.Str("code", CodeAuthority),
+				logger.Str("category", CategoryAuthority))
+		}
 		return taskOutcome{status: StatusFailed}
 	}
 	dir := w.resolveTaskFolder(assignment)
@@ -178,9 +182,14 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	checkout, isAhead, err := task.ahead.wait(dir)
 	isAheadFailed := isAhead && err != nil
 	if isAhead && err == nil {
-		log.Debug().Msg(checkoutAheadUsedMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(checkoutAheadUsedMessage)
+		}
 	} else if isAheadFailed {
-		log.Debug().Err(err).Msg(checkoutAheadFailedMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(checkoutAheadFailedMessage,
+				logger.Err(err))
+		}
 		isAhead = false
 	}
 	if !isAhead {
@@ -196,8 +205,12 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 		}
 	}
 	if err != nil {
-		log.Error().Err(err).Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
-			Msg("the task's checkouts could not be materialized")
+		if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error("the task's checkouts could not be materialized",
+				logger.Err(err),
+				logger.Str("code", CodeIntegrity),
+				logger.Str("category", CategoryIntegrity))
+		}
 		return taskOutcome{status: StatusFailed}
 	}
 	owner := ownerPathOf(assignment)
@@ -205,15 +218,24 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	if err != nil {
 		// No command of the stage has run, and none will: a prerequisite that
 		// could not be verified is a prerequisite, not a build failure (§28.5).
-		log.Warn().Err(err).Str("reason", string(reason)).Str("code", CodeIntegrity).
-			Str("category", CategoryIntegrity).Msg("the task's inputs could not be installed")
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the task's inputs could not be installed",
+				logger.Err(err),
+				logger.Str("reason", string(reason)),
+				logger.Str("code", CodeIntegrity),
+				logger.Str("category", CategoryIntegrity))
+		}
 		return taskOutcome{status: StatusFailed, failedPart: release.PartInputs, reason: reason}
 	}
 	if assignment.Protocol == ChoreographyProtocolVersion {
 		assignment, err = rehomeVerifiedTaskExports(assignment, checkout, proofs)
 		if err != nil {
-			log.Warn().Err(err).Str(taskTypedExportLogCodeKey, CodeIntegrity).Str(taskTypedExportLogCategoryKey, CategoryIntegrity).
-				Msg(taskTypedExportVerificationFailureMessage)
+			if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(taskTypedExportVerificationFailureMessage,
+					logger.Err(err),
+					logger.Str(taskTypedExportLogCodeKey, CodeIntegrity),
+					logger.Str(taskTypedExportLogCategoryKey, CategoryIntegrity))
+			}
 			return taskOutcome{status: StatusFailed, failedPart: release.PartInputs,
 				reason: ReasonOutputIdentity}
 		}
@@ -222,7 +244,10 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 		// No command starts: a claim held ahead of a task whose process
 		// group is not known stopped, or a deadline that passed while it
 		// waited for that task (§28.3).
-		log.Warn().Bool(taskCommandRefusedLogField, task.isCommandRefused).Msg(taskCommandNotStartedMessage)
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(taskCommandNotStartedMessage,
+				logger.Bool(taskCommandRefusedLogField, task.isCommandRefused))
+		}
 		return taskOutcome{status: StatusFailed, failedPart: release.PartInputs}
 	}
 	outcome = w.runFrame(ctx, taskFrameOptions{Task: task, Assignment: assignment,
@@ -286,8 +311,11 @@ func formatFailedSweepExports(opts failedSweepExportOptions) []ExportedValue {
 			continue
 		}
 		if privateTaskPath(value.Value, opts.CheckoutRoot) {
-			opts.Log.Warn().Str(taskFailedSweepOutputLogKey, value.Name).Str(taskFailedSweepReasonLogKey, string(ReasonOutputIdentity)).
-				Msg(taskFailedSweepPrivateExportOmitted)
+			if outputLog := executionLogger(opts.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(taskFailedSweepPrivateExportOmitted,
+					logger.Str(taskFailedSweepOutputLogKey, value.Name),
+					logger.Str(taskFailedSweepReasonLogKey, string(ReasonOutputIdentity)))
+			}
 			continue
 		}
 		portable = append(portable, value)
@@ -401,7 +429,10 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 	task, assignment, dir, log := opts.Task, opts.Assignment, opts.Dir, opts.Log
 	task.markBetweenCommandSequences(true)
 	if err := assignment.Frame.checkRuntimes(); err != nil {
-		log.Error().Err(err).Msg(assignmentRuntimeError)
+		if outputLog := executionLogger(log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error(assignmentRuntimeError,
+				logger.Err(err))
+		}
 		return taskOutcome{status: StatusFailed, failedPart: release.PartInputs}
 	}
 	mappings := workerOutputPathMappings(assignment, dir)
@@ -449,7 +480,11 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 			Log:      log.With().Str("package", assignment.Package.Name).Str("stage", part.stage).Logger(),
 			FailFast: true,
 		}
-		log.Info().Str("stage", part.stage).Int("commands", len(part.commands)).Msg("stage started")
+		if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info("stage started",
+				logger.Str("stage", part.stage),
+				logger.Int("commands", len(part.commands)))
+		}
 		// The node waits on this command, so its folders are made now.
 		w.makeObjectFoldersAtFirstCommand()
 		exported, err := w.runClaimCommandSequence(ctx, task, sequence, assignment.Package.Name+":"+part.stage)
@@ -459,7 +494,12 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 		if err == nil {
 			continue
 		}
-		log.Warn().Err(err).Str("stage", part.stage).Str("part", part.name).Msg("stage failed")
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("stage failed",
+				logger.Err(err),
+				logger.Str("stage", part.stage),
+				logger.Str("part", part.name))
+		}
 		return taskOutcome{status: StatusFailed, failedPart: part.name, exit: resolveExitStatus(err),
 			unsettledEffects: errors.Is(err, script.ErrProcessGroupUnsettled),
 			exports:          produced.Outputs}
@@ -599,11 +639,17 @@ func formatInheritedBlanks(environ []string) []string {
 // clearTaskDir removes one attempt's folder, whatever became of the attempt.
 func (w *Worker) clearTaskDir(dir string, log zerolog.Logger) {
 	if err := os.RemoveAll(dir); err != nil {
-		log.Warn().Err(err).Str("code", CodeTransportRetained).
-			Str("category", CategoryTransportCleanup).Msg("a task folder was not removed")
+		if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("a task folder was not removed",
+				logger.Err(err),
+				logger.Str("code", CodeTransportRetained),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 		return
 	}
-	log.Debug().Msg("task folder removed")
+	if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("task folder removed")
+	}
 }
 
 // formatOutputs turns transported export values into the plan's own, which is

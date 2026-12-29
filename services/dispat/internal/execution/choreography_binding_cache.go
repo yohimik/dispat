@@ -13,6 +13,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const choreographyBindingEventPageSize = 32
@@ -93,8 +94,10 @@ func (c *Coordinator) CacheAcceptedChoreographyBuildSnapshot(spec ChoreographyTa
 		}
 		c.snapshots.mu.Unlock()
 		if prior != choreographyBindingMissingOID && prior != source.Snapshot {
-			c.Log.Error().Str(choreographyBindingPackageLogField, spec.Package).
-				Msgf(choreographyAcceptedSnapshotMismatchErrorFormat, spec.Package)
+			if outputLog := executionLogger(c.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(fmt.Sprintf(choreographyAcceptedSnapshotMismatchErrorFormat, spec.Package),
+					logger.Str(choreographyBindingPackageLogField, spec.Package))
+			}
 		}
 		return
 	}

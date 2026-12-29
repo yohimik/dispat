@@ -36,6 +36,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -186,9 +187,15 @@ func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attemp
 			"%s and %s both wrote %s with different bytes: neither file is merged, and neither task's outputs are",
 			conflict.first, task, conflict.path))
 	}
-	c.Log.Info().Str("run", c.Run).Str("task", task).Str("worker", result.Node).
-		Str("package", sweep.Request.Release.Pkg.Name).Int("files", totals.Files).
-		Int64("bytes", totals.Bytes).Msg("outputs admitted")
+	if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("outputs admitted",
+			logger.Str("run", c.Run),
+			logger.Str("task", task),
+			logger.Str("worker", result.Node),
+			logger.Str("package", sweep.Request.Release.Pkg.Name),
+			logger.Int("files", totals.Files),
+			logger.Int64("bytes", totals.Bytes))
+	}
 	c.sweepStaging.enqueue(set)
 	return nil
 }
@@ -223,12 +230,15 @@ func validateSweepCarriedExports(validation sweepCarriedExportValidation) error 
 // work it was about.
 func (c *Coordinator) refuseSweepOutputs(task, node string, reason OutputReason, err error) error {
 	c.sweepOutputs.reject(task)
-	event := c.Log.Warn().Str("run", c.Run).Str("task", task)
-	if node != "" {
-		event = event.Str("worker", node)
+	if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		fields := []logger.Field{logger.Str("run", c.Run), logger.Str("task", task)}
+		if node != "" {
+			fields = append(fields, logger.Str("worker", node))
+		}
+		outputLog.Warn("outputs rejected", append(fields,
+			logger.Str("reason", string(reason)), logger.Str("code", CodeIntegrity),
+			logger.Str("category", CategoryIntegrity))...)
 	}
-	event.Str("reason", string(reason)).Str("code", CodeIntegrity).
-		Str("category", CategoryIntegrity).Msg("outputs rejected")
 	return NewIdentifiedDiagnostic(Identity{Run: c.Run, Worker: node, Task: task},
 		CodeIntegrity, CategoryIntegrity, "the outputs %s reported cannot be merged (%s): %w", task, reason, err)
 }
@@ -275,9 +285,15 @@ func (c *Coordinator) reportSweepMerge(ctx context.Context, set *sweepSet, err e
 	if err != nil {
 		return c.refuseSweepOutputs(set.task, set.node, OutputFaultReason(err), err)
 	}
-	c.Log.Info().Str("run", c.Run).Str("task", set.task).Str("worker", set.node).
-		Str("package", set.packageName).Int("files", set.manifest.Files).
-		Int64("bytes", set.manifest.Bytes).Msg("outputs merged")
+	if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("outputs merged",
+			logger.Str("run", c.Run),
+			logger.Str("task", set.task),
+			logger.Str("worker", set.node),
+			logger.Str("package", set.packageName),
+			logger.Int("files", set.manifest.Files),
+			logger.Int64("bytes", set.manifest.Bytes))
+	}
 	return nil
 }
 

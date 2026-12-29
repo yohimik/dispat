@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"slices"
 	"time"
 )
@@ -265,7 +266,9 @@ func (w *Worker) finishCompiledLocalRun(run *workerCompiledRun, bound time.Durat
 	select {
 	case <-settled:
 	case <-time.After(bound):
-		w.Log.Error().Msg(compiledLocalPickerSettlementTimeoutError)
+		if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error(compiledLocalPickerSettlementTimeoutError)
+		}
 		err = fmt.Errorf(compiledLocalPickerSettlementTimeoutError)
 	}
 	if run.interpreted != nil {

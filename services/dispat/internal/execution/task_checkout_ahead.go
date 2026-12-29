@@ -42,6 +42,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -122,28 +123,38 @@ func (w *Worker) materializeAheadAs(ctx context.Context, assignment Assignment, 
 			// A judgement cut short because the attempt ended says nothing
 			// of the configuration, so it is a debug line and not recorded.
 			ahead.isDeclined = true
-			event := log.Debug()
+			level := logger.LevelDebug
 			if ctx.Err() == nil && w.checkoutDeclined.isNew(err.Error()) {
-				event = log.Warn()
+				level = logger.LevelWarn
 			}
-			event.Err(err).Msg(checkoutAheadUnjudgedMessage)
+			if outputLog := executionLogger(log, level); outputLog.IsEnabled(level) {
+				outputLog.Log(level, checkoutAheadUnjudgedMessage, logger.Err(err))
+			}
 			return
 		}
 		if reason != "" {
 			ahead.isDeclined = true
-			event := log.Debug()
+			level := logger.LevelDebug
 			if w.checkoutDeclined.isNew(reason) {
-				event = log.Info()
+				level = logger.LevelInfo
 			}
-			event.Str(ChoreographyReasonLogField, reason).Msg(checkoutAheadDeclinedMessage)
+			if outputLog := executionLogger(log, level); outputLog.IsEnabled(level) {
+				outputLog.Log(level, checkoutAheadDeclinedMessage, logger.Str(ChoreographyReasonLogField, reason))
+			}
 			return
 		}
 		// A materialization that hangs is told by this line without the
 		// one that follows it.
-		log.Trace().Msg(message)
+		if outputLog := executionLogger(log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(message)
+		}
 		started := time.Now()
 		ahead.err = ahead.checkout.Materialize(ctx, assignment.Repositories)
-		log.Trace().Err(ahead.err).Dur(ChoreographyTookLogField, time.Since(started)).Msg(checkoutAheadStartedMessage)
+		if outputLog := executionLogger(log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(checkoutAheadStartedMessage,
+				logger.Err(ahead.err),
+				logger.Duration(ChoreographyTookLogField, time.Since(started)))
+		}
 	}()
 	return ahead
 }
@@ -179,20 +190,26 @@ func (w *Worker) adoptAhead(ctx context.Context, ahead *checkoutAhead, assignmen
 		}
 	default:
 	}
-	event := log.Debug()
+	var reason string
 	switch {
 	case ahead.dir != w.resolveTaskFolder(assignment):
-		event = event.Str(ChoreographyReasonLogField, checkoutAheadOtherFolderReason)
+		reason = checkoutAheadOtherFolderReason
 	case assignment.Package == nil || assignment.Frame == nil:
-		event = event.Str(ChoreographyReasonLogField, checkoutAheadNoFrameReason)
+		reason = checkoutAheadNoFrameReason
 	case !slices.Equal(ahead.repositories, assignment.Repositories):
-		event = event.Str(ChoreographyReasonLogField, checkoutAheadOtherRepositoriesReason).
-			Strs(checkoutAheadClaimedField, formatAheadRepositories(assignment.Repositories)).
-			Strs(checkoutAheadMadeField, formatAheadRepositories(ahead.repositories))
+		reason = checkoutAheadOtherRepositoriesReason
 	default:
 		return ahead
 	}
-	event.Msg(checkoutAheadRemadeMessage)
+	if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		fields := []logger.Field{logger.Str(ChoreographyReasonLogField, reason)}
+		if reason == checkoutAheadOtherRepositoriesReason {
+			fields = append(fields,
+				logger.Strs(checkoutAheadClaimedField, formatAheadRepositories(assignment.Repositories)),
+				logger.Strs(checkoutAheadMadeField, formatAheadRepositories(ahead.repositories)))
+		}
+		outputLog.Debug(checkoutAheadRemadeMessage, fields...)
+	}
 	w.discardAheadAside(ctx, ahead)
 	return nil
 }
@@ -262,7 +279,9 @@ func (w *Worker) discardAhead(ctx context.Context, ahead *checkoutAhead) {
 		return
 	}
 	w.removeTaskCheckout(context.WithoutCancel(ctx), checkout, ahead.dir, ahead.log)
-	ahead.log.Debug().Msg(checkoutAheadDiscardedMessage)
+	if outputLog := executionLogger(ahead.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(checkoutAheadDiscardedMessage)
+	}
 }
 
 // discardAheadAside discards a checkout ahead on a goroutine of its own, so

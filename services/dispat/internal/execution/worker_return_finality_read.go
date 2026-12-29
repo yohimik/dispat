@@ -11,6 +11,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"github.com/yohimik/kit/pkg/logger"
 	"time"
 )
 
@@ -59,9 +60,12 @@ func (w *Worker) readSlotFinalityPage(ctx context.Context, request workerFinalit
 		read.page = page
 		return read, err
 	}
-	w.Log.Trace().Str(workerFinalityLogRunField, channel.binding.Run).
-		Str(workerReturnLogTaskField, request.Task.assignment.Task).
-		Uint64(workerFinalityLogCursorField, cursor.Sequence).Msg(workerFinalityHeldReadMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(workerFinalityHeldReadMessage,
+			logger.Str(workerFinalityLogRunField, channel.binding.Run),
+			logger.Str(workerReturnLogTaskField, request.Task.assignment.Task),
+			logger.Uint64(workerFinalityLogCursorField, cursor.Sequence))
+	}
 	page, err := waiter.WaitEvents(ctx, ChoreographyEventWaitRequest{ChoreographyEventRequest: eventRequest,
 		WaitMilliseconds: workerFinalityHeldWait.Milliseconds()})
 	if !errors.Is(err, ErrChoreographyEventWaitUnsupported) {
@@ -69,8 +73,11 @@ func (w *Worker) readSlotFinalityPage(ctx context.Context, request workerFinalit
 		return read, err
 	}
 	channel.isEventWaitUnsupported.Store(true)
-	w.Log.Debug().Str(workerFinalityLogRunField, channel.binding.Run).
-		Str(workerReturnLogTaskField, request.Task.assignment.Task).Msg(workerFinalityUnsupportedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(workerFinalityUnsupportedMessage,
+			logger.Str(workerFinalityLogRunField, channel.binding.Run),
+			logger.Str(workerReturnLogTaskField, request.Task.assignment.Task))
+	}
 	read.startedAt = time.Now()
 	page, err = channel.client.PollEvents(ctx, eventRequest)
 	read.page = page

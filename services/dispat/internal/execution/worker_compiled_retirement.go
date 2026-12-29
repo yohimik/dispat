@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -117,8 +118,12 @@ func (w *Worker) closeRetiredInterpretedRun(run *workerCompiledRun) {
 		return
 	}
 	if err := run.interpreted.Close(); err != nil {
-		w.Log.Warn().Err(err).Str(compiledRetirementRunLogField, run.binding.Run).
-			Str(compiledRetirementDirLogField, run.interpreted.Dir).Msg(compiledRetirementCloseMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(compiledRetirementCloseMessage,
+				logger.Err(err),
+				logger.Str(compiledRetirementRunLogField, run.binding.Run),
+				logger.Str(compiledRetirementDirLogField, run.interpreted.Dir))
+		}
 		return
 	}
 	run.interpreted = nil

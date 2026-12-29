@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A first node that stops in its probe round leaves its probe branches on
@@ -109,16 +110,25 @@ func RetireOverRunProbes(ctx context.Context, opts OverRunProbes) (RetiredProbes
 	}
 	closeErr := errors.Join(failures...)
 	if len(retired.Deleted) > probeRetireNoBranchesCount {
-		m.log.Info().Strs(probeRetireBranchesLogField, retired.Deleted).Str(probeRetireRunLogField, opts.Run).
-			Msg(probeRetireRetiredMessage)
+		if outputLog := executionLogger(m.log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info(probeRetireRetiredMessage,
+				logger.Strs(probeRetireBranchesLogField, retired.Deleted),
+				logger.Str(probeRetireRunLogField, opts.Run))
+		}
 	}
 	if len(retired.Retained) > probeRetireNoBranchesCount || closeErr != nil {
-		m.log.Warn().Err(closeErr).Strs(probeRetireBranchesLogField, retired.Retained).
-			Str(probeRetireRunLogField, opts.Run).Msg(probeRetireRetainedMessage)
+		if outputLog := executionLogger(m.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(probeRetireRetainedMessage,
+				logger.Err(closeErr),
+				logger.Strs(probeRetireBranchesLogField, retired.Retained),
+				logger.Str(probeRetireRunLogField, opts.Run))
+		}
 	}
-	if e := m.log.Trace(); e.Enabled() {
-		e.Int(probeRetireReadLogField, len(named)).Dur(ChoreographyTookLogField, time.Since(started)).
-			Str(probeRetireRunLogField, opts.Run).Msg(probeRetireTimedMessage)
+	if outputLog := executionLogger(m.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(probeRetireTimedMessage,
+			logger.Int(probeRetireReadLogField, len(named)),
+			logger.Duration(ChoreographyTookLogField, time.Since(started)),
+			logger.Str(probeRetireRunLogField, opts.Run))
 	}
 	return retired, closeErr
 }
@@ -155,8 +165,11 @@ func (opts OverRunProbes) retireBatch(ctx context.Context, batch []gitx.RemoteHe
 	leases := make([]gitx.BranchLease, 0, len(batch))
 	for _, head := range batch {
 		if !opts.isRunProbe(ctx, head) {
-			m.log.Debug().Str(probeRetireBranchLogField, head.Name).Str(probeRetireRunLogField, opts.Run).
-				Msg(probeRetireSkippedMessage)
+			if outputLog := executionLogger(m.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(probeRetireSkippedMessage,
+					logger.Str(probeRetireBranchLogField, head.Name),
+					logger.Str(probeRetireRunLogField, opts.Run))
+			}
 			continue
 		}
 		leases = append(leases, gitx.BranchLease{Branch: head.Name, ExpectedOld: head.OID})

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"io"
 	"net/http"
 	"os"
@@ -50,7 +51,10 @@ func (h *choreographyReturnHandler) readContinuation(r *http.Request) (Choreogra
 		!h.opts.Signer.IsSignatureValid(returnClaimKind, document, r.Header.Get(returnContinuationSignatureHeader)) ||
 		strictJSON(document, &proposal) != nil || proposal.validate() != nil || !proposal.Continuation ||
 		proposal.ChoreographyRunBinding != h.opts.Binding {
-		h.opts.Log.Debug().Err(err).Msg(returnContinuationIgnoredMessage)
+		if outputLog := executionLogger(h.opts.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(returnContinuationIgnoredMessage,
+				logger.Err(err))
+		}
 		return ChoreographyClaimProposal{}, false
 	}
 	return proposal, true

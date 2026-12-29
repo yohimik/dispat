@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/yohimik/kit/pkg/logger"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +65,11 @@ func (w *Worker) removeInterpretationCheckouts(isRemovable func(prefix string) b
 		return
 	}
 	if err != nil {
-		w.Log.Warn().Err(err).Str(interpretationCheckoutDirLogField, dir).Msg(interpretationOrphanRetainedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(interpretationOrphanRetainedMessage,
+				logger.Err(err),
+				logger.Str(interpretationCheckoutDirLogField, dir))
+		}
 		return
 	}
 	removed := 0
@@ -77,13 +82,20 @@ func (w *Worker) removeInterpretationCheckouts(isRemovable func(prefix string) b
 		}
 		path := filepath.Join(dir, name)
 		if err := os.RemoveAll(path); err != nil {
-			w.Log.Warn().Err(err).Str(interpretationCheckoutDirLogField, path).Msg(interpretationOrphanRetainedMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(interpretationOrphanRetainedMessage,
+					logger.Err(err),
+					logger.Str(interpretationCheckoutDirLogField, path))
+			}
 			continue
 		}
 		removed++
 	}
 	if removed != workerRuntimeNoActiveWork {
-		w.Log.Debug().Int(interpretationCheckoutCountLogField, removed).Msg(interpretationOrphanRemovedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(interpretationOrphanRemovedMessage,
+				logger.Int(interpretationCheckoutCountLogField, removed))
+		}
 	}
 }
 

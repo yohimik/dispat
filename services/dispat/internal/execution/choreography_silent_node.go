@@ -5,6 +5,7 @@ package execution
 
 import (
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"slices"
 	"time"
 )
@@ -152,6 +153,10 @@ func (b *FirstNodeBroker) warnWaitingForNodesLocked(task *indexedChoreographyTas
 		}
 		members[index] = choreographyWaitingNode{Node: node, SinceLastActivity: age}
 	}
-	b.log.Warn().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, task.spec.Task).
-		Interface(choreographyWaitingForEligibleNodesField, members).Msg(choreographyWaitingForEligibleNodesMessage)
+	if outputLog := executionLogger(b.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(choreographyWaitingForEligibleNodesMessage,
+			logger.Str(ChoreographyRunLogField, b.binding.Run),
+			logger.Str(ChoreographyTaskLogField, task.spec.Task),
+			logger.Any(choreographyWaitingForEligibleNodesField, members))
+	}
 }

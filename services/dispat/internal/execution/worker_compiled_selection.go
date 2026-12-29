@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"time"
 )
 
@@ -173,9 +174,13 @@ func (w *Worker) restoreUnproposedSelection(run *workerCompiledRun, task string,
 	}
 	if isCompiledSelectionRetryable(cause) {
 		if isLogged, suppressed := run.selectionWarnings.admit(task, cause.Error(), time.Now()); isLogged {
-			w.Log.Warn().Err(cause).Str(compiledSelectionRunLogField, run.binding.Run).
-				Str(compiledSelectionTaskLogField, task).Int(workerSuppressedRepeatsLogField, suppressed).
-				Msg(compiledSelectionRetryMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(compiledSelectionRetryMessage,
+					logger.Err(cause),
+					logger.Str(compiledSelectionRunLogField, run.binding.Run),
+					logger.Str(compiledSelectionTaskLogField, task),
+					logger.Int(workerSuppressedRepeatsLogField, suppressed))
+			}
 		}
 		return nil
 	}

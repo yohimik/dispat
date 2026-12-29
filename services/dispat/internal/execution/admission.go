@@ -33,6 +33,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // admittedOutputs retains one verified result commit and its manifest identity.
@@ -181,19 +182,29 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 	if stage == "build" {
 		c.outputs.remember(request.Release.Pkg.Name, accepted)
 	}
-	verified := c.Log.Debug().Str("run", c.Run).Str("task", task).
-		Int("files", validated.Files).Int64("bytes", validated.Bytes).Dur("took", time.Since(took))
-	admitted := c.Log.Info().Str("run", c.Run).Str("task", task).
-		Str("package", request.Release.Pkg.Name).Int("files", validated.Files).Int64("bytes", validated.Bytes)
-	// A set the first node's own pickup produced names no worker: the writer
-	// of the line is the node it is about, and gate 7b's rule is that
-	// `worker` names another node or nothing at all.
-	if c.isAnotherNode(produced.node) {
-		verified = verified.Str("worker", produced.node)
-		admitted = admitted.Str("worker", produced.node)
+	// The worker field names another node, never the node writing this line.
+	isRemote := c.isAnotherNode(produced.node)
+	if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		fields := []logger.Field{
+			logger.Str("run", c.Run), logger.Str("task", task),
+			logger.Int("files", validated.Files), logger.Int64("bytes", validated.Bytes),
+			logger.Duration("took", time.Since(took)),
+		}
+		if isRemote {
+			fields = append(fields, logger.Str("worker", produced.node))
+		}
+		outputLog.Debug("outputs verified", fields...)
 	}
-	verified.Msg("outputs verified")
-	admitted.Msg("outputs admitted")
+	if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		fields := []logger.Field{
+			logger.Str("run", c.Run), logger.Str("task", task), logger.Str("package", request.Release.Pkg.Name),
+			logger.Int("files", validated.Files), logger.Int64("bytes", validated.Bytes),
+		}
+		if isRemote {
+			fields = append(fields, logger.Str("worker", produced.node))
+		}
+		outputLog.Info("outputs admitted", fields...)
+	}
 	return nil
 }
 
@@ -241,11 +252,13 @@ type interruptedAdmission struct {
 // is a decision about the run, not about the set, so it is a debug line and
 // never the integrity warning a refused set gets.
 func (c *Coordinator) describeInterruptedAdmission(ctx context.Context, interrupted interruptedAdmission) error {
-	event := c.Log.Debug().Str("run", c.Run).Str("task", interrupted.task)
-	if c.isAnotherNode(interrupted.node) {
-		event = event.Str("worker", interrupted.node)
+	if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		fields := []logger.Field{logger.Str("run", c.Run), logger.Str("task", interrupted.task)}
+		if c.isAnotherNode(interrupted.node) {
+			fields = append(fields, logger.Str("worker", interrupted.node))
+		}
+		outputLog.Debug(admissionInterruptedMessage, append(fields, logger.Err(ctx.Err()))...)
 	}
-	event.Err(ctx.Err()).Msg(admissionInterruptedMessage)
 	return fmt.Errorf(interrupted.errorFormat, interrupted.task, ctx.Err(), interrupted.err)
 }
 
@@ -256,12 +269,15 @@ func (c *Coordinator) describeInterruptedAdmission(ctx context.Context, interrup
 // itself is refused on a line that already says who wrote it, and repeating
 // that name in `worker` would read as a report about somebody else.
 func (c *Coordinator) refuseOutputSet(task, node string, reason OutputReason, err error) error {
-	event := c.Log.Warn().Str("run", c.Run).Str("task", task)
-	if c.isAnotherNode(node) {
-		event = event.Str("worker", node)
+	if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		fields := []logger.Field{logger.Str("run", c.Run), logger.Str("task", task)}
+		if c.isAnotherNode(node) {
+			fields = append(fields, logger.Str("worker", node))
+		}
+		outputLog.Warn("outputs rejected", append(fields,
+			logger.Str("reason", string(reason)), logger.Str("code", CodeIntegrity),
+			logger.Str("category", CategoryIntegrity))...)
 	}
-	event.Str("reason", string(reason)).Str("code", CodeIntegrity).
-		Str("category", CategoryIntegrity).Msg("outputs rejected")
 	return NewIdentifiedDiagnostic(Identity{Run: c.Run, Worker: node, Task: task, Attempt: 1},
 		CodeIntegrity, CategoryIntegrity,
 		"the build outputs %s reported cannot be used (%s): %w", task, reason, err)

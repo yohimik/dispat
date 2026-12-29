@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -457,14 +457,17 @@ func (b *FirstNodeBroker) noteDecisionFailure(failure decisionFailure) {
 	if !isKept {
 		return
 	}
-	level, message := zerolog.DebugLevel, decisionWaitRepeatedLogMessage
+	level, message := logger.LevelDebug, decisionWaitRepeatedLogMessage
 	if isOpened {
-		level, message = zerolog.WarnLevel, decisionWaitOpenedLogMessage
+		level, message = logger.LevelWarn, decisionWaitOpenedLogMessage
 	}
-	b.log.WithLevel(level).Err(failure.err).Str(ChoreographyTaskLogField, failure.key.task).Str(ChoreographyWorkerLogField, failure.node).
-		Str(decisionWaitKindLogField, string(failure.key.kind)).Str(decisionWaitStoreLogField, b.describeDecisionStore(failure.err)).
-		Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)).Int(decisionWaitFailuresLogField, wait.failures).
-		Dur(decisionWaitBoundLogField, b.decisionWaits.bound).Msg(message)
+	if outputLog := executionLogger(b.log, level); outputLog.IsEnabled(level) {
+		outputLog.Log(level, message,
+			logger.Err(failure.err), logger.Str(ChoreographyTaskLogField, failure.key.task), logger.Str(ChoreographyWorkerLogField, failure.node),
+			logger.Str(decisionWaitKindLogField, string(failure.key.kind)), logger.Str(decisionWaitStoreLogField, b.describeDecisionStore(failure.err)),
+			logger.Duration(decisionWaitWaitedLogField, b.decisionWaits.waited(wait)), logger.Int(decisionWaitFailuresLogField, wait.failures),
+			logger.Duration(decisionWaitBoundLogField, b.decisionWaits.bound))
+	}
 }
 
 // A healthy broker pays just the open check. With a wait open, the
@@ -521,13 +524,16 @@ func (b *FirstNodeBroker) logDecisionWaitSettlement(key decisionWaitKey, settled
 	if settled.byDependency {
 		complete, partial = decisionWaitDependencyClosedMessage, decisionWaitDependencyPartialMessage
 	}
-	level, message := zerolog.InfoLevel, complete
+	level, message := logger.LevelInfo, complete
 	if settled.partial {
-		level, message = zerolog.DebugLevel, partial
+		level, message = logger.LevelDebug, partial
 	}
-	b.log.WithLevel(level).Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, settled.node).
-		Str(decisionWaitKindLogField, string(key.kind)).Dur(decisionWaitWaitedLogField, b.decisionWaits.waited(settled.decisionWait)).
-		Int(decisionWaitFailuresLogField, settled.failures).Msg(message)
+	if outputLog := executionLogger(b.log, level); outputLog.IsEnabled(level) {
+		outputLog.Log(level, message,
+			logger.Str(ChoreographyTaskLogField, key.task), logger.Str(ChoreographyWorkerLogField, settled.node),
+			logger.Str(decisionWaitKindLogField, string(key.kind)), logger.Duration(decisionWaitWaitedLogField, b.decisionWaits.waited(settled.decisionWait)),
+			logger.Int(decisionWaitFailuresLogField, settled.failures))
+	}
 }
 
 // noteDecisionWaitStopRefusal explains which wait remains bound after the
@@ -545,9 +551,14 @@ func (b *FirstNodeBroker) noteDecisionWaitStopRefusal(stopErr error) {
 	}
 	wait := summarizeDecisionWait(records)
 	waits.mu.Unlock()
-	b.log.Debug().Err(stopErr).AnErr(decisionWaitCauseLogField, wait.cause).
-		Str(ChoreographyTaskLogField, key.task).Str(ChoreographyWorkerLogField, wait.node).
-		Str(decisionWaitKindLogField, string(key.kind)).Msg(decisionWaitStopRefusalMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(decisionWaitStopRefusalMessage,
+			logger.Err(stopErr),
+			logger.NamedErr(decisionWaitCauseLogField, wait.cause),
+			logger.Str(ChoreographyTaskLogField, key.task),
+			logger.Str(ChoreographyWorkerLogField, wait.node),
+			logger.Str(decisionWaitKindLogField, string(key.kind)))
+	}
 }
 
 // disarmDecisionWaits ends the bound once the run stops admitting claims:
@@ -555,7 +566,10 @@ func (b *FirstNodeBroker) noteDecisionWaitStopRefusal(stopErr error) {
 // own bound.
 func (b *FirstNodeBroker) disarmDecisionWaits() {
 	if open := b.decisionWaits.disarm(); open != decisionWaitNoneOpen {
-		b.log.Debug().Int(decisionWaitOpenLogField, open).Msg(decisionWaitDisarmedLogMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(decisionWaitDisarmedLogMessage,
+				logger.Int(decisionWaitOpenLogField, open))
+		}
 	}
 }
 
@@ -575,11 +589,17 @@ func (b *FirstNodeBroker) expireDecisionWait(generation uint64) {
 	b.fault = &undecidedDecisionError{task: expired.task, node: expired.wait.node, store: store, waited: waited,
 		cause: expired.wait.cause}
 	b.wakeBudgetWaiters()
-	b.log.Error().Err(expired.wait.cause).Str(ChoreographyTaskLogField, expired.task).
-		Str(ChoreographyWorkerLogField, expired.wait.node).Str(decisionWaitKindLogField, string(expired.kind)).
-		Str(decisionWaitStoreLogField, store).
-		Dur(decisionWaitWaitedLogField, waited).Int(decisionWaitFailuresLogField, expired.wait.failures).
-		Dur(decisionWaitBoundLogField, b.decisionWaits.bound).Msg(undecidedDecisionLogMessage)
+	if outputLog := executionLogger(b.log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(undecidedDecisionLogMessage,
+			logger.Err(expired.wait.cause),
+			logger.Str(ChoreographyTaskLogField, expired.task),
+			logger.Str(ChoreographyWorkerLogField, expired.wait.node),
+			logger.Str(decisionWaitKindLogField, string(expired.kind)),
+			logger.Str(decisionWaitStoreLogField, store),
+			logger.Duration(decisionWaitWaitedLogField, waited),
+			logger.Int(decisionWaitFailuresLogField, expired.wait.failures),
+			logger.Duration(decisionWaitBoundLogField, b.decisionWaits.bound))
+	}
 }
 
 // describeDecisionStore names the store a failure belongs to: the object

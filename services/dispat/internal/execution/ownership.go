@@ -40,6 +40,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // OwnershipGate is one run's answer to "may a new effect start": the
@@ -119,12 +120,14 @@ func (g *OwnershipGate) Check(ctx context.Context) error {
 	g.failure = NewIdentifiedDiagnostic(Identity{Run: g.run},
 		CodeLockLost, CategoryNativeRecordingOrLock,
 		"this run cannot show that it still owns the release lock it took, so no new effect of it may start: %w", err)
-	event := g.log.Error().Err(err).Str("code", CodeLockLost).
-		Str("category", CategoryNativeRecordingOrLock).Str("reason", resolveLossReason(err))
-	if g.run != "" {
-		event = event.Str("run", g.run)
+	if outputLog := executionLogger(g.log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		fields := []logger.Field{logger.Err(err), logger.Str("code", CodeLockLost),
+			logger.Str("category", CategoryNativeRecordingOrLock), logger.Str("reason", resolveLossReason(err))}
+		if g.run != "" {
+			fields = append(fields, logger.Str("run", g.run))
+		}
+		outputLog.Error("the release lock was lost, so no new effect may start", fields...)
 	}
-	event.Msg("the release lock was lost, so no new effect may start")
 	g.haltAttempts()
 	return g.failure
 }

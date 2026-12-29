@@ -20,6 +20,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 var errResultWithdrawn = errors.New(workerReturnWithdrawnError)
@@ -224,12 +225,19 @@ func (w *Worker) pollParkedReturnClaims(ctx context.Context) bool {
 			Cursor: run.cursor, MaxEvents: workerReturnEventPageSize})
 		cancel()
 		if err != nil {
-			w.Log.Debug().Err(err).Str(workerReturnLogRunField, name).Msg(workerReturnParkedAwaitMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(workerReturnParkedAwaitMessage,
+					logger.Err(err),
+					logger.Str(workerReturnLogRunField, name))
+			}
 			continue
 		}
 		if page.Cursor.OID == workerReturnNoIdentity || page.Cursor.Sequence != run.cursor.Sequence+uint64(len(page.Events)) ||
 			(len(page.Events) == workerReturnNoEntries && page.Cursor.OID != run.cursor.OID) {
-			w.Log.Error().Str(workerReturnLogRunField, name).Msg(workerReturnParkedPageErrorMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(workerReturnParkedPageErrorMessage,
+					logger.Str(workerReturnLogRunField, name))
+			}
 			continue
 		}
 		valid := workerReturnPageValid
@@ -240,7 +248,10 @@ func (w *Worker) pollParkedReturnClaims(ctx context.Context) bool {
 			}
 		}
 		if !valid {
-			w.Log.Error().Str(workerReturnLogRunField, name).Msg(workerReturnParkedSequenceErrorMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(workerReturnParkedSequenceErrorMessage,
+					logger.Str(workerReturnLogRunField, name))
+			}
 			continue
 		}
 		for _, event := range page.Events {
@@ -395,14 +406,22 @@ func (w *Worker) settlePendingReturnClaims(ctx context.Context) bool {
 	for branch, pending := range w.pendingReturn {
 		channel, err := w.returnChannelFor(pending.assignment)
 		if err != nil {
-			w.Log.Error().Err(err).Str(workerReturnLogBranchField, branch).Msg(workerReturnPendingChannelErrorMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(workerReturnPendingChannelErrorMessage,
+					logger.Err(err),
+					logger.Str(workerReturnLogBranchField, branch))
+			}
 			continue
 		}
 		claimCtx, stopClaim := context.WithTimeout(ctx, taskReportTimeout)
 		receipt, settled, err := w.submitReturnClaim(claimCtx, channel, pending.proposal)
 		if !settled {
 			stopClaim()
-			w.Log.Debug().Err(err).Str(workerReturnLogBranchField, branch).Msg(workerReturnPendingUnsettledMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(workerReturnPendingUnsettledMessage,
+					logger.Err(err),
+					logger.Str(workerReturnLogBranchField, branch))
+			}
 			continue
 		}
 		if receipt.Refused {
@@ -411,7 +430,11 @@ func (w *Worker) settlePendingReturnClaims(ctx context.Context) bool {
 			err := w.releaseNodeSlot(settleCtx, pending.lease, receipt.FenceOID)
 			done()
 			if err != nil {
-				w.Log.Error().Err(err).Str(workerReturnLogBranchField, branch).Msg(workerReturnRefusalSlotErrorMessage)
+				if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+					outputLog.Error(workerReturnRefusalSlotErrorMessage,
+						logger.Err(err),
+						logger.Str(workerReturnLogBranchField, branch))
+				}
 				continue
 			}
 			delete(w.pendingReturn, branch)
@@ -431,13 +454,21 @@ func (w *Worker) settlePendingReturnClaims(ctx context.Context) bool {
 		})
 		stopClaim()
 		if !done {
-			w.Log.Debug().Err(err).Str(workerReturnLogBranchField, branch).Msg(workerReturnClaimAwaitTaskMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(workerReturnClaimAwaitTaskMessage,
+					logger.Err(err),
+					logger.Str(workerReturnLogBranchField, branch))
+			}
 			continue
 		}
 		delete(w.pendingReturn, branch)
 		delete(w.slotForTask, branch)
 		if err != nil {
-			w.Log.Error().Err(err).Str(workerReturnLogBranchField, branch).Msg(workerReturnClaimStartErrorMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+				outputLog.Error(workerReturnClaimStartErrorMessage,
+					logger.Err(err),
+					logger.Str(workerReturnLogBranchField, branch))
+			}
 		}
 		progress = progress || answered
 	}
@@ -700,8 +731,12 @@ func (w *Worker) submitResult(ctx context.Context, task *claimedTask, channel *w
 		case workerAttemptDecidedElsewhere:
 			return ChoreographyReceipt{}, &resultDecidedElsewhereError{decision: settlement.event}
 		}
-		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
-			Msg(workerReturnResultResubmitMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(workerReturnResultResubmitMessage,
+				logger.Err(err),
+				logger.Str(ChoreographyRunLogField, prepared.Run),
+				logger.Str(ChoreographyTaskLogField, prepared.Task))
+		}
 		// A rejected Result may have lost the exact task-ref race to Cancel.
 		// The command has already stopped, so acknowledge that signed Cancel
 		// while this report budget is still live. A bare HTTP error or 404 is
@@ -926,8 +961,11 @@ func (w *Worker) awaitNodeSlotDecisionUntil(ctx context.Context, request workerF
 			if request.ProbeOnly {
 				return fmt.Errorf(workerReturnCapacityUnsettledErrorFormat, err)
 			}
-			w.Log.Debug().Err(err).Str(workerReturnLogTaskField, task.assignment.Task).
-				Msg(workerReturnAwaitFinalityMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(workerReturnAwaitFinalityMessage,
+					logger.Err(err),
+					logger.Str(workerReturnLogTaskField, task.assignment.Task))
+			}
 		} else {
 			if page.Cursor.OID == workerReturnNoIdentity || page.Cursor.Sequence != cursor.Sequence+uint64(len(page.Events)) ||
 				(len(page.Events) == workerReturnNoEntries && page.Cursor.OID != cursor.OID) {
@@ -992,9 +1030,14 @@ func (w *Worker) releaseDecidedElsewhere(ctx context.Context, task *claimedTask,
 	if err := w.settleClaimedNodeSlot(ctx, task, decision.TaskOID); err != nil {
 		return err
 	}
-	w.Log.Warn().Str(ChoreographyRunLogField, task.assignment.Run).Str(ChoreographyTaskLogField, task.assignment.Task).
-		Int(ChoreographyAttemptLogField, task.assignment.Attempt).Str(workerReturnDecisionKindLogField, string(decision.Kind)).
-		Str(workerReturnDecisionReceiptLogField, decision.ResultReceiptOID).Msg(workerReturnDecidedElsewhereMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(workerReturnDecidedElsewhereMessage,
+			logger.Str(ChoreographyRunLogField, task.assignment.Run),
+			logger.Str(ChoreographyTaskLogField, task.assignment.Task),
+			logger.Int(ChoreographyAttemptLogField, task.assignment.Attempt),
+			logger.Str(workerReturnDecisionKindLogField, string(decision.Kind)),
+			logger.Str(workerReturnDecisionReceiptLogField, decision.ResultReceiptOID))
+	}
 	return errResultDecidedElsewhere
 }
 

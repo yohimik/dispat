@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -125,14 +126,27 @@ func logObjectFolders(ctx context.Context, log zerolog.Logger, made int, err err
 	log = log.With().Str(objectFoldersStartedByLogField, startedBy).Logger()
 	switch {
 	case ctx.Err() != nil:
-		log.Debug().Int(objectFoldersMadeLogField, made).Msg(objectFoldersStoppedMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(objectFoldersStoppedMessage,
+				logger.Int(objectFoldersMadeLogField, made))
+		}
 	case err != nil:
-		log.Debug().Err(err).Int(objectFoldersMadeLogField, made).Msg(objectFoldersNotMadeMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(objectFoldersNotMadeMessage,
+				logger.Err(err),
+				logger.Int(objectFoldersMadeLogField, made))
+		}
 	case made == 0:
-		log.Trace().Dur(ChoreographyTookLogField, time.Since(started)).Msg(objectFoldersNoneMessage)
+		if outputLog := executionLogger(log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(objectFoldersNoneMessage,
+				logger.Duration(ChoreographyTookLogField, time.Since(started)))
+		}
 	default:
-		log.Debug().Int(objectFoldersMadeLogField, made).Dur(ChoreographyTookLogField, time.Since(started)).
-			Msg(objectFoldersMadeMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(objectFoldersMadeMessage,
+				logger.Int(objectFoldersMadeLogField, made),
+				logger.Duration(ChoreographyTookLogField, time.Since(started)))
+		}
 	}
 }
 

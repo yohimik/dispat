@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"github.com/yohimik/kit/pkg/logger"
 	"time"
 )
 
@@ -94,7 +95,11 @@ func (b *FirstNodeBroker) stopBindingResolutions(ctx context.Context) {
 	if notifyStopped != nil {
 		notifyStopped()
 	}
-	b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Int(choreographyResolutionsPendingLogField, pending).Msg(choreographyResolutionsStoppedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyResolutionsStoppedMessage,
+			logger.Str(ChoreographyRunLogField, b.binding.Run),
+			logger.Int(choreographyResolutionsPendingLogField, pending))
+	}
 	for {
 		b.mu.Lock()
 		remaining := b.bindingResolutions
@@ -102,16 +107,25 @@ func (b *FirstNodeBroker) stopBindingResolutions(ctx context.Context) {
 		b.mu.Unlock()
 		if remaining == choreographyNoResolutions {
 			if pending != choreographyNoResolutions {
-				b.log.Debug().Str(ChoreographyRunLogField, b.binding.Run).Int(choreographyResolutionsPendingLogField, pending).
-					Dur(ChoreographyTookLogField, time.Since(started)).Msg(choreographyResolutionsEndedMessage)
+				if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+					outputLog.Debug(choreographyResolutionsEndedMessage,
+						logger.Str(ChoreographyRunLogField, b.binding.Run),
+						logger.Int(choreographyResolutionsPendingLogField, pending),
+						logger.Duration(ChoreographyTookLogField, time.Since(started)))
+				}
 			}
 			return
 		}
 		select {
 		case <-wake:
 		case <-ctx.Done():
-			b.log.Warn().Err(ctx.Err()).Str(ChoreographyRunLogField, b.binding.Run).Int(choreographyResolutionsPendingLogField, remaining).
-				Dur(ChoreographyTookLogField, time.Since(started)).Msg(choreographyResolutionsAbandonedMessage)
+			if outputLog := executionLogger(b.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(choreographyResolutionsAbandonedMessage,
+					logger.Err(ctx.Err()),
+					logger.Str(ChoreographyRunLogField, b.binding.Run),
+					logger.Int(choreographyResolutionsPendingLogField, remaining),
+					logger.Duration(ChoreographyTookLogField, time.Since(started)))
+			}
 			return
 		}
 	}

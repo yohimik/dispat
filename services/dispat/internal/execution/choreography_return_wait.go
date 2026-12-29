@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"net/http"
 	"time"
 )
@@ -57,8 +58,10 @@ func (h *choreographyReturnHandler) eventsWait(w http.ResponseWriter, r *http.Re
 	}
 	wait := min(time.Duration(request.WaitMilliseconds)*time.Millisecond, choreographyEventWaitMaximum)
 	if !h.held.tryHold(request.Node) {
-		h.opts.Log.Debug().Str("worker", request.Node).
-			Msg("a held event request was answered at once: the listener holds as many as it may")
+		if outputLog := executionLogger(h.opts.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("a held event request was answered at once: the listener holds as many as it may",
+				logger.Str("worker", request.Node))
+		}
 		h.writeEventPage(w, r, request.ChoreographyEventRequest)
 		return
 	}

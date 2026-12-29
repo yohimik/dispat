@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"maps"
 	"os"
 	"slices"
@@ -185,13 +186,18 @@ func (b *FirstNodeBroker) acceptResultDecliningContinuation(ctx context.Context,
 	if err != nil {
 		return receipt, ChoreographyContinuationAnswer{}, err
 	}
-	log := b.log.Debug().Err(invalid).Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-		Str(choreographyContinuationTaskLogField, continuation.Task)
-	if !b.isFinishedTaskContinuation(p, continuation) {
-		log.Msg(choreographyContinuationUndecidedMessage)
+	isFinished := b.isFinishedTaskContinuation(p, continuation)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		message := choreographyContinuationDeclinedMessage
+		if !isFinished {
+			message = choreographyContinuationUndecidedMessage
+		}
+		outputLog.Debug(message, logger.Err(invalid), logger.Str(ChoreographyRunLogField, p.Run),
+			logger.Str(ChoreographyTaskLogField, p.Task), logger.Str(choreographyContinuationTaskLogField, continuation.Task))
+	}
+	if !isFinished {
 		return receipt, ChoreographyContinuationAnswer{IsUndecided: true}, nil
 	}
-	log.Msg(choreographyContinuationDeclinedMessage)
 	query, err := FormatClaimReceiptQuery(continuation)
 	if err != nil {
 		return receipt, ChoreographyContinuationAnswer{IsUndecided: true}, nil
@@ -302,8 +308,12 @@ func (b *FirstNodeBroker) registerContinuationAfterMiss(ctx context.Context, res
 		}
 		close(entry.done)
 	}
-	b.log.Debug().Str(ChoreographyRunLogField, c.Run).Str(ChoreographyTaskLogField, result.task).
-		Str(choreographyContinuationTaskLogField, c.Task).Msg(choreographyContinuationAttachedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyContinuationAttachedMessage,
+			logger.Str(ChoreographyRunLogField, c.Run),
+			logger.Str(ChoreographyTaskLogField, result.task),
+			logger.Str(choreographyContinuationTaskLogField, c.Task))
+	}
 	return entry
 }
 
@@ -342,8 +352,12 @@ func (b *FirstNodeBroker) awaitContinuation(ctx context.Context,
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !entry.decided {
-		b.log.Debug().Str(ChoreographyRunLogField, entry.proposal.Run).Str(ChoreographyTaskLogField, entry.result.task).
-			Str(choreographyContinuationTaskLogField, entry.proposal.Task).Msg(choreographyContinuationHoldMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyContinuationHoldMessage,
+				logger.Str(ChoreographyRunLogField, entry.proposal.Run),
+				logger.Str(ChoreographyTaskLogField, entry.result.task),
+				logger.Str(choreographyContinuationTaskLogField, entry.proposal.Task))
+		}
 		b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
 	}
 	if entry.decided && b.continuations[entry.result] == entry {
@@ -394,9 +408,14 @@ func (b *FirstNodeBroker) refuseContinuationLocked(ctx context.Context, entry *c
 		return
 	}
 	entry.decided = true
-	b.log.Debug().Err(entry.err).Str(ChoreographyRunLogField, entry.proposal.Run).
-		Str(ChoreographyTaskLogField, entry.proposal.Task).Str(ChoreographyWorkerLogField, entry.proposal.Node).
-		Str(choreographyContinuationReasonLogField, reason).Msg(choreographyContinuationDeclinedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyContinuationDeclinedMessage,
+			logger.Err(entry.err),
+			logger.Str(ChoreographyRunLogField, entry.proposal.Run),
+			logger.Str(ChoreographyTaskLogField, entry.proposal.Task),
+			logger.Str(ChoreographyWorkerLogField, entry.proposal.Node),
+			logger.Str(choreographyContinuationReasonLogField, reason))
+	}
 	close(entry.done)
 }
 
@@ -508,8 +527,12 @@ func (b *FirstNodeBroker) admitContinuationLocked(ctx context.Context, finished 
 	}
 	resolved := capture.resolved
 	c.boundInputsDigest, c.resolvedBindings = digest, &resolved
-	b.log.Debug().Str(ChoreographyRunLogField, c.Run).Str(ChoreographyTaskLogField, c.Task).
-		Str(ChoreographyWorkerLogField, c.Node).Msg(choreographyContinuationAdmittedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyContinuationAdmittedMessage,
+			logger.Str(ChoreographyRunLogField, c.Run),
+			logger.Str(ChoreographyTaskLogField, c.Task),
+			logger.Str(ChoreographyWorkerLogField, c.Node))
+	}
 	return &c, choreographyContinuationNoReason
 }
 
@@ -866,10 +889,14 @@ type earlierSettlementsWait struct {
 }
 
 func (b *FirstNodeBroker) logEarlierSettlementsWait(p ChoreographyResultProposal, wait earlierSettlementsWait) {
-	b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-		Int(choreographyResultSettlementsLogField, wait.settlements).
-		Dur(choreographyResultWaitedLogField, time.Since(wait.started)).
-		Bool(choreographyResultBoundedLogField, wait.isBounded).Msg(choreographyResultWaitedMessage)
+	if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyResultWaitedMessage,
+			logger.Str(ChoreographyRunLogField, p.Run),
+			logger.Str(ChoreographyTaskLogField, p.Task),
+			logger.Int(choreographyResultSettlementsLogField, wait.settlements),
+			logger.Duration(choreographyResultWaitedLogField, time.Since(wait.started)),
+			logger.Bool(choreographyResultBoundedLogField, wait.isBounded))
+	}
 }
 
 // choreographySettlingContinuations are the continuations registered with

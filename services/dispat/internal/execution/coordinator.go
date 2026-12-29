@@ -32,6 +32,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -303,8 +304,11 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 			// other machines.
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					c.Log.Error().Str("worker", link.Name).Str("panic", fmt.Sprint(recovered)).
-						Msg("probing the node panicked")
+					if outputLog := executionLogger(c.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+						outputLog.Error("probing the node panicked",
+							logger.Str("worker", link.Name),
+							logger.Str("panic", fmt.Sprint(recovered)))
+					}
 					failures[index] = fmt.Errorf("probing the node failed unexpectedly: %v", recovered)
 				}
 			}()
@@ -335,9 +339,15 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 		if err := c.checkReport(reports[index]); err != nil {
 			return c.refuse(link.Name, err)
 		}
-		c.Log.Info().Str("worker", link.Name).Str("os", reports[index].OS).
-			Str("arch", reports[index].Arch).Int("capacity", reports[index].Capacity).
-			Str("dispat", reports[index].Dispat).Str("run", c.Run).Msg("worker ready")
+		if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info("worker ready",
+				logger.Str("worker", link.Name),
+				logger.Str("os", reports[index].OS),
+				logger.Str("arch", reports[index].Arch),
+				logger.Int("capacity", reports[index].Capacity),
+				logger.Str("dispat", reports[index].Dispat),
+				logger.Str("run", c.Run))
+		}
 	}
 	if err := c.checkPlatforms(packages, reports); err != nil {
 		return err
@@ -486,9 +496,15 @@ func (c *Coordinator) readReport(ctx context.Context, link Link, branch, offered
 			// logged and left where it is: from here it is indistinguishable
 			// from a node that has not answered, and the deadline is what
 			// decides how long that is tolerated.
-			c.Log.Warn().Str("worker", link.Name).Str("branch", tip.Branch).Str("commit", tip.OID).
-				Str("reason", string(reason)).Str("code", CodeAuthority).
-				Str("category", CategoryAuthority).Msg("result rejected")
+			if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("result rejected",
+					logger.Str("worker", link.Name),
+					logger.Str("branch", tip.Branch),
+					logger.Str("commit", tip.OID),
+					logger.Str("reason", string(reason)),
+					logger.Str("code", CodeAuthority),
+					logger.Str("category", CategoryAuthority))
+			}
 			continue
 		}
 		c.recordOwnedRef(ctx, ownedRefStep{node: link.Name, branch: branch,
@@ -707,16 +723,24 @@ func (c *Coordinator) recordOwnedRef(ctx context.Context, step ownedRefStep) {
 		}
 		c.mu.Unlock()
 		if err != nil {
-			c.Log.Warn().Err(err).Str("branch", step.branch).
-				Msg("the cleanup lease could not be advanced")
+			if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("the cleanup lease could not be advanced",
+					logger.Err(err),
+					logger.Str("branch", step.branch))
+			}
 		} else if !isLater {
-			c.Log.Debug().Str("branch", step.branch).Str("commit", step.oid).
-				Msg("an older coordination tip cannot replace the cleanup lease")
+			if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("an older coordination tip cannot replace the cleanup lease",
+					logger.Str("branch", step.branch),
+					logger.Str("commit", step.oid))
+			}
 		}
 		return
 	}
-	c.Log.Warn().Str("branch", step.branch).
-		Msg("the cleanup lease changed too often to record this coordination tip")
+	if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn("the cleanup lease changed too often to record this coordination tip",
+			logger.Str("branch", step.branch))
+	}
 }
 
 // ownerNode gives v2 refs one cleanup owner per exact endpoint string.

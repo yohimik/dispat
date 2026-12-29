@@ -41,6 +41,7 @@ import (
 	lib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // OutputReason is why an output set was refused, as a stable word.
@@ -340,8 +341,12 @@ func writeOutputTree(ctx context.Context, request CaptureRequest, present []stri
 	}
 	defer func() {
 		if err := os.RemoveAll(folder); err != nil {
-			request.Git.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("a temporary index was not removed")
+			if outputLog := executionLogger(request.Git.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("a temporary index was not removed",
+					logger.Err(err),
+					logger.Str("code", CodeTransportRetained),
+					logger.Str("category", CategoryTransportCleanup))
+			}
 		}
 	}()
 	plumbing := gitx.NewPlumbing(request.Git)

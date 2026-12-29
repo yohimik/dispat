@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"slices"
 )
 
@@ -93,11 +94,15 @@ func (w *Worker) quarantineMismatchedRun(opening compiledRunOpening, err error) 
 	if opening.Interpreted != nil {
 		derived = opening.Interpreted.SemanticGraphDigest
 	}
-	w.Log.Error().Err(err).Str(compiledMismatchCodeLogField, CodeConfiguration).
-		Str(ChoreographyRunLogField, opening.Notice.Run).
-		Str(compiledMismatchSignedGraphLogField, opening.Carrier.LogicalDescriptorDigest).
-		Str(compiledMismatchSignedSemanticField, opening.Carrier.SemanticGraphDigest).
-		Str(compiledMismatchDerivedSemanticField, derived).Msg(compiledMismatchQuarantineMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(compiledMismatchQuarantineMessage,
+			logger.Err(err),
+			logger.Str(compiledMismatchCodeLogField, CodeConfiguration),
+			logger.Str(ChoreographyRunLogField, opening.Notice.Run),
+			logger.Str(compiledMismatchSignedGraphLogField, opening.Carrier.LogicalDescriptorDigest),
+			logger.Str(compiledMismatchSignedSemanticField, opening.Carrier.SemanticGraphDigest),
+			logger.Str(compiledMismatchDerivedSemanticField, derived))
+	}
 	return nil
 }
 
@@ -162,8 +167,11 @@ func (w *Worker) skipRunAdmittedAsAnotherNode(ctx context.Context, other compile
 	w.leavingRuns[other.Notice.Run] = leave
 	if isStopped, err := w.isRunStopped(ctx, other); err == nil && isStopped {
 		leave.end()
-		w.Log.Debug().Str(ChoreographyRunLogField, other.Notice.Run).
-			Str(compiledAdmittedAuthorityLogField, other.Admitted.AuthorityID).Msg(compiledOtherMemberEndedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(compiledOtherMemberEndedMessage,
+				logger.Str(ChoreographyRunLogField, other.Notice.Run),
+				logger.Str(compiledAdmittedAuthorityLogField, other.Admitted.AuthorityID))
+		}
 		return nil
 	}
 	if err := w.prepareCompiledUnavailableDrain(ctx, compiledUnavailableDrainPreparation{Notice: other.Notice,
@@ -195,13 +203,20 @@ func (w *Worker) leaveRunAdmittedAsAnotherNode(ctx context.Context, run string) 
 		}
 		return
 	case err != nil:
-		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, run).Int(compiledLeaveAttemptsLogField, leave.attempts).
-			Msg(compiledLeaveAbandonedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(compiledLeaveAbandonedMessage,
+				logger.Err(err),
+				logger.Str(ChoreographyRunLogField, run),
+				logger.Int(compiledLeaveAttemptsLogField, leave.attempts))
+		}
 	case receipt.Accepted:
 		w.logRunAdmittedAsAnotherNode(run, admitted, compiledOtherMemberLeftVerify, nil)
 	case receipt.Refused && receipt.Reason == choreographyDrainRefusalStopping:
-		w.Log.Debug().Str(ChoreographyRunLogField, run).Str(compiledAdmittedAuthorityLogField, admitted.AuthorityID).
-			Msg(compiledOtherMemberEndedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(compiledOtherMemberEndedMessage,
+				logger.Str(ChoreographyRunLogField, run),
+				logger.Str(compiledAdmittedAuthorityLogField, admitted.AuthorityID))
+		}
 	default:
 		w.logRunAdmittedAsAnotherNode(run, admitted, compiledOtherMemberRefusedVerify,
 			fmt.Errorf(compiledGraphDrainRefusedErrorFormat, receipt.Node, receipt.Reason))
@@ -251,12 +266,12 @@ func (l *workerCompiledLeave) end() {
 }
 
 func (w *Worker) logRunAdmittedAsAnotherNode(run string, admitted ChoreographyRuntimeNode, verify string, cause error) {
-	event := w.Log.Warn()
-	if cause != nil {
-		event = event.Err(cause)
+	if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(compiledOtherMemberMessage,
+			logger.Err(cause),
+			logger.Str(ChoreographyRunLogField, run),
+			logger.Str(compiledAdmittedAuthorityLogField, admitted.AuthorityID),
+			logger.Str(compiledOwnAuthorityLogField, w.Report.AuthorityID),
+			logger.Str(compiledOtherMemberVerifyLogField, verify))
 	}
-	event.Str(ChoreographyRunLogField, run).
-		Str(compiledAdmittedAuthorityLogField, admitted.AuthorityID).
-		Str(compiledOwnAuthorityLogField, w.Report.AuthorityID).
-		Str(compiledOtherMemberVerifyLogField, verify).Msg(compiledOtherMemberMessage)
 }

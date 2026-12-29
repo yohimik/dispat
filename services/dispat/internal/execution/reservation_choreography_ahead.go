@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // A command task's reservation root names the run, its plan and generation,
@@ -111,7 +112,10 @@ func (c *Coordinator) noteWaiting(ahead *choreographyReservationsAhead) {
 	default:
 	}
 	if pending := ahead.pendingBranches(); len(pending) > choreographyAheadNoRootsCount {
-		c.Log.Info().Int(choreographyAheadRefsLogField, len(pending)).Msg(choreographyAheadWaitingMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info(choreographyAheadWaitingMessage,
+				logger.Int(choreographyAheadRefsLogField, len(pending)))
+		}
 	}
 }
 
@@ -168,13 +172,20 @@ func (c *Coordinator) startReservationsAhead(ctx context.Context) {
 			reservation := c.newChoreographyReservation(draft, bootstrapOID)
 			oid, err := mailbox.PrepareChoreographyReservation(writeCtx, reservation)
 			if err != nil {
-				c.Log.Debug().Err(err).Str(ChoreographyTaskLogField, draft.Task).Msg(choreographyAheadStoppedMessage)
+				if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+					outputLog.Debug(choreographyAheadStoppedMessage,
+						logger.Err(err),
+						logger.Str(ChoreographyTaskLogField, draft.Task))
+				}
 				return
 			}
 			ahead.roots[draft.Task] = preparedChoreographyReservation{reservation: *reservation, oid: oid}
 		}
-		c.Log.Trace().Int(choreographyAheadLogField, len(ahead.roots)).
-			Dur(ChoreographyTookLogField, time.Since(started)).Msg(choreographyAheadWrittenMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(choreographyAheadWrittenMessage,
+				logger.Int(choreographyAheadLogField, len(ahead.roots)),
+				logger.Duration(ChoreographyTookLogField, time.Since(started)))
+		}
 		c.pushRefsAhead(refsAheadContexts{write: writeCtx, push: pushCtx}, ahead, target)
 	}()
 }
@@ -227,12 +238,18 @@ func (c *Coordinator) discardReservationsAhead(ctx context.Context) {
 	case <-ahead.done:
 	case <-ctx.Done():
 		c.noteUnsettledRefsAhead(ahead.pendingBranches())
-		c.Log.Warn().Err(ctx.Err()).Strs(choreographyRefsAheadBranchesLogField, ahead.pendingBranches()).
-			Msg(choreographyRefsAheadStillPushingMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(choreographyRefsAheadStillPushingMessage,
+				logger.Err(ctx.Err()),
+				logger.Strs(choreographyRefsAheadBranchesLogField, ahead.pendingBranches()))
+		}
 		return
 	}
 	c.noteRefsAheadOutcome(ahead)
-	c.Log.Debug().Int(choreographyAheadLogField, len(ahead.roots)).Msg(choreographyAheadDiscardedMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyAheadDiscardedMessage,
+			logger.Int(choreographyAheadLogField, len(ahead.roots)))
+	}
 }
 
 // newChoreographyReservation is the reservation root of one command task,
@@ -273,7 +290,10 @@ func (u *reservationsAheadUse) find(reservation *Reservation) (string, bool) {
 		if u.isPushedAhead {
 			message = choreographyAheadRefusedMessage
 		}
-		u.log.Debug().Str(ChoreographyTaskLogField, reservation.Task).Msg(message)
+		if outputLog := executionLogger(u.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(message,
+				logger.Str(ChoreographyTaskLogField, reservation.Task))
+		}
 		return choreographyAheadMissingIdentity, false
 	}
 	u.used++
@@ -285,5 +305,8 @@ func (u *reservationsAheadUse) report() {
 	if u.used == choreographyAheadInitialRootsCount {
 		return
 	}
-	u.log.Debug().Int(choreographyAheadLogField, u.used).Msg(choreographyAheadUsedMessage)
+	if outputLog := executionLogger(u.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyAheadUsedMessage,
+			logger.Int(choreographyAheadLogField, u.used))
+	}
 }

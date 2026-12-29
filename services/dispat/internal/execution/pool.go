@@ -28,6 +28,7 @@ import (
 	"sync"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -205,8 +206,12 @@ func (p *Pool) AcquireNearWeight(ctx context.Context, request WeightedPlacementR
 		changed := p.changed
 		p.mu.Unlock()
 		if lease != nil {
-			p.log.Debug().Str(poolWorkerLogKey, lease.Node).Str(poolPlacementLogKey, string(request.Placement)).
-				Bool("isLocal", lease.IsLocal).Msg("node slot acquired")
+			if outputLog := executionLogger(p.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug("node slot acquired",
+					logger.Str(poolWorkerLogKey, lease.Node),
+					logger.Str(poolPlacementLogKey, string(request.Placement)),
+					logger.Bool("isLocal", lease.IsLocal))
+			}
 			return lease, nil
 		}
 		if !isPlacementPossible {
@@ -383,10 +388,17 @@ func (l *Lease) settle(reason string) {
 	pool.changed = make(chan struct{})
 	pool.mu.Unlock()
 	if reason != "" {
-		pool.log.Warn().Str("worker", l.Node).Str("reason", reason).
-			Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
-			Msg("worker marked unhealthy")
+		if outputLog := executionLogger(pool.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("worker marked unhealthy",
+				logger.Str("worker", l.Node),
+				logger.Str("reason", reason),
+				logger.Str("code", CodeIntegrity),
+				logger.Str("category", CategoryIntegrity))
+		}
 		return
 	}
-	pool.log.Debug().Str("worker", l.Node).Msg("node slot returned")
+	if outputLog := executionLogger(pool.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("node slot returned",
+			logger.Str("worker", l.Node))
+	}
 }

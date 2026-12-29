@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"slices"
 )
 
@@ -93,10 +94,14 @@ func (w *Worker) recordCompiledRunReadFailure(ctx context.Context,
 	}
 	state.failures++
 	if state.failures < compiledGraphReadFailureLimit {
-		w.Log.Warn().Err(readErr).Str(compiledGraphDrainLogRunField, notice.Run).
-			Strs(compiledRunReadBranchesLogField, failure.Branches).
-			Int(compiledRunReadAttemptLogField, state.failures).
-			Int(compiledRunReadLimitLogField, compiledGraphReadFailureLimit).Msg(compiledRunReadRetryLogMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(compiledRunReadRetryLogMessage,
+				logger.Err(readErr),
+				logger.Str(compiledGraphDrainLogRunField, notice.Run),
+				logger.Strs(compiledRunReadBranchesLogField, failure.Branches),
+				logger.Int(compiledRunReadAttemptLogField, state.failures),
+				logger.Int(compiledRunReadLimitLogField, compiledGraphReadFailureLimit))
+		}
 		w.isStorePrepared = false
 		return compiledGraphDrainNoProgress, nil
 	}
@@ -112,9 +117,13 @@ func (w *Worker) recordCompiledRunReadFailure(ctx context.Context,
 			fmt.Errorf(compiledGraphUnavailableErrorFormat, state.failures, err)
 	}
 	if settled {
-		w.Log.Error().Err(readErr).Str(compiledGraphDrainLogRunField, notice.Run).
-			Strs(compiledRunReadBranchesLogField, failure.Branches).
-			Int(compiledRunReadAttemptLogField, state.failures).Msg(compiledGraphDrainedLogMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+			outputLog.Error(compiledGraphDrainedLogMessage,
+				logger.Err(readErr),
+				logger.Str(compiledGraphDrainLogRunField, notice.Run),
+				logger.Strs(compiledRunReadBranchesLogField, failure.Branches),
+				logger.Int(compiledRunReadAttemptLogField, state.failures))
+		}
 	}
 	return settled, nil
 }

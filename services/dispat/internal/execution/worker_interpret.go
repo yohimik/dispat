@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"reflect"
 	"slices"
 	"time"
@@ -230,7 +231,11 @@ func (w *Worker) planInterpretedRunAhead(ctx context.Context, bootstrapOID strin
 	}
 	checkoutDir, err := w.resolveInterpretationCheckoutDir()
 	if err != nil {
-		w.Log.Debug().Err(err).Str("run", bootstrap.Run).Msg(interpretedAheadNotStartedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(interpretedAheadNotStartedMessage,
+				logger.Err(err),
+				logger.Str("run", bootstrap.Run))
+		}
 		return
 	}
 	w.InterpretedPlansAhead.Start(ctx, InterpretedRunOptions{Bootstrap: bootstrap, BootstrapOID: bootstrapOID,

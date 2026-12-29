@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -101,7 +102,10 @@ func (l *workerResultLedger) settleResult(ctx context.Context,
 	}
 	query, err := FormatResultReceiptQuery(prepared)
 	if err != nil {
-		log.Debug().Err(err).Msg(workerLedgerResultUnreadMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(workerLedgerResultUnreadMessage,
+				logger.Err(err))
+		}
 		return workerLedgerSettlement{}, nil
 	}
 	settlement, err := l.findSettledResult(ctx, query)
@@ -109,11 +113,16 @@ func (l *workerResultLedger) settleResult(ctx context.Context,
 		return workerLedgerSettlement{}, err
 	}
 	if err != nil {
-		log.Debug().Err(err).Msg(workerLedgerResultUnreadMessage)
+		if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(workerLedgerResultUnreadMessage,
+				logger.Err(err))
+		}
 		return workerLedgerSettlement{}, nil
 	}
 	if settlement.decision == workerAttemptDecidedByResult {
-		log.Info().Msg(workerLedgerResultSettledMessage)
+		if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+			outputLog.Info(workerLedgerResultSettledMessage)
+		}
 	}
 	return settlement, nil
 }

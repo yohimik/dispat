@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -1247,8 +1248,11 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 	if err == nil || !read.isHeldHere || read.isWalked || ctx.Err() != nil {
 		return receipt, isFound, err
 	}
-	g.opts.Mailbox.log.Trace().Err(err).Str(choreographyReceiptBranchLogField, q.Branch).
-		Msg(choreographyReceiptRefetchMessage)
+	if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(choreographyReceiptRefetchMessage,
+			logger.Err(err),
+			logger.Str(choreographyReceiptBranchLogField, q.Branch))
+	}
 	return g.lookupReceiptOnce(ctx, q, &receiptLookupRead{isFetchForced: true})
 }
 

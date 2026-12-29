@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // Phase A of a run's start (§28.2, §28.4): once the reservation roots
@@ -107,7 +108,9 @@ func (c *Coordinator) newRefsAheadTarget() refsAheadTarget {
 func (c *Coordinator) pushRefsAhead(contexts refsAheadContexts, ahead *choreographyReservationsAhead,
 	target refsAheadTarget) {
 	if len(ahead.roots) != len(ahead.drafts) || target.endpoint == choreographyAheadMissingIdentity {
-		c.Log.Debug().Msg(choreographyRefsAheadSkippedMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyRefsAheadSkippedMessage)
+		}
 		return
 	}
 	started := time.Now()
@@ -121,11 +124,16 @@ func (c *Coordinator) pushRefsAhead(contexts refsAheadContexts, ahead *choreogra
 	}
 	slots, err := c.prepareSlotRootsAhead(contexts.write, target, batch)
 	if err != nil {
-		c.Log.Debug().Err(err).Msg(choreographyRefsAheadSkippedMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyRefsAheadSkippedMessage,
+				logger.Err(err))
+		}
 		return
 	}
 	if !ahead.beginPush(slices.Sorted(maps.Keys(batch.refs))) {
-		c.Log.Debug().Msg(choreographyRefsAheadStoppedMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyRefsAheadStoppedMessage)
+		}
 		return
 	}
 	refs := &choreographyRefsAhead{isAttempted: true}
@@ -135,18 +143,24 @@ func (c *Coordinator) pushRefsAhead(contexts refsAheadContexts, ahead *choreogra
 	if err := c.createInitialRefs(pushCtx, target.endpoint, batch); err != nil {
 		refs.err = err
 		if errors.Is(err, errInitialRefsStopped) {
-			c.Log.Debug().Msg(choreographyRefsAheadStoppedMessage)
+			if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(choreographyRefsAheadStoppedMessage)
+			}
 			return
 		}
 		refs.unsettled = resolveUnsettledRefs(err)
-		c.Log.Warn().Err(err).Strs(choreographyRefsAheadBranchesLogField, refs.unsettled).
-			Msg(choreographyRefsAheadFailedMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(choreographyRefsAheadFailedMessage,
+				logger.Err(err),
+				logger.Strs(choreographyRefsAheadBranchesLogField, refs.unsettled))
+		}
 		return
 	}
 	refs.branches, refs.slots = branches, slots
-	if e := c.Log.Trace(); e.Enabled() {
-		e.Int(choreographyRefsAheadLogField, len(batch.refs)).
-			Dur(ChoreographyTookLogField, time.Since(started)).Msg(choreographyRefsAheadPushedMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(choreographyRefsAheadPushedMessage,
+			logger.Int(choreographyRefsAheadLogField, len(batch.refs)),
+			logger.Duration(ChoreographyTookLogField, time.Since(started)))
 	}
 }
 
@@ -263,7 +277,7 @@ func (u *refsAheadUse) complete(authorized []ChoreographyAuthorizedNode) (*reser
 // traceProbeReplies says how long the replies took after the last probe was
 // offered: phase A runs in that window, and must not lengthen it.
 func (c *Coordinator) traceProbeReplies(offeredAt time.Time) {
-	if e := c.Log.Trace(); e.Enabled() && !offeredAt.IsZero() {
-		e.Dur(ChoreographyTookLogField, time.Since(offeredAt)).Msg(choreographyProbeRepliesMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); !offeredAt.IsZero() && outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(choreographyProbeRepliesMessage, logger.Duration(ChoreographyTookLogField, time.Since(offeredAt)))
 	}
 }

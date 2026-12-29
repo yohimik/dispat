@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -643,9 +644,13 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 			continue
 		}
 		run.pending[selected.Spec.Task] = pending
-		w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, selected.Spec.Task).
-			Int(ChoreographyAttemptLogField, selected.Attempt).Str(ChoreographyPickupLogField, pending.proposal.PickupID).
-			Msg(choreographyClaimProposedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyClaimProposedMessage,
+				logger.Str(ChoreographyRunLogField, run.binding.Run),
+				logger.Str(ChoreographyTaskLogField, selected.Spec.Task),
+				logger.Int(ChoreographyAttemptLogField, selected.Attempt),
+				logger.Str(ChoreographyPickupLogField, pending.proposal.PickupID))
+		}
 		settled, err := w.settleCompiledClaim(ctx, run, pending)
 		if err != nil {
 			return progress, err
@@ -689,8 +694,11 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 				return compiledClaimUnsettled, err
 			}
 			run.claimRefresh = refresh
-			w.Log.Warn().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
-				Msg(choreographyStaleRefreshMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn(choreographyStaleRefreshMessage,
+					logger.Str(ChoreographyRunLogField, run.binding.Run),
+					logger.Str(ChoreographyTaskLogField, proposal.Task))
+			}
 			return compiledClaimNeedsRefresh, nil
 		} else if receipt.RefusalReason == ChoreographyRefusalNotReady {
 			run.claimRefresh = refresh
@@ -875,6 +883,10 @@ func verifyFetchedCompiledClaimDocument(ctx context.Context, mailbox *GitMailbox
 // line at process start cannot name a mode, because a node serves runs of
 // every mode the orchestrators choose.
 func (w *Worker) logRunJoined(run *workerCompiledRun, isLate bool) {
-	w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).
-		Str(ChoreographyModeLogField, run.bootstrap.Mode).Bool(choreographyJoinLateLogField, isLate).Msg(choreographyRunJoinedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info(choreographyRunJoinedMessage,
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(ChoreographyModeLogField, run.bootstrap.Mode),
+			logger.Bool(choreographyJoinLateLogField, isLate))
+	}
 }

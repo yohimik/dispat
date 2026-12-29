@@ -17,6 +17,7 @@ import (
 	"fmt"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 )
@@ -177,29 +178,39 @@ func (e *Diagnostic) DiagnosticCategory() string { return e.category }
 // it. A diagnostic built without one answers the zero identity.
 func (e *Diagnostic) DiagnosticIdentity() Identity { return e.identity }
 
-// AttachIdentity adds to a log event whatever work err names itself against,
-// and nothing at all for an error that names none.
-//
-// It lives here rather than in each logger because the fields are the
-// specification's vocabulary (§28.3) and there is one right spelling of them:
-// two loggers writing `task` and `taskName` would be two log formats.
-func AttachIdentity(event *zerolog.Event, err error) *zerolog.Event {
+// AppendIdentityFields records whatever distributed work err names. Identity
+// fields follow the specification's vocabulary (§28.3) and omit unknown values.
+func AppendIdentityFields(fields []logger.Field, err error) []logger.Field {
 	var carrier interface{ DiagnosticIdentity() Identity }
 	if !errors.As(err, &carrier) {
-		return event
+		return fields
 	}
 	identity := carrier.DiagnosticIdentity()
 	if identity.Run != "" {
-		event.Str("run", identity.Run)
+		fields = append(fields, logger.Str("run", identity.Run))
 	}
 	if identity.Worker != "" {
-		event.Str("worker", identity.Worker)
+		fields = append(fields, logger.Str("worker", identity.Worker))
 	}
 	if identity.Task != "" {
-		event.Str("task", identity.Task)
+		fields = append(fields, logger.Str("task", identity.Task))
 	}
 	if identity.Attempt > 0 {
-		event.Int("attempt", identity.Attempt)
+		fields = append(fields, logger.Int("attempt", identity.Attempt))
+	}
+	return fields
+}
+
+// AttachIdentity adds the same identity fields to a legacy zerolog event.
+func AttachIdentity(event *zerolog.Event, err error) *zerolog.Event {
+	var fields [4]logger.Field
+	for _, field := range AppendIdentityFields(fields[:0], err) {
+		switch value := field.Value.(type) {
+		case string:
+			event.Str(field.Key, value)
+		case int:
+			event.Int(field.Key, value)
+		}
 	}
 	return event
 }

@@ -3,6 +3,8 @@
 
 package execution
 
+import "github.com/yohimik/kit/pkg/logger"
+
 import "errors"
 
 const (
@@ -56,8 +58,12 @@ func (b *FirstNodeBroker) finishSettlementRepair(kind ChoreographyEventKind, tas
 	b.settlementApplyFence = choreographySettlementApplyFence{}
 	b.fenceSettlementStore(nil)
 	b.wakeBudgetWaiters()
-	b.log.Info().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, task).
-		Str(choreographySettlementKindLogField, string(kind)).Msg(choreographySettlementStateRepairMessage)
+	if outputLog := executionLogger(b.log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info(choreographySettlementStateRepairMessage,
+			logger.Str(ChoreographyRunLogField, b.binding.Run),
+			logger.Str(ChoreographyTaskLogField, task),
+			logger.Str(choreographySettlementKindLogField, string(kind)))
+	}
 }
 
 // The close path can write directly through persistence. It must observe

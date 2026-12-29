@@ -30,6 +30,7 @@ import (
 	"github.com/rs/zerolog"
 
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -179,9 +180,14 @@ func (h *choreographyReturnHandler) ServeHTTP(w http.ResponseWriter, r *http.Req
 	recorder := &returnExchangeRecorder{ResponseWriter: w, status: http.StatusOK}
 	started := time.Now()
 	h.serve(recorder, r)
-	h.opts.Log.Trace().Str(returnExchangePathLogKey, r.URL.Path).Int(returnExchangeStatusLogKey, recorder.status).
-		Int64(returnExchangeReceivedLogKey, r.ContentLength).Int64(returnExchangeSentLogKey, recorder.written).
-		Dur(returnExchangeTookLogKey, time.Since(started)).Msg(returnExchangeServedLogMessage)
+	if outputLog := executionLogger(h.opts.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(returnExchangeServedLogMessage,
+			logger.Str(returnExchangePathLogKey, r.URL.Path),
+			logger.Int(returnExchangeStatusLogKey, recorder.status),
+			logger.Int64(returnExchangeReceivedLogKey, r.ContentLength),
+			logger.Int64(returnExchangeSentLogKey, recorder.written),
+			logger.Duration(returnExchangeTookLogKey, time.Since(started)))
+	}
 }
 
 func (h *choreographyReturnHandler) serve(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +416,10 @@ func (h *choreographyReturnHandler) writeReceipt(w http.ResponseWriter, receipt 
 		// proposal ID before considering any retry. A run that ended on a
 		// decision its store refused decides nothing more, and has no other
 		// answer the node knows.
-		h.opts.Log.Warn().Err(err).Msg(h.resolveUnsettledLogMessage(err))
+		if outputLog := executionLogger(h.opts.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(h.resolveUnsettledLogMessage(err),
+				logger.Err(err))
+		}
 		http.Error(w, returnProposalUnsettledMessage, http.StatusServiceUnavailable)
 		return
 	}

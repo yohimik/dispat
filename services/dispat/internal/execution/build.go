@@ -21,6 +21,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -133,8 +134,12 @@ func (c *Coordinator) Start(ctx context.Context, dispatch Dispatch) error {
 	c.sweepStaging = newSweepStager(c, ctx)
 	c.preparations = map[string]*preparation{}
 	c.local = make(chan struct{}, max(dispatch.Concurrency, buildMinimumLocalConcurrency))
-	c.Log.Debug().Int(buildDispatchNodesLogKey, len(c.Links)).Int(buildDispatchConcurrencyLogKey, max(dispatch.Concurrency, buildMinimumLocalConcurrency)).
-		Str("run", c.Run).Msg("dispatch opened")
+	if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("dispatch opened",
+			logger.Int(buildDispatchNodesLogKey, len(c.Links)),
+			logger.Int(buildDispatchConcurrencyLogKey, max(dispatch.Concurrency, buildMinimumLocalConcurrency)),
+			logger.Str("run", c.Run))
+	}
 	return nil
 }
 
@@ -175,7 +180,11 @@ func (c *Coordinator) Guard(ctx context.Context, stage, packageName string) (fun
 		}
 	}
 	c.guard.RLock()
-	c.Log.Trace().Str("stage", stage).Str("run", c.Run).Msg("stage holds the shared snapshot guard")
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace("stage holds the shared snapshot guard",
+			logger.Str("stage", stage),
+			logger.Str("run", c.Run))
+	}
 	return func() {
 		c.guard.RUnlock()
 		if nativeLane != nil {
@@ -336,16 +345,26 @@ func (c *Coordinator) readReportedOutcome(task string, attempt int, outcome rele
 	outcome.Exports = formatOutputs(result.Exports)
 	outcome.FailedPart = result.FailedPart
 	if result.StrayWrites > 0 {
-		c.Log.Warn().Str("run", c.Run).Str("task", task).Str("worker", result.Node).
-			Int("files", result.StrayWrites).Str("code", CodeTransportRetained).
-			Str("category", CategoryTransportCleanup).
-			Msg("the task wrote tracked files outside what it declared, and they are not admitted")
+		if outputLog := executionLogger(c.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the task wrote tracked files outside what it declared, and they are not admitted",
+				logger.Str("run", c.Run),
+				logger.Str("task", task),
+				logger.Str("worker", result.Node),
+				logger.Int("files", result.StrayWrites),
+				logger.Str("code", CodeTransportRetained),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 	}
 	if isScriptFailure(result) {
-		c.Log.Debug().Str(ChoreographyRunLogField, c.Run).Str(ChoreographyTaskLogField, task).
-			Str(ChoreographyWorkerLogField, result.Node).Int(ChoreographyAttemptLogField, attempt).
-			Str(nodeScriptPartLogField, result.FailedPart).Int(nodeScriptExitLogField, result.Exit).
-			Msg(nodeScriptFailedLogText)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(nodeScriptFailedLogText,
+				logger.Str(ChoreographyRunLogField, c.Run),
+				logger.Str(ChoreographyTaskLogField, task),
+				logger.Str(ChoreographyWorkerLogField, result.Node),
+				logger.Int(ChoreographyAttemptLogField, attempt),
+				logger.Str(nodeScriptPartLogField, result.FailedPart),
+				logger.Int(nodeScriptExitLogField, result.Exit))
+		}
 		return outcome, fmt.Errorf(nodeScriptFailedErrorFormat, result.Node, result.Kind,
 			formatScriptExitStatus(result.Exit))
 	}
@@ -394,9 +413,16 @@ func formatExitStatus(exit int) string {
 // reportTaskFinished is the one line a finished task produces: what it was,
 // where it ran and what it produced.
 func (c *Coordinator) reportTaskFinished(task string, result Result, outcome release.StageOutcome) {
-	c.Log.Info().Str("run", c.Run).Str("task", task).Str("worker", result.Node).
-		Str("status", result.Status).Int("exports", len(outcome.Exports)).
-		Str("os", result.Platform.OS).Str("arch", result.Platform.Arch).Msg("task finished")
+	if outputLog := executionLogger(c.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info("task finished",
+			logger.Str("run", c.Run),
+			logger.Str("task", task),
+			logger.Str("worker", result.Node),
+			logger.Str("status", result.Status),
+			logger.Int("exports", len(outcome.Exports)),
+			logger.Str("os", result.Platform.OS),
+			logger.Str("arch", result.Platform.Arch))
+	}
 }
 
 // formatFailedPart names the rule a task broke when it failed at something
@@ -574,7 +600,13 @@ func (w *watcher) readClaim(ctx context.Context, tip ChainTip, waiting *attemptS
 // reportRejectedReply writes the one line a refused reply produces: the branch,
 // the object and the reason, and never what the message said.
 func (w *watcher) reportRejectedReply(tip ChainTip, reason RejectReason) {
-	w.coordinator.Log.Warn().Str("worker", w.link.Name).Str("branch", tip.Branch).
-		Str("commit", tip.OID).Str("reason", string(reason)).Str("code", CodeAuthority).
-		Str("category", CategoryAuthority).Msg("result rejected")
+	if outputLog := executionLogger(w.coordinator.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn("result rejected",
+			logger.Str("worker", w.link.Name),
+			logger.Str("branch", tip.Branch),
+			logger.Str("commit", tip.OID),
+			logger.Str("reason", string(reason)),
+			logger.Str("code", CodeAuthority),
+			logger.Str("category", CategoryAuthority))
+	}
 }

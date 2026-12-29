@@ -41,6 +41,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // The two folder names an installation leaves in a checkout while it works.
@@ -116,8 +117,12 @@ func InstallOutputs(ctx context.Context, request InstallRequest) error {
 	}
 	defer func() {
 		if err := os.RemoveAll(request.Staging); err != nil {
-			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("a staging folder was not removed")
+			if outputLog := executionLogger(request.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("a staging folder was not removed",
+					logger.Err(err),
+					logger.Str("code", CodeTransportRetained),
+					logger.Str("category", CategoryTransportCleanup))
+			}
 		}
 	}()
 	if err := stageOutputs(ctx, request); err != nil {
@@ -546,9 +551,13 @@ func replaceOutputRoots(ctx context.Context, request InstallRequest) error {
 	if err != nil {
 		return err
 	}
-	request.Log.Debug().Str("package", request.Manifest.Package).
-		Int("files", request.Manifest.Files).Int64("bytes", request.Manifest.Bytes).
-		Int("roots", len(request.Manifest.Roots)).Msg("outputs installed")
+	if outputLog := executionLogger(request.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("outputs installed",
+			logger.Str("package", request.Manifest.Package),
+			logger.Int("files", request.Manifest.Files),
+			logger.Int64("bytes", request.Manifest.Bytes),
+			logger.Int("roots", len(request.Manifest.Roots)))
+	}
 	return nil
 }
 
@@ -557,8 +566,12 @@ func replaceOutputRoots(ctx context.Context, request InstallRequest) error {
 func removeAsides(request InstallRequest, asides []string) {
 	for _, aside := range asides {
 		if err := os.RemoveAll(aside); err != nil {
-			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("an output moved aside by an install was not removed")
+			if outputLog := executionLogger(request.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("an output moved aside by an install was not removed",
+					logger.Err(err),
+					logger.Str("code", CodeTransportRetained),
+					logger.Str("category", CategoryTransportCleanup))
+			}
 		}
 	}
 }
@@ -647,8 +660,12 @@ func restoreReplacedOutputs(request InstallRequest, replaced []replacedOutput) [
 		moved := replaced[index]
 		installed := formatAsidePath(moved.destination)
 		if err := request.move(moved.destination, installed); err != nil {
-			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("an installed output was not taken back")
+			if outputLog := executionLogger(request.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("an installed output was not taken back",
+					logger.Err(err),
+					logger.Str("code", CodeTransportRetained),
+					logger.Str("category", CategoryTransportCleanup))
+			}
 			continue
 		}
 		takenBack = append(takenBack, installed)
@@ -684,9 +701,12 @@ func restoreRootAside(request InstallRequest, destination, aside string) {
 		return
 	}
 	if err := request.move(aside, destination); err != nil {
-		request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-			Str("category", CategoryTransportCleanup).
-			Msg("the previous build output root was not put back")
+		if outputLog := executionLogger(request.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the previous build output root was not put back",
+				logger.Err(err),
+				logger.Str("code", CodeTransportRetained),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 	}
 }
 
@@ -708,8 +728,12 @@ func MergeInstallOutputs(ctx context.Context, request InstallRequest) error {
 	}
 	defer func() {
 		if err := os.RemoveAll(request.Staging); err != nil {
-			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("a staging folder was not removed")
+			if outputLog := executionLogger(request.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+				outputLog.Warn("a staging folder was not removed",
+					logger.Err(err),
+					logger.Str("code", CodeTransportRetained),
+					logger.Str("category", CategoryTransportCleanup))
+			}
 		}
 	}()
 	if err := stageOutputs(ctx, request); err != nil {
@@ -731,9 +755,12 @@ func mergeStagedEntries(ctx context.Context, request InstallRequest) error {
 	if err != nil {
 		return err
 	}
-	request.Log.Debug().Str("package", request.Manifest.Package).
-		Int("files", request.Manifest.Files).Int64("bytes", request.Manifest.Bytes).
-		Msg("outputs merged")
+	if outputLog := executionLogger(request.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("outputs merged",
+			logger.Str("package", request.Manifest.Package),
+			logger.Int("files", request.Manifest.Files),
+			logger.Int64("bytes", request.Manifest.Bytes))
+	}
 	return nil
 }
 

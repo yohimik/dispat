@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -113,9 +114,12 @@ func (w *Worker) watchFailedReturn(task *claimedTask, log zerolog.Logger) {
 		lease.ID == workerReturnNoIdentity || lease.Intent.Recovery == nil {
 		return
 	}
-	log.Warn().Str(workerFailedReturnLeaseLogField, lease.ID).
-		Str(workerFailedReturnPickupLogField, lease.Intent.PickupID).
-		Dur(workerFailedReturnIdleLogField, w.IdleTimeout).Msg(workerFailedReturnWaitMessage)
+	if outputLog := executionLogger(log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+		outputLog.Warn(workerFailedReturnWaitMessage,
+			logger.Str(workerFailedReturnLeaseLogField, lease.ID),
+			logger.Str(workerFailedReturnPickupLogField, lease.Intent.PickupID),
+			logger.Duration(workerFailedReturnIdleLogField, w.IdleTimeout))
+	}
 	w.watchLeases(task.servingCtx, []failedReturnLease{{lease: lease, log: log, since: time.Now()}},
 		workerFailedReturnWakesNow)
 }
@@ -137,7 +141,10 @@ func (w *Worker) watchRecoveredLeases() {
 			log: w.Log.With().Str(ChoreographyRunLogField, lease.Intent.Run).Str(ChoreographyTaskLogField, lease.Intent.Task).
 				Int(ChoreographyAttemptLogField, lease.Intent.Attempt).Logger()})
 	}
-	w.Log.Info().Int(workerFailedReturnLeasesLogField, len(entries)).Msg(workerRecoveredLeaseWatchMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info(workerRecoveredLeaseWatchMessage,
+			logger.Int(workerFailedReturnLeasesLogField, len(entries)))
+	}
 	w.watchLeases(w.servingCtx, entries, workerFailedReturnWakesLater)
 }
 
@@ -219,9 +226,11 @@ func (w *Worker) serveFailedReturns(ctx context.Context) {
 		case <-ctx.Done():
 			watch.mu.Lock()
 			for id, watched := range watch.leases {
-				watched.log.Info().Str(workerFailedReturnLeaseLogField, id).
-					Dur(workerFailedReturnWaitedLogField, time.Since(watched.since)).
-					Msg(watched.stoppedMessage())
+				if outputLog := executionLogger(watched.log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+					outputLog.Info(watched.stoppedMessage(),
+						logger.Str(workerFailedReturnLeaseLogField, id),
+						logger.Duration(workerFailedReturnWaitedLogField, time.Since(watched.since)))
+				}
 			}
 			clear(watch.leases)
 			watch.isRunning, watch.tips = workerFailedReturnWatchStopped, workerReturnNoIdentity
@@ -252,7 +261,10 @@ func (w *Worker) settleFailedReturns(serving context.Context) bool {
 	watch.mu.Unlock()
 	tips := w.readFailedReturnTips(ctx, watched)
 	if tips != workerReturnNoIdentity && tips == lastTips {
-		w.Log.Trace().Int(workerFailedReturnLeasesLogField, len(watched)).Msg(workerFailedReturnUnchangedMessage)
+		if outputLog := executionLogger(w.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(workerFailedReturnUnchangedMessage,
+				logger.Int(workerFailedReturnLeasesLogField, len(watched)))
+		}
 		return workerFailedReturnWatchGoesOn
 	}
 	ids := make(map[string]struct{}, len(watched))
@@ -272,15 +284,21 @@ func (w *Worker) settleFailedReturns(serving context.Context) bool {
 			if stillHeld[id] {
 				continue
 			}
-			entry.log.Info().Str(workerFailedReturnLeaseLogField, id).
-				Dur(workerFailedReturnWaitedLogField, time.Since(entry.since)).Msg(entry.settledMessage())
+			if outputLog := executionLogger(entry.log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+				outputLog.Info(entry.settledMessage(),
+					logger.Str(workerFailedReturnLeaseLogField, id),
+					logger.Duration(workerFailedReturnWaitedLogField, time.Since(entry.since)))
+			}
 			delete(watch.leases, id)
 		}
 	}
 	if err = errors.Join(err, heldErr); err != nil {
 		if serving.Err() == nil {
-			w.Log.Debug().Err(err).Int(workerFailedReturnLeasesLogField, len(watched)).
-				Msg(workerFailedReturnUnsettledMessage)
+			if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(workerFailedReturnUnsettledMessage,
+					logger.Err(err),
+					logger.Int(workerFailedReturnLeasesLogField, len(watched)))
+			}
 		}
 		watch.tips = workerReturnNoIdentity
 	} else if watch.generation == generation {

@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"fmt"
+	"github.com/yohimik/kit/pkg/logger"
 	"time"
 )
 
@@ -151,8 +152,11 @@ func (w *Worker) releaseProposalSlot(pending *workerCompiledClaim) {
 	w.discardAheadAside(context.Background(), pending.checkout)
 	pending.checkout = nil
 	w.giveBackAheadSlot(pending.ahead.predecessor)
-	w.Log.Debug().Str(ChoreographyTaskLogField, pending.proposal.Task).
-		Str(claimAheadPredecessorLog, pending.ahead.predecessor.assignment.Task).Msg(claimAheadReleasedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(claimAheadReleasedMessage,
+			logger.Str(ChoreographyTaskLogField, pending.proposal.Task),
+			logger.Str(claimAheadPredecessorLog, pending.ahead.predecessor.assignment.Task))
+	}
 }
 
 // hasClaimAhead answers whether the node holds a claim ahead in any run.
@@ -319,9 +323,14 @@ func (w *Worker) pickClaimAhead(ctx context.Context, run *workerCompiledRun) (bo
 		return compiledNoSelectionProgress, run.frontier.ReturnAhead(selected.Spec.Task)
 	}
 	run.pending[selected.Spec.Task] = pending
-	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, selected.Spec.Task).
-		Int(ChoreographyAttemptLogField, selected.Attempt).Str(ChoreographyPickupLogField, pending.proposal.PickupID).
-		Str(claimAheadPredecessorLog, predecessor.assignment.Task).Msg(claimAheadProposedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(claimAheadProposedMessage,
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(ChoreographyTaskLogField, selected.Spec.Task),
+			logger.Int(ChoreographyAttemptLogField, selected.Attempt),
+			logger.Str(ChoreographyPickupLogField, pending.proposal.PickupID),
+			logger.Str(claimAheadPredecessorLog, predecessor.assignment.Task))
+	}
 	settled, err := w.settleCompiledClaim(ctx, run, pending)
 	return settled != compiledClaimUnsettled, err
 }
@@ -367,7 +376,10 @@ func (w *Worker) holdGrantedAhead(ctx context.Context, run *workerCompiledRun, p
 	log := w.Log.With().Str(ChoreographyRunLogField, assignment.Run).Str(ChoreographyTaskLogField, assignment.Task).
 		Int(ChoreographyAttemptLogField, assignment.Attempt).Logger()
 	pending.checkout = w.materializeAhead(ctx, *assignment, log)
-	log.Debug().Str(claimAheadPredecessorLog, pending.ahead.predecessor.assignment.Task).Msg(claimAheadGrantedMessage)
+	if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(claimAheadGrantedMessage,
+			logger.Str(claimAheadPredecessorLog, pending.ahead.predecessor.assignment.Task))
+	}
 	return w.startGrantedAhead(ctx, run, pending)
 }
 
@@ -385,8 +397,12 @@ func (w *Worker) startGrantedAhead(ctx context.Context, run *workerCompiledRun,
 		return compiledClaimUnsettled, nil
 	}
 	proposal := pending.proposal
-	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
-		Bool(claimAheadUnsettledLogField, isUnsettled).Msg(claimAheadStartedMessage)
+	if outputLog := executionLogger(w.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(claimAheadStartedMessage,
+			logger.Str(ChoreographyRunLogField, run.binding.Run),
+			logger.Str(ChoreographyTaskLogField, proposal.Task),
+			logger.Bool(claimAheadUnsettledLogField, isUnsettled))
+	}
 	checkout := pending.checkout
 	pending.checkout = nil
 	started, done, err := w.startReturnedClaim(returnedClaimStart{

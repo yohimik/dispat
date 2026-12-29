@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"github.com/yohimik/kit/pkg/logger"
 	"os"
 )
 
@@ -76,9 +77,14 @@ func (b *FirstNodeBroker) persistPickupResult(ctx context.Context, task *indexed
 	}
 	settlement.decisionOID = decisionOID
 	if decisionOID != choreographyBrokerAbsentState {
-		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-			Int(ChoreographyAttemptLogField, p.Attempt).Str(ChoreographyWorkerLogField, p.Node).
-			Str(choreographyResultDecisionLogField, decisionOID).Msg(choreographyResultSettledMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyResultSettledMessage,
+				logger.Str(ChoreographyRunLogField, p.Run),
+				logger.Str(ChoreographyTaskLogField, p.Task),
+				logger.Int(ChoreographyAttemptLogField, p.Attempt),
+				logger.Str(ChoreographyWorkerLogField, p.Node),
+				logger.Str(choreographyResultDecisionLogField, decisionOID))
+		}
 	}
 	return receipt, settlement, nil
 }

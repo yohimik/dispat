@@ -24,6 +24,7 @@ import (
 	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -1061,8 +1062,12 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	receipt, err := b.persist.PersistClaim(ctx, p)
 	if errors.Is(err, errChoreographyClaimBindingMoved) {
-		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-			Str(ChoreographyWorkerLogField, p.Node).Msg(choreographyClaimBindingMovedMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyClaimBindingMovedMessage,
+				logger.Str(ChoreographyRunLogField, p.Run),
+				logger.Str(ChoreographyTaskLogField, p.Task),
+				logger.Str(ChoreographyWorkerLogField, p.Node))
+		}
 		return b.refuseClaimLocked(ctx, p, ChoreographyRefusalStale)
 	}
 	if err != nil {
@@ -1869,16 +1874,26 @@ func (b *FirstNodeBroker) ReadEvents(ctx context.Context, cursor ChoreographyEve
 // error is returned to the caller instead, which reports it.
 func (b *FirstNodeBroker) logClaimDecision(p ChoreographyClaimProposal, receipt ChoreographyReceipt) {
 	if receipt.Accepted {
-		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-			Int(ChoreographyAttemptLogField, p.Attempt).Str(ChoreographyWorkerLogField, p.Node).
-			Str(ChoreographyPickupLogField, p.PickupID).Str(ChoreographyProposalLogField, p.ProposalID).
-			Msg(choreographyClaimAcceptedMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyClaimAcceptedMessage,
+				logger.Str(ChoreographyRunLogField, p.Run),
+				logger.Str(ChoreographyTaskLogField, p.Task),
+				logger.Int(ChoreographyAttemptLogField, p.Attempt),
+				logger.Str(ChoreographyWorkerLogField, p.Node),
+				logger.Str(ChoreographyPickupLogField, p.PickupID),
+				logger.Str(ChoreographyProposalLogField, p.ProposalID))
+		}
 		return
 	}
 	if receipt.Refused {
-		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-			Int(ChoreographyAttemptLogField, p.Attempt).Str(ChoreographyWorkerLogField, p.Node).
-			Str(ChoreographyReasonLogField, receipt.RefusalReason).Str(ChoreographyProposalLogField, p.ProposalID).
-			Msg(choreographyClaimRefusedMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyClaimRefusedMessage,
+				logger.Str(ChoreographyRunLogField, p.Run),
+				logger.Str(ChoreographyTaskLogField, p.Task),
+				logger.Int(ChoreographyAttemptLogField, p.Attempt),
+				logger.Str(ChoreographyWorkerLogField, p.Node),
+				logger.Str(ChoreographyReasonLogField, receipt.RefusalReason),
+				logger.Str(ChoreographyProposalLogField, p.ProposalID))
+		}
 	}
 }

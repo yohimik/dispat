@@ -28,6 +28,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -111,7 +112,10 @@ func (c *Checkout) Materialize(ctx context.Context, repositories []AssignmentRep
 		plumbing := gitx.NewPlumbing(c.git)
 		c.prune.run(ctx, plumbing, c.owned)
 		if err := plumbing.Err(); err != nil {
-			c.log.Debug().Err(err).Msg(checkoutPruneFailedMessage)
+			if outputLog := executionLogger(c.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(checkoutPruneFailedMessage,
+					logger.Err(err))
+			}
 		}
 	}
 	for _, repository := range repositories {
@@ -125,8 +129,12 @@ func (c *Checkout) Materialize(ctx context.Context, repositories []AssignmentRep
 			return fmt.Errorf("execution: materializing %s at %s: %w", repository.Name, repository.Snapshot, err)
 		}
 		c.added = append([]string{dir}, c.added...)
-		c.log.Debug().Str("repository", repository.Name).Str("commit", repository.Snapshot).
-			Str("path", repository.Path).Msg("worktree added")
+		if outputLog := executionLogger(c.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug("worktree added",
+				logger.Str("repository", repository.Name),
+				logger.Str("commit", repository.Snapshot),
+				logger.Str("path", repository.Path))
+		}
 	}
 	return nil
 }
@@ -168,8 +176,12 @@ func (c *Checkout) Remove(ctx context.Context) error {
 		plumbing.WorktreeRemove(ctx, dir)
 	}
 	if err := plumbing.Err(); err != nil {
-		c.log.Warn().Err(err).Str("code", CodeTransportRetained).
-			Str("category", CategoryTransportCleanup).Msg(checkoutNotRemovedMessage)
+		if outputLog := executionLogger(c.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(checkoutNotRemovedMessage,
+				logger.Err(err),
+				logger.Str("code", CodeTransportRetained),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 		return err
 	}
 	if c.prune == nil {
@@ -178,11 +190,18 @@ func (c *Checkout) Remove(ctx context.Context) error {
 		c.prune.run(ctx, plumbing, c.owned)
 	}
 	if err := plumbing.Err(); err != nil {
-		c.log.Warn().Err(err).Str("code", CodeTransportRetained).
-			Str("category", CategoryTransportCleanup).Msg(checkoutRecordsNotPrunedMessage)
+		if outputLog := executionLogger(c.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(checkoutRecordsNotPrunedMessage,
+				logger.Err(err),
+				logger.Str("code", CodeTransportRetained),
+				logger.Str("category", CategoryTransportCleanup))
+		}
 		return err
 	}
-	c.log.Debug().Int("worktrees", len(c.added)).Msg("worktrees removed")
+	if outputLog := executionLogger(c.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug("worktrees removed",
+			logger.Int("worktrees", len(c.added)))
+	}
 	return nil
 }
 
@@ -199,7 +218,10 @@ func (c *Checkout) Remove(ctx context.Context) error {
 func (c *Checkout) CountStrayWrites(ctx context.Context, path string, declared []string) int {
 	changed, err := (&gitx.LocalGitx{Dir: c.Dir(path), Log: c.log}).CountChangedPaths(ctx, declared)
 	if err != nil {
-		c.log.Warn().Err(err).Msg("the task checkout could not be inspected for stray writes")
+		if outputLog := executionLogger(c.log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn("the task checkout could not be inspected for stray writes",
+				logger.Err(err))
+		}
 		return 0
 	}
 	return changed

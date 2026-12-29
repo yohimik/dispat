@@ -21,6 +21,7 @@ import (
 
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -214,11 +215,18 @@ func (m *sweepMerge) stageBatch(ctx context.Context, sets []*sweepSet) []stagedS
 		for _, set := range staged {
 			removeSweepStaging(set.request)
 		}
-		c.Log.Debug().Err(err).Int(sweepBatchSetsLogField, len(sets)).Msg(sweepBatchLeftToSetsMessage)
+		if outputLog := executionLogger(c.Log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(sweepBatchLeftToSetsMessage,
+				logger.Err(err),
+				logger.Int(sweepBatchSetsLogField, len(sets)))
+		}
 		return nil
 	}
-	c.Log.Trace().Int(sweepBatchSetsLogField, len(sets)).
-		Dur(sweepTookLogField, time.Since(started)).Msg(sweepBatchStagedMessage)
+	if outputLog := executionLogger(c.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(sweepBatchStagedMessage,
+			logger.Int(sweepBatchSetsLogField, len(sets)),
+			logger.Duration(sweepTookLogField, time.Since(started)))
+	}
 	return staged
 }
 
@@ -299,14 +307,21 @@ func readSweepObjects(request InstallRequest, reader *gitx.ObjectReader) ([]stri
 	}); err != nil {
 		return nil, fmt.Errorf(sweepStagingTreeErrorFormat, tree, err)
 	}
-	request.Log.Trace().Str(sweepTreeLogField, tree).
-		Dur(sweepTookLogField, time.Since(started)).Msg(sweepTreeReadMessage)
+	if outputLog := executionLogger(request.Log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(sweepTreeReadMessage,
+			logger.Str(sweepTreeLogField, tree),
+			logger.Duration(sweepTookLogField, time.Since(started)))
+	}
 	return alignOutputObjects(request.Manifest, named), nil
 }
 
 func removeSweepStaging(request InstallRequest) {
 	if err := os.RemoveAll(request.Staging); err != nil {
-		request.Log.Warn().Err(err).Str(sweepStagingCodeLogField, CodeTransportRetained).
-			Str(sweepStagingCategoryLogField, CategoryTransportCleanup).Msg(sweepStagingRetainedMessage)
+		if outputLog := executionLogger(request.Log, logger.LevelWarn); outputLog.IsEnabled(logger.LevelWarn) {
+			outputLog.Warn(sweepStagingRetainedMessage,
+				logger.Err(err),
+				logger.Str(sweepStagingCodeLogField, CodeTransportRetained),
+				logger.Str(sweepStagingCategoryLogField, CategoryTransportCleanup))
+		}
 	}
 }

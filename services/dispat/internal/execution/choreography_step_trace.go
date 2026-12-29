@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // Each step of a node's ready-frame preparation and of the first node's claim
@@ -59,6 +60,11 @@ func (t ChoreographyStepTrace) Finish(step string, started time.Time) {
 	if t.message == choreographyStepTraceUnnamedTaskMessage {
 		return
 	}
-	t.log.Trace().Str(ChoreographyRunLogField, t.run).Str(ChoreographyTaskLogField, t.task).
-		Str(ChoreographyStepLogField, step).Dur(ChoreographyTookLogField, time.Since(started)).Msg(t.message)
+	if outputLog := executionLogger(t.log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+		outputLog.Trace(t.message,
+			logger.Str(ChoreographyRunLogField, t.run),
+			logger.Str(ChoreographyTaskLogField, t.task),
+			logger.Str(ChoreographyStepLogField, step),
+			logger.Duration(ChoreographyTookLogField, time.Since(started)))
+	}
 }

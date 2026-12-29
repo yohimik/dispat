@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const choreographyLedgerTransactionEmptyError = "execution: ledger transaction names no event"
@@ -293,17 +294,21 @@ func (g *GitChoreographyPersist) logLedgerTransaction(pending *choreographyAtomi
 	}
 	log := g.opts.Mailbox.log
 	for i, mutation := range pending.mutations {
-		log.Trace().Str(ChoreographyRunLogField, g.opts.Binding.Run).
-			Str(ChoreographyTaskLogField, mutation.Event.Task).
-			Str(choreographyLedgerTransactionKindLogField, string(mutation.Event.Kind)).
-			Uint64(choreographyLedgerTransactionSequenceLogField, mutation.Event.Sequence).
-			Str(choreographyLedgerTransactionLedgerLogField, pending.newLedgers[i]).
-			Msg(choreographyLedgerTransactionEventMessage)
+		if outputLog := executionLogger(log, logger.LevelTrace); outputLog.IsEnabled(logger.LevelTrace) {
+			outputLog.Trace(choreographyLedgerTransactionEventMessage,
+				logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+				logger.Str(ChoreographyTaskLogField, mutation.Event.Task),
+				logger.Str(choreographyLedgerTransactionKindLogField, string(mutation.Event.Kind)),
+				logger.Uint64(choreographyLedgerTransactionSequenceLogField, mutation.Event.Sequence),
+				logger.Str(choreographyLedgerTransactionLedgerLogField, pending.newLedgers[i]))
+		}
 	}
-	log.Debug().Str(ChoreographyRunLogField, g.opts.Binding.Run).
-		Int(choreographyLedgerTransactionEventsLogField, len(pending.mutations)).
-		Str(choreographyLedgerTransactionLedgerLogField, pending.newLedger()).
-		Msg(choreographyLedgerTransactionWrittenMessage)
+	if outputLog := executionLogger(log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographyLedgerTransactionWrittenMessage,
+			logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+			logger.Int(choreographyLedgerTransactionEventsLogField, len(pending.mutations)),
+			logger.Str(choreographyLedgerTransactionLedgerLogField, pending.newLedger()))
+	}
 }
 
 // choreographyLedgerTransactionState is the ledger state an event of a
@@ -554,9 +559,13 @@ func (g *GitChoreographyPersist) logSettlementReadback(pending *choreographyAtom
 		return
 	}
 	event := pending.mutations[choreographyLedgerFirstItemIndex].Event
-	g.opts.Mailbox.log.Info().Str(ChoreographyRunLogField, g.opts.Binding.Run).
-		Str(ChoreographyTaskLogField, event.Task).Str(choreographySettlementKindLogField, string(event.Kind)).
-		Str(choreographySettlementReadbackLogField, readback).Msg(choreographySettlementReadbackMessage)
+	if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
+		outputLog.Info(choreographySettlementReadbackMessage,
+			logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+			logger.Str(ChoreographyTaskLogField, event.Task),
+			logger.Str(choreographySettlementKindLogField, string(event.Kind)),
+			logger.Str(choreographySettlementReadbackLogField, readback))
+	}
 }
 
 func (g *GitChoreographyPersist) unresolvedSettlementReadback(err error) error {

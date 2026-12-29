@@ -15,6 +15,7 @@ import (
 	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -307,17 +308,27 @@ func (b *FirstNodeBroker) stopOnUnwrittenClaimDecisionLocked(ctx context.Context
 		b.refusedDecisions.forget(p.Node, p.ProposalID)
 	}
 	if verdict != claimDecisionUnwritten {
-		b.log.Debug().Err(errors.Join(writeErr, lookupErr)).Str(ChoreographyTaskLogField, p.Task).
-			Str(ChoreographyWorkerLogField, p.Node).Msg(unjudgedClaimDecisionLogMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(unjudgedClaimDecisionLogMessage,
+				logger.Err(errors.Join(writeErr, lookupErr)),
+				logger.Str(ChoreographyTaskLogField, p.Task),
+				logger.Str(ChoreographyWorkerLogField, p.Node))
+		}
 		return writeErr
 	}
 	store, object := describeObjectStoreRefusal(writeErr)
 	b.fault = &unstoredClaimDecisionError{task: p.Task, node: p.Node, cause: writeErr,
 		store: store, object: object, refusedFor: refusal.refusedFor}
 	b.wakeBudgetWaiters()
-	b.log.Error().Err(writeErr).Str(ChoreographyTaskLogField, p.Task).Str(ChoreographyWorkerLogField, p.Node).
-		Str(claimDecisionStoreLogField, store).Str(claimDecisionObjectLogField, object).
-		Dur(claimDecisionRefusedLogField, refusal.refusedFor).Msg(unstoredClaimDecisionLogMessage)
+	if outputLog := executionLogger(b.log, logger.LevelError); outputLog.IsEnabled(logger.LevelError) {
+		outputLog.Error(unstoredClaimDecisionLogMessage,
+			logger.Err(writeErr),
+			logger.Str(ChoreographyTaskLogField, p.Task),
+			logger.Str(ChoreographyWorkerLogField, p.Node),
+			logger.Str(claimDecisionStoreLogField, store),
+			logger.Str(claimDecisionObjectLogField, object),
+			logger.Duration(claimDecisionRefusedLogField, refusal.refusedFor))
+	}
 	return b.fault
 }
 
@@ -326,16 +337,17 @@ func (b *FirstNodeBroker) stopOnUnwrittenClaimDecisionLocked(ctx context.Context
 // noted at debug.
 func (b *FirstNodeBroker) noteClaimDecisionRefusalLocked(p ChoreographyClaimProposal, refusal error) claimRefusal {
 	noted := b.refusedDecisions.noteRefusal(p.Node, p.ProposalID)
-	store, object := describeObjectStoreRefusal(refusal)
-	event := b.log.Debug()
-	message := repeatedClaimDecisionLogMessage
+	level, message := logger.LevelDebug, repeatedClaimDecisionLogMessage
 	if noted.isFirst {
-		event, message = b.log.Warn(), refusedClaimDecisionLogMessage
+		level, message = logger.LevelWarn, refusedClaimDecisionLogMessage
 	}
-	event.Err(refusal).Str(ChoreographyTaskLogField, p.Task).Str(ChoreographyWorkerLogField, p.Node).
-		Str(claimDecisionStoreLogField, store).Str(claimDecisionObjectLogField, object).
-		Dur(claimDecisionRefusedLogField, noted.refusedFor).Dur(claimDecisionSpanLogField, b.refusedDecisions.span).
-		Msg(message)
+	if outputLog := executionLogger(b.log, level); outputLog.IsEnabled(level) {
+		store, object := describeObjectStoreRefusal(refusal)
+		outputLog.Log(level, message,
+			logger.Err(refusal), logger.Str(ChoreographyTaskLogField, p.Task), logger.Str(ChoreographyWorkerLogField, p.Node),
+			logger.Str(claimDecisionStoreLogField, store), logger.Str(claimDecisionObjectLogField, object),
+			logger.Duration(claimDecisionRefusedLogField, noted.refusedFor), logger.Duration(claimDecisionSpanLogField, b.refusedDecisions.span))
+	}
 	return noted
 }
 

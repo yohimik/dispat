@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -63,8 +64,12 @@ func (g *GitChoreographyPersist) PersistTaskPackageSettlementTransaction(ctx con
 		}
 		prepared, isWritten, prepareErr := g.prepareFrameReadyMutation(ctx, request)
 		if prepareErr != nil || isWritten {
-			g.opts.Mailbox.log.Debug().Err(prepareErr).Str(ChoreographyRunLogField, g.opts.Binding.Run).
-				Str(ChoreographyTaskLogField, request.TaskID).Msg(choreographySettlementPreparationSkippedMessage)
+			if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(choreographySettlementPreparationSkippedMessage,
+					logger.Err(prepareErr),
+					logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+					logger.Str(ChoreographyTaskLogField, request.TaskID))
+			}
 			continue
 		}
 		mutations = append(mutations, prepared)
@@ -117,8 +122,12 @@ func (g *GitChoreographyPersist) prepareContinuationMutation(ctx context.Context
 	}
 	mutation, receipt, err := g.prepareClaimMutation(ctx, *proposal)
 	if err != nil {
-		g.opts.Mailbox.log.Debug().Err(err).Str(ChoreographyRunLogField, g.opts.Binding.Run).
-			Str(ChoreographyTaskLogField, proposal.Task).Msg(choreographyContinuationRefusedMessage)
+		if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographyContinuationRefusedMessage,
+				logger.Err(err),
+				logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+				logger.Str(ChoreographyTaskLogField, proposal.Task))
+		}
 		return choreographyLedgerMutation{}, refuseChoreographyContinuation(proposal, ChoreographyRefusalNotReady), false
 	}
 	mutation.IsContinuation = true
@@ -187,8 +196,12 @@ func (g *GitChoreographyPersist) fallBackFromSettlementTransaction(ctx context.C
 	if !errors.Is(err, errChoreographyAtomicRefused) {
 		return ChoreographyReceipt{}, err
 	}
-	g.opts.Mailbox.log.Debug().Err(err).Str(ChoreographyRunLogField, g.opts.Binding.Run).
-		Str(ChoreographyTaskLogField, settlement.TaskID).Msg(choreographySettlementFallbackMessage)
+	if outputLog := executionLogger(g.opts.Mailbox.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+		outputLog.Debug(choreographySettlementFallbackMessage,
+			logger.Err(err),
+			logger.Str(ChoreographyRunLogField, g.opts.Binding.Run),
+			logger.Str(ChoreographyTaskLogField, settlement.TaskID))
+	}
 	return refuseChoreographyContinuation(proposal, ChoreographyRefusalNotReady),
 		g.persistSingleTaskPackageSettlement(ctx, settlement, mutation)
 }
@@ -273,8 +286,10 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 		return none
 	}
 	if !b.nativeInputLane.TryRLock() {
-		b.log.Debug().Str(choreographyPreparationLogTaskField, settlement.TaskID).
-			Msg(choreographySettlementNativeWriteMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographySettlementNativeWriteMessage,
+				logger.Str(choreographyPreparationLogTaskField, settlement.TaskID))
+		}
 		return none
 	}
 	captureCtx := withChoreographyPendingSettlement(ctx, pending)
@@ -283,15 +298,20 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 	for _, request := range requests {
 		resolved, err := b.resolveBindings(captureCtx, request.TaskID, b.firstNode)
 		if err != nil || resolved.PreparedInputOID == choreographyBrokerAbsentState {
-			b.log.Debug().Err(err).Str(choreographyPreparationLogTaskField, request.TaskID).
-				Msg(choreographySettlementPreparationSkippedMessage)
+			if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+				outputLog.Debug(choreographySettlementPreparationSkippedMessage,
+					logger.Err(err),
+					logger.Str(choreographyPreparationLogTaskField, request.TaskID))
+			}
 			continue
 		}
 		request.PreparedInputOID = resolved.PreparedInputOID
 		prepared = append(prepared, request)
 		resolutions[request.TaskID] = resolved
-		b.log.Debug().Str(choreographyPreparationLogTaskField, request.TaskID).
-			Msg(choreographySettlementPreparedMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographySettlementPreparedMessage,
+				logger.Str(choreographyPreparationLogTaskField, request.TaskID))
+		}
 	}
 	result := choreographySettlementPreparations{requests: prepared, release: b.nativeInputLane.RUnlock}
 	if entry != nil {
@@ -313,8 +333,10 @@ func (b *FirstNodeBroker) captureSettlementContinuation(ctx context.Context,
 	entry *choreographyPendingContinuation,
 	resolutions map[string]ChoreographyTaskBindings) *choreographyContinuationCapture {
 	if resolved, isPrepared := resolutions[entry.proposal.Task]; isPrepared {
-		b.log.Debug().Str(choreographyPreparationLogTaskField, entry.proposal.Task).
-			Msg(choreographySettlementContinuationReusedMessage)
+		if outputLog := executionLogger(b.log, logger.LevelDebug); outputLog.IsEnabled(logger.LevelDebug) {
+			outputLog.Debug(choreographySettlementContinuationReusedMessage,
+				logger.Str(choreographyPreparationLogTaskField, entry.proposal.Task))
+		}
 		return &choreographyContinuationCapture{entry: entry, resolved: resolved}
 	}
 	resolved, err := b.resolveBindings(ctx, entry.proposal.Task, entry.proposal.Node)
