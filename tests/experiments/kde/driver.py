@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Qualify and measure the three KDE arms on the approved Linux host."""
+
+import argparse
+import fcntl
+import os
+import platform
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+
+from arms import Arms, CONTROLS
+from host import Monitor, command, digest, evidence, now, placement, read_json, require, utc, write_json
+from validate import validate_arm
+
+ROWS = {"small": ("libkdegames", "kmines", "kfourinline"),
+        "large": ("ktexteditor", "kate", "kdevelop")}
+ARMS = ("kde-serial", "kde-parallel", "dispat-fleet")
+CLEAN_REPETITIONS = 5
+ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+
+
+class Campaign:
+    def __init__(self, options):
+        self.options = options
+        self.projects = ROWS[options.row]
+        self.directory = options.root / "runs" / options.row / options.campaign
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.slots, self.topology = placement(command("lscpu", "--physical", "-p=CPU,CORE,SOCKET,ONLINE"),
+                                              os.sched_getaffinity(0))
+        image_platform = command("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", options.image)
+        require(image_platform == "linux/amd64", "the frozen image is not linux/amd64")
+        public_lock = read_json(options.public_inputs)
+        require(public_lock["schema"] == "dispat-kde-input-lock/v1", "public inputs are not a frozen KDE lock")
+        image_hash = public_lock["image"]["manifest"]["sha256"]
+        require(options.image.endswith(f"@sha256:{image_hash}"), "image does not match the input lock")
+        dispat = public_lock["harness"]["dispat"]
+        require(digest(options.dispat) == dispat["sha256"], "dispat binary does not match the input lock")
+        self.identity = {
+            "inputsSha256": digest(options.public_inputs),
+            "harnessCommit": command("git", "-C", str(options.checkout), "rev-parse", "HEAD"),
+            "dispatCommit": dispat["commit"],
+        }
+        require(self.identity["harnessCommit"] == public_lock["harness"]["commit"],
+                "checkout does not match the frozen harness commit")
+        require(not command("git", "-C", str(options.checkout), "status", "--porcelain", "--", "tests/experiments/kde"),
+                "the benchmark harness has uncommitted changes")
+        docker_root = Path(command("docker", "info", "--format", "{{.DockerRootDir}}"))
+        self.disk_mounts = list({options.root.stat().st_dev: options.root, docker_root.stat().st_dev: docker_root}.values())
+        self.arms = Arms(options, self.slots, self.projects)
+        os.sched_setaffinity(0, set(self.slots[-1]))
+
+    def attempt(self, kind, arm, cache, repetition, seed=None, primer=False):
+        identifier = f"{kind}-{arm}-{cache}-{repetition}-{uuid.uuid4().hex[:10]}"
+        directory = self.directory / "attempts" / identifier
+        output = directory / "arm"
+        directory.mkdir(parents=True)
+        monitor = Monitor(directory / "gate-activity.jsonl", identifier, self.disk_mounts)
+        failure = None
+        completed = None
+        started_at, started = utc(), now()
+        try:
+            with monitor:
+                if arm == "dispat-fleet":
+                    record = self.arms.fleet(output, identifier, cache, seed)
+                else:
+                    output.mkdir()
+                    record = self.arms.baseline(output, identifier, arm, cache, seed)
+            ended, ended_at = now(), utc()
+            if monitor.invalid:
+                raise RuntimeError("; ".join(dict.fromkeys(monitor.invalid)))
+            reported_topology = record.get("cpuTopology")
+            if reported_topology is not None:
+                require(all(self.topology.get(str(cpu)) == reported_topology.get(str(cpu))
+                            for job in record["jobs"].values() for cpu in job["cpus"]),
+                        "fleet topology differs from the host observation")
+            record["cpuTopology"] = self.topology
+            completed = validate_arm(record, output, self.projects, self.slots,
+                                     (identifier, self.options.row, arm, cache), started, ended, primer)
+            write_json(output / "arm.json", record)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+            ended, ended_at = now(), utc()
+            failure = str(error)
+            (directory / "failure.txt").write_text(failure + "\n")
+        observed_disk = None if monitor.peak is None else monitor.peak - monitor.baseline
+        sample = {
+            "schema": "dispat-kde-sample/v1", **self.identity, "id": identifier, "row": self.options.row,
+            "arm": arm, "cache": cache, "repetition": repetition, "startedAt": started_at, "endedAt": ended_at,
+            "startedNs": started, "endedNs": ended, "buildsCompletedNs": completed,
+            "exitStatus": int(failure is not None), "peakDiskBytes": observed_disk,
+            "gateActivityPath": "gate-activity.jsonl", "armPath": "arm/arm.json" if failure is None else None,
+        }
+        write_json(directory / "sample.json", sample)
+        reference = {key: sample[key] for key in ("id", "arm", "cache", "repetition", "exitStatus")}
+        reference["samplePath"] = str((directory / "sample.json").relative_to(self.directory))
+        print(f"{identifier}: {('passed' if failure is None else failure)}; envelope {(ended-started)/1e9:.3f}s", flush=True)
+        return reference, directory
+
+    def qualification_controls(self, serial_arm):
+        started_at, started = utc(), now()
+        run_id = f"qualification-controls-{uuid.uuid4().hex[:10]}"
+        control_directory = self.directory / run_id
+        control_directory.mkdir()
+        monitor = Monitor(control_directory / "gate-activity.jsonl", run_id, self.disk_mounts)
+        with monitor:
+            outcomes = self.arms.controls(control_directory, serial_arm, run_id)
+        require(not monitor.invalid, "qualification controls overlapped unrelated host activity")
+        result = {
+            "row": self.options.row, **self.identity, "startedNs": started, "endedNs": now(),
+            "startedAt": started_at, "endedAt": utc(), "archiveIntegrity": "passed", "cacheIsolation": "passed",
+            "controls": outcomes, "gateActivityPath": f"{run_id}/gate-activity.jsonl",
+        }
+        write_json(self.directory / "qualification-controls.json", result)
+
+    def qualify(self):
+        require(not (self.directory / "collection.json").exists(), "cannot replace a measured campaign's qualification")
+        started_at, started = utc(), now()
+        refs = []
+        for arm in ARMS:
+            reference, directory = self.attempt("qualification", arm, "clean", 1)
+            refs.append(reference)
+            require(reference["exitStatus"] == 0, "arm qualification failed")
+            if arm == "kde-serial":
+                self.qualification_controls(directory / "arm")
+        ended = now()
+        write_json(self.directory / "qualification.json", {
+            "schema": "dispat-kde-qualification/v1", **self.identity, "row": self.options.row,
+            "startedNs": started, "endedNs": ended, "startedAt": started_at, "endedAt": utc(),
+            "archiveIntegrity": "passed", "cacheIsolation": "passed",
+            "consumerWitnessControls": {phase: "rejected" for phase in CONTROLS},
+            "controlsPath": "qualification-controls.json", "samples": [ref["samplePath"] for ref in refs],
+        })
+        print(f"Qualification took {(ended-started)/60e9:.3f} minutes", flush=True)
+
+    def measure(self):
+        qualification = read_json(self.directory / "qualification.json")
+        require(all(qualification[key] == value for key, value in self.identity.items()), "qualification inputs changed")
+        require(qualification["row"] == self.options.row and
+                qualification["consumerWitnessControls"] == {phase: "rejected" for phase in CONTROLS},
+                "incomplete row qualification")
+        path = self.directory / "collection.json"
+        fixed = {"schema": "dispat-kde-collection/v1", "row": self.options.row,
+                 "campaign": self.options.campaign, **self.identity, "qualificationPath": "qualification.json"}
+        collection = read_json(path) if path.exists() else {**fixed, "attempts": []}
+        require(all(collection[key] == value for key, value in fixed.items()), "collection inputs changed")
+        accepted = set()
+        for attempt in collection["attempts"]:
+            sample = read_json(evidence(self.directory, attempt["samplePath"]))
+            require(all(sample[key] == attempt[key] for key in ("id", "arm", "cache", "repetition", "exitStatus"))
+                    and all(sample[key] == val for key, val in self.identity.items()), "attempt index changed")
+            if attempt["exitStatus"] == 0:
+                key = (attempt["arm"], attempt["cache"], attempt["repetition"])
+                require(key not in accepted, "duplicate accepted measurement")
+                accepted.add(key)
+        for repetition in range(1, CLEAN_REPETITIONS + 1):
+            start = (repetition - 1) % len(ARMS)
+            for arm in ARMS[start:] + ARMS[:start]:
+                self.collect(collection, path, accepted, arm, "clean", repetition)
+        seed = self.directory / "warm-seed"
+        if not seed.exists():
+            reference, directory = self.attempt("primer", "kde-serial", "warm", 1, primer=True)
+            require(reference["exitStatus"] == 0, "warm cache primer failed")
+            temporary = seed.with_name(f".warm-seed-{uuid.uuid4().hex}")
+            temporary.mkdir()
+            for project in self.projects:
+                shutil.copytree(directory / "arm" / "jobs" / project / "ccache", temporary / project)
+            write_json(temporary / "primer.json", reference)
+            temporary.rename(seed)
+        for arm in ARMS:
+            self.collect(collection, path, accepted, arm, "warm", 1, seed)
+
+    def collect(self, collection, path, accepted, arm, cache, repetition, seed=None):
+        if (arm, cache, repetition) in accepted:
+            return
+        reference, _ = self.attempt("sample", arm, cache, repetition, seed)
+        collection["attempts"].append(reference)
+        write_json(path, collection)
+        require(reference["exitStatus"] == 0, "measurement refused; inspect the preserved attempt before retrying")
+        accepted.add((arm, cache, repetition))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=("qualify", "measure"))
+    parser.add_argument("--row", choices=ROWS, required=True)
+    parser.add_argument("--campaign", required=True)
+    for name in ("root", "checkout", "dispat", "public-inputs"):
+        parser.add_argument(f"--{name}", type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--image", required=True)
+    options = parser.parse_args()
+    require(platform.system() == "Linux" and platform.machine() == "x86_64", "measure on the approved linux/amd64 host")
+    require(ID_PATTERN.fullmatch(options.campaign), "invalid campaign identifier")
+    root_stat = options.root.stat()
+    require(root_stat.st_uid == os.getuid() and stat.S_IMODE(root_stat.st_mode) == 0o700,
+            "the host operator must own the private 0700 campaign root")
+    os.umask(0o077)
+    # This lock coordinates K2 commands only. The lead owns the gate schedule.
+    with (options.root / "measurement.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        campaign = Campaign(options)
+        getattr(campaign, options.phase)()
+
+
+def interrupted(*_):
+    raise KeyboardInterrupt
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        raise SystemExit(str(error)) from error
