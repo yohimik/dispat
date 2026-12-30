@@ -34,7 +34,8 @@ fixture() {
   dir=$1
   version=$2
   mkdir -p "$dir"
-  cp "$here/verify.sh" "$here/LICENSE" "$here/dispat.yaml" "$here/VCS-PROTOCOL.md" "$here/ROLLBACK.md" "$here/DESIGN-HISTORY.md" "$here/EXPERIMENT-MEASUREMENTS.md" "$dir/"
+  cp "$here/verify.sh" "$here/LICENSE" "$here/dispat.yaml" "$here/VCS-PROTOCOL.md" "$here/ROLLBACK.md" "$here/DESIGN-HISTORY.md" "$here/EXPERIMENT-MEASUREMENTS.md" \
+    "$here/MATH.md" "$here/FINDINGS.md" "$here/THEORIES.md" "$here/RELATED-WORK.md" "$dir/"
   printf '%s\n' "$version" > "$dir/VERSION"
   cat > "$dir/SPEC.md" <<EOF
 **Version:** $version **Status:** Normative
@@ -52,6 +53,7 @@ repository-qualified revision identity
 [Design history](./DESIGN-HISTORY.md)
 
 [Experiment measurements](./EXPERIMENT-MEASUREMENTS.md)
+[Mathematics](./MATH.md), [findings](./FINDINGS.md), [theories](./THEORIES.md) and [related work](./RELATED-WORK.md)
 EOF
 }
 
@@ -153,7 +155,7 @@ repository "$minor" 3.0.2
 
 # Bad source declarations and symlinks must fail before replacement. A fully
 # consistent but stale version must also fail the build rather than be tagged.
-for problem in malformed symlink stale missing-protocol symlink-protocol; do
+for problem in malformed symlink stale missing-protocol symlink-protocol missing-math symlink-findings unlinked-theories; do
   repo=$tmp/$problem
   repository "$repo"
   case "$problem" in
@@ -168,6 +170,16 @@ for problem in malformed symlink stale missing-protocol symlink-protocol; do
       ;;
     stale) fixture "$repo/specs/ccme-spec" 9.0.0 ;;
     missing-protocol) rm "$repo/specs/ccme-spec/ROLLBACK.md" ;;
+    missing-math) rm "$repo/specs/ccme-spec/MATH.md" ;;
+    symlink-findings)
+      mv "$repo/specs/ccme-spec/FINDINGS.md" "$repo/findings.md"
+      ln -s ../../findings.md "$repo/specs/ccme-spec/FINDINGS.md"
+      ;;
+    unlinked-theories)
+      sed 's/\[theories\](\.\/THEORIES\.md)/theories/' \
+        "$repo/specs/ccme-spec/SPEC.md" > "$repo/specs/ccme-spec/SPEC.new"
+      mv "$repo/specs/ccme-spec/SPEC.new" "$repo/specs/ccme-spec/SPEC.md"
+      ;;
     symlink-protocol)
       mv "$repo/specs/ccme-spec/VCS-PROTOCOL.md" "$repo/protocol.md"
       ln -s ../../protocol.md "$repo/specs/ccme-spec/VCS-PROTOCOL.md"
@@ -185,6 +197,14 @@ for problem in malformed symlink stale missing-protocol symlink-protocol; do
     test -z "$(git tag -l 'specs/ccme-spec/*')"
     test "$before" = "$(cksum specs/ccme-spec/VERSION specs/ccme-spec/SPEC.md)"
   )
+  case "$problem" in
+    symlink | missing-protocol | symlink-protocol | missing-math | symlink-findings)
+      if ! grep -Fq 'refusing to verify' "$tmp/$problem.log"; then
+        echo "$problem specification failed for another reason" >&2
+        exit 1
+      fi
+      ;;
+  esac
 done
 
 for version in '1.0.0+build.01' '1.0.0+meta-01'; do

@@ -5,9 +5,9 @@ readiness scan, list scheduling, causal order, sagas, partial evaluation and dat
 for the interpretation and compilation trade-off, and a map from the clauses of the dispat theorem and the owner-lane
 inapproximability theorem to known results, with verified references. Its first two sections were moved from SPEC.md
 §13.11 unchanged apart from cross-references between the documents; the map was added after the move. The program specification is [SPEC.md](./SPEC.md), the proofs it relies on are
-in [PROOFS.md](./PROOFS.md), further mathematical results in [FINDINGS.md](./FINDINGS.md), and related theory models
+in [MATH.md](./MATH.md), further mathematical results in [FINDINGS.md](./FINDINGS.md), and related theory models
 in [THEORIES.md](./THEORIES.md). A section sign (§) refers to a section of [SPEC.md](./SPEC.md). Clauses 1 to 5 are
-the clauses of *The dispat theorem (bounds for a fixed task graph)* in [PROOFS.md](./PROOFS.md). This document is
+the clauses of *The dispat theorem (bounds for a fixed task graph)* in [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph). This document is
 informative and adds no conformance requirement (§17.1).
 
 ## Contents
@@ -21,12 +21,12 @@ informative and adds no conformance requirement (§17.1).
 **Connections to earlier computer science.** The readiness scan is the adjacency-list form of
 [Kahn's topological elimination](https://doi.org/10.1145/368996.369025) (1962), and clause 2 is the
 [Graham list-scheduling bound](https://doi.org/10.1002/j.1538-7305.1966.tb01709.x) (1966) with its
-idle-time proof stated in [PROOFS.md](./PROOFS.md). [Lamport's happened-before relation](https://doi.org/10.1145/359545.359563)
+idle-time proof stated in [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph). [Lamport's happened-before relation](https://doi.org/10.1145/359545.359563)
 (1978) explains why distributed acceptance and result events need a verifiable causal order rather than a
 wall-clock guess; §28 uses one signed authority chain for that purpose, not Lamport clocks as its protocol.
 [Simons, Lundelius Welch and Lynch's clock-synchronization overview](https://groups.csail.mit.edu/tds/papers/Lynch/lncs90-asilomar.pdf)
 distinguishes asynchronous and partially synchronous timing models. The clock and observer-history argument
-of [THEORIES.md](./THEORIES.md) and [PROOFS.md](./PROOFS.md) makes its own message-delay and authority assumptions explicit; it does not claim clock
+of [THEORIES.md](./THEORIES.md) and [MATH.md](./MATH.md) makes its own message-delay and authority assumptions explicit; it does not claim clock
 synchronization is impossible under every model.
 [Garcia-Molina and Salem's sagas](https://doi.org/10.1145/38713.38742) (1987) allow interleaved long-lived
 transactions and compensating actions. CCME's irreversible publication uses forward recovery with verified
@@ -97,18 +97,18 @@ the reference was verified but its content was not read for this table.
 
 | Dispat statement | Where | Established result it is or follows from | Novelty |
 |---|---|---|---|
-| `T >= max(Lk, Wk/s)` | clause 1 | Work and span lower bounds for precedence-constrained scheduling on `s` identical processors; see Graham (1966, 1969) and Brent (1974), bibliography only. The bound and its proof are as [PROOFS.md](./PROOFS.md) states them. | none |
+| `T >= max(Lk, Wk/s)` | clause 1 | Work and span lower bounds for precedence-constrained scheduling on `s` identical processors; see Graham (1966, 1969) and Brent (1974), bibliography only. The bound and its proof are as [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph) states them. | none |
 | Each capacity `r` gives `occupied_work(r)/m_r`, and their maximum is a lower bound | clause 1 | The same pigeonhole argument, applied per resource | direct corollary |
-| `T_min = Lk` with unlimited compatible capacity, attained by earliest starts | *Earliest starts with unlimited compatible capacity* in [PROOFS.md](./PROOFS.md) | Critical Path Method: Kelley and Walker (1959); Kelley (1961), bibliography only. Earliest start times are longest paths. | none |
+| `T_min = Lk` with unlimited compatible capacity, attained by earliest starts | *Earliest starts with unlimited compatible capacity* in [MATH.md §14](./MATH.md#14-earliest-starts-with-unlimited-compatible-capacity) | Critical Path Method: Kelley and Walker (1959); Kelley (1961), bibliography only. Earliest start times are longest paths. | none |
 | Topological readiness scan in `O(Tk + Dk)` | *Connections to earlier computer science* | Kahn (1962), not read for this table | none |
 | `T <= Wk/s + (1 - 1/s) Lk <= (2 - 1/s) B` for work-conserving list schedules | clause 2 | Graham (1966), bibliography only. The factor `2 - 1/s` and list-scheduling anomalies are also in Graham (1969), bibliography only. | none |
-| Sharpness of `2 - 1/s` over list priorities | clause 2 | The example and its proof are as [PROOFS.md](./PROOFS.md) states them. A relation to examples in Graham (1966, 1969) is plausible but unverified. | direct corollary |
+| Sharpness of `2 - 1/s` over list priorities | clause 2 | The example and its proof are as [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph) states them. A relation to examples in Graham (1966, 1969) is plausible but unverified. | direct corollary |
 | `T = Θ(Wk/s + Lk)` | clause 2 | Follows from clauses 1 and 2; see Graham (1966) and Brent (1974), bibliography only | none |
 | Vertical and horizontal scaling (`s = h c`, speed `v`) | clause 4 | Substitution into the clause 1 and 2 bounds | direct corollary |
 | `T <= Lk + Σ_j W_j/m_j <= (q + 1) max(...)` for `q` disjoint pools | clause 3 | Critical-path charging argument; a relation to Graham (1966) is plausible but unverified. The same inequality and proof have been attributed to Canon, Marchal, Simon and Vivien (2020), as their equation (6). Unverified: the equation number, the exact statement and the model. | attribution to check |
 | `T <= Σ_j W_j/m_j + (1 - 1/max m_j) Lk`, ratio `3 - 1/max(m_1, m_2)` for two pools | Remark B1 in [FINDINGS.md](./FINDINGS.md), proved there | The ratio `3 - 1/max(m_1, m_2)` for two resource types with fixed allocation has been attributed to Canon et al. (2020), as their Theorem 7. Unverified: theorem number, ratio and premises. | attribution to check |
-| Expected completion-time objective `T = min_{π ∈ Π} E[C_π]` | *Expected completion-time objective* in [PROOFS.md](./PROOFS.md) | Stochastic project scheduling: Möhring, Radermacher and Weiss (1984, 1985); approximation in stochastic scheduling: Möhring, Schulz and Uetz (1999). Bibliography only. | none (established objective) |
-| The least restrictive valid release graph is the transitive reduction of the required order | *The compiled plan*, corollary 1, in [PROOFS.md](./PROOFS.md) | Transitive reduction: Aho, Garey and Ullman (1972), bibliography only. Removing an edge never lengthens the fastest schedule (monotonicity of feasible sets). | specialised (expressibility in dispat's configuration is dispat-specific) |
+| Expected completion-time objective `T = min_{π ∈ Π} E[C_π]` | *Expected completion-time objective* in [MATH.md §23](./MATH.md#23-expected-completion-time-objective) | Stochastic project scheduling: Möhring, Radermacher and Weiss (1984, 1985); approximation in stochastic scheduling: Möhring, Schulz and Uetz (1999). Bibliography only. | none (established objective) |
+| The least restrictive valid release graph is the transitive reduction of the required order | *The compiled plan*, corollary 1, in [MATH.md §16](./MATH.md#16-the-compiled-plan) | Transitive reduction: Aho, Garey and Ullman (1972), bibliography only. Removing an edge never lengthens the fastest schedule (monotonicity of feasible sets). | specialised (expressibility in dispat's configuration is dispat-specific) |
 | Durable recovery of external effects; forward recovery | clause 5 | Sagas: Garcia-Molina and Salem (1987), not read for this table | established principle |
 | No constant factor against `Bcap` with unboundedly many owners (assumptions M1, M2) | I1 | Elementary construction. No source checked. | candidate (see [FINDINGS.md](./FINDINGS.md)) |
 | No polynomial-time constant-factor approximation with free lane order and unboundedly many owners, unless `P = NP` (assumptions M1, M2) | I2 | Guruswami, Ren and Tang (2026), Theorem 1.2: "For any constant γ>1, γ-approximating unit-length UMPS is NP-hard." The dispat statement follows through a direct reduction. The gap form (their Theorem 3.1) and the value version are UNVERIFIED BY EYE. UMPS was introduced in a 2022 paper that the arXiv abstract cites as [DKRSTZ22]; its full reference is unverified. | direct corollary of their theorem |

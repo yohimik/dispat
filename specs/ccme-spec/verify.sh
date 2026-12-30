@@ -5,7 +5,8 @@ set -eu
 
 cd "$(dirname "$0")"
 
-for file in VERSION SPEC.md LICENSE VCS-PROTOCOL.md ROLLBACK.md DESIGN-HISTORY.md EXPERIMENT-MEASUREMENTS.md; do
+for file in VERSION SPEC.md LICENSE VCS-PROTOCOL.md ROLLBACK.md DESIGN-HISTORY.md EXPERIMENT-MEASUREMENTS.md \
+  MATH.md FINDINGS.md THEORIES.md RELATED-WORK.md; do
   if [ -L "$file" ] || [ ! -f "$file" ]; then
     echo "refusing to verify symlinked or non-regular $file" >&2
     exit 1
@@ -66,6 +67,10 @@ grep -Fq '(./VCS-PROTOCOL.md)' SPEC.md
 grep -Fq '(./ROLLBACK.md)' SPEC.md
 grep -Fq '(./DESIGN-HISTORY.md)' SPEC.md
 grep -Fq '(./EXPERIMENT-MEASUREMENTS.md)' SPEC.md
+grep -Fq '(./MATH.md)' SPEC.md
+grep -Fq '(./FINDINGS.md)' SPEC.md
+grep -Fq '(./THEORIES.md)' SPEC.md
+grep -Fq '(./RELATED-WORK.md)' SPEC.md
 grep -Fq 'repository-qualified revision identity' SPEC.md
 
 echo "CCME specification $version is internally consistent"

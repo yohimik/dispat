@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: GPL-3.0-or-later
    Copyright (c) 2026 yohimik *)
 
-(* Optional exact checks for the ideal task-time claims in PROOFS.md, FINDINGS.md,
+(* Optional exact checks for the ideal task-time claims in MATH.md, FINDINGS.md,
    THEORIES.md and SPEC.md §13.11.
    Run from any directory: wolframscript -file specs/ccme-spec/verify-math.wls
    Finite enumeration below is evidence for small cases, not a proof for all DAGs.
@@ -1364,7 +1364,7 @@ laneSerialSchedule[preparations_, publications_, records_] := Module[
     clock = recordStarts[[package]] + records[[package]],
     {package, count}];
   laneIntervals[preparations, publications, records, starts, recordStarts]];
-(* The owner term O of PROOFS.md clause 1, and O', which adds the
+(* The owner term O of MATH.md section 8 clause 1, and O', which adds the
    publication time of the publications with a preparing write. For at most
    two publications under premises (1) to (4) O' is the least makespan: with
    no preparing write the commands start together within the budget or run
@@ -1452,7 +1452,7 @@ requireTrue["vector 19c: recording capacity 1 gives 9 and capacity 2 gives 7 for
       laneMakespansWithin[preparations, publications, records, 3, 2, 6] === {} &&
       Min[laneMakespansWithin[preparations, publications, records, 3, 2, 7]] == 7 &&
       7 >= Total[preparations + publications + records]/2]];
-(* Corollary 2 of *The compiled plan* (PROOFS.md): ten publications with p_i = 9, r_i = 1 and a
+(* Corollary 2 of *The compiled plan* (MATH.md section 16): ten publications with p_i = 9, r_i = 1 and a
    budget of ten have the owner term 19, and every command at 0 with the
    records one after another ends at 19. *)
 requireTrue["ten publications of 9 with records of 1 and a budget of 10: owner term 19, attained",

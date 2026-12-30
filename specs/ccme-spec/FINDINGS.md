@@ -7,10 +7,10 @@ placement, and owner lanes with the owner-lane inapproximability theorem, which 
 the dispat theorem stop. Its text up to *Distributed execution* was moved from SPEC.md §13.11 unchanged apart from
 cross-references between the documents; *Owner lanes* was added after the move, and its exact checks for small cases
 are in [verify-inapproximability.wls](./verify-inapproximability.wls). The
-proofs the program relies on are in [PROOFS.md](./PROOFS.md), related theory models in [THEORIES.md](./THEORIES.md),
+proofs the program relies on are in [MATH.md](./MATH.md), related theory models in [THEORIES.md](./THEORIES.md),
 and established results by others in [RELATED-WORK.md](./RELATED-WORK.md). A section sign (§) refers to a section of
 [SPEC.md](./SPEC.md). Clauses 1 to 5 are the clauses of *The dispat theorem (bounds for a fixed task graph)* in
-[PROOFS.md](./PROOFS.md). This document is informative and adds no conformance requirement (§17.1).
+[MATH.md](./MATH.md). This document is informative and adds no conformance requirement (§17.1).
 
 ## Contents
 
@@ -34,7 +34,7 @@ and established results by others in [RELATED-WORK.md](./RELATED-WORK.md). A sec
 
 ## When immediate dispatch is the only universally exact online start policy
 
-**When immediate dispatch is the only universally exact online start policy.** Strengthen the model of *Earliest starts with unlimited compatible capacity* in [PROOFS.md](./PROOFS.md):
+**When immediate dispatch is the only universally exact online start policy.** Strengthen the model of *Earliest starts with unlimited compatible capacity* in [MATH.md §14](./MATH.md#14-earliest-starts-with-unlimited-compatible-capacity):
 before each task starts, its duration is unobserved and may independently be any finite nonnegative value,
 with no upper bound, even when its realized value is zero. The deterministic dispatcher does not use future
 durations. Enough compatible slots exist to start every newly ready task immediately and keep every running task
@@ -100,7 +100,7 @@ Each edge can be processed once, for `O(Tk + Dk)` readiness work. If every expli
 inspected, this scan matches the `Omega(Tk + Dk)` input-reading lower bound for that phase. No universal
 `Omega(Tk)` auxiliary-word bound or minimum-memory executor follows: a different input representation, streaming,
 recomputation or succinct bookkeeping changes the space model. Deterministic ready priority can cost
-`O(Tk log Tk)` comparisons with a heap, and the placement scan in the table of SPEC.md §13.11 costs `O(Tk · Wn)`; neither is included
+`O(Tk log Tk)` comparisons with a heap, and the placement scan in the table of MATH.md §2.1 costs `O(Tk · Wn)`; neither is included
 in the linear readiness claim. Durable records and task payloads are accounted for separately. Multiple executors
 can attain the same asymptotic task-time bound while using different state and different schedules.
 
@@ -118,7 +118,7 @@ input order and stage relations are already indexed. A fixed-stage compiler that
 reached relay lists, as the dated implementation in DESIGN-HISTORY.md does, has the following upper account.
 Let `Pr` count releasing packages. With expected constant-time map access and constant-time policy calls,
 construction costs `O(P + E + Tk + Dk + Pr log(Pr + 1))`. Sorting newly ready batches in a relay graph
-can add `O(Tk log(Tk + 1))` comparisons to incremental readiness. The linear readiness entry of the table of SPEC.md §13.11 is
+can add `O(Tk log(Tk + 1))` comparisons to incremental readiness. The linear readiness entry of the table of MATH.md §2.1 is
 an achievable implementation bound, not an exact cost of that sorting path. The represented graph
 lower bound counts input and output structures. It does not establish minimum auxiliary bookkeeping memory,
 nor does it cover configured-stage constraint validation, placement or recovery.
@@ -242,7 +242,7 @@ when estimated future savings justify the additional preparation. Existing
 [HotSpot tiered compilation](https://docs.oracle.com/en/java/javase/24/vm/java-hotspot-virtual-machine-performance-enhancements.html)
 illustrates profiling and compilation together; it does not establish this comparison for every workload
 or implement an adaptive policy in dispat. More search need not find a better schedule. Finding a DAG or
-compiling descriptors does not by itself solve the minimum-critical-path optimization of [PROOFS.md](./PROOFS.md): preserve all
+compiling descriptors does not by itself solve the minimum-critical-path optimization of [MATH.md §7](./MATH.md#7-undirected-graph-extension-an-order-attaining-minimum-completion-time): preserve all
 required tasks and constraints, and count any optimizer's cost. Exact finite-resource optimality still
 needs its separate premises; a fixed compiled schedule may cease to be optimal when durations or resources
 change. Compilation need not preserve the same low-level algorithm, only the required semantics.
@@ -276,7 +276,7 @@ equals the realized weighted root-to-leaf span even though the forest was unknow
 zero-duration child cascades immediately. Safe admission needs every incoming dependency known for the
 task. Declaring completion needs every discovered task terminal with its full child list disclosed. This is an
 informative online-discovery model, not a mutable-graph promise for a CCME run; discovered work needs a
-new pinned plan before the fixed-graph bounds of [PROOFS.md](./PROOFS.md) apply.
+new pinned plan before the fixed-graph bounds of [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph) apply.
 
 ## One candidate, parallel verification (informative)
 
@@ -732,7 +732,7 @@ Checks and status:
 
 - The owner term `O'` of clause 1 under the reader-writer lane with downgrade. Publications that both have a preparing write never overlap, so their publication times add.
 - The build/publish readiness table of §19.2a and the gain `(n - 1) min(b, p)` of a weaker relation (*Build readiness: what a weaker relation can and cannot buy*, above).
-- Expressibility of the least restrictive valid release graph. The transitive reduction of `K` on `S_p`, stated as configuration constraints, is a realisable configuration whose closure is exactly `K` (*The compiled plan*, corollary 1, in [PROOFS.md](./PROOFS.md)).
+- Expressibility of the least restrictive valid release graph. The transitive reduction of `K` on `S_p`, stated as configuration constraints, is a realisable configuration whose closure is exactly `K` (*The compiled plan*, corollary 1, in [MATH.md §16](./MATH.md#16-the-compiled-plan)).
 - Uniqueness of the start vector of immediate dispatch among universally exact nonanticipating policies under unlimited compatible capacity (*When immediate dispatch is the only universally exact online start policy*, above), and its failure under owner lanes (I3).
 - The gap results I1, I3 and I4 for the owner-lane and recording-capacity model, and the reduction of I2 from unit UMPS. The reduction is direct; the hardness is Guruswami, Ren and Tang's.
 

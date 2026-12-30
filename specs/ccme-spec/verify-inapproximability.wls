@@ -4,7 +4,7 @@
 (* Optional exact checks for the owner-lane inapproximability theorem in
    FINDINGS.md: the no-M1 fact, Lemma 0, the chain-of-bottlenecks proposition,
    clauses I1 to I4, and Remarks B1 and B2 on clause 3 of the dispat theorem
-   in PROOFS.md.
+   in MATH.md section 8.
    Run from any directory: wolframscript -file specs/ccme-spec/verify-inapproximability.wls
    or: mathics --file specs/ccme-spec/verify-inapproximability.wls
    Finite enumeration below is evidence for small cases, not a proof for all

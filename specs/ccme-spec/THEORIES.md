@@ -5,10 +5,10 @@ processes and threads as tasks, word operations, joint processor and compiler de
 node-player game, shutdown and failure, tasks, artifacts and nodes, the perfect distributed system profile, durable
 handoff and integer rewards. The first three sections were informative parts of clause 4 of the dispat theorem. Its
 text was moved from SPEC.md §13.11 unchanged apart from cross-references between the documents. The program
-specification is [SPEC.md](./SPEC.md), the proofs it relies on are in [PROOFS.md](./PROOFS.md), further mathematical
+specification is [SPEC.md](./SPEC.md), the proofs it relies on are in [MATH.md](./MATH.md), further mathematical
 results in [FINDINGS.md](./FINDINGS.md), and established results by others in [RELATED-WORK.md](./RELATED-WORK.md). A
 section sign (§) refers to a section of [SPEC.md](./SPEC.md). Clauses 1 to 5 are the clauses of *The dispat theorem
-(bounds for a fixed task graph)* in [PROOFS.md](./PROOFS.md). This document is informative and adds no conformance
+(bounds for a fixed task graph)* in [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph). This document is informative and adds no conformance
 requirement (§17.1).
 
 ## Contents
@@ -190,7 +190,7 @@ requirement (§17.1).
    not measurements or a claimed physical implementation. A best-time design can therefore trade resources
    against time rather than minimizing every resource independently.
 
-   The work/span lower bound of clause 1 ([PROOFS.md](./PROOFS.md)) applies to one fixed computation and resource model. A new compiler,
+   The work/span lower bound of clause 1 ([MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph)) applies to one fixed computation and resource model. A new compiler,
    algorithm, instruction set or device can change both the operation graph and its costs, so that bound
    alone cannot prove optimality against all such alternatives. A broader minimum-time certificate requires
    a lower bound `LB(task, B)` valid for every correct design in the declared admissible class under budget
@@ -225,7 +225,7 @@ requirement (§17.1).
 **Distributed clocks and observer histories.** Physical time estimation, causal event order and agreement
 on accepted state transitions are different properties. The following informative results explain the
 existing §28 authority and replay rules; they do not replace its deadline or wire contracts.
-*Observer-history sufficiency* in [PROOFS.md](./PROOFS.md) completes this group.
+*Observer-history sufficiency* in [MATH.md §9](./MATH.md#9-observer-history-sufficiency) completes this group.
 
 ## Physical-clock limitation
 
@@ -429,7 +429,7 @@ Publication and record tasks represented in the DAG retain their chosen duration
 tasks, with no configured bound on their number.
 
 For fixed durations `d`, give every execution player the same payoff `-(T(P,d) - Lk(d))`, where `P` is the joint
-policy and `T` its task makespan. The recurrence of *Earliest starts with unlimited compatible capacity* in [PROOFS.md](./PROOFS.md) proves `T(P,d) >= Lk(d)` for every feasible profile.
+policy and `T` its task makespan. The recurrence of *Earliest starts with unlimited compatible capacity* in [MATH.md §14](./MATH.md#14-earliest-starts-with-unlimited-compatible-capacity) proves `T(P,d) >= Lk(d)` for every feasible profile.
 The all-ASAP profile in which eligible nodes propose each newly ready task under the stated pickup policy,
 the first accepts it without delay, and its executor starts immediately attains `T = Lk(d)`.
 It is therefore a pure Nash equilibrium for
@@ -454,7 +454,7 @@ identifies the joint online start-time behavior required across every hidden unb
 not identify unique code, individual strategies, node mappings or an equilibrium profile. Binding capacity,
 transport, failure and recovery costs of an actual CCME run lie outside this ideal game.
 
-For interpretation and hybrid ([PROOFS.md](./PROOFS.md)), suppose each player's admissible strategies have a bijection between
+For interpretation and hybrid ([MATH.md §18](./MATH.md#18-interpretation-and-hybrid-semantic-simulation-and-cost)), suppose each player's admissible strategies have a bijection between
 modes preserving every joint payoff and unilateral deviation for the fixed duration vector. A pure Nash
 profile then transfers: an improving deviation in the image would map back to one in the source, a
 contradiction. Typed-graph equivalence alone supplies no such bijection; differing admission or transport
@@ -478,8 +478,8 @@ needs the required inputs, capabilities, resources, coordination quorum where ap
 Lost irreplaceable state can make recovery impossible. Before reassignment, fence stale authority and
 reconcile uncertain effects under the existing protocol; a crash does not show that an issued operation
 failed or authorize repeating a publication. Recovery is an accounted obligation, not successful
-settlement of the interrupted work. Eventual completion additionally requires the preceding finite
-generation and lifecycle assumptions and sufficient periods of service; infinitely repeated crashes
+settlement of the interrupted work. Eventual completion additionally requires the finite
+generation and lifecycle assumptions of [MATH.md §24](./MATH.md#24-dynamic-worker-creation-and-distributed-termination-informative) and sufficient periods of service; infinitely repeated crashes
 before useful progress need not terminate even when a replacement is always available.
 
 *A closed-system cessation lemma.* Model the computation by discrete transitions. Let `A(s)` be the
@@ -495,7 +495,7 @@ cannot perform such work or effects by assumption. The induction proves the clai
 continuation. In particular, an actual crash of the last available actor causes permanent cessation
 under these premises. The conclusion concerns the modeled computation, not all activity in the world.
 
-This cessation is not a proof of the settled termination defined in *Dynamic worker creation and distributed termination* in [PROOFS.md](./PROOFS.md) or of successful completion.
+This cessation is not a proof of the settled termination defined in *Dynamic worker creation and distributed termination* in [MATH.md §24](./MATH.md#24-dynamic-worker-creation-and-distributed-termination-informative) or of successful completion.
 For example, the last actor can crash with a durable task still queued: no further step is possible in
 the closed model, but the obligation and missing result remain. If work was already settled, powering
 off its last actor does not undo that settlement. Planned versus unexpected describes the departure;
@@ -516,8 +516,8 @@ alone cannot certify which occurred. Chandra and Toueg's *Unreliable Failure Det
 Distributed Systems*, JACM 43(2), 225–267 (1996), formalizes failure-detector completeness and accuracy;
 Aguilera, Chen and Toueg's *Failure Detection and Consensus in the Crash-Recovery Model* explicitly
 studies recovery and storage assumptions (see the [authors' papers and abstracts](https://www.cs.cornell.edu/info/people/sam/FDpapers.html)).
-These are separate models and premises, not a crash-tolerance guarantee supplied by the earlier
-Dijkstra–Scholten citation. A detector for CCME must respect its actual failure, fencing and recovery
+These are separate models and premises, not a crash-tolerance guarantee supplied by the
+Dijkstra–Scholten citation in [MATH.md §24](./MATH.md#24-dynamic-worker-creation-and-distributed-termination-informative). A detector for CCME must respect its actual failure, fencing and recovery
 contract; this informative lemma implements no failover mechanism and grants no new release authority.
 
 ## Tasks, artifacts and two-node continuation (informative)
@@ -1047,7 +1047,7 @@ The distinction between safety and eventual progress is developed in Owicki and 
 [*Proving Liveness Properties of Concurrent Programs*](https://lamport.org/pubs/liveness.pdf), especially
 its introduction and fairness discussion. That reference supplies a framework for liveness reasoning,
 not a guarantee that this deployment meets its premises. The stream theorem above is an induction over
-finite prefixes. It does not contradict the finite ranked-activation termination theorem of [PROOFS.md](./PROOFS.md), whose
+finite prefixes. It does not contradict the finite ranked-activation termination theorem of [MATH.md §24](./MATH.md#24-dynamic-worker-creation-and-distributed-termination-informative), whose
 closed finite-generation premise excludes this productive infinite stream. In CCME, new semantic work
 still requires a new pinned plan and admission epoch; composing finite runs into a service never silently
 widens a completed run, reuses an old receipt as current authority, or makes a cyclic hard-prerequisite
@@ -1087,7 +1087,7 @@ it neither promises that every prefix finishes before a finite total-loss event 
 into successful completion. Individual tasks can finish while the service and its nodes continue.
 More nodes alone imply neither more entropy nor faster task completion: a serial critical path can
 leave elapsed time unchanged, and additional coordination can add cost. Any scaling claim retains the
-declared work, dependency, capacity and cost premises of the bounds of the dispat theorem in [PROOFS.md](./PROOFS.md). This terminology adds no
+declared work, dependency, capacity and cost premises of the bounds of the dispat theorem in [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph). This terminology adds no
 runtime liveness guarantee, continuous replication requirement or perpetual-motion claim.
 
 ## Two-node durable completion handoff (informative)

@@ -1,41 +1,262 @@
-# CCME mathematical proofs
+# CCME mathematics
 
-This document holds the mathematical statements, with their proofs, that the CCME program specification in
-[SPEC.md](./SPEC.md) relies on or is described by: the definitions of dispat theory, the cyclic and undirected graph
-extensions, the dispat theorem for a fixed task graph, the dispat algorithm, the recovery and replay results, the
-discovery and expected completion-time results, and dynamic worker creation and distributed termination. A
-pointer after the dispat theorem says where its guarantees stop. *The compiled
-plan* uses the stage, package-graph and realisability definitions of *Configured stages in the compiled plan* in
-SPEC.md §13.11. Its text was moved from SPEC.md §13.11 unchanged apart from cross-references between the documents.
-Further mathematical results about the model are in [FINDINGS.md](./FINDINGS.md), related theory models in
-[THEORIES.md](./THEORIES.md), and established results by others in [RELATED-WORK.md](./RELATED-WORK.md). A section
-sign (§) refers to a section of SPEC.md. Clauses 1 to 5 are the clauses of *The dispat theorem (bounds for a fixed
-task graph)* below. This document is informative and adds no conformance requirement (§17.1).
+This document holds the mathematics of the CCME specification in [SPEC.md](./SPEC.md): the convergence proof of
+release retries, the cost model, storage ledger and lower bounds of the planner, the definitions of dispat theory, the
+cyclic and undirected graph extensions, the dispat theorem for a fixed task graph and where its guarantees stop, the
+recovery and replay results, the acyclicity and realisability proofs for configured stage graphs, the dispat
+algorithm, the discovery and expected completion-time results, dynamic worker creation and distributed termination,
+and the polyrepository and linked peer topology results. Its text was moved from SPEC.md unchanged apart from
+cross-references and one-line context notes. Its paragraphs are numbered, and the specification cites them as MATH.md
+§N; a section sign alone (§) refers to a section of SPEC.md. Further mathematical results about the model are in
+[FINDINGS.md](./FINDINGS.md), related theory models in [THEORIES.md](./THEORIES.md), and established results by others
+in [RELATED-WORK.md](./RELATED-WORK.md). Clauses 1 to 5 are the clauses of MATH.md §8, *The dispat theorem (bounds for
+a fixed task graph)*. This document is informative and adds no conformance requirement (§17.1).
 
 ## Contents
 
-- [dispat theory: distributed task execution in CCME](#dispat-theory-distributed-task-execution-in-ccme)
-- [Cyclic graph extension: determined intent and once-per-task execution](#cyclic-graph-extension-determined-intent-and-once-per-task-execution)
-- [Undirected graph extension: an order attaining minimum completion time](#undirected-graph-extension-an-order-attaining-minimum-completion-time)
-  - [Canonical bidirectional encoding and property transfer (informative)](#canonical-bidirectional-encoding-and-property-transfer-informative)
-- [The dispat theorem (bounds for a fixed task graph)](#the-dispat-theorem-bounds-for-a-fixed-task-graph)
-- [Observer-history sufficiency](#observer-history-sufficiency)
-- [Forward-recovery necessity (the saga class)](#forward-recovery-necessity-the-saga-class)
-- [Conditional recovery sufficiency](#conditional-recovery-sufficiency)
-- [Idempotent replay under stable inputs](#idempotent-replay-under-stable-inputs)
-- [Correctness across the three layers](#correctness-across-the-three-layers)
-- [Earliest starts with unlimited compatible capacity](#earliest-starts-with-unlimited-compatible-capacity)
-- [The compiled plan](#the-compiled-plan)
-- [The dispat algorithm](#the-dispat-algorithm)
-- [Interpretation and hybrid: semantic simulation and cost](#interpretation-and-hybrid-semantic-simulation-and-cost)
-- [Complexity scope: P versus NP](#complexity-scope-p-versus-np)
-- [Discovery and acquisition requirement, including compiled plans](#discovery-and-acquisition-requirement-including-compiled-plans)
-- [Two-phase task-time corollary](#two-phase-task-time-corollary)
-- [Combined discovery-and-execution critical-path formula](#combined-discovery-and-execution-critical-path-formula)
-- [Expected completion-time objective](#expected-completion-time-objective)
-- [Dynamic worker creation and distributed termination (informative)](#dynamic-worker-creation-and-distributed-termination-informative)
+- [1. Restricted convergence of release retries](#1-restricted-convergence-of-release-retries)
+- [2. Planning cost model](#2-planning-cost-model)
+  - [2.1 Phase costs](#21-phase-costs)
+  - [2.2 Window storage](#22-window-storage)
+  - [2.3 Marker pass: correctness and cost](#23-marker-pass-correctness-and-cost)
+  - [2.4 Pass restricted to the pending union](#24-pass-restricted-to-the-pending-union)
+  - [2.5 Unbounded single-source walks on a chain](#25-unbounded-single-source-walks-on-a-chain)
+- [3. Space and lower bounds](#3-space-and-lower-bounds)
+- [4. Planning bounds, inputs and outputs](#4-planning-bounds-inputs-and-outputs)
+- [5. dispat theory: distributed task execution in CCME](#5-dispat-theory-distributed-task-execution-in-ccme)
+- [6. Cyclic graph extension: determined intent and once-per-task execution](#6-cyclic-graph-extension-determined-intent-and-once-per-task-execution)
+- [7. Undirected graph extension: an order attaining minimum completion time](#7-undirected-graph-extension-an-order-attaining-minimum-completion-time)
+  - [7.1 Canonical bidirectional encoding and property transfer (informative)](#71-canonical-bidirectional-encoding-and-property-transfer-informative)
+- [8. The dispat theorem (bounds for a fixed task graph)](#8-the-dispat-theorem-bounds-for-a-fixed-task-graph)
+- [9. Observer-history sufficiency](#9-observer-history-sufficiency)
+- [10. Forward-recovery necessity (the saga class)](#10-forward-recovery-necessity-the-saga-class)
+- [11. Conditional recovery sufficiency](#11-conditional-recovery-sufficiency)
+- [12. Idempotent replay under stable inputs](#12-idempotent-replay-under-stable-inputs)
+- [13. Correctness across the three layers](#13-correctness-across-the-three-layers)
+- [14. Earliest starts with unlimited compatible capacity](#14-earliest-starts-with-unlimited-compatible-capacity)
+- [15. Configured stage graphs: acyclicity and realisability](#15-configured-stage-graphs-acyclicity-and-realisability)
+  - [15.1 Lemma: the package graph is acyclic](#151-lemma-the-package-graph-is-acyclic)
+  - [15.2 Sufficiency of conditions 1 to 4](#152-sufficiency-of-conditions-1-to-4)
+- [16. The compiled plan](#16-the-compiled-plan)
+- [17. The dispat algorithm](#17-the-dispat-algorithm)
+- [18. Interpretation and hybrid: semantic simulation and cost](#18-interpretation-and-hybrid-semantic-simulation-and-cost)
+- [19. Complexity scope: P versus NP](#19-complexity-scope-p-versus-np)
+- [20. Discovery and acquisition requirement, including compiled plans](#20-discovery-and-acquisition-requirement-including-compiled-plans)
+- [21. Two-phase task-time corollary](#21-two-phase-task-time-corollary)
+- [22. Combined discovery-and-execution critical-path formula](#22-combined-discovery-and-execution-critical-path-formula)
+- [23. Expected completion-time objective](#23-expected-completion-time-objective)
+- [24. Dynamic worker creation and distributed termination (informative)](#24-dynamic-worker-creation-and-distributed-termination-informative)
+- [25. Polyrepository traversal bounds](#25-polyrepository-traversal-bounds)
+- [26. Linked peer topology](#26-linked-peer-topology)
+  - [26.1 Classical minimum-edge theorem (informative)](#261-classical-minimum-edge-theorem-informative)
+  - [26.2 Trees assembled from stars and chains (informative)](#262-trees-assembled-from-stars-and-chains-informative)
+  - [26.3 A valid transfer theorem needs closure](#263-a-valid-transfer-theorem-needs-closure)
+  - [26.4 Minimum link count of a fleet](#264-minimum-link-count-of-a-fleet)
+  - [26.5 Completing a linear forest](#265-completing-a-linear-forest)
+  - [26.6 Repair-round cost](#266-repair-round-cost)
+- [27. Execution readiness cost](#27-execution-readiness-cost)
 
-## dispat theory: distributed task execution in CCME
+## 1. Restricted convergence of release retries
+
+G4, G6, H2 and the retry invariant are those of §13.7c. This is the potential argument behind the bound G6 states.
+
+The potential consisting of unconsumed first-success tokens plus outstanding delivery incidences starts at
+`n + K` and never increases. A package's first success consumes its token; each later success consumes at
+least one still-outstanding incidence by the premise and G4.
+
+In particular, fixed shared prerelease counters (§13.9a) can violate the progress premise. Take two independent
+non-sparse members `A` and `B` on a shared `1.1.0-rc.0` train with stable baselines `1.0.0`, then a fresh
+`fix(A,B)` at the fixed `HEAD`. If only `A` succeeds on every run, `B` retains fresh work; the fixed-counter
+group keeps engaging, and `A` publishes `rc.1`, then rides `rc.2`, `rc.3`, and so on while `B` keeps failing. Every run has a successful
+publication but the plan never empties. No propagation edge or `E201` case is needed. A shared counter's
+convergence therefore needs successful settlement of the lagging members, not merely success somewhere
+in the group.
+
+## 2. Planning cost model
+
+The symbols are those of the notation in SPEC.md §13.11.
+
+### 2.1 Phase costs
+
+| Phase                      | Literal transcription | Achievable            | Note                                        |
+|----------------------------|-----------------------|-----------------------|---------------------------------------------|
+| Load workspace (§13.1)     | `O(P + E)`            | `O(P + E)`            |                                             |
+| Load tags (§13.2)          | `O(T log T + M)`      | `O(T + M)`            | Running maximum per package; hash `(package, version)` for `E191`. One inventory can still require many matches |
+| Pending windows (§13.3)    | **`O((P + Ow) · (H + A) + Jo)`** | `O((H + A) · bw(m) + Jo + Iw)` | One marker pass; `O((k + 1) · (H + A) + Jo + Iw)` with a walk per boundary. Owed-window masks require all their boundaries |
+| Parse and resolve (§13.4)  | `O(N + R + I)`        | `O(N + R + I)`        | Lexing and resolution have different cache keys |
+| Corrections (§13.4b)       | repeated ancestry and scope scans | `O(H + Fc + Jcorr + wildcards · I + Oout)` | Indexed ancestry charged above; count package/target probes even with no wildcards |
+| Cancellation predicates (§13.5, §9.2) | a cancel scan per query | `O(Ic + (Pc + Jc) · bw(cancels))` | Build per-package cancel masks; ancestry charged above; diagnostic attribution adds its own work |
+| Direct bumps (§13.6)       | `O(U + I)`            | `O(U + I)`            | Consume resolved incidences                 |
+| Holds (§13.6a)             | `O(U + I)`            | `O(U + I)`            | Consume resolved incidences                 |
+| Propagation (§13.7) graph walks | **`O(U · (P + E))`** | input-dependent    | Reuse walks only when full inputs match     |
+| Propagation materialisation| repeated set unions | `O(Zv + Z)` | In-place indexed insertion; only unique required output has the lower bound `Ω(Z)` |
+| per-target predicates      | **`O(D · (S + Σ))`**  | `O(D + S + Σ)`        | Per unit. Hoist `resolvableBy`, `resolve()` |
+| Channel resolution (§13.8) | **`O(P · U)`**        | `O(U + I + P)`        | Invert unit-to-package incidences           |
+| Versions/plan (§13.9–10)   | repeated member/record scans | `O(P + I + Z + Oout)` | Consume already-built aggregates/provenance; scan each disjoint version group once |
+| Publish order (§19.2)      | `O(P² + E)`           | `O(E + P log P)`      | Scanning the ready set for the least name; a comparison heap instead |
+| Blocking closure (§19.3)   | **`O(P · (P + E))`**  | `O(P + E)` per run    | A walk per planned package; one multi-source reverse traversal instead. Scanning stored admitted causes for §19.3 is separate, `O(P + I + Z)`, including propagated provenance |
+| Build readiness (§19.2a)   | `O(P · (P + E))`      | `O(P + E)`            | Retain build and publish relay nodes per nonbuilding package and bounded mode-labeled edges per package edge. Eliminating relays can create `Theta(P²)` direct building-pair edges even when `E = O(P)` |
+| Stage order (configured)   | `O(sum(S_p · (S_p + C_p)))` | `O(sum((S_p + C_p) · ceil(S_p / wordSize)))` | A walk from every stage to find cycles and related `parallel` pairs; one depth-first search for the strongly connected components instead, which finds every stage on a cycle, then one reach bitset per task of the package graph, the union of its successors' sets in reverse topological order, and one bit test per `parallel` pair. Default, required, publication and record edges number `O(S_p)`, and `A_p` takes one traversal. A package typically has a few stages, and then each set is one word. Condition 4 is one such search over the packages, `O(P + E)` per workspace |
+| Polyrepository snapshots (§27) | repeated control scans | `O(G + sum(Hq + Aq))` input walk | Index control gitlinks once; walk each source snapshot once |
+| Polyrepository windows (§27) | `O((P + Ow) · sum(Hq + Aq) + Jo)` | `O(sum((Hq + Aq) · bw(mq)) + Jo + Iw)` | One marker pass per repository; `O(sum(Kq · (Hq + Aq)) + Jo + Iw)` with a walk per boundary |
+| Publication input closure (§27.2) | `O(P · (P + E + V))` | `O((P + E + V) · ceil(Q / wordSize))` | Condense the augmented graph, then one bitset union per edge |
+| Link evidence (§27.11)     | `O(X · (Q + Y))`, `X · Y` tree reads | `O(Q + X · Y)`, `B` tree reads | Root the link tree once; read each `(repository, revision)` tree once |
+| Link settlement (§27.11)   | one commit per route hop | one commit per recording repository | Merge a package's routes into one tree: at most `Q - 1` commits, 2 in a star |
+| Record comparison (§13.2)  | `O(T)` per repository | `O(T)` per repository | One inventory read under the lock; one ancestry question per record the input lacks |
+| Task graph and readiness (§28.3) | `O(Tk · (Tk + Dk))` | `O(Tk + Dk)` | Rescanning every task after each completion; indegree counters decrement each successor once |
+| Placement (§28.2)          | `O(Tk · Wn)`          | `O(Tk · Wn)`          | The node scan is charged for every task; indexed compatible free slots can trade additional state for fewer probes |
+| Output transfer (§28.5) | `O(Tk · Osets)` | `O(Osets · Wn)` | Unique first `(set, node)` fetches |
+| Event readiness (§28.4) | `O(Fr(Tk + Dk))` | `O(Fr + Dk)` | Apply each event and successor edge once. |
+
+The bold rows highlight common multiplicative costs; corrections, cancellation, provenance and retained indexes can
+also dominate. Each must be charged even when its final result is empty. Window classes safely share history reachability work. Propagation traversal is reusable
+only under the stricter conditions of SPEC.md §13.11; predicate hoisting and channel incidence inversion remain safe independently.
+The output-transfer row counts distinct first verified fetches, including first-node result admission, not
+repeat fetches after cache loss or recovery. Copying one cached set into several private task checkouts,
+transferred bytes and retry traffic are separate costs. The terminal-feed row counts in-memory event
+application for an explicit graph. It does not bound Git polling,
+network round trips, bytes transferred or restart replay latency. A verified cursor avoids a graph-wide scan
+on each terminal event; no per-tick network bound follows from the number of live refs alone.
+
+### 2.2 Window storage
+
+Storing `W(P)` as an explicit set per package costs `O(P · C)` **memory**. A dense representation over every reachable
+history index uses `k + 1` bitsets of `H` bits: one for each distinct boundary commit plus the no-baseline window class.
+Alternatively, after the pending union is known, a representation indexed only by its `C` commits uses
+`O((k + 1) · C)` bits, but computing that union and each membership still requires reachability over `H + A`. A sparse
+representation costs in `Iw`, the actual membership incidences. Ordinary fresh-window admission is a pair of membership
+lookups; owed-window masks and the delivery test retain their additional costs. None turns the history traversal itself into `O(C)`.
+
+### 2.3 Marker pass: correctness and cost
+
+This is the correctness argument and the cost of the pass that *Ancestry: one marker pass, not one walk per question* in SPEC.md §13.11 describes.
+
+`c` is
+an ancestor-or-self of `x` exactly when `c` is `x` or some child of `c` is an ancestor-or-self of `x`, so when the pass
+ends, bit `x` of `mask(c)` is set exactly when `c ∈ reach(x)`. The pass costs `O((H + A) · ceil(m / wordSize))` word
+operations for `m > 0`, with `O(H + A)` indexing/traversal overhead also when `m = 0`; a walk per marker
+costs `O(m · (H + A))`. Dense rows occupy `H · ceil(m / wordSize)` words, including word padding.
+Transposed per-marker columns occupy `m · ceil(H / wordSize)` words. These have the same `H · m` logical bits,
+but neither layout is universally optimal. Retaining both layouts adds their space costs. A transpose that enumerates
+every set bit adds `Θ(H · m)` scalar work on a chain with many markers, losing the stated word-parallel saving.
+Keep row masks when queries need one ancestry bit, or charge the chosen transpose algorithm separately.
+
+### 2.4 Pass restricted to the pending union
+
+For mask rows of commits in the pending union, the pass need not leave that union. A window is closed under
+descendants. For a marker inside the union, every path from it down to another union commit stays inside it.
+For a reachable marker outside the union, no union commit is its ancestor, so its bit is clear on every union commit.
+With indexed induced parent adjacency, a pass over the union sets exactly the full-pass bits for its commits in
+`O((C + Ac) · bw(m))`, where `Ac` counts parent edges inside the union. Building that adjacency from raw parent
+lists adds `O(C + Au)` work with constant-time indexed union membership; `Au` counts all parent entries of union
+commits, including edges leaving the union. Index construction is charged separately. Correction and revert checks
+can query a target outside the union; their ancestry queries or a full-history pass have separate costs.
+
+### 2.5 Unbounded single-source walks on a chain
+
+An unbounded single-source walk
+is a preprocessing option, not a cost-free answer to a shallow query: on a chain of `P` packages, one depth-one unit
+per package needs `Θ(P)` total reached-target work, while computing and retaining every unbounded source walk takes
+`Θ(P²)` time and target entries.
+
+## 3. Space and lower bounds
+
+Memory is counted in machine words below, except input/output byte buffers. With indexed
+inputs retained, a conservative storage ledger is:
+
+| Representation | Retained or auxiliary space | Qualification |
+|----------------|-----------------------------|---------------|
+| Package/history adjacency | `O(P + E + H + A)` | Input indexes; not repeated per package |
+| Parsed messages and resolved incidences | `O(N + U + I)` | Byte buffers plus unit/incidence records; cached resolution has its own key |
+| Dense history marker rows | `O(H · ceil(m / wordSize))` | Plus history traversal state; zero markers need no rows |
+| Explicit package windows | `O(Iw)` | Optional materialisation; shared boundary indexes can avoid it |
+| Owed-window exclusion masks | `O(Ow · bw(k))` | Optional dense masks; shared or sparse sets can reduce storage; their construction and query work is in `Jo` |
+| Cancel masks | `O(Pc · ceil(cancels / wordSize))` | Plus scoped-package lookup and diagnostic state |
+| One propagation BFS | `O(P)` auxiliary | On top of shared adjacency; retained walk caches have a separate budget |
+| Direct channel candidates | `O(P + I)` as lists, or `O(P)` summaries | Summaries require the §13.8 deferred-output rule; diagnostics/provenance storage is additional |
+| Contribution/provenance records | `O(Z)` | Streaming can reduce retention only if subsequent phases and output permit it |
+| Heap publish order / blocking membership | `O(P)` auxiliary | Shared graph excluded; all-cause/path diagnostics add output-sized storage |
+| Publication input closure bitsets | `O(P · ceil(Q / wordSize))` | Shared SCC sets may reduce actual storage; expanded lists cost up to `O(P · Q)` |
+| Link evidence cache | number of retained pins plus keys | `B` counts trees, not their entries or bytes; dense hub revisions can be large |
+| Configured stage graphs | `O(sum(S_p · ceil(S_p / wordSize) + C_p))` | One adjacency and one reach bitset per stage, freed after planning; the compiled task graph keeps its own edges |
+
+No implementation should add every alternative in this ledger by default. Account for peak simultaneously live
+allocations, construction scratch space, immutable input buffers, retained output and cache keys. Batching marker
+computation limits scratch space but does not bound all retained marker columns, and eviction changes recomputation
+cost. Tree reads, decoding and output bytes remain separate from in-memory lookup counts.
+
+Linear scanning is worst-case time-optimal when every input byte must be inspected; explicit output needs time at
+least its size. A single adjacency-list traversal and blocked-membership closure have tight worst-case linear scan
+bounds. The publish heap matches the comparison-sorting lower bound for unsorted names. These are conditional,
+phase-specific statements. Neither `Ω(Z)` output work nor a dense `H × m` or `P × Q` representation proves that every
+instance requires that representation or that the complete planner is jointly time- and space-optimal. Correction,
+reachability, scope and cache choices retain input-dependent tradeoffs.
+
+## 4. Planning bounds, inputs and outputs
+
+`plan.Compute` is the whole CCME planner, not the task graph compiler.
+It reads the fixed workspace, tag inventory and applicable history, resolves units and scopes, runs the channel
+and bump phases, and emits the semantic plan. Let `Bin` count primitive items and bytes in a supplied segment
+that the contract requires validating in full, with no trusted index or certificate. Let `Yout` count
+primitive entries and bytes in the required plan output under the same access model.
+`Yout` includes `P` order and release entries, the `E` provider references when the API retains them, and any
+explicitly emitted provenance and diagnostic entries. Full validation reads each position under this
+contract and costs `Omega(Bin)` inspections. Independently, on a common base input where each counted
+position is pivotal to its required output, leaving any position unread gives an indistinguishable input
+with a different required answer. Mere potential relevance on
+different inputs does not imply this bound. Writing the required output costs `Omega(Yout)`.
+An indexed adapter can avoid reading irrelevant old history.
+
+The workspace-order subproblem has a sharper conditional optimum. Suppose all `P` package declarations and `E`
+listed edges are validated, package names are opaque comparison keys in arbitrary order, and the output gives
+the byte-wise least available topological order plus the explicit provider references. Reading the declarations
+and writing those references costs `Omega(P + E)`. With `E = 0`, the required order sorts `P` arbitrary names,
+so comparison sorting costs `Omega(P log P)`. An adjacency-list Kahn pass with a comparison heap reads each
+edge once and handles each package once, giving `O(P + E + P log P)` time and `O(P)` auxiliary words beyond
+the retained graph and output. The two lower bounds and this upper bound match in the worst case for that
+subproblem. Supplied name ranks or byte-wise radix operations change the sorting model.
+
+For the remaining planner, summing the applicable achievable rows of MATH.md §2.1 gives a conditional upper account
+only after charging actual propagation traversals, unsuccessful probes, cache construction, adapter reads,
+identifier comparisons and output bytes. Full byte validation of all `N` relevant pending message bytes
+takes `Omega(N)` byte reads; validating every entry of a supplied tag inventory takes `Omega(T)` reads;
+explicit provenance output takes
+`Omega(Z)` writes when `Z` entries are required. None of these proves a matching lower bound for marker
+matrices, every propagation walk, correction probes or peak auxiliary memory. In particular, `R`, `Jcorr`,
+`Jc`, `Jo` and `Zv` include candidates or mask words examined by a chosen method, not mandatory output sizes. A sum of phase
+upper bounds does not become a joint minimum merely because some phases separately match lower bounds.
+
+For a concrete representation limit, take a linear history `c_0, ..., c_P`, `P` independent packages,
+and a distinct stable baseline for `p_i` at `c_{i-1}`. Commit `c_i` has one direct unit scoped only to `p_i`.
+Give all commits the same author and use no propagation or corrections. In a word RAM with
+`w = Theta(log(P + 1))` bits, interned package and commit identities occupy one word. There are
+`Theta(P)` relevant primitive input and output entries: one release and one unit
+per package, with one author identity in each release. The `P` pending windows are distinct suffixes.
+A method materializing one `Theta(P)`-bit set per suffix retains `Theta(P²)` bits. Scanning every suffix
+separately for its author also takes `Theta(P²)` visits although author output has `Theta(P)` entries.
+A chain-rank index stores one boundary rank per package, tests window membership in constant time, and
+shares the one-author aggregate in `O(P)` words, or `O(P log P)` bits, and `O(P)` work for these
+window and author subphases. Actual identifier strings and commit metadata bytes are charged separately.
+This is a gap for those methods on this family, not a universal planner lower bound. The dated implementation
+using them is identified in DESIGN-HISTORY.md. Comparison sorting of unsorted package names and other
+planner phases retain their separately charged costs even on this family.
+
+These comparisons are against specified methods, not against every possible planner. A method scanning
+all `P` package candidates at each extraction to select the least ready name, while processing edges once,
+takes `Theta(P² + E)`. A heap takes `O(E + P log(P + 1))`. With `E = O(P)`, the heap method is
+asymptotically smaller as `P` grows. With `E = Theta(P²)`, reading the explicit edges can dominate both.
+For windows, an adaptive method can first verify in `O(C + Au)` time that each repository's materialized
+pending union is a chain, assuming constant-time indexed union membership. Building that index is charged
+separately if it is not already present. `Au` counts all parent entries of union commits, including parents
+outside the union. It can use rank intervals on such a chain and a general DAG method otherwise. If the
+fallback already scans those same parent lists, verification adds only a linear pass to its bound.
+The strict saving above is for the chain family's window and author subphases with the shared aggregate.
+The implementation dated in DESIGN-HISTORY.md did not use this rank fast path. The subsequent single-history
+implementation uses verified rank intervals and a shared author-prefix scan; the stated full-planner limits still
+apply, and composed histories retain their general path. No workload distribution is specified,
+so these worst-case and family comparisons make no average-case planner claim.
+
+## 5. dispat theory: distributed task execution in CCME
 
 **dispat theory: distributed task execution in CCME.** The name denotes the semantic planner of §13, the
 fixed task-graph and authority rules of §28, the conditional task-time bounds below, and the durable-effect
@@ -62,7 +283,7 @@ bytes. The tie rule defines a trace but need not minimize its makespan. With unl
 the componentwise earliest start vector is unique and attains the exact minimum task makespan `Lk`, as
 proved below. The scalar optimal makespan can be unique as a value
 while many schedules attain it. A fixed ready priority can select one schedule without selecting one algorithm:
-a heap and a balanced tree can implement the same priority (the example after *Comparison with named execution methods* in [FINDINGS.md](./FINDINGS.md)). With finite or overlapping capacities, the graph
+a heap and a balanced tree can implement the same priority (the example in *Comparison with named execution methods* in [FINDINGS.md](./FINDINGS.md)). With finite or overlapping capacities, the graph
 does not in general determine a unique minimizing schedule, and the bound below is an asymptotic order and factor,
 not an exact optimum or a theorem of unique implementation. Failure and external effects need the separate
 recovery premises below; no statistical rarity assumption removes a counterexample.
@@ -92,7 +313,7 @@ repeated independent planning, Git operations, bytes and effect settlement retai
 costs. In particular, interpreting
 the same plan on `Wn` nodes can repeat planning work; it is not an end-to-end minimum-work claim.
 
-## Cyclic graph extension: determined intent and once-per-task execution
+## 6. Cyclic graph extension: determined intent and once-per-task execution
 
 **Cyclic graph extension: determined intent and once-per-task execution.** A cyclic package relation graph
 can determine release intent without determining a feasible publication order. The following extension makes
@@ -141,9 +362,9 @@ bumps, channels, intended versions and admitted causes before that order is requ
    Compute strongly connected components once, take each component's owner union, and evaluate the
    condensation DAG in reverse topological order. Members of a component reach one another, so they have
    the same closure; each component's set is evaluated once after the sets it reads. With the indexed group
-   representation already specified, the bound remains
+   representation of the publication input closure in SPEC.md §13.11, the bound remains
    `O((P + E + V) ceil(Q / wordSize))`, including bitset unions, with the storage and name-expansion costs
-   above. These are computations of input sets, not executions of the package tasks represented by the
+   in that passage and in the storage ledger of MATH.md §3. These are computations of input sets, not executions of the package tasks represented by the
    graph. Condensing a component does not by itself execute its members or solve arbitrary task equations.
 
 3. **Each task once when the effective prerequisites are acyclic.** Let a finite relation graph describe
@@ -195,7 +416,7 @@ bumps, channels, intended versions and admitted causes before that order is requ
    CCME provides no such general cyclic publication primitive: `E200`, configured-stage `E233`, and the
    actual task graph's acyclicity requirement remain in force.
 
-## Undirected graph extension: an order attaining minimum completion time
+## 7. Undirected graph extension: an order attaining minimum completion time
 
 **Undirected graph extension: an order attaining minimum completion time.** Let `G = (V, E)` be any finite
 loopless undirected graph. Its bidirectional representation replaces each edge `{i, j}` by the two labeled
@@ -205,7 +426,7 @@ intent and input-closure results above therefore apply under their stated planni
 follow that both arcs are execution prerequisites: that interpretation makes even one positive-duration
 edge infeasible, by the preceding cycle proof. Self-loops require their own semantics and are excluded here.
 
-### Canonical bidirectional encoding and property transfer (informative)
+### 7.1 Canonical bidirectional encoding and property transfer (informative)
 
 **Canonical bidirectional encoding and property transfer (informative).** Restrict here to finite simple
 loopless graphs on a fixed labeled vertex set `V`. Define
@@ -337,7 +558,7 @@ or the current executor's actual-DAG requirement. Once a candidate's ordering co
 the fixed-DAG bounds below apply under their corresponding resource premises. They do not by themselves
 perform the minimization over candidates.
 
-## The dispat theorem (bounds for a fixed task graph)
+## 8. The dispat theorem (bounds for a fixed task graph)
 
 **The dispat theorem (bounds for a fixed task graph).** Here the task graph is the effective prerequisite
 graph, a finite directed acyclic graph; the cyclic extension above permits cycles in descriptive relations,
@@ -536,7 +757,7 @@ of these results changes a clause above: each concerns a regime that clauses 2 a
 Established results behind the clauses are listed in *Known results behind the dispat theorem and its limits* in
 [RELATED-WORK.md](./RELATED-WORK.md).
 
-## Observer-history sufficiency
+## 9. Observer-history sufficiency
 
 **Observer-history sufficiency.** Fix the validated run inputs, an initial coordination state `S_0`, a
 deterministic replay transition `F`, and one durable, fenced append authority. Let it admit verified
@@ -590,7 +811,7 @@ laws of the expected completion-time objective below by exact sums and integrals
 supplement the proofs above; they do not prove the claims for arbitrary DAGs or establish uniqueness or
 global planner optimality. WolframScript is not required for dispat's regular build or test suite.
 
-## Forward-recovery necessity (the saga class)
+## 10. Forward-recovery necessity (the saga class)
 
 **Forward-recovery necessity (the saga class).** Here a saga-style protocol means one that preserves completed
 irreversible effects, obtains durable evidence of their verified outcomes, gates work on the effects it actually
@@ -663,7 +884,7 @@ contract if completion after a crash is required. Arbitrary crashes or unverifia
 completion-time or retry-work bound, and this argument
 establishes no minimum auxiliary memory.
 
-## Conditional recovery sufficiency
+## 11. Conditional recovery sufficiency
 
 **Conditional recovery sufficiency.** Assume an exact durable attempt identity, a destination operation that
 deduplicates that identity or can verify its settled effect, an immutable canonical record written only after
@@ -681,7 +902,7 @@ induction completes every eligible remaining obligation. This proves safety and 
 not exactly-once physical execution of arbitrary shell commands, completion under perpetual failures,
 or a unique saga implementation. Classic compensations are unnecessary for effects this profile cannot undo.
 
-## Idempotent replay under stable inputs
+## 12. Idempotent replay under stable inputs
 
 **Idempotent replay under stable inputs.** Fix the source revision, resolved configuration, toolchain, environment,
 task inputs and their identities. Suppose each build or stage is a deterministic function of those inputs and of
@@ -721,7 +942,7 @@ plan; it does not replay an unchanged full plan. Repeated builds and identical
 effect requests are safe under these premises, but arbitrarily many crashes can add unbounded work and time.
 This is an informative replay contract, not a claim that arbitrary external commands already satisfy it.
 
-## Correctness across the three layers
+## 13. Correctness across the three layers
 
 **Correctness across the three layers.** Within each invocation, fix one source, configuration and record
 inventory snapshot for every layer. If `Compute` emits the unique semantic plan of §13, task compilation
@@ -739,7 +960,7 @@ Post-record effects require their own durable replay contract for a completion c
 construction, failure-free task time and retry work have separate accounts. Optimality of one phase would not
 make their sum or auxiliary memory jointly minimal.
 
-## Earliest starts with unlimited compatible capacity
+## 14. Earliest starts with unlimited compatible capacity
 
 **Earliest starts with unlimited compatible capacity.** For any finite compiled DAG, take time zero as the origin
 and make every source task available then. Suppose every task has a fixed nonnegative duration and can hold its
@@ -770,7 +991,36 @@ The latest finish is exactly the maximum weighted path, `Lk`. Thus longest-path 
 componentwise lower bound meet at one vector. This max-plus constraint proof and the event induction establish
 the same observable optimum by different routes. Neither proves a unique program or a finite-capacity optimum.
 
-## The compiled plan
+## 15. Configured stage graphs: acyclicity and realisability
+
+The stage, package-graph and realisability definitions are those of *Configured stages in the compiled plan* in SPEC.md §13.11.
+
+### 15.1 Lemma: the package graph is acyclic
+
+*Lemma.* If `E_p` is acyclic, so is `G_p`. `A_p` is closed under reachability in `E_p`: a stage that a stage of `A_p`
+reaches is reached from `publish`, and is not `publish` itself since `E_p` is acyclic, or is reached from the `announce`
+that begins `A_p`. No added edge leaves `A_p` either, since a publication edge starts outside `A_p` and a record edge
+starts at `publish`, at a stage outside `A_p` or at `rec_p`. A path that enters `A_p` therefore stays in it. A cycle
+through `rec_p` leaves it into `A_p` and would have to return along an edge into `rec_p`, which starts at `publish` or
+outside `A_p`. A cycle through a publication edge `s -> publish` and not through `rec_p` leaves `publish` along an edge
+of `E_p`, since no added edge other than `publish -> rec_p` starts there. That edge enters `A_p`, and the cycle cannot
+return to `s`, which lies outside it. Any other cycle lies in `E_p`.
+
+### 15.2 Sufficiency of conditions 1 to 4
+
+With conditions 1 to 4, the transitive closure of each `G_p` realises the configuration of `p`, and the base task graph
+is acyclic. By condition 2 and the lemma `G_p` is acyclic, so its transitive closure is a strict partial order that
+contains `G_p`, and by condition 3 it leaves every `parallel` pair incomparable. For the plan, map each task to its
+package. Every cross-package edge runs from a task of a provider to a task of a consumer that reaches the provider in
+the graph of condition 4 by a path of at least one edge: the publication-order and record edges along the edge kinds of
+§13.1, and the readiness edges and the provider builds of §28.5 along build dependencies that are not `none`,
+each taken
+over the whole graph and so through packages outside the plan as well. A cycle of tasks that uses a cross-package edge
+therefore maps to a closed walk of at least one edge in that graph, which contains a cycle, against condition 4. A cycle
+that uses none lies in one `G_p`. The same projection shows that no path between two stages of `p` leaves `p`, so the
+order the base task graph puts on `S_p ∪ {rec_p}` is the closure of `G_p`, which realises the configuration of `p`.
+
+## 16. The compiled plan
 
 *The compiled plan.* The plan of the dispat theorem is the union over the planned packages of their package graphs with
 the cross-package edges, and its `R` holds the publications and the records. For a realisable configuration whose
@@ -841,7 +1091,7 @@ draws on one pool of `s` slots, and no owner lane binds. Two corollaries follow.
    at least 100 from its lane, regardless of stage order. Where §28.6 lets its commands overlap within a publish
    budget of ten, with `p_i = 9`, `r_i = 1` and no preparing write, its owner term is 19. With overlapping capacities no constant-factor schedule bound is claimed.
 
-## The dispat algorithm
+## 17. The dispat algorithm
 
 **The dispat algorithm.** The execution model is a distributed executor of a compiled plan. It knows tasks and
 precedence before dispatch; it may know exact task durations in advance or observe them at completion. Its recovery
@@ -851,7 +1101,7 @@ protocol is stated separately from the failure-free makespan result. One impleme
    and receipts for the semantic plan (§17.2). If relying on identical rebuilds, also capture the task inputs,
    toolchain and environment identities required by the replay contract above.
 2. **Compile the graph.** Compute §13's release plan, then create package stage tasks, the precedence edges of
-   §19.2, §19.2a and §28.5, and one indegree counter per task. The table and ledger of SPEC.md §13.11 account for planning.
+   §19.2, §19.2a and §28.5, and one indegree counter per task. The table and ledger of MATH.md §2.1 and §3 account for planning.
    Once an explicit graph is built, its readiness scan costs `O(Tk + Dk)` and `O(Tk)` auxiliary words beyond the
    graph. A configured-stage engine first checks that its graph is realisable. Before task effects, the first
    node creates every required node-neutral task ref and the signed event root. Interpreting nodes instead
@@ -898,7 +1148,7 @@ or post-publication recovery policy described in *Configured stages in the compi
 The theorem is informative and changes no conformance obligation (§17.2). The following passages and [FINDINGS.md](./FINDINGS.md) apply its
 premises to the distribution modes, build readiness and distributed placement.
 
-## Interpretation and hybrid: semantic simulation and cost
+## 18. Interpretation and hybrid: semantic simulation and cost
 
 **Interpretation and hybrid: semantic simulation and cost.** Fix pinned semantic inputs `I`. Every mode
 derives the same `Plan(I)` and a corresponding finite typed task graph (§28.3). Compare different modes
@@ -960,7 +1210,7 @@ indexes its graph and evaluates first-only effects as their gates settle. Shared
 representations and replay strategies change these accounts; no universal fastest mode or joint
 auxiliary-memory minimum follows.
 
-## Complexity scope: P versus NP
+## 19. Complexity scope: P versus NP
 
 **Complexity scope: P versus NP.** Let `m` be the input bit length of a decision instance, distinct from
 the task and edge counts `Tk` and `Dk`. `P` contains decision languages solvable in deterministic time
@@ -1004,7 +1254,7 @@ distinguishing observation; otherwise it makes the same choice.
 At least one execution run follows only when execution is the sole way to obtain that observation.
 No universal one-run or `P` versus `NP` claim follows.
 
-## Discovery and acquisition requirement, including compiled plans
+## 20. Discovery and acquisition requirement, including compiled plans
 
 **Discovery and acquisition requirement, including compiled plans.** Separate semantic discovery or
 construction of a plan from acquisition of an already constructed representation. A compiler can perform
@@ -1038,7 +1288,7 @@ end-to-end account. Zero-overhead discovery in an ideal scheduling model is an a
 physical zero-time measurement. No positive universal latency constant or attained minimum over all
 possible machines follows without further model restrictions.
 
-## Two-phase task-time corollary
+## 21. Two-phase task-time corollary
 
 **Two-phase task-time corollary.** Let a task's measured interval start before its required fresh
 acquisition, and require all that acquisition to finish before execution begins. Let the finite nonempty
@@ -1061,7 +1311,7 @@ be split: `max_x (D(x) + E(x)) <= max_x D(x) + max_x E(x)`, with equality requir
 when those maxima exist. Thus this corollary supplies a specific timing contract, not a universal
 two-positive-terms decomposition of every possible task.
 
-## Combined discovery-and-execution critical-path formula
+## 22. Combined discovery-and-execution critical-path formula
 
 **Combined discovery-and-execution critical-path formula.** The shorthand `T = max(D + E)` has an
 exact meaning when its maximum ranges over complete dependency paths in a fixed finite timed DAG `H`.
@@ -1092,7 +1342,7 @@ candidate and minimum-completion premises, the optimal-plan formulation remains
 work and constraints. This notation does not prove that dispat's chosen plan attains that optimum,
 make unknown durations available in advance, or change any execution-mode or release-authority rule.
 
-## Expected completion-time objective
+## 23. Expected completion-time objective
 
 **Expected completion-time objective.** Fix a finite nonempty set `Pi` of admissible strategies that
 preserve the same required work, correctness obligations and resource constraints, and fix the workload
@@ -1197,7 +1447,7 @@ This is a cost and information clarification, not an implementation claim for hy
 §28's complete-plan, preflight, task-reference and authority requirements. Discovery, transport and
 validation remain charged even when scheduling an already available graph is efficient.
 
-## Dynamic worker creation and distributed termination (informative)
+## 24. Dynamic worker creation and distributed termination (informative)
 
 **Dynamic worker creation and distributed termination (informative).** An authorized node can start
 additional processes or request provisioned machines, and those workers can in turn create workers or
@@ -1265,3 +1515,125 @@ Their signalling scheme accounts for delegated work and detects the termination 
 computation; it does not prove that arbitrary recursive spawning terminates. The ranked activation proof
 above supplies a separate sufficient finiteness premise for the dynamic-work model. A deployment with
 dynamic membership still needs a termination detector whose accounting and failure assumptions cover it.
+
+## 25. Polyrepository traversal bounds
+
+With the notation of SPEC.md §13.11, input traversal is realistically `O(G + sum(Hq + Aq))` before distinct-boundary window
+work, and window reachability is `O(sum((Hq + Aq) * bw(mq)) + Jo + Iw)` with one marker pass per repository,
+or `O(sum(Kq * (Hq + Aq)) + Jo + Iw)` with a walk per boundary. `Jo` includes the additional owed-window boundary and
+mask work; ordinary single-boundary windows do not incur it. Parsing, scope
+incidences, propagation, provenance, sorting, and output retain their separate `N`, `R`, `I`, `Z`, and `Oout` costs.
+This profile makes no globally linear end-to-end claim and permits no synthetic ancestry shortcut.
+
+## 26. Linked peer topology
+
+The fleet, its links and `Q` are those of the linked peer topology in SPEC.md §27.11.
+
+### 26.1 Classical minimum-edge theorem (informative)
+
+**Classical minimum-edge theorem (informative).** A finite connected simple undirected graph with
+`n >= 1` vertices has at least `n - 1` edges. The minimum is attained, and equality holds exactly for trees.
+This is an established graph-theory result, not a new dispat theorem; see the connected-graph and tree
+results in [MIT's Mathematics for Computer Science](https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-spring-2015/mit6_042js15_textbook.pdf).
+
+Here is a strong-induction proof of the lower bound. For `n = 1`, zero edges suffice and fewer are impossible.
+Assume the bound for every positive vertex count below `n`, and take any connected graph on `n > 1` vertices.
+Delete a vertex `v` and its incident edges. Let the remaining connected components have sizes
+`n_1, ..., n_k`, where `k >= 1` and `sum(n_i) = n - 1`. By the induction hypothesis their internal edges
+number at least `sum(n_i - 1) = n - 1 - k`. The original graph's connectivity requires at least one edge
+from `v` to each component, hence at least `k` incident edges. These edge sets are disjoint, so the original
+graph has at least `(n - 1 - k) + k = n - 1` edges. Deleting an arbitrary vertex need not leave a connected
+graph; accounting for all components is what makes this induction valid.
+
+Attainability also follows by induction: start with one vertex and zero edges, then attach each new vertex
+to one existing vertex by one edge. Each step preserves connectivity and acyclicity and adds one to both
+the vertex and edge counts. Conversely, if a connected graph with `n - 1` edges contained a cycle, removing
+one cycle edge would preserve connectivity and contradict the proved lower bound. Thus equality implies
+it is a tree. Every tree with more than one vertex has a leaf: an endpoint of a longest simple path has no
+additional neighbour, since that would either extend the path or create a cycle. Removing that leaf and
+its one edge leaves a tree. Induction from the one-vertex tree therefore gives exactly `n - 1` edges for
+every tree, completing the equality characterization.
+
+### 26.2 Trees assembled from stars and chains (informative)
+
+**Trees assembled from stars and chains (informative).** A star `K_(1,k)` consists of a center and
+`k >= 0` leaves; `K_(1,0)` is the singleton. A chain is a simple path. These are useful tree shapes,
+but not the only trees. Every finite nonempty tree can nevertheless be assembled from such pieces:
+choose a root and, for each vertex with children, take the star containing that vertex and its children.
+Each edge has exactly one parent endpoint, so these child-stars partition the edges. They may share
+vertices; this is not a partition into disjoint vertex sets. Starting with the root, attach each
+child-star at its already present center and introduce its children as fresh vertices, processing
+parents before children. Connectivity and acyclicity are preserved at every step, and all vertices
+and edges are eventually present. The singleton case needs no edge attachment.
+
+Equivalently, attach one fresh leaf by one edge at a time. The leaf-removal proof above shows that
+every finite tree has such a construction, and each attached `K2` is both a path and a star. Longer
+chains can group maximal runs with degree-two internal vertices; their endpoints are leaves or
+branching vertices when the tree has more than one vertex. Neither a choice of root nor this description
+claims a unique star decomposition or reduces every tree to one star or one chain.
+
+### 26.3 A valid transfer theorem needs closure
+
+*A valid transfer theorem needs closure.* Let `P` be a graph property invariant under relabeling.
+If `P(K1)` holds and attaching a fresh leaf to any vertex of any finite tree satisfying `P` preserves
+`P`, then `P` holds for every finite tree. Induct on the vertex count: remove a leaf from a tree with
+more than one vertex, apply the induction hypothesis to the smaller tree, then reattach that leaf
+using the closure premise. A stronger sufficient premise is that `P(K1)` and `P(K2)` hold and `P` is
+preserved by identifying one vertex of each of two otherwise disjoint trees satisfying `P`.
+That one-vertex gluing preserves the tree class and includes each leaf attachment. Forests additionally
+need closure under disjoint union; adding edges that close cycles is outside this tree induction.
+
+Truth on all stars and all chains alone is insufficient. For example, the property "at most one
+vertex has degree at least three" holds for every star and every path. Identify one leaf of each of
+two otherwise disjoint three-leaf stars `K_(1,3)`. The resulting seven-vertex tree has two degree-three
+centers, so the property fails after a one-vertex gluing even though it holds on both pieces.
+The missing hypothesis is precisely closure under composition. Shared vertices can change degree,
+distance, load, resource contention and failure behavior; local proofs must account for these effects.
+
+For an example that does compose, the identity `|E| = |V| - 1` is preserved by one-vertex gluing:
+edge counts add and vertex counts add minus one. Its singleton and `K2` bases therefore give the
+tree edge-count result by induction. This does not transfer star hop bounds, chain scheduling bounds
+or runtime correctness to other trees without their own closure proofs. In particular, the requested
+`chain` topology remains a path with endpoint-only joins and branch/cycle refusal; a mathematical
+decomposition grants no permission to flatten an existing branching topology or change its semantics.
+
+### 26.4 Minimum link count of a fleet
+
+For this fleet, substitute `n = Q` and count each two-sided peer link once. Representing each undirected
+edge by two directed arcs gives `2(Q - 1)` arcs for a tree, not two independent links or two execution
+prerequisites. This proves the minimum link count used in §27.9; it does not select a unique tree or
+minimize hop distance, weighted latency or failure risk. Those require their own objectives and constraints.
+
+### 26.5 Completing a linear forest
+
+For a fixed known linear forest on `Q >= 1` identities with `k` components, each component is a path with
+one free endpoint if it is a singleton and two otherwise. A complete path needs exactly `k - 1` new
+undirected links, giving `(Q - k) + (k - 1) = Q - 1` total. Join a free endpoint of one component to a free
+endpoint of another, then repeat. Each join reduces the component count by one without making any degree
+greater than two; the result is a connected acyclic graph of maximum degree two, hence a path. This
+establishes both feasibility when the necessary endpoints and checkouts are available and minimum edge
+count. Missing reverse declarations change no graph edge. Every complete path with `Q` vertices has
+unweighted diameter `Y = Q - 1`, including `Y = 0` for one repository. In comparison, a compatible star
+has `Y = 2` for `Q >= 3`. Neither shape is intrinsically the fastest physical topology.
+
+### 26.6 Repair-round cost
+
+For one fixed repair round, graph traversal and degree checks take `O(Q + E_link)` work for `Q` known
+identities and `E_link` known links; deterministic identity ordering may take `O(Q log Q)` comparisons.
+`--write` may recompose and repeat for multiple joining edges or newly discovered identities. These
+per-round bounds do not include configuration parsing, Git operations, or a linear end-to-end guarantee.
+
+## 27. Execution readiness cost
+
+This is the readiness cost that SPEC.md §28.7 refers to.
+
+For an already supplied explicit graph of `n` vertices and `e` edges, one adjacency-list construction and
+one logical-terminal readiness drain inspect `Theta(n + e)` required records and do `O(n + e)` work.
+With one initialization on each of `q` nodes, graph indexing and that drain cost `O(q(n + e))` in aggregate.
+If node `r` additionally processes `F_r` coordination events, include `O(sum_r F_r)` even without task retries:
+one long task can coexist with arbitrarily many membership, claim-refusal or capacity events.
+Event payloads, verification and eligibility searches carry their actual costs.
+Restarts and repeated initialization use the `Qint` account in MATH.md §18; interpretation additionally repeats
+semantic planning.
+Semantic `Plan(input)`, sorting, Git history and record discovery, transport, publication,
+retries and recovery are separate costs. These bounds neither establish a fastest implementation nor a wall-time gain.

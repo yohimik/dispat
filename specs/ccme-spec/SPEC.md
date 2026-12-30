@@ -1498,7 +1498,7 @@ Properties. Except where noted, each holds for **both** axes:
   once, at its shortest depth from the source set. This traversal terminates on any finite directed graph, even
   with cycles; seeding `seen` with the sources prevents a cycle from returning the unit to its own packages.
   Conforming workspaces still satisfy §13.1's acyclicity requirement. This traversal property does not execute
-  package tasks; [PROOFS.md](./PROOFS.md) distinguishes cyclic release intent from executable prerequisites.
+  package tasks; [MATH.md §6](./MATH.md#6-cyclic-graph-extension-determined-intent-and-once-per-task-execution) distinguishes cyclic release intent from executable prerequisites.
 * **Depth is shortest-path.** A package reachable at both depth 1 and depth 3 is treated as depth 1 and is therefore
   included by `+1` or `++1`.
 * **Depth is measured from the originating source set, always.** It is never recomputed from an intermediate package,
@@ -2183,7 +2183,7 @@ member requires another member's not-yet-published version, separate publication
 reference if the run stops partway. Later successful publication may repair availability, but this specification
 provides no general atomic visibility primitive across those artifacts and their records. Existing compatible
 versions can satisfy other cyclic declarations, so the rejection is not a theorem that every cyclic dependency
-admits no correct release. The informative cyclic extension in [PROOFS.md](./PROOFS.md) distinguishes determined intent from
+admits no correct release. The informative cyclic extension in [MATH.md §6](./MATH.md#6-cyclic-graph-extension-determined-intent-and-once-per-task-execution) distinguishes determined intent from
 executable prerequisites. It does not relax `E200`; all following normative phases may assume a DAG.
 
 `devDependencies` are not in either edge-kind list by default, so a cycle existing only through them is not a cycle for
@@ -2751,9 +2751,7 @@ success discharges at least one previously outstanding delivery incidence. These
 group rides that deliver no new cause. They must be established for the retry policy, not inferred from a
 successful upload or from the existence of a tag.
 
-The potential consisting of unconsumed first-success tokens plus outstanding delivery incidences starts at
-`n + K` and never increases. A package's first success consumes its token; each later success consumes at
-least one still-outstanding incidence by the premise and G4. Thus there are at most `n + K` successful
+Thus there are at most `n + K` successful
 publications, and at most that many runs containing one. If every nonempty residual plan eventually obtains
 such progress and no unresolved authority, identity or `E201` condition stops it, the residual plan becomes
 empty. Arbitrarily many failed or blocked attempts have no finite run-count or time bound. Several providers
@@ -2761,13 +2759,9 @@ can require several catch-ups by one consumer; counting that consumer only once 
 The smaller `n + m` count follows if at most `m` packages are
 republished and each is republished at most once.
 
-In particular, fixed shared prerelease counters (§13.9a) can violate the progress premise. Take two independent
-non-sparse members `A` and `B` on a shared `1.1.0-rc.0` train with stable baselines `1.0.0`, then a fresh
-`fix(A,B)` at the fixed `HEAD`. If only `A` succeeds on every run, `B` retains fresh work; the fixed-counter
-group keeps engaging, and `A` publishes `rc.1`, then rides `rc.2`, `rc.3`, and so on while `B` keeps failing. Every run has a successful
-publication but the plan never empties. No propagation edge or `E201` case is needed. A shared counter's
-convergence therefore needs successful settlement of the lagging members, not merely success somewhere
-in the group. Without H2, or with other changes outside the retry invariant, new obligations can also arise.
+The potential argument behind this bound, and a counterexample with shared prerelease counters, are in [MATH.md §1](./MATH.md#1-restricted-convergence-of-release-retries).
+
+Without H2, or with other changes outside the retry invariant, new obligations can also arise.
 Section 19.6 classifies the post-run replan and does not promise convergence outside these stated premises.
 
 **Why tagging is universal.** It is tempting to version a private or artefact-less package in the plan but not tag it;
@@ -3058,7 +3052,7 @@ covers the group's core, not its counter. The core is stable across the retry be
 stable baseline, and it is the core that a consumer's range and a reader's expectations are about. An implementation
 MUST NOT present the counter as stable under this axis.
 G6's finite-debt progress premise is not automatic for fixed counters: a successful ride can leave the
-same lagging member's fresh work pending and advance the next retry again. The counterexample in G6
+same lagging member's fresh work pending and advance the next retry again. The counterexample in [MATH.md §1](./MATH.md#1-restricted-convergence-of-release-retries)
 shows why success by some member on every run is insufficient for convergence. This does not change the
 specified counter or alignment rules.
 
@@ -3144,8 +3138,8 @@ removed are exactly what a reviewer of the plan needs to see.
 ### 13.11 Complexity and scale
 
 This section is **normative for semantic equivalence and informative for cost and technique**. A conforming
-implementation MUST produce the plan §13 defines; it need not use or attain any implementation bound below (§17.2).
-The table accounts for indexed, in-memory phase work after input decoding and validation. It assumes package and record
+implementation MUST produce the plan §13 defines; it need not use or attain any implementation bound below or in [MATH.md §2–4](./MATH.md#2-planning-cost-model) (§17.2).
+The phase cost table ([MATH.md §2.1](./MATH.md#21-phase-costs)) accounts for indexed, in-memory phase work after input decoding and validation. It assumes package and record
 identifiers are fixed-width or interned and adjacency and precedence inputs are already in their specified order.
 Otherwise comparisons, decoding, sorting, allocation, adapter calls, record matching and emitted bytes add their
 ordinary input/output costs. The symbols make those costs visible where they dominate; the table is not an
@@ -3172,7 +3166,7 @@ named by a cancel, and `Jc` the number of cancellation queries across direct adm
 including candidates rejected by cancellation. `Jc` is not bounded by direct incidence count `I` or retained
 contribution count `Z`. Write `bw(x) = max(1, ceil(x / wordSize))`, so a zero-marker phase still pays for traversal or
 query dispatch. `F` is the number of publish failures, and `Oout` is the size of diagnostics and other emitted output.
-In the per-target row, and there only, `D` is the number of targets one unit reaches, `S` its source-set size, and `Σ`
+In the per-target row of the phase cost table ([MATH.md §2.1](./MATH.md#21-phase-costs)), and there only, `D` is the number of targets one unit reaches, `S` its source-set size, and `Σ`
 its resolved scope-set size. Let `Ow` count the provider/consumer pairs requiring owed windows. Let `Jo` count the work
 of discovering those pairs, selecting their release boundaries, and constructing and querying their exclusion masks,
 including unsuccessful record probes and mask-word operations. This work is additional to the shared ancestry pass;
@@ -3200,45 +3194,7 @@ stage names its constraints state, a list counting each name it holds (*Configur
 A `sum` over them runs over the packages `p`, as `sum(Hq + Aq)` runs over the repositories `q`.
 In graph construction and readiness bounds, `Tk` includes zero-duration build and publication relay vertices.
 
-| Phase                      | Literal transcription | Achievable            | Note                                        |
-|----------------------------|-----------------------|-----------------------|---------------------------------------------|
-| Load workspace (§13.1)     | `O(P + E)`            | `O(P + E)`            |                                             |
-| Load tags (§13.2)          | `O(T log T + M)`      | `O(T + M)`            | Running maximum per package; hash `(package, version)` for `E191`. One inventory can still require many matches |
-| Pending windows (§13.3)    | **`O((P + Ow) · (H + A) + Jo)`** | `O((H + A) · bw(m) + Jo + Iw)` | One marker pass; `O((k + 1) · (H + A) + Jo + Iw)` with a walk per boundary. Owed-window masks require all their boundaries |
-| Parse and resolve (§13.4)  | `O(N + R + I)`        | `O(N + R + I)`        | Lexing and resolution have different cache keys |
-| Corrections (§13.4b)       | repeated ancestry and scope scans | `O(H + Fc + Jcorr + wildcards · I + Oout)` | Indexed ancestry charged above; count package/target probes even with no wildcards |
-| Cancellation predicates (§13.5, §9.2) | a cancel scan per query | `O(Ic + (Pc + Jc) · bw(cancels))` | Build per-package cancel masks; ancestry charged above; diagnostic attribution adds its own work |
-| Direct bumps (§13.6)       | `O(U + I)`            | `O(U + I)`            | Consume resolved incidences                 |
-| Holds (§13.6a)             | `O(U + I)`            | `O(U + I)`            | Consume resolved incidences                 |
-| Propagation (§13.7) graph walks | **`O(U · (P + E))`** | input-dependent    | Reuse walks only when full inputs match     |
-| Propagation materialisation| repeated set unions | `O(Zv + Z)` | In-place indexed insertion; only unique required output has the lower bound `Ω(Z)` |
-| per-target predicates      | **`O(D · (S + Σ))`**  | `O(D + S + Σ)`        | Per unit. Hoist `resolvableBy`, `resolve()` |
-| Channel resolution (§13.8) | **`O(P · U)`**        | `O(U + I + P)`        | Invert unit-to-package incidences           |
-| Versions/plan (§13.9–10)   | repeated member/record scans | `O(P + I + Z + Oout)` | Consume already-built aggregates/provenance; scan each disjoint version group once |
-| Publish order (§19.2)      | `O(P² + E)`           | `O(E + P log P)`      | Scanning the ready set for the least name; a comparison heap instead |
-| Blocking closure (§19.3)   | **`O(P · (P + E))`**  | `O(P + E)` per run    | A walk per planned package; one multi-source reverse traversal instead. Scanning stored admitted causes for §19.3 is separate, `O(P + I + Z)`, including propagated provenance |
-| Build readiness (§19.2a)   | `O(P · (P + E))`      | `O(P + E)`            | Retain build and publish relay nodes per nonbuilding package and bounded mode-labeled edges per package edge. Eliminating relays can create `Theta(P²)` direct building-pair edges even when `E = O(P)` |
-| Stage order (configured)   | `O(sum(S_p · (S_p + C_p)))` | `O(sum((S_p + C_p) · ceil(S_p / wordSize)))` | A walk from every stage to find cycles and related `parallel` pairs; one depth-first search for the strongly connected components instead, which finds every stage on a cycle, then one reach bitset per task of the package graph, the union of its successors' sets in reverse topological order, and one bit test per `parallel` pair. Default, required, publication and record edges number `O(S_p)`, and `A_p` takes one traversal. A package typically has a few stages, and then each set is one word. Condition 4 is one such search over the packages, `O(P + E)` per workspace |
-| Polyrepository snapshots (§27) | repeated control scans | `O(G + sum(Hq + Aq))` input walk | Index control gitlinks once; walk each source snapshot once |
-| Polyrepository windows (§27) | `O((P + Ow) · sum(Hq + Aq) + Jo)` | `O(sum((Hq + Aq) · bw(mq)) + Jo + Iw)` | One marker pass per repository; `O(sum(Kq · (Hq + Aq)) + Jo + Iw)` with a walk per boundary |
-| Publication input closure (§27.2) | `O(P · (P + E + V))` | `O((P + E + V) · ceil(Q / wordSize))` | Condense the augmented graph, then one bitset union per edge |
-| Link evidence (§27.11)     | `O(X · (Q + Y))`, `X · Y` tree reads | `O(Q + X · Y)`, `B` tree reads | Root the link tree once; read each `(repository, revision)` tree once |
-| Link settlement (§27.11)   | one commit per route hop | one commit per recording repository | Merge a package's routes into one tree: at most `Q - 1` commits, 2 in a star |
-| Record comparison (§13.2)  | `O(T)` per repository | `O(T)` per repository | One inventory read under the lock; one ancestry question per record the input lacks |
-| Task graph and readiness (§28.3) | `O(Tk · (Tk + Dk))` | `O(Tk + Dk)` | Rescanning every task after each completion; indegree counters decrement each successor once |
-| Placement (§28.2)          | `O(Tk · Wn)`          | `O(Tk · Wn)`          | The node scan is charged for every task; indexed compatible free slots can trade additional state for fewer probes |
-| Output transfer (§28.5) | `O(Tk · Osets)` | `O(Osets · Wn)` | Unique first `(set, node)` fetches |
-| Event readiness (§28.4) | `O(Fr(Tk + Dk))` | `O(Fr + Dk)` | Apply each event and successor edge once. |
-
-The bold rows highlight common multiplicative costs; corrections, cancellation, provenance and retained indexes can
-also dominate. Each must be charged even when its final result is empty. Window classes safely share history reachability work. Propagation traversal is reusable
-only under the stricter conditions below; predicate hoisting and channel incidence inversion remain safe independently.
-The output-transfer row counts distinct first verified fetches, including first-node result admission, not
-repeat fetches after cache loss or recovery. Copying one cached set into several private task checkouts,
-transferred bytes and retry traffic are separate costs. The terminal-feed row counts in-memory event
-application for an explicit graph. It does not bound Git polling,
-network round trips, bytes transferred or restart replay latency. A verified cursor avoids a graph-wide scan
-on each terminal event; no per-tick network bound follows from the number of live refs alone.
+The phase costs these symbols measure are tabulated in [MATH.md §2.1](./MATH.md#21-phase-costs).
 
 The polyrepository bounds are deliberately sums over repositories. They are not globally linear in fleet history:
 distinct boundaries can require distinct reachability sets, output can contain `P · U` scope incidences, and propagation
@@ -3313,39 +3269,21 @@ ancestry by a constant-time comparison: commits on different branches can have o
 an ancestor relationship. A positive answer still requires a reachability query or a previously computed index.
 See Git's [commit-graph design](https://git-scm.com/docs/commit-graph).
 
-Storing `W(P)` as an explicit set per package costs `O(P · C)` **memory**. A dense representation over every reachable
-history index uses `k + 1` bitsets of `H` bits: one for each distinct boundary commit plus the no-baseline window class.
-Alternatively, after the pending union is known, a representation indexed only by its `C` commits uses
-`O((k + 1) · C)` bits, but computing that union and each membership still requires reachability over `H + A`. A sparse
-representation costs in `Iw`, the actual membership incidences. Ordinary fresh-window admission is a pair of membership
-lookups; owed-window masks and the delivery test retain their additional costs. None turns the history traversal itself into `O(C)`.
+The storage costs of explicit, dense and sparse window representations are in [MATH.md §2.2](./MATH.md#22-window-storage).
 
 **Ancestry: one marker pass, not one walk per question.** Every ancestry question §13 asks has one shape: is commit
 `c` an ancestor-or-self of a marker `x`? The markers are the window boundaries (§13.3), the `cancel` commits (§10.3),
 and the commits carrying a correction (§13.4b) or a `Reverts` footer (§7.3). Give each of the `m` markers one bit and
 visit the reachable history once, children before parents, which is the reverse of the order §25 requires of an
-adapter: set a marker's own bit when it is visited, then OR the visited commit's mask into each of its parents. `c` is
-an ancestor-or-self of `x` exactly when `c` is `x` or some child of `c` is an ancestor-or-self of `x`, so when the pass
-ends, bit `x` of `mask(c)` is set exactly when `c ∈ reach(x)`. The pass costs `O((H + A) · ceil(m / wordSize))` word
-operations for `m > 0`, with `O(H + A)` indexing/traversal overhead also when `m = 0`; a walk per marker
-costs `O(m · (H + A))`. Dense rows occupy `H · ceil(m / wordSize)` words, including word padding.
-Transposed per-marker columns occupy `m · ceil(H / wordSize)` words. These have the same `H · m` logical bits,
-but neither layout is universally optimal. Retaining both layouts adds their space costs. A transpose that enumerates
-every set bit adds `Θ(H · m)` scalar work on a chain with many markers, losing the stated word-parallel saving.
-Keep row masks when queries need one ancestry bit, or charge the chosen transpose algorithm separately. Afterwards `c ∈ after(b)` is one clear bit, `cancelledFor(c, X)` is a non-empty
+adapter: set a marker's own bit when it is visited, then OR the visited commit's mask into each of its parents.
+When the pass ends, bit `x` of `mask(c)` is set exactly when `c ∈ reach(x)`.
+Afterwards `c ∈ after(b)` is one clear bit, `cancelledFor(c, X)` is a non-empty
 intersection of `mask(c)` with the cancel markers whose scope contains `X`, and the proper-ancestor test of §13.4b is
 one set bit together with `c ≠ x`. Under §27 the pass runs once per repository over that repository's own markers,
 and repository identity stays in every key.
+Why the pass computes exactly these bits, its word costs and layouts, and a pass restricted to the pending union are in [MATH.md §2.3](./MATH.md#23-marker-pass-correctness-and-cost) and [MATH.md §2.4](./MATH.md#24-pass-restricted-to-the-pending-union).
 
-For mask rows of commits in the pending union, the pass need not leave that union. A window is closed under
-descendants. For a marker inside the union, every path from it down to another union commit stays inside it.
-For a reachable marker outside the union, no union commit is its ancestor, so its bit is clear on every union commit.
-With indexed induced parent adjacency, a pass over the union sets exactly the full-pass bits for its commits in
-`O((C + Ac) · bw(m))`, where `Ac` counts parent edges inside the union. Building that adjacency from raw parent
-lists adds `O(C + Au)` work with constant-time indexed union membership; `Au` counts all parent entries of union
-commits, including edges leaving the union. Index construction is charged separately. Correction and revert checks
-can query a target outside the union; their ancestry queries or a full-history pass have separate costs.
-What remains in `H + A` is finding the union in the first place. A backend that can name the exact union reads
+Even with a pass restricted to the pending union ([MATH.md §2.4](./MATH.md#24-pass-restricted-to-the-pending-union)), finding the union itself remains in `H + A`. A backend that can name the exact union reads
 messages and changed paths once where a read per window repeats every commit two windows share. For ordinary
 single-boundary windows, Git can name the union using `HEAD` with all best common ancestors of the boundaries
 excluded. Owed windows require their complete exclusion-set expression; taking the common ancestors of all individual
@@ -3388,10 +3326,9 @@ implementation MAY therefore cache one unbounded walk per `(source package, edge
 filtering on level, and form a unit's reach as the union of its sources' walks minus `S`, taking the least level per
 target. The union is sound **within** one unit; the union **across** units criticised above is not, and the trap below
 is about exactly that. The union costs the summed size of its sources' walks, so for a unit whose scope-set covers
-much of the workspace one multi-source walk is cheaper, and the choice is per unit. An unbounded single-source walk
-is a preprocessing option, not a cost-free answer to a shallow query: on a chain of `P` packages, one depth-one unit
-per package needs `Θ(P)` total reached-target work, while computing and retaining every unbounded source walk takes
-`Θ(P²)` time and target entries. On a cache miss, prefer a walk bounded by the requested depth, or lazily extend a
+much of the workspace one multi-source walk is cheaper, and the choice is per unit.
+The cost of unbounded single-source walks on a chain is in [MATH.md §2.5](./MATH.md#25-unbounded-single-source-walks-on-a-chain).
+On a cache miss, prefer a walk bounded by the requested depth, or lazily extend a
 cached breadth-first frontier. Charge extensions and use the cache budget across all entries; reuse the literal walk
 when retaining or combining an index would cost more than the requested traversal.
 
@@ -3402,7 +3339,7 @@ implementation initialize every package from its baseline and omit the rest of c
 
 The channel and bump phases are sequential because phase 3 reads the channels phase 2 produced, and they MUST NOT be
 fused (§9.2). This phase ordering does not add a factor to asymptotic big-O notation. The phases share the history load;
-their graph walks and contribution incidences are counted in the propagation rows above.
+their graph walks and contribution incidences are counted in the propagation rows of the phase cost table ([MATH.md §2.1](./MATH.md#21-phase-costs)).
 
 > **A correctness trap in traversal reuse.** Merging source sets is sound only for the question "is some source within
 > this depth?" and **not** for the
@@ -3483,105 +3420,15 @@ cause of another kind, so `O(P · (P + E))` in the worst case. If output records
 path, its additional cost is the size of that provenance. The first cause and `W194` ordering MUST still follow
 deterministic publish/failure order rather than queue or hash iteration order.
 
-**Space and lower bounds.** Memory is counted in machine words below, except input/output byte buffers. With indexed
-inputs retained, a conservative storage ledger is:
+A storage ledger and lower bounds for the planner are in [MATH.md §3](./MATH.md#3-space-and-lower-bounds) and [MATH.md §4](./MATH.md#4-planning-bounds-inputs-and-outputs).
 
-| Representation | Retained or auxiliary space | Qualification |
-|----------------|-----------------------------|---------------|
-| Package/history adjacency | `O(P + E + H + A)` | Input indexes; not repeated per package |
-| Parsed messages and resolved incidences | `O(N + U + I)` | Byte buffers plus unit/incidence records; cached resolution has its own key |
-| Dense history marker rows | `O(H · ceil(m / wordSize))` | Plus history traversal state; zero markers need no rows |
-| Explicit package windows | `O(Iw)` | Optional materialisation; shared boundary indexes can avoid it |
-| Owed-window exclusion masks | `O(Ow · bw(k))` | Optional dense masks; shared or sparse sets can reduce storage; their construction and query work is in `Jo` |
-| Cancel masks | `O(Pc · ceil(cancels / wordSize))` | Plus scoped-package lookup and diagnostic state |
-| One propagation BFS | `O(P)` auxiliary | On top of shared adjacency; retained walk caches have a separate budget |
-| Direct channel candidates | `O(P + I)` as lists, or `O(P)` summaries | Summaries require the §13.8 deferred-output rule; diagnostics/provenance storage is additional |
-| Contribution/provenance records | `O(Z)` | Streaming can reduce retention only if subsequent phases and output permit it |
-| Heap publish order / blocking membership | `O(P)` auxiliary | Shared graph excluded; all-cause/path diagnostics add output-sized storage |
-| Publication input closure bitsets | `O(P · ceil(Q / wordSize))` | Shared SCC sets may reduce actual storage; expanded lists cost up to `O(P · Q)` |
-| Link evidence cache | number of retained pins plus keys | `B` counts trees, not their entries or bytes; dense hub revisions can be large |
-| Configured stage graphs | `O(sum(S_p · ceil(S_p / wordSize) + C_p))` | One adjacency and one reach bitset per stage, freed after planning; the compiled task graph keeps its own edges |
-
-No implementation should add every alternative in this ledger by default. Account for peak simultaneously live
-allocations, construction scratch space, immutable input buffers, retained output and cache keys. Batching marker
-computation limits scratch space but does not bound all retained marker columns, and eviction changes recomputation
-cost. Tree reads, decoding and output bytes remain separate from in-memory lookup counts.
-
-Linear scanning is worst-case time-optimal when every input byte must be inspected; explicit output needs time at
-least its size. A single adjacency-list traversal and blocked-membership closure have tight worst-case linear scan
-bounds. The publish heap matches the comparison-sorting lower bound for unsorted names. These are conditional,
-phase-specific statements. Neither `Ω(Z)` output work nor a dense `H × m` or `P × Q` representation proves that every
-instance requires that representation or that the complete planner is jointly time- and space-optimal. Correction,
-reachability, scope and cache choices retain input-dependent tradeoffs.
-
-**Planning bounds, inputs and outputs.** `plan.Compute` is the whole CCME planner, not the task graph compiler.
-It reads the fixed workspace, tag inventory and applicable history, resolves units and scopes, runs the channel
-and bump phases, and emits the semantic plan. Let `Bin` count primitive items and bytes in a supplied segment
-that the contract requires validating in full, with no trusted index or certificate. Let `Yout` count
-primitive entries and bytes in the required plan output under the same access model.
-`Yout` includes `P` order and release entries, the `E` provider references when the API retains them, and any
-explicitly emitted provenance and diagnostic entries. Full validation reads each position under this
-contract and costs `Omega(Bin)` inspections. Independently, on a common base input where each counted
-position is pivotal to its required output, leaving any position unread gives an indistinguishable input
-with a different required answer. Mere potential relevance on
-different inputs does not imply this bound. Writing the required output costs `Omega(Yout)`.
-An indexed adapter can avoid reading irrelevant old history.
-
-The workspace-order subproblem has a sharper conditional optimum. Suppose all `P` package declarations and `E`
-listed edges are validated, package names are opaque comparison keys in arbitrary order, and the output gives
-the byte-wise least available topological order plus the explicit provider references. Reading the declarations
-and writing those references costs `Omega(P + E)`. With `E = 0`, the required order sorts `P` arbitrary names,
-so comparison sorting costs `Omega(P log P)`. An adjacency-list Kahn pass with a comparison heap reads each
-edge once and handles each package once, giving `O(P + E + P log P)` time and `O(P)` auxiliary words beyond
-the retained graph and output. The two lower bounds and this upper bound match in the worst case for that
-subproblem. Supplied name ranks or byte-wise radix operations change the sorting model.
-
-For the remaining planner, summing the applicable achievable rows above gives a conditional upper account
-only after charging actual propagation traversals, unsuccessful probes, cache construction, adapter reads,
-identifier comparisons and output bytes. Full byte validation of all `N` relevant pending message bytes
-takes `Omega(N)` byte reads; validating every entry of a supplied tag inventory takes `Omega(T)` reads;
-explicit provenance output takes
-`Omega(Z)` writes when `Z` entries are required. None of these proves a matching lower bound for marker
-matrices, every propagation walk, correction probes or peak auxiliary memory. In particular, `R`, `Jcorr`,
-`Jc`, `Jo` and `Zv` include candidates or mask words examined by a chosen method, not mandatory output sizes. A sum of phase
-upper bounds does not become a joint minimum merely because some phases separately match lower bounds.
-
-For a concrete representation limit, take a linear history `c_0, ..., c_P`, `P` independent packages,
-and a distinct stable baseline for `p_i` at `c_{i-1}`. Commit `c_i` has one direct unit scoped only to `p_i`.
-Give all commits the same author and use no propagation or corrections. In a word RAM with
-`w = Theta(log(P + 1))` bits, interned package and commit identities occupy one word. There are
-`Theta(P)` relevant primitive input and output entries: one release and one unit
-per package, with one author identity in each release. The `P` pending windows are distinct suffixes.
-A method materializing one `Theta(P)`-bit set per suffix retains `Theta(P²)` bits. Scanning every suffix
-separately for its author also takes `Theta(P²)` visits although author output has `Theta(P)` entries.
-A chain-rank index stores one boundary rank per package, tests window membership in constant time, and
-shares the one-author aggregate in `O(P)` words, or `O(P log P)` bits, and `O(P)` work for these
-window and author subphases. Actual identifier strings and commit metadata bytes are charged separately.
-This is a gap for those methods on this family, not a universal planner lower bound. The dated implementation
-using them is identified in DESIGN-HISTORY.md. Comparison sorting of unsorted package names and other
-planner phases retain their separately charged costs even on this family.
-
-These comparisons are against specified methods, not against every possible planner. A method scanning
-all `P` package candidates at each extraction to select the least ready name, while processing edges once,
-takes `Theta(P² + E)`. A heap takes `O(E + P log(P + 1))`. With `E = O(P)`, the heap method is
-asymptotically smaller as `P` grows. With `E = Theta(P²)`, reading the explicit edges can dominate both.
-For windows, an adaptive method can first verify in `O(C + Au)` time that each repository's materialized
-pending union is a chain, assuming constant-time indexed union membership. Building that index is charged
-separately if it is not already present. `Au` counts all parent entries of union commits, including parents
-outside the union. It can use rank intervals on such a chain and a general DAG method otherwise. If the
-fallback already scans those same parent lists, verification adds only a linear pass to its bound.
-The strict saving above is for the chain family's window and author subphases with the shared aggregate.
-The implementation dated in DESIGN-HISTORY.md did not use this rank fast path. The subsequent single-history
-implementation uses verified rank intervals and a shared author-prefix scan; the stated full-planner limits still
-apply, and composed histories retain their general path. No workload distribution is specified,
-so these worst-case and family comparisons make no average-case planner claim.
-
-The mathematics of this model is kept in four informative companion documents of this package.
-[PROOFS.md](./PROOFS.md) defines dispat theory and holds the dispat theorem for a fixed task graph, the dispat
-algorithm and the proofs this specification relies on; [FINDINGS.md](./FINDINGS.md) holds further mathematical
-results about the model with their proofs; [THEORIES.md](./THEORIES.md) holds related theory models; and
-[RELATED-WORK.md](./RELATED-WORK.md) relates these statements to established work by others. Where this
-specification cites the dispat theorem or one of its clauses, it means the theorem in PROOFS.md.
+The mathematics of this model is kept in four informative companion documents of this package. [MATH.md](./MATH.md)
+holds the cost model and lower bounds of the planner, defines dispat theory, and holds the dispat theorem for a fixed
+task graph ([MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph)), the dispat algorithm and the
+proofs this specification relies on; its numbered paragraphs are cited as MATH.md §N. [FINDINGS.md](./FINDINGS.md)
+holds further mathematical results about the model with their proofs; [THEORIES.md](./THEORIES.md) holds related
+theory models; and [RELATED-WORK.md](./RELATED-WORK.md) relates these statements to established work by others. Where
+this specification cites the dispat theorem or one of its clauses, it means the theorem in MATH.md §8.
 
 **Configured stages in the compiled plan.** A stage a configuration defines joins the graph like a built-in one. This
 passage says which graph that is, and when a configuration has one at all. It is a model, not an obligation: §19.2a
@@ -3664,14 +3511,7 @@ a publish stage, the set of stages other than `publish` that `publish` reaches i
 * **Record edges.** With a publish stage, `publish -> rec_p`, and `rec_p -> a` for every `a` in `A_p`. Without one,
   `s -> rec_p` for every stage `s` outside `A_p`, and `rec_p -> a` for every `a` in `A_p`.
 
-*Lemma.* If `E_p` is acyclic, so is `G_p`. `A_p` is closed under reachability in `E_p`: a stage that a stage of `A_p`
-reaches is reached from `publish`, and is not `publish` itself since `E_p` is acyclic, or is reached from the `announce`
-that begins `A_p`. No added edge leaves `A_p` either, since a publication edge starts outside `A_p` and a record edge
-starts at `publish`, at a stage outside `A_p` or at `rec_p`. A path that enters `A_p` therefore stays in it. A cycle
-through `rec_p` leaves it into `A_p` and would have to return along an edge into `rec_p`, which starts at `publish` or
-outside `A_p`. A cycle through a publication edge `s -> publish` and not through `rec_p` leaves `publish` along an edge
-of `E_p`, since no added edge other than `publish -> rec_p` starts there. That edge enters `A_p`, and the cycle cannot
-return to `s`, which lies outside it. Any other cycle lies in `E_p`.
+The lemma that `G_p` is acyclic whenever `E_p` is, is in [MATH.md §15.1](./MATH.md#151-lemma-the-package-graph-is-acyclic).
 
 *Before and after the record.* A stage *precedes the record* when it reaches `rec_p` in `G_p`. Every stage outside `A_p`
 does, by its publication edge, by `publish -> rec_p` or by its record edge, and every stage of `A_p` follows the record,
@@ -3716,7 +3556,7 @@ contains `G_p` and leaves incomparable every pair a `parallel` constraint names.
 
 1. every name a constraint of `p` states, once the names of built-in stages `p` lacks are dropped, is a stage of `S_p`
    other than the stage that carries it;
-2. `E_p` is acyclic, and hence `G_p` by the lemma;
+2. `E_p` is acyclic, and hence `G_p` by the lemma of [MATH.md §15.1](./MATH.md#151-lemma-the-package-graph-is-acyclic);
 3. no pair a `parallel` constraint names is related by the transitive closure of `G_p`;
 4. the graph of packages whose edges are those of the edge kinds of §13.1, the union of `propagation.kinds` and
    `publish.orderKinds`, together with every build dependency of §19.2a and §28.5 whose relation is not `none`, is
@@ -3726,7 +3566,7 @@ Conditions 1 to 3 hold per package, planned or not, and condition 4 per workspac
 every package meets conditions 1 to 3 and the workspace meets condition 4.
 
 Conditions 1 and 4 are premises. `E_p` is formed only from names that are stages of `S_p`, and a stage is never before
-itself and is no pair with itself. Condition 4 is what the projection below needs, and it is not necessary: a cycle it
+itself and is no pair with itself. Condition 4 is what the projection of [MATH.md §15.2](./MATH.md#152-sufficiency-of-conditions-1-to-4) needs, and it is not necessary: a cycle it
 refuses can leave the task graph acyclic. Let `C` read `P`'s build over a build-only edge, as a library's tests read the
 build of a fixture over a `devDependency`, and let `P` depend on `C` over an edge of the kinds of §13.1 whose relation
 is `none`, as the fixture depends on the library at runtime. Then `P`'s build precedes `C`'s stages, `rec_C` precedes
@@ -3747,19 +3587,9 @@ record is written, since a stage after the publication follows the record. Where
 it is accepted only where `publish` places itself too, as `publish {after: build}` does, since otherwise the default
 edges into `publish` close a cycle (*Defaults*, above).
 
-With conditions 1 to 4, the transitive closure of each `G_p` realises the configuration of `p`, and the base task graph
-is acyclic. By condition 2 and the lemma `G_p` is acyclic, so its transitive closure is a strict partial order that
-contains `G_p`, and by condition 3 it leaves every `parallel` pair incomparable. For the plan, map each task to its
-package. Every cross-package edge runs from a task of a provider to a task of a consumer that reaches the provider in
-the graph of condition 4 by a path of at least one edge: the publication-order and record edges along the edge kinds of
-§13.1, and the readiness edges and the provider builds of §28.5 along build dependencies that are not `none`,
-each taken
-over the whole graph and so through packages outside the plan as well. A cycle of tasks that uses a cross-package edge
-therefore maps to a closed walk of at least one edge in that graph, which contains a cycle, against condition 4. A cycle
-that uses none lies in one `G_p`. The same projection shows that no path between two stages of `p` leaves `p`, so the
-order the base task graph puts on `S_p ∪ {rec_p}` is the closure of `G_p`, which realises the configuration of `p`.
+With conditions 1 to 4, the base task graph is acyclic and the transitive closure of each `G_p` realises the configuration of `p` ([MATH.md §15.2](./MATH.md#152-sufficiency-of-conditions-1-to-4)).
 
-The base graph in this proof contains the configured stage, publication-order and build-readiness edges. A particular
+The base graph in the proof of [MATH.md §15.2](./MATH.md#152-sufficiency-of-conditions-1-to-4) contains the configured stage, publication-order and build-readiness edges. A particular
 release plan can also need provider outcome edges before a consumer's record or version preparation. These depend on
 which packages release and on whether a version frame consumes selected provider versions without being speculative
 (§19.2a). They can form a cycle even when conditions 1 to 4 hold, where `publish.blockingKinds` names a kind outside
@@ -4616,7 +4446,7 @@ Remaining bounds implementations MUST enforce:
   does not meet the bound. Whole-run scope cost also includes every candidate examined, including zero-match patterns,
   as `R` in §13.11.
 
-Parser hardening bounds one message. It says nothing about the cost of the run as a whole, which is bounded in §13.11; a
+Parser hardening bounds one message. It says nothing about the cost of the run as a whole, which is bounded in §13.11 and [MATH.md §2–4](./MATH.md#2-planning-cost-model); a
 workspace large enough for that section to matter is also a workspace where a hostile commit has more leverage, and
 `maxPackagesPerRun` (§14.1) is the control that limits it.
 
@@ -4663,7 +4493,7 @@ ordinary native recording.
   makes the version unrecoverable, since §13.3 will treat it as released.
 * Tags MUST be created **immediately** after that package publishes, not batched to the end of the run (§19.3), and
   written to the authoritative store immediately as well: a tag that exists only in a checkout the run was about to
-  discard records nothing the next run can read ([PROOFS.md](./PROOFS.md)). Where the tag can only be written after a later step of the
+  discard records nothing the next run can read ([MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph), clause 5). Where the tag can only be written after a later step of the
   run, a publication receipt takes its place in the store until it can (§19.4).
 * Tags SHOULD be annotated, and MUST NOT be moved or deleted once pushed.
 * A release tag is created, never replaced. Writing it to the authoritative store MUST fail when the store already
@@ -4833,7 +4663,7 @@ deployment order: infrastructure before the application that runs on it, a schem
   `version` 2, `syncLock` 3, `build` 4, `test` and every user stage 5, `publish` 6 and `announce` 7, and then by name
   byte-wise.
 
-[PROOFS.md](./PROOFS.md) states the dispat theorem, [FINDINGS.md](./FINDINGS.md) gives the run durations the three values lead to, and says what no value promises.
+[MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph) states the dispat theorem, [FINDINGS.md](./FINDINGS.md) gives the run durations the three values lead to, and says what no value promises.
 
 ### 19.3 Partial failure
 
@@ -4981,7 +4811,7 @@ every run-scoped error requires (§16).
 An ordinary publish failure caused by an absent or unanswered destination response neither settles nor fences
 an earlier request that may still be in flight, and does not authorize a fresh non-idempotent publication attempt.
 Before retry, settle or fence every prior attempt and verify destination state,
-or use destination deduplication of the same stable request identity ([PROOFS.md](./PROOFS.md), §28.6). A timeout, unanswered query or
+or use destination deduplication of the same stable request identity ([MATH.md §§10–11](./MATH.md#10-forward-recovery-necessity-the-saga-class), §28.6). A timeout, unanswered query or
 momentary absence alone is insufficient.
 
 **Publication receipts.** The reconciliation above answers a record that was lost. A record that is late is answered
@@ -7501,12 +7331,7 @@ provider pair. It MUST store each parsed `(repository, commit)` record once and 
 under the keys in §27.5. It SHOULD use bounded reachability and ancestry caches; an unbounded pair cache can consume
 quadratic memory even when history is walked once. Equal SHA spellings across repositories MUST occupy distinct keys.
 
-With the notation of §13.11, input traversal is realistically `O(G + sum(Hq + Aq))` before distinct-boundary window
-work, and window reachability is `O(sum((Hq + Aq) * bw(mq)) + Jo + Iw)` with one marker pass per repository,
-or `O(sum(Kq * (Hq + Aq)) + Jo + Iw)` with a walk per boundary. `Jo` includes the additional owed-window boundary and
-mask work; ordinary single-boundary windows do not incur it. Parsing, scope
-incidences, propagation, provenance, sorting, and output retain their separate `N`, `R`, `I`, `Z`, and `Oout` costs.
-This profile makes no globally linear end-to-end claim and permits no synthetic ancestry shortcut.
+Traversal bounds in this notation are in [MATH.md §25](./MATH.md#25-polyrepository-traversal-bounds).
 
 Under the linked peer topology of §27.11 there is no control index, so `G` is zero and the evidence cost is in the
 links. The link graph is a tree, so rooting it once in `O(Q)` fixes every route, and an engine SHOULD NOT search the
@@ -7525,6 +7350,7 @@ star has `Y = 2` for `Q >= 3` (and `Y = Q - 1` for `Q <= 2`). The path shape is 
 minimum-hop or minimum-latency claim. A pin
 that already records the revision to settle costs no commit, so consecutive packages of one repository that read
 unchanged peers settle once.
+That `Q - 1` links are the fewest that connect `Q` peers is proved in [MATH.md §26.4](./MATH.md#264-minimum-link-count-of-a-fleet).
 
 Publication revalidation has a separate output-sensitive cost. If repository `q` participates in `Jq` fleet or
 package checks and its relevant tag snapshot contains `Tq` refs, a full-ref implementation performs
@@ -7532,7 +7358,7 @@ package checks and its relevant tag snapshot contains `Tq` refs, a full-ref impl
 repository memberships across all package input closures; retaining those closures costs `O(L)` memory and `L` can be
 `P * Q`. Implementations SHOULD share immutable provider-closure results or repository bitsets where dependencies have
 the same suffix, but MUST retain each package's exact closure. Neither this validation cost nor its memory is included
-in the one-time history-walk bound above.
+in the one-time history-walk bound of [MATH.md §25](./MATH.md#25-polyrepository-traversal-bounds).
 
 ### 27.10 Conformance vectors
 
@@ -7681,72 +7507,7 @@ history, a `.gitmodules` that cannot be read, and a link path leaving the declar
 diagnostic for an unmaterialized link MUST name the command that initializes exactly that link, because a run started
 inside another repository's linked checkout is the ordinary way to meet it.
 
-**Classical minimum-edge theorem (informative).** A finite connected simple undirected graph with
-`n >= 1` vertices has at least `n - 1` edges. The minimum is attained, and equality holds exactly for trees.
-This is an established graph-theory result, not a new dispat theorem; see the connected-graph and tree
-results in [MIT's Mathematics for Computer Science](https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-spring-2015/mit6_042js15_textbook.pdf).
-
-Here is a strong-induction proof of the lower bound. For `n = 1`, zero edges suffice and fewer are impossible.
-Assume the bound for every positive vertex count below `n`, and take any connected graph on `n > 1` vertices.
-Delete a vertex `v` and its incident edges. Let the remaining connected components have sizes
-`n_1, ..., n_k`, where `k >= 1` and `sum(n_i) = n - 1`. By the induction hypothesis their internal edges
-number at least `sum(n_i - 1) = n - 1 - k`. The original graph's connectivity requires at least one edge
-from `v` to each component, hence at least `k` incident edges. These edge sets are disjoint, so the original
-graph has at least `(n - 1 - k) + k = n - 1` edges. Deleting an arbitrary vertex need not leave a connected
-graph; accounting for all components is what makes this induction valid.
-
-Attainability also follows by induction: start with one vertex and zero edges, then attach each new vertex
-to one existing vertex by one edge. Each step preserves connectivity and acyclicity and adds one to both
-the vertex and edge counts. Conversely, if a connected graph with `n - 1` edges contained a cycle, removing
-one cycle edge would preserve connectivity and contradict the proved lower bound. Thus equality implies
-it is a tree. Every tree with more than one vertex has a leaf: an endpoint of a longest simple path has no
-additional neighbour, since that would either extend the path or create a cycle. Removing that leaf and
-its one edge leaves a tree. Induction from the one-vertex tree therefore gives exactly `n - 1` edges for
-every tree, completing the equality characterization.
-
-**Trees assembled from stars and chains (informative).** A star `K_(1,k)` consists of a center and
-`k >= 0` leaves; `K_(1,0)` is the singleton. A chain is a simple path. These are useful tree shapes,
-but not the only trees. Every finite nonempty tree can nevertheless be assembled from such pieces:
-choose a root and, for each vertex with children, take the star containing that vertex and its children.
-Each edge has exactly one parent endpoint, so these child-stars partition the edges. They may share
-vertices; this is not a partition into disjoint vertex sets. Starting with the root, attach each
-child-star at its already present center and introduce its children as fresh vertices, processing
-parents before children. Connectivity and acyclicity are preserved at every step, and all vertices
-and edges are eventually present. The singleton case needs no edge attachment.
-
-Equivalently, attach one fresh leaf by one edge at a time. The leaf-removal proof above shows that
-every finite tree has such a construction, and each attached `K2` is both a path and a star. Longer
-chains can group maximal runs with degree-two internal vertices; their endpoints are leaves or
-branching vertices when the tree has more than one vertex. Neither a choice of root nor this description
-claims a unique star decomposition or reduces every tree to one star or one chain.
-
-*A valid transfer theorem needs closure.* Let `P` be a graph property invariant under relabeling.
-If `P(K1)` holds and attaching a fresh leaf to any vertex of any finite tree satisfying `P` preserves
-`P`, then `P` holds for every finite tree. Induct on the vertex count: remove a leaf from a tree with
-more than one vertex, apply the induction hypothesis to the smaller tree, then reattach that leaf
-using the closure premise. A stronger sufficient premise is that `P(K1)` and `P(K2)` hold and `P` is
-preserved by identifying one vertex of each of two otherwise disjoint trees satisfying `P`.
-That one-vertex gluing preserves the tree class and includes each leaf attachment. Forests additionally
-need closure under disjoint union; adding edges that close cycles is outside this tree induction.
-
-Truth on all stars and all chains alone is insufficient. For example, the property "at most one
-vertex has degree at least three" holds for every star and every path. Identify one leaf of each of
-two otherwise disjoint three-leaf stars `K_(1,3)`. The resulting seven-vertex tree has two degree-three
-centers, so the property fails after a one-vertex gluing even though it holds on both pieces.
-The missing hypothesis is precisely closure under composition. Shared vertices can change degree,
-distance, load, resource contention and failure behavior; local proofs must account for these effects.
-
-For an example that does compose, the identity `|E| = |V| - 1` is preserved by one-vertex gluing:
-edge counts add and vertex counts add minus one. Its singleton and `K2` bases therefore give the
-tree edge-count result by induction. This does not transfer star hop bounds, chain scheduling bounds
-or runtime correctness to other trees without their own closure proofs. In particular, the requested
-`chain` topology remains a path with endpoint-only joins and branch/cycle refusal; a mathematical
-decomposition grants no permission to flatten an existing branching topology or change its semantics.
-
-For this fleet, substitute `n = Q` and count each two-sided peer link once. Representing each undirected
-edge by two directed arcs gives `2(Q - 1)` arcs for a tree, not two independent links or two execution
-prerequisites. This proves the minimum link count used in §27.9; it does not select a unique tree or
-minimize hop distance, weighted latency or failure risk. Those require their own objectives and constraints.
+That a fleet needs at least `Q - 1` links, and the tree results behind it, are proved in [MATH.md §26](./MATH.md#26-linked-peer-topology).
 
 **The fixed fleet snapshot.** The snapshot of §27.2 is the head each composed peer holds when the walk reads it,
 together with the relevant release-tag refs. A recorded gitlink MUST NOT be required to equal that head: in this
@@ -7864,15 +7625,7 @@ and roster entries under the availability rules below. This is one supported can
 that stars and paths are the only trees or that the path minimizes measured latency, bandwidth, load or
 failure risk. `--topology star` remains the explicit alternative described below.
 
-For a fixed known linear forest on `Q >= 1` identities with `k` components, each component is a path with
-one free endpoint if it is a singleton and two otherwise. A complete path needs exactly `k - 1` new
-undirected links, giving `(Q - k) + (k - 1) = Q - 1` total. Join a free endpoint of one component to a free
-endpoint of another, then repeat. Each join reduces the component count by one without making any degree
-greater than two; the result is a connected acyclic graph of maximum degree two, hence a path. This
-establishes both feasibility when the necessary endpoints and checkouts are available and minimum edge
-count. Missing reverse declarations change no graph edge. Every complete path with `Q` vertices has
-unweighted diameter `Y = Q - 1`, including `Y = 0` for one repository. In comparison, a compatible star
-has `Y = 2` for `Q >= 3`. Neither shape is intrinsically the fastest physical topology.
+That joining free endpoints yields a path with the fewest links is shown in [MATH.md §26.5](./MATH.md#265-completing-a-linear-forest).
 
 The proposal order is deterministic: choose the composed entry component first, order other known
 components by their first folded identity, prefer an available composed endpoint, and break remaining
@@ -7899,10 +7652,7 @@ incompatible links, so a proposal cannot certify the topology of unnamed externa
 complete bidirectionally declared, available path lets a walk from any member reach every member of that
 fixed fleet; missing declarations, checkouts or access can still prevent a run.
 
-For one fixed repair round, graph traversal and degree checks take `O(Q + E_link)` work for `Q` known
-identities and `E_link` known links; deterministic identity ordering may take `O(Q log Q)` comparisons.
-`--write` may recompose and repeat for multiple joining edges or newly discovered identities. These
-per-round bounds do not include configuration parsing, Git operations, or a linear end-to-end guarantee.
+Per-round costs are in [MATH.md §26.6](./MATH.md#266-repair-round-cost).
 `compute --topology star` MUST target a direct link from every peer to the entry repository, subject to the
 owner-roster guard below. It is valid only for an
 identity-linked fleet and MUST fail when existing links are incompatible with that shape. Both modes retain the same
@@ -8577,7 +8327,7 @@ not implement protocol 6 refuses such a run before any effect, and a later proce
 to read or reconcile the run.
 
 Eventual termination of a run using run-on depends on the progress assumptions under “Eventual termination
-and its detection” in [PROOFS.md](./PROOFS.md). Service is fair, compatible capacity is adequate, waits are deadlock-free, and
+and its detection” in [MATH.md §24](./MATH.md#24-dynamic-worker-creation-and-distributed-termination-informative). Service is fair, compatible capacity is adequate, waits are deadlock-free, and
 every outstanding message and provisioning request is eventually delivered or conclusively settled. Each
 activation takes finitely many internal steps and transfers and settles once its children and outstanding
 requests settle. Retries and recovery preserve finite generation and account for unresolved external
@@ -8877,7 +8627,7 @@ Disconnection, timeout, missing heartbeat or `404` alone proves neither
 stop nor absence of a delayed claim. An unresolved effect retains the run's exclusion. Join and drain events
 are indexed once and do not rescan the graph on every poll; their own validation, carrier bytes, notice-slot
 initialization and stale-proposal reconciliation are separately charged. Fixed-capacity task-time bounds of
-[PROOFS.md](./PROOFS.md) do not predict makespan under online joins, changing eligibility or outages. The signed membership
+[MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph) do not predict makespan under online joins, changing eligibility or outages. The signed membership
 epoch is a local ordered view and does not claim the full group-communication guarantees of
 [Birman and Joseph's virtual synchrony](https://doi.org/10.1145/41457.37515).
 
@@ -9373,23 +9123,17 @@ does not measure duration.
 graph and timed operations, retain the measured inputs and resource evidence, and display them separately from
 the derived bounds and ratios. Package counts, executor counts, inner build-tool jobs and observed overlap are
 different quantities. A projected workload graph MUST NOT be described as the complete executor or compiler
-graph. Configured capacity MUST NOT be inferred from observed overlap. Missing inputs or unsatisfied premises of the dispat theorem ([PROOFS.md](./PROOFS.md))
+graph. Configured capacity MUST NOT be inferred from observed overlap. Missing inputs or unsatisfied premises of the dispat theorem ([MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph))
 MUST remain explicit; a failed or unsupported trial is not a zero-duration success. The normative
 [experiment measurement profile](./EXPERIMENT-MEASUREMENTS.md) defines the additive report fields, formula
 semantics, clock and capacity conditions, and the standard-release and nested-build mappings. It changes no
 execution, admission, release or recovery rule and does not retroactively supply missing historical evidence.
 
-For an already supplied explicit graph of `n` vertices and `e` edges, one adjacency-list construction and
-one logical-terminal readiness drain inspect `Theta(n + e)` required records and do `O(n + e)` work.
-With one initialization on each of `q` nodes, graph indexing and that drain cost `O(q(n + e))` in aggregate.
-If node `r` additionally processes `F_r` coordination events, include `O(sum_r F_r)` even without task retries:
-one long task can coexist with arbitrarily many membership, claim-refusal or capacity events. A logical
+A logical
 terminal or settled outcome updates its applicable successor edges once; a claim or membership event does
-not discharge those edges. Event payloads, verification and eligibility searches carry their actual costs.
-Restarts and repeated initialization use the `Qint` account in [PROOFS.md](./PROOFS.md); interpretation additionally repeats
-semantic planning. Polling all predecessors or task refs after every event does not meet the incremental
-readiness bound. Semantic `Plan(input)`, sorting, Git history and record discovery, transport, publication,
-retries and recovery are separate costs. These bounds neither establish a fastest implementation nor a wall-time gain.
+not discharge those edges.
+Polling all predecessors or task refs after every event does not meet the incremental
+readiness bound: `O(n + e)` for the drain of an explicit graph of `n` vertices and `e` edges, plus `O(sum_r F_r)` for the `F_r` coordination events node `r` processes ([MATH.md §27](./MATH.md#27-execution-readiness-cost)).
 
 ### 28.8 Conformance vectors
 
@@ -9459,7 +9203,7 @@ is not applicable, while that mode's invocation must fail before effects. Every 
 
     **19c.** Three publications of one owner with no preparing write, commands of 2 and records of 1, all ready at
     once: with a publish budget of 3, and either no reserved recording capacity or one of at least 3, they end at 5,
-    against 9 serialized whole; with a budget of 2 they end at 7, above the owner term `O` of clause 1 ([PROOFS.md](./PROOFS.md)), here 6. Where record
+    against 9 serialized whole; with a budget of 2 they end at 7, above the owner term `O` of clause 1 ([MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph)), here 6. Where record
     units reserve recording capacity, a capacity of 2 ends at 7 even with a budget of 3, and a capacity of 1 lets no
     two units overlap: they end at 9.
 
