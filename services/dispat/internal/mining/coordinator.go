@@ -427,8 +427,19 @@ func (r *round) listProposals(ctx context.Context) (map[string]string, error) {
 	return refs, nil
 }
 
+const (
+	admissionPollReserve     = 2
+	admissionPollDivisor     = 4
+	minimumAdmissionPollWait = 100 * time.Millisecond
+)
+
 func (r *round) admit(ctx context.Context, count int) error {
+	interval := miningTimingOf(r.chain).PollInterval
+	deadline, hasDeadline := ctx.Deadline()
 	for {
+		if err := ctx.Err(); r.chain == nil && err != nil {
+			return err
+		}
 		refs, err := r.listProposals(ctx)
 		if err != nil {
 			return err
@@ -487,10 +498,17 @@ func (r *round) admit(ctx context.Context, count int) error {
 				return nil
 			}
 		}
+		wait := interval
+		if r.chain == nil && hasDeadline {
+			// Leave time for another Git observation and for fetching any proposal it finds.
+			if remaining := time.Until(deadline); remaining/admissionPollReserve < interval {
+				wait = min(interval, max(minimumAdmissionPollWait, remaining/admissionPollDivisor))
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(miningTimingOf(r.chain).PollInterval):
+		case <-time.After(wait):
 		}
 	}
 }
