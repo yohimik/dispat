@@ -155,23 +155,44 @@
   .changesets { left: 62% }
   .turbo { left: 86% }
   .solo { left: 48%; top: 680px }
+  /* Keep the original illustration's coordinate system, including the space
+     for the masthead. The scaled art and the release title share one row. */
+  .scene {
+    position: absolute; left: 48px; top: 66px; width: 1080px; padding-top: 116px;
+    transform-origin: 0 0; transform: scale(.45);
+  }
+  .intro {
+    position: absolute; top: 124px; left: 566px; right: 38px;
+    font-weight: 700;
+  }
+  .title { font-size: 49px; line-height: 1.2; letter-spacing: -1px }
   .badge {
-    margin: 27px 52px 10px; letter-spacing: -4px;
-    font: 700 90px/108px "Space Mono", monospace;
-    {{ if gt (len (printf "%s" .new_version)) 14 }}font-size: 64px;{{ end }}
+    font: 700 48px/1.3 "Space Mono", monospace; letter-spacing: -2px;
+    {{ if gt (len (printf "%s" .new_version)) 15 }}font-size: 31px;{{ end }}
   }
-  .rc .badge { color: #ffcd42 }
-  .stable .badge { color: #8eebbb }
-  /* Leave room for two lines above the page's bottom margin. */
-  .lede {
-    position: absolute; top: 888px; left: 52px; right: 52px;
-    font-size: 40px; line-height: 1.25; font-weight: 700;
-  }
-  .domain {
-    position: absolute; top: 820px; right: 52px;
-    font: 700 27px "Space Mono", monospace; color: #b7cfc1;
-  }
+  .rc .badge, .rc .how, .rc .label { color: #ffcd42 }
+  .stable .badge, .stable .how, .stable .label { color: #8eebbb }
+  .lede { margin-top: 14px; font-size: 26px; line-height: 1.3 }
+  .domain { margin-top: 22px; font: 700 25px/1.2 "Space Mono", monospace; color: #b7cfc1 }
 
+  /* Only the first card uses this guide. Shell commands wrap at spaces. */
+  .guide {
+    position: absolute; top: 418px; left: 48px; right: 48px;
+    font: 400 28px/1.22 "Space Mono", monospace;
+  }
+  .how {
+    border-top: 2px solid #476755; padding-top: 9px; margin-bottom: 4px;
+    font: 700 29px/1.3 "Poppins", sans-serif;
+  }
+  .hint { margin-left: 18px; font-size: 24px; font-weight: 400; color: #cadfd4 }
+  .guide .row { position: relative; padding-left: 217px; margin-bottom: 7px }
+  .label { position: absolute; left: 0; font: 700 25px/36px "Poppins", sans-serif }
+  .guide .download { margin-bottom: 11px }
+  .guide .exact {
+    {{ if gt (len (printf "%s" .new_version)) 15 }}font-size: 23px;{{ end }}
+  }
+  .guide .flag { white-space: nowrap }
+  .options { margin-top: 13px }
   .notes h2 {
     font-size: 22px; font-weight: 700; margin: 0 0 12px 0;
     letter-spacing: 4px; color: {{ $accent }};
@@ -210,34 +231,51 @@
         </svg><span class="wordmark">dispat</span>
         <span class="channel">Release candidate</span>
       </div>
-      <img class="art" src="covers/{{ $art }}.jpg" alt="">
-      {{ if eq $art "laugh" }}
-      <div class="quip restart">START OVER?</div>
-      <div class="quip laugh">LOL, NO.</div>
-      {{ else if eq $art "fine" }}
-      <div class="quip">THIS IS FINE.</div>
-      {{ else if eq $art "doge" }}
-      <div class="quip such">such code</div>
-      <div class="quip very">very deploy</div>
-      <div class="quip wow">wow</div>
-      {{ else if eq $art "green" }}
-      <div class="quip">GREEN ON THE FIRST TRY?!</div>
-      {{ else if eq $art "hydra" }}
-      <span class="name hero rider">dispat</span>
-      <span class="name hydra">Lerna</span>
-      {{ else if eq $art "bosses" }}
-      <span class="name nx">Nx</span>
-      <span class="name lerna">Lerna</span>
-      <span class="name changesets">Changesets</span>
-      <span class="name turbo">Turborepo</span>
-      <span class="name hero solo">dispat</span>
-      {{ else if eq $art "chill" }}
-      <div class="meter"><div></div></div>
-      <div class="quip">HALFWAY SHIPPED. STILL CHILL.</div>
-      {{ end }}
-      <span class="domain">dispat.dev</span>
-      <div class="badge">v{{ .new_version }}</div>
-      <div class="lede">Faster releases, measured against<br>Nx, Lerna and Changesets.</div>
+      <div class="scene">
+        <img class="art" src="covers/{{ $art }}.jpg" alt="">
+        {{ if eq $art "laugh" }}
+        <div class="quip restart">START OVER?</div>
+        <div class="quip laugh">LOL, NO.</div>
+        {{ else if eq $art "fine" }}
+        <div class="quip">THIS IS FINE.</div>
+        {{ else if eq $art "doge" }}
+        <div class="quip such">such code</div>
+        <div class="quip very">very deploy</div>
+        <div class="quip wow">wow</div>
+        {{ else if eq $art "green" }}
+        <div class="quip">GREEN ON THE FIRST TRY?!</div>
+        {{ else if eq $art "hydra" }}
+        <span class="name hero rider">dispat</span>
+        <span class="name hydra">Lerna</span>
+        {{ else if eq $art "bosses" }}
+        <span class="name nx">Nx</span>
+        <span class="name lerna">Lerna</span>
+        <span class="name changesets">Changesets</span>
+        <span class="name turbo">Turborepo</span>
+        <span class="name hero solo">dispat</span>
+        {{ else if eq $art "chill" }}
+        <div class="meter"><div></div></div>
+        <div class="quip">HALFWAY SHIPPED. STILL CHILL.</div>
+        {{ end }}
+      </div>
+      <div class="intro">
+        <div class="title">Install this version</div>
+        <div class="badge">v{{ .new_version }}</div>
+        <div class="lede">Faster releases, measured against<br>Nx, Lerna and Changesets.</div>
+        <div class="domain">dispat.dev</div>
+      </div>
+      <div class="guide">
+        <div class="how">GitHub Releases<span class="hint">Download the binary for your platform</span></div>
+        <div class="download">https://github.com/yohimik/dispat/releases/tag/<br>services/dispat/v{{ .new_version }}</div>
+        <div class="how">Update a standalone binary</div>
+        <div class="row exact"><span class="label">This version</span>dispat self-update --release {{ .new_version }}</div>
+        <div class="row"><span class="label">Latest stable</span>dispat self-update</div>
+        <div class="row"><span class="label">Include RCs</span>dispat self-update --prerelease</div>
+        <div class="how options">Other options<span class="hint">Versions may differ · one line each</span></div>
+        <div class="row"><span class="label">npm</span>npm install --global @dispat/bin <span class="flag">--allow-scripts=@dispat/bin</span></div>
+        <div class="row"><span class="label">Docker</span>docker run --rm -v "$PWD:/workspace" yohimik/dispat-alpine:1 dispat status</div>
+        <div class="row"><span class="label">GitHub Actions</span>- uses: yohimik/dispat@v1</div>
+      </div>
     </div>
   </div>{{ end }}
 

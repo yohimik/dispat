@@ -11,12 +11,16 @@
 # `crier publish --dry-run --json` prints each platform's caption, which is how
 # to check a rewrite against those limits.
 --- |-
-  {{ if eq .Platform "discord" }}@everyone {{ end }}dispat v{{ .new_version }} is ready for testing.
-  This release candidate: https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}
-  Speed, cell by cell: https://dispat.dev/next/comparison/
-  Worker nodes guide: https://dispat.dev/next/distributed-execution/
-  Miners and Sonic: https://dispat.dev/next/configuration/mining/
-  Report a problem: https://github.com/yohimik/dispat/issues
+  {{ if eq .Platform "discord" }}@everyone {{ end }}Install this version · dispat v{{ .new_version }}
+  https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}
+
+  Standalone binary updates
+  Exact · `dispat self-update --release {{ .new_version }}`
+  Stable · `dispat self-update`
+  Include RCs · `dispat self-update --prerelease`
+
+  The cover shows npm, Docker and GitHub Actions. Versions may differ.
+  Docs · https://dispat.dev/next/
 
   Faster releases, measured against Nx, Lerna and Changesets.
 

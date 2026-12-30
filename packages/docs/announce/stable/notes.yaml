@@ -14,9 +14,16 @@
 # `crier publish --dry-run --json` prints each platform's caption, which is how
 # to check a rewrite against those limits.
 --- |-
-  {{ if eq .Platform "discord" }}@everyone {{ end }}dispat v{{ .new_version }}: every completed step should count.
-  Release: https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}
-  Explore: https://dispat.dev
+  {{ if eq .Platform "discord" }}@everyone {{ end }}Install this version · dispat v{{ .new_version }}
+  https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}
+
+  Standalone binary updates
+  Exact · `dispat self-update --release {{ .new_version }}`
+  Stable · `dispat self-update`
+  Include RCs · `dispat self-update --prerelease`
+
+  The cover shows npm, Docker and GitHub Actions. Versions may differ.
+  Docs · https://dispat.dev/
 
   A release should not lose its memory when the lights go out. Yet a failure halfway through can leave us searching the wreckage: what shipped, what stopped, and what must never happen twice?
 
@@ -32,4 +39,4 @@
 
   One plan. A memory of progress. A way forward.{{ if ne .Platform "discord" }}
 
-  #dispat #OpenSource #GoLang #DevTools #CLI #DevOps #CICD #ReleaseEngineering #ReleaseManagement #Automation #Monorepo #Polyrepo #DistributedSystems #SagaPattern #FaultTolerance #Resilience #SoftwareReliability #PlatformEngineering #BuildTools #Orchestration #TaskScheduling #Git #ContinuousDelivery #DeveloperExperience #SoftwareEngineering{{ end }}
+  #dispat #OpenSource #GoLang #DevTools #CLI #DevOps #CICD #ReleaseEngineering #ReleaseManagement #Automation #Monorepo #Polyrepo #DistributedSystems #SagaPattern #FaultTolerance #Resilience #SoftwareReliability{{ end }}
