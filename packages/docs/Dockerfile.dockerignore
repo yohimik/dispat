@@ -84,6 +84,8 @@ tests/integration/*
 # testreport's own tests read, from the same folder.
 !tools
 tools/*
+!tools/go.mod
+!tools/go.sum
 !tools/testreport
 tools/testreport/*
 !tools/testreport/testdata

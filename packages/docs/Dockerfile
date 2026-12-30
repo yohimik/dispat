@@ -27,6 +27,11 @@ COPY packages/docs/download-counter ./packages/docs/download-counter
 RUN cd packages/docs/download-counter \
  && sh test.sh \
  && touch /counter-test-ok
+COPY tools/go.mod tools/go.sum ./tools/
+COPY tools/testreport/*.go ./tools/testreport/
+COPY tools/internal/executionmeasurement/*.go ./tools/internal/executionmeasurement/
+RUN cd tools \
+ && CGO_ENABLED=0 GOWORK=off go build -mod=readonly -o /dispat-docs-testreport ./testreport
 
 FROM node:${NODE_VERSION}-alpine AS deps
 
@@ -76,6 +81,8 @@ COPY packages/docs ./packages/docs
 # One gate that is not the build, so it can be asked for on its own.
 FROM source AS typecheck
 COPY --from=counter-test /counter-test-ok /counter-test-ok
+COPY --from=counter-test /dispat-docs-testreport /usr/local/bin/dispat-docs-testreport
+ENV DISPAT_DOCS_TESTREPORT=/usr/local/bin/dispat-docs-testreport
 # The bonded marketplace pages state numbers defined in these sources, and
 # verification/bonded-market.test.mjs reads them. Copied here rather than into
 # the source stage, so a code change does not invalidate the site build.
