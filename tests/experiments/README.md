@@ -197,8 +197,8 @@ inside one), and are no part of Wk or Lk. The shim stands in `/work/node_modules
 under npm-run-path, which puts every `node_modules/.bin` above the working directory and then node's own folder ahead
 of `PATH`. No tool's versioning, commit, tags or push is a task under any tool.
 
-`lib/timing.py` computes the figures into `timing.json`, in the vocabulary of the dispat theorem (CCME SPEC.md
-§13.11), from the records inside the release's span:
+`lib/timing.py` computes the figures into `timing.json`, in the vocabulary of the dispat theorem (CCME PROOFS.md),
+from the records inside the release's span:
 
 | Field              | What it is                                                                                         |
 |--------------------|----------------------------------------------------------------------------------------------------|

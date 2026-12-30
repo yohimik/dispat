@@ -58,7 +58,7 @@ const SLIDE_URLS = [
   '/next/comparison/#planning-and-release-time',
   '/next/internals/experiments#release-review-input-tokens',
   '/reference/releasing/recovery',
-  'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/SPEC.md#1311-complexity-and-scale',
+  'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/PROOFS.md#expected-completion-time-objective',
 ];
 const SLIDE_TITLES = [
   'Plan and release in seconds',

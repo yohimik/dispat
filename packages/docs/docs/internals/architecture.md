@@ -464,7 +464,7 @@ it overtakes it. This head-of-line discipline makes a heavy node's wait finite i
 keeps the ordinary cost of one. Its budget exists to serialise lock-file writers, not to price packages.
 
 When a heavy head waits for enough slots, later ready light tasks leave spare slots unused. The weighted engine
-therefore does not satisfy the work-conserving one-pool premise of the ideal task-makespan bound in CCME §13.11.
+therefore does not satisfy the work-conserving one-pool premise of the ideal task-makespan bound in CCME PROOFS.md.
 
 There are no locks in the scheduling hot path. A mutex guards only the shared result map that handles skip decisions,
 provider filtering, and the syncLock skip read. Every task finishes exactly once, including no-op completions for

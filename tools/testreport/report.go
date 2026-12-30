@@ -230,7 +230,7 @@ type Cell struct {
 }
 
 // Timing is one release's figures in the vocabulary of the dispat theorem
-// (CCME SPEC.md §13.11), as the harness's lib/timing.py computes them from
+// (CCME PROOFS.md), as the harness's lib/timing.py computes them from
 // the fixture's own records of every build and upload.
 type Timing struct {
 	// Relation is what a consumer's build waits for in the precedence the

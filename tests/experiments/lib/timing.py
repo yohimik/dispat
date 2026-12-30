@@ -1,5 +1,5 @@
 """One timing cell's figures, in the vocabulary of the dispat theorem (CCME
-SPEC.md §13.11): the makespan of the release, its total work Wk, its longest
+PROOFS.md): the makespan of the release, its total work Wk, its longest
 precedence chain Lk, the parallelism s it was seen to use, the bound
 max(Lk, Wk / s) and the makespan's ratio to that bound, with each task's own
 duration and every edge of the precedence the records contradict.

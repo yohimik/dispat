@@ -92,7 +92,7 @@ func countRecordWaits(sched *graph.Scheduler[task], plans map[string]*stagePlan)
 
 // criticalPathMillis is the longest path of the task graph with builds and
 // publications charged the timing durations: the makespan with unlimited
-// slots, which is the span term of the theorem in SPEC 13.11.
+// slots, which is the span term of the theorem in CCME PROOFS.md.
 func criticalPathMillis(sched *graph.Scheduler[task]) int {
 	nodes := append(sched.Nodes(), sched.PassThroughNodes()...)
 	successors := map[task][]task{}
@@ -176,7 +176,7 @@ func BenchmarkSpeculativeVersionFrames(b *testing.B) {
 }
 
 // TestSpeculativeVersionFramesShortenTheTimingCriticalPaths pins the
-// benchmark's counters to the closed forms of SPEC 13.11 for these shapes:
+// benchmark's counters to the closed forms of CCME FINDINGS.md for these shapes:
 // six b + p + b + p against b + max(b, p) + p, wide's chain of five 5 (b + p)
 // against 5 b + p.
 func TestSpeculativeVersionFramesShortenTheTimingCriticalPaths(t *testing.T) {

@@ -164,7 +164,7 @@ export interface ExperimentRecovery {
 
 /**
  * A timing cell's figures in the vocabulary of the dispat theorem (CCME
- * SPEC.md §13.11), as the harness's lib/timing.py computes them from the
+ * PROOFS.md), as the harness's lib/timing.py computes them from the
  * fixture's own records of every build and upload. Seconds throughout.
  */
 export interface ExperimentTiming {

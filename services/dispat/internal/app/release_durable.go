@@ -7,7 +7,7 @@ package app
 // succeeds and before dependent work (CCME SPEC.md §19.1, §19.4).
 //
 // The release bound holds only for a run that records every completed task in
-// the shared history as it completes (§13.11). A single history used to reach
+// the shared history as it completes (CCME PROOFS.md, clause 5). A single history used to reach
 // its remote once, at the end of the run, so a run stopped after a package
 // published and before that push left the publication recorded in a checkout
 // a CI runner was about to delete. A receipt closes that window:
