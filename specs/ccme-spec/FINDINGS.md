@@ -2,8 +2,11 @@
 
 This document holds further mathematical results derived about the dispat model, each with its proof, that go beyond
 what the program specification in [SPEC.md](./SPEC.md) relies on: online start policies, comparisons with named
-execution methods, reuse amortization, unknown graphs, parallel verification, build readiness and distributed
-placement. Its text was moved from SPEC.md §13.11 unchanged apart from cross-references between the documents. The
+execution methods, reuse amortization, unknown graphs, parallel verification, build readiness, distributed
+placement, and owner lanes with the owner-lane inapproximability theorem, which marks where the positive clauses of
+the dispat theorem stop. Its text up to *Distributed execution* was moved from SPEC.md §13.11 unchanged apart from
+cross-references between the documents; *Owner lanes* was added after the move, and its exact checks for small cases
+are in [verify-inapproximability.wls](./verify-inapproximability.wls). The
 proofs the program relies on are in [PROOFS.md](./PROOFS.md), related theory models in [THEORIES.md](./THEORIES.md),
 and established results by others in [RELATED-WORK.md](./RELATED-WORK.md). A section sign (§) refers to a section of
 [SPEC.md](./SPEC.md). Clauses 1 to 5 are the clauses of *The dispat theorem (bounds for a fixed task graph)* in
@@ -19,6 +22,15 @@ and established results by others in [RELATED-WORK.md](./RELATED-WORK.md). A sec
 - [One candidate, parallel verification (informative)](#one-candidate-parallel-verification-informative)
 - [Build readiness: what a weaker relation can and cannot buy](#build-readiness-what-a-weaker-relation-can-and-cannot-buy)
 - [Distributed execution: what placement can and cannot buy](#distributed-execution-what-placement-can-and-cannot-buy)
+- [Owner lanes: where efficient execution stops](#owner-lanes-where-efficient-execution-stops)
+  - [Common model for owner lanes](#common-model-for-owner-lanes)
+  - [Without concurrent records: the serial order is exact](#without-concurrent-records-the-serial-order-is-exact)
+  - [The owner-lane inapproximability theorem](#the-owner-lane-inapproximability-theorem)
+  - [Chain-of-bottlenecks lower bound](#chain-of-bottlenecks-lower-bound)
+  - [Boundary of efficient execution](#boundary-of-efficient-execution)
+  - [Remarks on the positive side](#remarks-on-the-positive-side)
+  - [Candidates for a specialised result (informative)](#candidates-for-a-specialised-result-informative)
+  - [Open questions on owner lanes](#open-questions-on-owner-lanes)
 
 ## When immediate dispatch is the only universally exact online start policy
 
@@ -435,3 +447,301 @@ Clause 4 gives a separate sufficient saturation condition using poset width, and
 span bound. Mandatory setup or transport can make an enlarged run slower after compute time stops falling;
 optional idle capacity alone cannot worsen the optimal run.
 
+## Owner lanes: where efficient execution stops
+
+**Owner lanes: where efficient execution stops.** The dispat theorem proves constant factors in two regimes: one pool of interchangeable slots (clause 2), and a fixed number `q` of disjoint stage pools (clause 3). Its clause 1 lower bound `Bcap` also covers owner lanes and a separate recording capacity, but clause 3 says: "No factor against it follows here.". The owner-lane inapproximability theorem below is stated alongside the theorem's positive clauses. It shows that, under the model stated next, this gap cannot be closed in general, and it locates the line in several regimes: against `Bcap`, for polynomial-time computation, for online execution with hidden durations, and for the lane disciplines the specification names. Other regimes remain open, as listed at the end.
+
+Every hardness result here concerns implementations that use the permission of §19.3 to run records of different owners concurrently. The normative one-at-a-time reading of §19.3 is exactly optimal within its own model (*Without concurrent records: the serial order is exact*, below). The exact checks are in [verify-inapproximability.wls](./verify-inapproximability.wls).
+
+### Common model for owner lanes
+
+**Common model for owner lanes.** Every result of the theorem below assumes M1 and M2. Neither is required by [SPEC.md](./SPEC.md); both are permitted by it.
+
+- **M1: records of different owners may run concurrently.** For the publishing sequence of §19.2, §19.3 makes publishing strictly one at a time the normative reading and permits an implementation to publish concurrently if it preserves the same happens-before relation. §27.7 makes the combined publish sequence of a polyrepository run the dependency-first sequence of §19.2 across all repositories, and §27.2 lets packages with different owners retain their normal publication concurrency.
+  - Under the one-at-a-time reading, all publications and records run in one total order. That case is settled exactly below.
+  - So every construction of the theorem assumes an implementation that uses that permission to run records of different owners at the same time.
+  - §28.6 keeps every write that belongs to publication and every record transaction serial. This is read per owner, as the sentence that opens the rule says: "Within one owner, including a single-history monorepo, it serializes publication and recording".
+  - That publication and its hooks run on the orchestrator (§28.6) places them on one node but does not by itself serialise records.
+- **M2: records have a capacity of their own.** *Records and capacity* (§13.11) opens conditionally: "Where an implementation gives records a capacity of their own and serializes one owner's records and the writes that prepare its publications". M2 assumes such an implementation, with recording capacity `m_rec`.
+- **Readiness rule for a record-only unit.** Under *slot last* in *Records and capacity*, "when its first task is ready, the record unit takes its recording capacity and then its owner lanes". Under *slot first*, as in the dispat engine, the publication task takes slot, budget, recording capacity and lanes in that order. A record-only unit has no publication task, and the specification does not say when it asks under slot first. The model assumes that a record-only unit takes its recording capacity and lane request at readiness, as slot last states.
+
+*Tasks.* The task graph is the effective prerequisite graph of the dispat theorem: a finite DAG with nonnegative durations `d_i`. Every positive-duration task is a record task `rec_p` of a *record-only unit*: one with no publication, so that `x_p = p_p = 0` and `r_p = d_{rec_p}` in the notation of *Records and capacity*. The record holds its owner's lane exclusively for its whole duration (clause 1, §28.6). A record of duration zero closes at once, like every other zero-duration task, and holds its lane for no time, so lane exclusivity does not constrain it; the constructions below use only records of duration 1 or `ε`. Every other task (`version`, `build`, `test`, configured stages, joins) has duration zero and closes immediately, under the zero-duration convention of clauses 2 and 3. A record unit holds one unit of `m_rec` from readiness until its record ends (*Records and capacity*). The slot, stage and node capacities are any positive integers, and they never bind because every slot task has duration zero. Tasks are nonpreemptive.
+
+*Precedence across owners.* This follows *Cross-package edges* (§13.11). Where a consumer `C` reaches a provider `P` in the graph of `publish.orderKinds`, `rec_P` precedes `C`'s publish: "Where either package has no publish stage, its record stands in for it." Between two record-only units, a dependency over a kind in `publish.orderKinds`, directly or through a path of packages, therefore makes `rec_C` wait for `rec_P`. Through the combined sequence of §27.7 that holds also across repositories.
+- An owner is read as one repository. This is a reading, supported by §27.2, which serialises packages in one repository and lets packages with different owners keep their concurrency. Several owners therefore need the polyrepository profile of §27.
+- The constructions assume control-repository checkpoints are disabled. §27.7 makes them optional, so no shared control-repository write couples the owners.
+
+*The optimum.* `T*` is the least makespan over all schedules that respect precedence, the lanes and `m_rec`. Such schedules may idle and may grant a lane in any order. `T*` exists. Fix each lane's order and the order in which units are granted recording capacity. For those finitely many orders, the schedule that starts every task as early as precedence, its lane predecessor and its capacity grant allow is no later in any task than another schedule that respects the same orders. So the minimum is taken over finitely many such schedules. The disciplines the specification names are more restricted (clause I4).
+
+**Lemma 0 (integer starts for unit records).** Suppose every positive duration equals 1, and `m_rec` is at least the number of record units. Then some optimal schedule has integer starts.
+
+*Proof.* Replace every start `s_j` by its floor; no finish moves later. If `j` must finish before `j'` starts, then `s_{j'} >= s_j + d_j` with `d_j` 0 or 1, so `floor(s_{j'}) >= floor(s_j) + d_j`. Two tasks of one lane satisfy that inequality in one order or the other. `m_rec` cannot bind. ∎
+
+The same argument applies verbatim to unit-length Unique-Machine Precedence Scheduling (clause I2), with machines in place of lanes. So whether that problem allows real-valued or only integer starts does not change its optimum. The exhaustive solvers of the checks rely on Lemma 0. It is checked on 12 schedules, with a control at duration 1/2. Under a binding reserved capacity the lemma is not claimed.
+
+### Without concurrent records: the serial order is exact
+
+**Without concurrent records: the serial order is exact.** Keep the common model but drop M1: records of different owners never run at the same time, as under the normative one-at-a-time reading of §19.3. Records of one owner are serial in any case (§28.6). Let `Wrec` be the summed record work. Then on every instance `T* = Wrec`, which equals `Bcap` computed with `m_rec = 1`. Every schedule that runs one record at a time, in an order that follows the graph, and never leaves the records idle while one is ready, attains it. Such a schedule is found online and in polynomial time.
+
+*Proof.* Every record runs alone, so every schedule has `T >= Wrec`. In a schedule of the stated kind, consider any time before the last record ends at which no record runs. Take an unfinished record whose record predecessors have all finished; one exists because the graph is acyclic. Every zero-duration task between them has closed, so that record is ready, and the schedule starts it (if `m_rec` binds, a unit that holds it is ready and unstarted, and is such a record). So no such time exists, and the schedule finishes at `Wrec`. Finally `Bcap <= T* = Wrec`, and its term `Wrec/m_rec` equals `Wrec` when `m_rec = 1`. ∎
+
+Consequences:
+- Clauses I2 and I3 below do not apply without M1: the problem they show hard is then solved exactly by any such order.
+- I4(a) and I4(b) lose their gap. A serial order fixed before the run follows one topological order of the run's task graph, restricted to each owner; the first unfinished record of that order is always ready and next for its owner, so the order never idles. A lane that grants a free lane to a waiting writer does not idle either.
+- I1 needs the qualifier `m_rec = 1`: computed with the effective capacity 1, `Bcap` is exact. Computed with a nominal `m_rec = k` that serial records never use, `Bcap` stays `k` on I1's instance while `T* = k²`; that gap belongs to the nominal capacity, not to the lanes.
+- Checked on the instances of I1, I4(a), I4(b), I4(c) and a compiled instance of I2, with the control that concurrent records beat `Wrec`.
+
+### The owner-lane inapproximability theorem
+
+**The owner-lane inapproximability theorem.** Under M1 and M2, in the common model, the following hold.
+
+**I1. No constant factor against `Bcap` (no complexity assumption).** For every integer `k >= 1` there is an instance with `k` owners, `k²` unit record-only units and `m_rec = k` on which every term of clause 1's bound is at most `k`, so `Bcap = k`, while `T* = k²`. Hence `sup T*/Bcap = ∞` over instances where `Bcap` applies, with unboundedly many owners.
+
+The claim covers each capacity term clause 1 lists, and their maximum with `Lk`: `Wslot/s`, `Wrec/m_rec`, `Wunit/m_rec`, `W_j/m_j`, the node term, and each owner's `O` and `O'`.
+
+*Instance.* Layer `i = 1..k` consists of `k` record-only units `u_{i,1..k}` in the repository of owner `i`, each with record duration 1. Every unit of layer `i+1` depends on every unit of layer `i`, over a kind in `publish.orderKinds`. All other tasks have duration zero.
+
+*Terms.*
+- `Lk = k`. A chain contains at most one record per layer, and `rec_{u_{1,1}} → … → rec_{u_{k,1}}` is a chain of length `k`.
+- `Wslot = 0`. So `Wslot/s = 0`, every stage term `W_j/m_j` is `0`, and the node term is `0`.
+- `Wrec = k²`, so `Wrec/m_rec = k`.
+- `Wunit = Σ(x + p + r) = k²`, so `Wunit/m_rec = k`.
+- Owner `i` has `x = p = 0` and `Σ r = k`, so `O_i = O'_i = k + max(0, 0/m_p, 0) = k`.
+
+So `Bcap = k`, and adding `Wunit/m_rec` leaves it at `k`.
+
+*Optimum.* No record of layer `i+1` starts before every record of layer `i` has finished. The `k` records of layer `i` share one lane, so the window from first start to last finish in layer `i` lasts at least `k`. The windows are disjoint and ordered, so `T* >= k²`.
+
+Running each layer's records back to back, one layer after the other, is feasible and finishes at `k²`:
+- At most one record runs at a time.
+- At most the `k` units of the current layer are ready and unfinished at once, so `m_rec = k` suffices even with reservation from readiness.
+
+So `T* = k²`. ∎
+
+*What I1 says and does not say.* `Bcap` is a valid lower bound: it certifies that no schedule beats it. I1 shows that it cannot also certify that some schedule comes within a constant factor of it.
+- The gap does not come from one resource. Every lane, the recording capacity and the slots each carry load at most `Bcap`.
+- It comes from precedence chaining separately congested exclusive resources. Their loads, which `Bcap` takes as a maximum, add along the chain.
+- The gap needs M1 and a recording capacity `m_rec >= k` that is actually used. With `m_rec = 1`, `Wrec/m_rec = k²` and `Bcap` is exact (*Without concurrent records*).
+- Checked: `T* = k²` by exhaustive search for `k = 2, 3, 4`, and also by two independent lane-order solvers for `k = 2, 3`; the chain bound below gives `k²`; on the optimal schedule at most `k` units are ready and unfinished at once, and more than `k - 1`, so `m_rec = k` suffices and `k - 1` would bind.
+
+**I2. No polynomial-time constant-factor approximation of `T*` (assumes `P ≠ NP`).**
+
+*Hypotheses.* M1 and M2. An unbounded number of owners. Arbitrary precedence among their records. Free choice of each lane's order, so the problem is over all feasible schedules, not over a discipline of I4. Polynomial time. `P ≠ NP`.
+
+*Statement.* Consider the scheduling problem of the common model. Its input is the task graph, owners, durations and `m_rec`; its output is a schedule. For no constant `γ > 1` is there a polynomial-time algorithm that returns, on every instance, a feasible schedule of makespan at most `γ T*`, unless `P = NP`. Unit record durations, `x = p = 0`, and non-binding slots and `m_rec` already suffice.
+
+*Source.* Guruswami, Ren and Tang (2026, see [RELATED-WORK.md](./RELATED-WORK.md)) define *Unique-Machine Precedence Scheduling* (UMPS) in their Definition 2.1. It has machines `M`, jobs `J`, a DAG precedence relation, and a map `σ: J → M` giving each job its unique eligible machine. Jobs have processing times, jobs on one machine do not overlap, and the objective is `C_max`.
+- Their Theorem 1.2 reads: "For any constant γ>1, γ-approximating unit-length UMPS is NP-hard."
+- Their Theorem 1.3 reads: "Assume NP⊈DTIME(n^{polylog(n)}). For some constant γ>0, unit-length UMPS has no polynomial-time (log N)^γ-approximation, where N is the instance size." By the reduction below, the same sentence transfers to the common model, with `N` the size of the UMPS instance.
+- Lemma 0 settles real-valued against integer starts for unit UMPS.
+- **UNVERIFIED BY EYE.** The following were read only through a summarising fetch of the paper's HTML page: that Definition 2.1 allows a machine to wait while a job is available; that the hardness comes from a gap reduction (their Theorem 3.1), with the yes and no values given there; and therefore that the value version also holds (no polynomial-time algorithm returns a number in `[T*, γ T*]`). The value version is stated here only as conditional on that reading. I2 as stated does not depend on the first reading. For unit jobs with integer starts, moving an available job into an idle step of its machine finishes nothing later, so requiring a machine to run an available job leaves the optimum unchanged. A schedule returned for the compiled instance becomes such a UMPS schedule, no longer, by Lemma 0 and these moves.
+
+*Lemma (reduction).* Given a unit UMPS instance `(M, J, ≺, σ)`, build the following:
+- one repository owner `o_m` for each machine `m`;
+- for each job `j`, one record-only unit `u_j` in the repository of `o_{σ(j)}`, with record duration 1;
+- for each pair `j ≺ j'` of the relation (or of its transitive reduction), a dependency of `u_{j'}` on `u_j` over a kind in `publish.orderKinds`, and no other dependencies;
+- every other duration 0, and `m_rec = |J|`.
+
+The construction takes time linear in the instance. The record precedence of the compiled graph is exactly the transitive closure of `≺`:
+- *Cross-package edges* relates `rec_P` and `rec_C` exactly when `C` reaches `P`.
+- The zero-duration stage tasks add only precedences implied by that.
+- The plan passes its acyclicity check (condition 4 of *Realisability* in §13.11, and `E233`) because `≺` is acyclic.
+
+*Equal optima.*
+- (⇒) Take a feasible UMPS schedule `s`. Start `rec_{u_j}` at `s(j)`, and every zero-duration task at the latest finish of its predecessors.
+  - Precedence holds because `s` respects `≺` and hence its closure.
+  - Two records of one owner come from jobs of one machine, which do not overlap.
+  - At most `|J| = m_rec` units hold recording capacity.
+  - The makespans are equal.
+- (⇐) Take a feasible schedule of the common model, and set `s(j)` to `rec_{u_j}`'s start.
+  - The lanes make jobs of one machine disjoint.
+  - The record precedence contains `≺`.
+  - The makespans are equal.
+
+So `T*` equals the UMPS optimum. An algorithm meeting I2's bound for the common model would meet it for unit UMPS. ∎ Checked on all 512 instances with four unit jobs on two machines: a breadth-first UMPS solver and a lane-order solver applied to the compiled graph, with each job's zero-duration version and build tasks and its cross-package edges, give equal optima. On 8 five-job instances the two solvers agree on the abstract model without stage tasks.
+
+*What I2 says and does not say.*
+- I2 concerns the optimization problem over all feasible schedules, which is the quantity `Bcap` bounds from below.
+- It does not contradict clauses 2 and 3, whose regimes have no binding owner lane, or a fixed number of pools.
+- It says nothing about:
+  - typical release graphs;
+  - instances whose lanes are totally ordered by precedence;
+  - a bounded number of owners;
+  - exponential-time exact search on small instances (finite search over the schedules of *The optimum* is exact).
+- The disciplines the specification names do not choose lane orders freely (clause I4). So I2 bears on an implementation only to the extent that it would choose orders: no polynomial-time order-choosing rule approaches `T*` within a constant on every instance, unless `P = NP`.
+
+**I3. No constant competitive ratio online with hidden durations (no complexity assumption).**
+
+*Hypotheses.* M1 and M2. The nonanticipating information model of the dispat theorem: the graph and owners are known before execution, and each duration is known only when its task completes. The scheduler is nonpreemptive, and may idle and grant each lane in any order. `m_rec` is at least the number of units. The number of owners is unbounded.
+
+*Statement.* For every integer `k >= 2` and every deterministic nonanticipating scheduler, there is a duration vector, with durations in `{1, ε}`, on the fixed graph of `N = k(k^k - 1)/(k - 1)` record units, on which the scheduler's makespan is at least `k²`, while the clairvoyant optimum is below `2k`. Here `ε = 1/k²`.
+
+So the ratio exceeds `k/2`, and `sup T_online/T* = ∞` with unboundedly many owners; as a function of the number of record units, the ratio is `Ω(log N / log log N)`. A randomised nonanticipating scheduler is a random choice among deterministic ones, made independently of the instance. For every randomised nonanticipating scheduler and every `k >= 2` there is an instance in the family with `E[T] >= (k² + 2k - 1)/2`, while `T* < 2k` on every instance of the family, so the expected ratio exceeds `k/4`.
+
+*Instance family.* Groups are indexed by words `w` over `{1..k}` of length `0..k-1`, so there are `(k^k - 1)/(k - 1)` of them.
+- Group `G_w` has `k` record-only units `t_{w,1..k}`, in the repository of its own owner `o_w`.
+- For `|w| < k - 1`, every unit of the child group `G_{wc}` depends on `t_{w,c}` and on nothing else.
+- `m_rec = N`.
+- Durations are 1 or `ε`, as fixed below.
+
+The record dependencies form an out-forest.
+
+*Deterministic adversary.* The root group is active. When the last unit of an active group `G_w` to complete is `t_{w,c}`, its child `G_{wc}` (if `|w| < k - 1`) is active. Units of active groups take 1; every other unit takes `ε`.
+
+This decision is available in time:
+- The units of `G_{wc}` cannot start before `t_{w,c}` completes.
+- One lane serialises `G_w`, and its durations are positive, so no two of its units complete together.
+- When `t_{w,c}` completes, either some unit of `G_w` is incomplete, so `G_{wc}` is inactive, or none is, so `G_{wc}` is active.
+
+Run the given deterministic scheduler against this rule and record the resulting duration vector `d`. On the fixed instance `d`, the scheduler observes the same completions at the same times, by induction over decision times, and so produces the same schedule. So `d` is a legitimate fixed instance.
+
+*Online lower bound.* Let `A_1, …, A_k` be the active groups by depth, and `τ_ℓ` the time `A_ℓ`'s units become ready, with `τ_1 = 0`. Those units run one at a time with duration 1, so the last of them finishes no earlier than `τ_ℓ + k`. That last completion makes `A_{ℓ+1}` ready, so `τ_{ℓ+1} >= τ_ℓ + k`. `A_k`'s last unit therefore finishes no earlier than `k²`. Idling and any lane order only delay these events.
+
+*Offline schedule.* Let `a_ℓ` be the unit of `A_ℓ` whose child is `A_{ℓ+1}`, for `ℓ < k`.
+- Start `a_ℓ` at `ℓ - 1`, and the other `k - 1` units of `A_ℓ` back to back after it. Run `A_k`'s units back to back from `k - 1`. Every active unit finishes by `2k - 1`.
+- An inactive group starts when its parent unit finishes, and runs its `k` units of length `ε` back to back on its own lane.
+- A path from an active unit down through inactive groups crosses at most `k - 1` of them, so every inactive unit finishes by `2k - 1 + (k - 1)k ε = 2k - 1 + (k - 1)/k < 2k`.
+- Distinct groups use distinct lanes, and `m_rec = N`, so the schedule is feasible.
+
+Hence `T* < 2k`, and `T_online / T* > k/2`. ∎
+
+Requiring the total inactive work to be below 1 suffices too (run every inactive unit after `2k - 1` in topological order), but it forces `ε < 1/(N - k²)`, since `N - k²` units are inactive. The per-path bound needs only `k(k - 1)ε < 1`, because inactive groups lie on distinct owners and run in parallel.
+
+*Randomised form.* Draw the active child at each depth independently and uniformly, and fix every duration in advance. Fix a deterministic nonanticipating scheduler.
+
+Until the critical unit `a_ℓ` of `A_ℓ` completes, the scheduler's observations are the same whichever not-yet-completed unit of `A_ℓ` is critical:
+- every unit of `A_ℓ` takes 1;
+- everything below a completed non-critical unit is inactive and reports `ε`;
+- nothing below `a_ℓ` can have started.
+
+So the order `π` in which the scheduler starts `A_ℓ`'s units, up to `a_ℓ`, is the order it would follow if every child of `A_ℓ` were inactive. That order is independent of the depth-`ℓ` draw, so `a_ℓ`'s position in `π` is uniform on `{1..k}`.
+- Hence `E[τ_{ℓ+1} - τ_ℓ] >= (k + 1)/2`.
+- Adding `k` for the last group gives `E[T_online] >= (k - 1)(k + 1)/2 + k = (k² + 2k - 1)/2`.
+- Averaging over the scheduler's random choice and the draw, some instance in the support has `E[T] >= (k² + 2k - 1)/2` for the randomised scheduler. Every instance has `T* < 2k`. ∎
+
+*Checks.* For `k = 2, 3` the deterministic and randomised bounds are checked against six tested policies: three fixed priorities, two that depend on the observed history, and one that idles. The proofs cover every nonanticipating policy; the tests do not.
+
+*Relation to the existing online result.* *When immediate dispatch is the only universally exact online start policy* (above) assumes enough compatible slots to start every ready task immediately; there immediate dispatch attains `Lk` on every duration vector. I3 keeps that assumption for slots and recording capacity, and adds exclusive owner lanes. On I3's instances `Lk = k` exactly: a chain meets at most one unit per group, and only the chain along the active groups collects `k` units of duration 1. No nonanticipating policy is within any constant factor of the optimum. So the exactness result does not extend, even approximately, to owner lanes with hidden durations. Online scheduling with precedence constraints has been studied before, for example by Azar and Epstein (2002); see [RELATED-WORK.md](./RELATED-WORK.md).
+
+**I4. The lane disciplines the specification names (no complexity assumption).** I4 is about three specific disciplines, with M2, `m_rec` at least the number of units, and the readiness rule of the common model. Other conforming lanes that leave the order free fall under I2 and I3.
+
+- (a) *A serial order fixed before the run.* By §28.6, where the serial order of an owner's records is fixed before the run, as a distributed run without lanes fixes it, it follows a topological order of the run's task graph, ties broken by the order of §19.2. §19.2 breaks ties byte-wise by name.
+- (b) *The dispat engine's reader-writer lane, in arrival order.* The argument of *Records and capacity* and the term `O'` of clause 1 assume one protocol, the dispat engine's. Under it, "Waiting writers are granted the lane in the order revalidations, records, preparations, and in arrival order within each".
+- (c) *The normative one-at-a-time reading of §19.3*: every publication and record in one total order, across owners.
+
+Under M1, (a) and (b) are slower than the optimum. (c) is exactly optimal among one-at-a-time schedules: it attains `T = Wrec` on every instance of the common model (*Without concurrent records*). Its factor `k` below is precisely the price of not using the permission of §19.3.
+
+- *(a)* For every `k >= 2`: take `k` groups of `k` unit record-only units, group `i` in owner `i`. Every unit of group `i+1` depends on the byte-wise last-named unit `c_i` of group `i`.
+  - The topological order with name ties runs group `i`'s other `k - 1` units before `c_i`. So `c_i` finishes `k` after group `i` becomes ready, and the run takes `k²`.
+  - Running `c_i` first in each group finishes at `2k - 1`. That is optimal, because group `k` cannot start before `k - 1`.
+  - The ratio is `k²/(2k - 1)`. Checked for `k = 2, 3` by exhaustive search, and for `k = 4` by the explicit schedule and the lower-bound argument, with the control that naming `c_i` first lets the same rule attain `2k - 1`.
+- *(b)* For every `k >= 3`: take `k` levels. Level `i` has owner `A_i`, with `k - 1` filler units and a critical unit `v_i`, and a helper owner `H_i` with one unit `h_i`. All are unit records. The fillers and `h_i` depend on `v_{i-1}`, and `v_i` depends on `h_i`.
+  - The fillers queue on `A_i` at `τ_i`. `v_i` arrives at `τ_i + 1`, behind at least one waiting filler, so it finishes at `τ_i + k` whatever the tie rule among simultaneous arrivals. The makespan is `k²`.
+  - Running one filler, then `v_i`, then the rest gives `3k - 2`. The ratio is at least `k²/(3k - 2)`.
+  - Checked for `k = 3..6` under three tie rules, together with the explicit `3k - 2` schedule. The control removes the helper: when `v_i` arrives together with the fillers, a tie rule that prefers it escapes `k²`.
+- *(c)* For every `k >= 2`: take `k` owners with one independent unit record each. The one-at-a-time order takes `k = Wrec`; with records of different owners concurrent (M1) and `m_rec >= k`, `T* = 1`. Checked for `k = 2..5`; the control shows that with `m_rec = 1` the concurrent optimum is `k` too.
+
+*What I4 says.* In (a) the order is fixed. In (b) only the order of simultaneous arrivals is free. In (c) everything is serial. On these three disciplines an unbounded factor against the M1 optimum `T*` holds without any complexity assumption, as the number of owners grows.
+- I4(b) assumes that a record-only unit joins its lane's queue when it becomes ready.
+- An implementation that may hold back a ready record, or grant a lane in a freely chosen order, is outside (b). I2 and I3 apply to it.
+- The instances of I3 and I4(a) have record dependencies that form out-forests.
+
+### Chain-of-bottlenecks lower bound
+
+**Chain-of-bottlenecks lower bound.** Let `S_1, …, S_t` be nonempty task sets such that, for each `i < t`, every task of `S_{i+1}` is a transitive successor of every task of `S_i`. For each set `S`, let `λ(S)` be a quantity that bounds from below the length of the window from first start to last finish of `S`'s tasks, in every feasible schedule. The following are admissible:
+- the greatest duration in `S`;
+- the longest chain inside `S`;
+- `occupied_work_S(r)/m_r` for each resource `r`;
+- where `S` contains, with any task of a record unit, every task of that unit, also the owner terms `O` or `O'` and `Wunit/m_rec` computed from the units in `S`. The closure is needed because those terms count whole units.
+
+Then every schedule has makespan at least `Σ_i λ(S_i)`.
+
+*Proof.* Let `a_i` be the first start and `b_i` the last finish of `S_i`. Then `b_i - a_i >= λ(S_i)`. Every task of `S_{i+1}` starts after every task of `S_i` finishes, so `a_{i+1} >= b_i`. Hence `T >= b_t - a_1 >= Σ_i (b_i - a_i) >= Σ_i λ(S_i)`. ∎
+
+Special cases and status:
+- With `t = 1` and `S_1` all tasks, the bound gives `Bcap`'s capacity terms. With singletons along a chain it gives `Lk`.
+- On I1's instance, the layers give `k²`, which equals `T*` (checked for `k = 2, 3, 4`). It is also checked with equality on two other instances: one with a zero-duration join and a task in no set, one with non-unit durations. A control shows that without the ordering hypothesis the sum can exceed `T*`.
+- With the `λ` listed above, the bound is not tight in general: three independent unit tasks on two slots give `3/2` against an optimum of `2` (clause 2). As defined, `λ(S)` could even be the exact optimum of `S`; the remark is about the listed `λ`.
+- No efficient way to choose the best family of sets is claimed. If the value version holds (see I2, UNVERIFIED BY EYE), then unless `P = NP` no polynomial-time computable quantity is within a constant factor of `T*` on every instance.
+
+### Boundary of efficient execution
+
+**Boundary of efficient execution.** Here `q` counts disjoint stage pools and `q_o` counts owners whose lanes bind. Rows 1 to 3, and the upper bound of row 4, need no assumption beyond their own premises; the lower bound of row 4 and rows 5 to 8 assume M1 and M2. Without M1, rows 5 to 8 do not arise in the common model, where `T* = Wrec` exactly (*Without concurrent records*).
+
+| Regime | Information | Result |
+|---|---|---|
+| One pool of `s` interchangeable slots, no lane binds | offline or online | `T <= Wk/s + (1 - 1/s) Lk <= (2 - 1/s) B` (clause 2) |
+| `q` disjoint pools, no lane binds | offline or online | `T <= Lk + Σ W_j/m_j` (clause 3); also `T <= Σ W_j/m_j + (1 - 1/max m_j) Lk` (Remark B1) |
+| Each owner's exclusive spans totally ordered by precedence; records draw on `m_rec` only, which does not bind | offline or online | lanes add no constraint; clause 3 applies with the records as one more pool (Remark B2(ii)) |
+| `q_o` owner lanes read as one-slot pools; records draw on nothing else that binds | offline or online | `T <= Lk + Σ_j W_j/m_j + Σ_o W_o <= (q + q_o + 1) Bcap` (Remark B2(iii)); against `Bcap`, a factor `q_o` is unavoidable under M1 and M2 (I1) |
+| Unboundedly many owners, arbitrary record precedence, free lane order | offline, polynomial time | no constant factor against `T*` unless `P = NP` (I2) |
+| Owner lanes with unboundedly many owners, durations hidden until completion, out-forest dependencies suffice | online | no constant competitive ratio, deterministic or randomised (I3) |
+| The disciplines (a), (b), (c) of I4, with unboundedly many owners | either | unbounded factor against `T*` as the number of owners grows (I4) |
+| Owner lanes with unboundedly many owners, any information | any | no constant factor against `Bcap` (I1) |
+
+Open here, between these rows:
+- polynomial-time offline approximation when the record dependencies form a forest. Online and the fixed order of §28.6 are already settled negatively on out-forests, by I3 and I4(a);
+- a polynomial-time algorithm whose factor against `T*` grows more slowly than `q + q_o + 1` (for example logarithmically in `q_o`), on all instances or on a restricted class;
+- bounded duration uncertainty;
+- shared publication spans under the downgrade, that is, publications with `p > 0` instead of record-only units;
+- record dependencies only within an owner, when slot tasks also take positive time. With every slot task of duration zero and `m_rec` non-binding, the owners do not interact. Each lane run in any topological order without idling finishes at its own record work, so `T* = max_o W_o = Bcap` exactly;
+- a lower bound that is within a constant of `T*` on the tractable classes.
+
+The hardness of I2 uses an unbounded `q_o`. The lower bound of I3 uses `q_o` exponential in `k`. Remark B2(iii) applies to its instances, and a non-idling schedule can be run online, so any instance on which a non-idling schedule exceeds `ρ T*` has `q_o >= ρ - q - 1`. Ratios of I3's kind therefore need at least linearly many owners; whether linearly many suffice, rather than exponentially many, is not settled here.
+
+### Remarks on the positive side
+
+**Remarks on the positive side.** The following sharpen clause 3 and mark where owner lanes keep a constant factor.
+
+**Remark B1 (a sharper clause 3).** Under clause 3's premises, a schedule that never idles a pool slot while a task for that pool is ready satisfies `T <= Σ_j W_j/m_j + (1 - 1/M) Lk`, where `M = max_j m_j`. For `q = 2`, this is at most `(3 - 1/M) max(Lk, W_1/m_1, W_2/m_2)`.
+
+*Proof.* Take clause 3's last-finishing predecessor chain. At each time, either a chain task runs, or the next chain task is ready and its pool is full. Let `I_j` be the total time the chain is not running and the next chain task belongs to pool `j`, and let `C_j` be the total time a chain task of pool `j` runs. These sets partition `[0, T]`.
+- During `I_j`, pool `j` is full.
+- During `C_j`, at least the chain task occupies one of pool `j`'s slots.
+
+So `W_j >= m_j I_j + C_j`, that is, `I_j <= (W_j - C_j)/m_j`. Then
+
+`T = Σ_j (I_j + C_j) <= Σ_j W_j/m_j + Σ_j C_j (1 - 1/m_j) <= Σ_j W_j/m_j + (1 - 1/M) Σ_j C_j`,
+
+and `Σ_j C_j <= Lk`. ∎
+
+Checks and status:
+- With `q = 1` this is clause 2.
+- It is checked on 6144 two-pool schedules: three variants of durations and priority, with every DAG on 4 tasks.
+- It is attained with equality by Graham's family placed in one pool. The coefficient reduced by `1/10` fails there.
+- The ratio `3 - 1/max(m_1, m_2)` agrees with one attributed to Canon et al. (2020). That attribution is unverified ([RELATED-WORK.md](./RELATED-WORK.md)).
+
+**Remark B2 (where lanes do not destroy the constant).**
+
+- (i) If no lane binds, clauses 2 and 3 apply as stated.
+- (ii) Suppose each owner's exclusive spans are totally ordered by precedence. Then no two are ever eligible at the same time, so the lane adds no constraint that precedence does not already impose. Suppose also that records draw only on `m_rec`, holding it only for their own duration, and `m_rec` does not bind. Then clause 3 applies to the stage pools with the records as one more pool: `T <= Lk + Σ_j W_j/m_j + Wrec/m_rec`. Under the reservation from readiness of *Records and capacity*, "does not bind" means that `m_rec` is at least the number of units that can be ready at once.
+- (iii) Read each owner lane as a pool of one slot. Assume:
+  - each record draws on its lane alone (`m_rec` does not bind, and no publication command competes for a slot);
+  - the stage pools are disjoint;
+  - the schedule never leaves a lane or a pool slot idle while a task for it is ready.
+
+  The lane of *Records and capacity* meets the last point for its writers: with record-only units there are no shared holders, so a free lane is granted to a waiting writer. Clause 3's proof then applies verbatim with `q + q_o` pools:
+
+  `T <= Lk + Σ_j W_j/m_j + Σ_o W_o <= (q + q_o + 1) Bcap`,
+
+  where `W_o` is owner `o`'s record work. So a fixed number of owners keeps a constant factor, even against `Bcap`. I1 shows that the dependence on `q_o` cannot be removed against `Bcap`: its instance has `q_o = k` and `T* = q_o Bcap`. The bound is checked on 1728 schedules with one 2-slot pool and two lanes. None of those small schedules exceeds `2 Bcap` (checked). As a control, I1's instance for `k = 3`, read as three one-slot pools, has `T = 9 = 3 Bcap`; that breaks a factor of 2 and meets `Lk + Σ W_o = 12 = (q_o + 1) Bcap` with equality.
+
+### Candidates for a specialised result (informative)
+
+**Candidates for a specialised result (informative).** These dispat statements combine classical tools in a model specific to dispat. No literature search done here establishes their priority or novelty. They are candidates for a closer prior-art review, not claims.
+
+- The owner term `O'` of clause 1 under the reader-writer lane with downgrade. Publications that both have a preparing write never overlap, so their publication times add.
+- The build/publish readiness table of §19.2a and the gain `(n - 1) min(b, p)` of a weaker relation (*Build readiness: what a weaker relation can and cannot buy*, above).
+- Expressibility of the least restrictive valid release graph. The transitive reduction of `K` on `S_p`, stated as configuration constraints, is a realisable configuration whose closure is exactly `K` (*The compiled plan*, corollary 1, in [PROOFS.md](./PROOFS.md)).
+- Uniqueness of the start vector of immediate dispatch among universally exact nonanticipating policies under unlimited compatible capacity (*When immediate dispatch is the only universally exact online start policy*, above), and its failure under owner lanes (I3).
+- The gap results I1, I3 and I4 for the owner-lane and recording-capacity model, and the reduction of I2 from unit UMPS. The reduction is direct; the hardness is Guruswami, Ren and Tang's.
+
+### Open questions on owner lanes
+
+**Open questions on owner lanes.** Each question assumes M1 and M2; without M1 the problem is solved exactly.
+
+1. Is there a polynomial-time constant-factor approximation against `T*` when the record dependencies form a forest? The online and fixed-order versions are settled negatively on out-forests by I3 and I4(a). Other candidate classes: bounded width per owner, and a bounded number of records per owner.
+2. Is there a lower bound, polynomial-time computable on a restricted class, that is within a constant of `T*` there? For example, the chain-of-bottlenecks bound over a family of sets that can be found efficiently.
+3. With bounded duration uncertainty (a known ratio `ρ` between the upper and lower bound of each duration), what competitive ratio is attainable with owner lanes, as a function of `ρ` and `q_o`? For hidden durations, Remark B2(iii) already forces `q_o >= ρ - q - 1` on any instance where a non-idling schedule exceeds the ratio `ρ`, so at least linearly many owners; only whether the exponential count of I3 can be brought down to a linear one is open.
+4. For which polynomial-time algorithm class, if any, does the factor against `T*` grow more slowly than `q + q_o + 1`, for example polylogarithmically in `q_o`? Under its assumption, Theorem 1.3 of Guruswami, Ren and Tang rules out a factor `(log q_o)^γ` for its constant `γ`, since `q_o` is at most the instance size; it does not rule out every polylogarithmic factor.
+5. Can a publication and recording protocol be designed so that the instances of I2 and I3 cannot arise? Ordering an owner's records by a critical-path priority from known durations would fix I4(a) and I4(b)'s examples. If the problem stays as hard as I2 states, it cannot be a constant-factor rule in general unless `P = NP`. Running records one at a time removes the instances entirely, at the price of the factor of I4(c).

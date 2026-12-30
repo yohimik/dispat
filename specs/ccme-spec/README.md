@@ -53,7 +53,10 @@ scheduling proof. [FINDINGS.md](./FINDINGS.md) holds further mathematical findin
 these four documents are informative and part of this package. The scheduling
 bounds assume a failure-free task graph and the stated resource model; they do not prove unique recovery architecture,
 minimum memory use or a duration bound across failures. The package verifier and lifecycle suite do not machine-check
-these proofs.
+these proofs. Optional exact checks for small cases are in [verify-math.wls](./verify-math.wls) and, for the owner-lane
+results of [FINDINGS.md](./FINDINGS.md), in [verify-inapproximability.wls](./verify-inapproximability.wls); run either
+with `wolframscript -file` or `mathics --file`. They supplement the proofs and are not required for the build or test
+suite.
 
 The package uses the documented [replacing strategy](../../packages/docs/docs/editing/replacer.md#replacing-during-a-release): `autoVersion.manifests: none` disables manifest scanning, and four explicit rules update `VERSION` and the declarations in `SPEC.md`. Examples and unrelated files are preserved. [dispat.yaml](./dispat.yaml) contains the configuration.
 

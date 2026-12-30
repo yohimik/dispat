@@ -3,7 +3,8 @@
 This document holds the mathematical statements, with their proofs, that the CCME program specification in
 [SPEC.md](./SPEC.md) relies on or is described by: the definitions of dispat theory, the cyclic and undirected graph
 extensions, the dispat theorem for a fixed task graph, the dispat algorithm, the recovery and replay results, the
-discovery and expected completion-time results, and dynamic worker creation and distributed termination. *The compiled
+discovery and expected completion-time results, and dynamic worker creation and distributed termination. A
+pointer after the dispat theorem says where its guarantees stop. *The compiled
 plan* uses the stage, package-graph and realisability definitions of *Configured stages in the compiled plan* in
 SPEC.md §13.11. Its text was moved from SPEC.md §13.11 unchanged apart from cross-references between the documents.
 Further mathematical results about the model are in [FINDINGS.md](./FINDINGS.md), related theory models in
@@ -519,6 +520,21 @@ not a wall-clock deadline or instantaneous cancellation guarantee for the §28 e
    release record stays attached to its original commit (§19.1, §27.7). These rules preserve the specified
    release semantics, but the work-span proof neither makes a saga the unique executor nor proves a bound on
    recovery time or durable history size.
+
+**Where the guarantees stop.** Clauses 2 and 3 guarantee constant factors in two regimes: one pool of
+interchangeable slots, and a fixed number of disjoint stage pools, in each case with no owner lane binding.
+*Owner lanes: where efficient execution stops* in [FINDINGS.md](./FINDINGS.md) states where these guarantees end.
+Without concurrent records of different owners, as under the one-at-a-time reading of §19.3, a serial order is
+exactly optimal in the model of that section. With concurrent records, and with records given a capacity of their
+own (M1 and M2 there), in the model of that section a fixed number of owner lanes keeps a constant factor against
+`Bcap`. The owner-lane inapproximability theorem, stated alongside the clauses above, shows that with unboundedly many
+owners no constant factor holds against `Bcap`, none is attainable in polynomial time unless `P = NP`, and none online
+when durations are hidden. Against the optimum with concurrent records, the lane disciplines that §28.6 and *Records
+and capacity* (§13.11) name, and the one-at-a-time order of §19.3, are slower by a factor that grows with the number
+of owners. None
+of these results changes a clause above: each concerns a regime that clauses 2 and 3 exclude by their premises.
+Established results behind the clauses are listed in *Known results behind the dispat theorem and its limits* in
+[RELATED-WORK.md](./RELATED-WORK.md).
 
 ## Observer-history sufficiency
 
