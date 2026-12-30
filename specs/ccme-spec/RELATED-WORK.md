@@ -3,8 +3,10 @@
 This document relates dispat's statements to established results by others: earlier computer science behind the
 readiness scan, list scheduling, causal order, sagas, partial evaluation and dataflow scheduling, the references
 for the interpretation and compilation trade-off, and a map from the clauses of the dispat theorem and the owner-lane
-inapproximability theorem to known results, with verified references. Its first two sections were moved from SPEC.md
-§13.11 unchanged apart from cross-references between the documents; the map was added after the move. The program specification is [SPEC.md](./SPEC.md), the proofs it relies on are
+inapproximability theorem to known results, with verified references. It also relates the observer, clock and
+recovery statements to established distributed-systems results. The sections *Connections to earlier computer
+science* and *Established mathematical references for this trade-off* were moved from SPEC.md §13.11 unchanged apart
+from cross-references between the documents; the map and the distributed-systems section were added after the move. The program specification is [SPEC.md](./SPEC.md), the proofs it relies on are
 in [MATH.md](./MATH.md), further mathematical results in [FINDINGS.md](./FINDINGS.md), and related theory models
 in [THEORIES.md](./THEORIES.md). A section sign (§) refers to a section of [SPEC.md](./SPEC.md). Clauses 1 to 5 are
 the clauses of *The dispat theorem (bounds for a fixed task graph)* in [MATH.md §8](./MATH.md#8-the-dispat-theorem-bounds-for-a-fixed-task-graph). This document is
@@ -13,6 +15,7 @@ informative and adds no conformance requirement (§17.1).
 ## Contents
 
 - [Connections to earlier computer science](#connections-to-earlier-computer-science)
+- [Distributed-systems results behind the observer and recovery statements](#distributed-systems-results-behind-the-observer-and-recovery-statements)
 - [Established mathematical references for this trade-off](#established-mathematical-references-for-this-trade-off)
 - [Known results behind the dispat theorem and its limits](#known-results-behind-the-dispat-theorem-and-its-limits)
 
@@ -47,6 +50,80 @@ work/span result for fully strict multithreaded computations; its expected bound
 CCME graphs with publication, owner lanes and durable return traffic. These connections identify prior
 mathematical tools and limits, not priority or novelty of a universal scheduling solution. None asserts
 uniqueness of an executor or a universal auxiliary-space minimum.
+
+## Distributed-systems results behind the observer and recovery statements
+
+**Distributed-systems results behind the observer and recovery statements.** The observer, clock and recovery
+statements of [THEORIES.md](./THEORIES.md) and [MATH.md](./MATH.md) §§9–12 apply established results. The
+bibliographic facts below were checked against Crossref or arXiv on 2026-12-30. Passages quoted from M. Kleppmann's
+Cambridge lecture notes, blog post, book chapter and CACM article, and from page 18 of N. Lynch's 2025
+retrospective, were read in those sources. "Bibliography only"
+means the reference was verified but not read.
+
+- *Replay of an ordered log.* *Observer-history sufficiency* in [MATH.md §9](./MATH.md#9-observer-history-sufficiency)
+  is the state machine replication principle: replicas that start in the same state and apply the same ordered inputs
+  with a deterministic transition pass through the same states. See Schneider (1990), bibliography only. Kleppmann's
+  lecture notes (2021/22, sec. 5.3, pp. 54–55) give an accessible treatment: "We only require that the update logic is
+  deterministic". What is specific to dispat in MATH.md §9 is the binding of each event to run, epoch, task and
+  attempt identities, not the replay induction. The same notes (sec. 6.1, pp. 58–60) show that leader terms "Cannot
+  prevent having multiple leaders from different terms". This is why a handoff in MATH.md §9 also requires fencing
+  of the former authority.
+- *Clock offsets cannot be identified from messages.* The construction in
+  [*Physical-clock limitation*](./THEORIES.md#physical-clock-limitation) ([THEORIES.md](./THEORIES.md)) is the
+  shifting technique of Lundelius and Lynch (1984), bibliography only. Lynch (2025, p. 18) describes that technique
+  as "constructing alternative executions by shifting the times of events at different processes". According to Lynch
+  (2025, p. 18), their paper gives matching upper and lower bounds, "O(ϵ(1 − 1/n))". The THEORIES model leaves directional
+  asymmetry unconstrained and so states only the weaker conclusion: exact offsets cannot be identified. For the
+  practical side, Kleppmann's notes (sec. 3.2, p. 30) observe that NTP's estimate "depends on the assumption that the
+  network latency is approximately the same in both directions".
+- *Timeouts are suspicions.* The rule in §28.3 that a deadline, heartbeat loss or timeout is only grounds to suspect
+  follows from the absence of a perfect failure detector under partial synchrony: Chandra and Toueg (1996),
+  bibliography only. Kleppmann's notes (sec. 2.4, p. 23) put it as "in a partially synchronous system, a perfect failure
+  detector does not exist". The consensus impossibility of Fischer, Lynch and Paterson (1985), bibliography only, is
+  consistent with §28 using a single fenced authority with abort-and-rebootstrap and claiming no automatic failover.
+- *Uncertain outcomes, idempotence and deduplication.* The crash and delayed-attempt indistinguishability arguments
+  of [MATH.md §10](./MATH.md#10-forward-recovery-necessity-the-saga-class) are instances of the standard
+  uncertain-RPC-outcome problem. Kleppmann's notes (sec. 1.3, p. 10) state it as: "If the client sends an RPC request but
+  receives no response, it doesn't know whether or not the server received and processed the request." His two
+  generals discussion (sec. 2.1, pp. 12–14, after Gray 1978, bibliography only) notes that the shop example is solvable
+  because a payment "can be undone". CCME's publication cannot be undone, which is why MATH.md §10 requires
+  verification or deduplication instead of compensation. The retry semantics of
+  [MATH.md §§11–12](./MATH.md#11-conditional-recovery-sufficiency) are the standard ones:
+  - "Exactly-once semantics: retry + idempotence or deduplication";
+  - deduplication "requires that the database tracks which requests it has already seen (in stable storage)";
+  - idempotence alone fails across an intervening write.
+
+  All three are in Kleppmann's notes, sec. 5.1, pp. 47–49. Kleppmann, Beresford and Svingen (2019, p. 46) state why a
+  stronger claim is unavailable: "exactly-once semantics cannot be ensured, since doing so would require a
+  heterogeneous atomic commit protocol across the stream processor and the storage system". This matches the premise
+  of MATH.md §10 and the qualified exactly-once wording of §13.7c G4.
+- *Leases and fencing.* The rule in [VCS-PROTOCOL.md](./VCS-PROTOCOL.md) §4 that release locks never expire
+  automatically avoids the failure analysed in Kleppmann's "How to do distributed locking" (2016) and in *Designing
+  Data-Intensive Applications* (2017), Chapter 8, section "Fencing tokens": a lease holder can outlive its lease. The
+  post observes that fencing "requires the storage server to take an active role in checking tokens, and rejecting
+  any writes on which the token has gone backwards", and the book that "some kind of check is necessary to avoid
+  processing requests outside of the lock's protection". Leases originate with Gray and Cheriton (1989),
+  bibliography only. In §28.4 the first node's ledger acts as that checking resource for claims and task results, and
+  §28.6 binds claims, assignments and results to the orchestrator's ownership generation. An attempt at an external
+  destination is fenced by the destination only where that destination performs such a check, for example where a
+  create-only immutable key already holds a different object.
+
+*References for this section.*
+
+- J. N. Gray. Notes on data base operating systems. In *Operating Systems*, LNCS 60, pp. 393–481, Springer, 1978. DOI [10.1007/3-540-08755-9_9](https://doi.org/10.1007/3-540-08755-9_9). Bibliography only.
+- C. Gray, D. Cheriton. Leases: an efficient fault-tolerant mechanism for distributed file cache consistency. *SOSP 1989*, pp. 202–210. DOI [10.1145/74850.74870](https://doi.org/10.1145/74850.74870). Bibliography only.
+- T. D. Chandra, S. Toueg. Unreliable failure detectors for reliable distributed systems. *Journal of the ACM* 43(2):225–267, 1996. DOI [10.1145/226643.226647](https://doi.org/10.1145/226643.226647). Bibliography only.
+- M. J. Fischer, N. A. Lynch, M. S. Paterson. Impossibility of distributed consensus with one faulty process. *Journal of the ACM* 32(2):374–382, 1985. DOI [10.1145/3149.214121](https://doi.org/10.1145/3149.214121). Bibliography only.
+- M. Kleppmann. *Distributed Systems*, lecture notes, University of Cambridge, Computer Science Tripos Part IB, Michaelmas term 2021/22. [PDF](https://www.cl.cam.ac.uk/teaching/2122/ConcDisSys/dist-sys-notes.pdf); [video lectures](https://www.youtube.com/playlist?list=PLeKd45zvjcDFUEv_ohr_HdUFe97RItdiB), not watched for this section. A secondary treatment; cited with the primary sources above.
+- M. Kleppmann. [How to do distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html). Blog post, 8 February 2016. Not peer-reviewed.
+- M. Kleppmann. *Designing Data-Intensive Applications*. O'Reilly, 1st edition, 2017. ISBN 978-1-449-37332-0. Only Chapter 8 was read. The 2nd edition (2026) was not read, and its chapter numbering differs.
+- M. Kleppmann, A. R. Beresford, B. Svingen. Online event processing. *Communications of the ACM* 62(5):43–49, 2019. DOI [10.1145/3312527](https://doi.org/10.1145/3312527).
+- J. Lundelius, N. Lynch. An upper and lower bound for clock synchronization. *Information and Control* 62(2–3):190–204, 1984. DOI [10.1016/S0019-9958(84)80033-9](https://doi.org/10.1016/S0019-9958(84)80033-9). Bibliography only; described here through Lynch (2025), below.
+- N. Lynch. *Building a Theory of Distributed Systems: Work by Nancy Lynch and Collaborators*. arXiv:[2502.20468](https://arxiv.org/abs/2502.20468), 2025. Page 18 was read.
+- F. B. Schneider. Implementing fault-tolerant services using the state machine approach: a tutorial. *ACM Computing Surveys* 22(4):299–319, 1990. DOI [10.1145/98163.98167](https://doi.org/10.1145/98163.98167). Bibliography only.
+
+These connections identify the known results that the recovery and observer statements apply. They establish no
+priority or novelty for those statements.
 
 ## Established mathematical references for this trade-off
 

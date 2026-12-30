@@ -247,6 +247,8 @@ exact physical synchronization inferred from those messages, not useful approxim
 logical clocks. Bounded clock drift, bounded delay uncertainty or a trusted time service can support
 explicit error bounds. Such additional premises must be stated; freezing counters is not a physical
 clock that tracks elapsed time.
+The construction is the standard shifting technique of Lundelius and Lynch ([RELATED-WORK.md](./RELATED-WORK.md#distributed-systems-results-behind-the-observer-and-recovery-statements)); with unconstrained
+asymmetry this passage states only the weaker conclusion, that exact offsets cannot be identified.
 
 Unknown offsets and delivery delays also prevent reconstructing an exact physical order for all remote
 events. For example, two independent nodes can each report local time 10. Their actual occurrence times

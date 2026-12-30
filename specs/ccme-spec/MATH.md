@@ -772,6 +772,8 @@ comparison appears in this proof. A durable sequence is sufficient for this orde
 attach readings of its own monotonic clock for elapsed-time measurements. A counter orders events but
 does not itself measure seconds. Exact recorded clock-dependent decisions and other external inputs
 must be included whenever replay depends on them; a partial log does not determine a full physical trace.
+The replay induction is the standard state machine replication principle ([RELATED-WORK.md](./RELATED-WORK.md#distributed-systems-results-behind-the-observer-and-recovery-statements)); what is specific to dispat is the
+binding of each event to run, epoch, task and attempt identities, not the induction.
 
 This is the observer's acceptance order. A remote event can occur first and be reported last. Merely
 appending reports as they arrive does not even guarantee their source causal order: a report for a
@@ -837,6 +839,8 @@ attempt, or destination deduplication of the stable request identity, is therefo
 asynchronous delivery. This argument does not rely on a process crash. It explains why an HTTP `404` at one
 instant is not proof that an older proposal can never land (§28.4). Together the arguments establish necessary
 observable evidence and ordering, not that every effect can be made safely retryable.
+Both arguments are instances of the standard uncertain-outcome problem ([RELATED-WORK.md](./RELATED-WORK.md#distributed-systems-results-behind-the-observer-and-recovery-statements)); what is specific to dispat is
+their application to a publication and its separate release record.
 
 For an irreversible external task, call the modeled admission *crash-ready* when it has a stable request or
 artefact identity, a durable path for the canonical record, and a declared way to settle an uncertain attempt.
@@ -924,6 +928,8 @@ A mismatch is refused, never silently skipped. The equation does not authorize r
 conflicting writer. A prior in-flight request is settled or fenced before an absence result authorizes retry,
 unless the destination deduplicates it
 (§28.6). A bare existence check is insufficient.
+This idempotence, and its failure across an intervening writer, are standard ([RELATED-WORK.md](./RELATED-WORK.md#distributed-systems-results-behind-the-observer-and-recovery-statements)); what is specific to dispat
+is the binding of the key `K` to the planned digest `J`.
 
 The canonical tag has the analogous create-only transition at the planned commit: absent becomes that tag,
 matching existing tag is already complete, and a different tag is refused, never rewritten (§19.1). If a crash
