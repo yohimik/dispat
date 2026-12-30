@@ -31,8 +31,7 @@ type Sample = {
   witnesses: {consumer: string; runtimeMethod: 'test' | 'post-test-probe'}[];
 };
 
-export interface KDERecord {
-  schema: 'dispat-kde-experiment/v1';
+interface KDERecordIdentity {
   campaign: 'kde-stable-linux';
   placement: typeof KDE_PLACEMENT;
   startedAt: string;
@@ -40,13 +39,19 @@ export interface KDERecord {
   harnessCommit: string;
   dispatCommit: string;
   inputsSha256: string;
-  rows: {
-    id: 'small' | 'large';
-    provider: string;
-    dependants: string[];
-    samples: Sample[];
-  }[];
 }
+
+interface KDERecordRow {
+  id: 'small' | 'large';
+  provider: string;
+  dependants: string[];
+  samples: Sample[];
+}
+
+export type KDERecord = KDERecordIdentity & (
+  | {schema: 'dispat-kde-experiment/v1'; rows: KDERecordRow[]}
+  | {schema: 'dispat-kde-experiment/v2'; largeRow: 'not-measured'; rows: [KDERecordRow & {id: 'small'}]}
+);
 
 function median(values: number[]): number {
   const ordered = [...values].sort((a, b) => a - b);
@@ -78,12 +83,21 @@ export function kdeRows(record: KDERecord) {
         clean: median(clean.map(measurement)),
         warm: measurement(warm[0]),
       });
+      const range = (measurement: (sample: Sample) => number) => {
+        const values = clean.map(measurement);
+        return {min: Math.min(...values), max: Math.max(...values)};
+      };
       return {
         arm,
         cleanCount: clean.length,
         wall: metrics(comparisonWall),
         rawWall: metrics((sample) => sample.wallMs),
         envelope: metrics((sample) => sample.envelopeMs),
+        cleanRanges: {
+          wall: range(comparisonWall),
+          rawWall: range((sample) => sample.wallMs),
+          envelope: range((sample) => sample.envelopeMs),
+        },
         planning: metrics((sample) => sample.planningAndCoordinationMs),
         verification: metrics((sample) => sample.transferAndVerificationMs),
         logical: metrics((sample) => sample.logicalArtifactBytes),

@@ -812,35 +812,36 @@ trial.
 
 <ExperimentsKDE />
 
-The small graph builds libkdegames before K Mines and KFourInLine. The large graph builds KTextEditor before
-Kate and KDevelop. KTextEditor uses the tagged Frameworks 6.32.0 source. KDE's `@latest-kf6` rule selects
-the newest `master` Frameworks dependency archives in the frozen catalogue. The input lock pins those
-archives independently of the KTextEditor source tag.
+The small graph builds `libkdegames` before `kmines` and `kfourinline`. The large-graph configuration below is
+a reference for `ktexteditor`, `kate` and `kdevelop`. It uses the tagged Frameworks 6.32.0 source for
+`ktexteditor`. KDE's `@latest-kf6` rule selects the newest `master` Frameworks dependency archives in the
+frozen catalogue. The input lock pins those archives independently of the source tag.
 
 KDE's stable Linux job uses the `suse-qt612` VM image. The same-name container had Qt 6.12.0.
 The first small qualification failed while linking libkdegames because a frozen Frameworks library
 referenced Qt 6.12.1 private ABI symbols that the container could not resolve. Read-only inspection of
 the pinned amd64 VM disk confirmed Qt 6.12.1, including the GUI private development package.
 
-The replacement export procedure reads the guest filesystem with `guestfish --ro -i` from an offline
-`debian:trixie` helper. The helper uses a Linux 7.3.8 backports kernel for its guestfish appliance because
+The replacement export read the guest filesystem with `guestfish --ro -i` from an offline
+`debian:trixie` helper container. The helper uses a Linux 7.3.8 backports kernel for its guestfish appliance because
 the older kernels refused the guest's XFS filesystem. Inspection mounts the XFS root at `/` and the EFI
 filesystem at `/boot/efi`. The root tar export preserves numeric ownership, extended attributes, ACLs
-and SELinux metadata. The procedure hashes the export stream as it feeds the container import. The container
-uses the host kernel and runs jobs as the unprivileged host operator's UID and GID. The inspected
+and SELinux metadata. The export wrote a tar file. The operator hashed that file, imported the same bytes,
+and removed the tar. The container uses the host kernel and runs jobs as the unprivileged host operator's UID and GID. The inspected
 guest account is UID 1000 and GID 1001. The VM's kernel and services do not boot, and its runner's shared mount is absent.
 The input lock records the VM disk, root export and imported image identities.
 
 On one host, all three schedules use that filesystem, the same pinned source and dependency inputs, and KDE's
 build-and-test script and options. Each schedule builds the library once. Its dependants run serially,
 in parallel, or on two dispat compilation workers after the first node builds the provider. Each job
-gets eight pinned vCPUs and a hard 16 GiB memory limit. The allocations keep SMT siblings together
+gets eight pinned vCPUs, eight build jobs and a hard 16 GiB memory limit. The allocations keep SMT siblings together
 and keep overlapping jobs on separate physical cores.
 
 <KDEFleetConfigs />
 
-Each clean median uses five independent runs with the compiler cache off. The separate warm trial uses
-the compiler cache, which may reuse dependency paths. The wall clock starts at outer process launch and stops
+Each clean median uses five independent runs with the compiler cache off. The starting schedule rotates across
+the clean rounds. A separate serial primer prepares the compiler cache for the warm trials. The primer is outside
+the timed trials. Each warm trial uses a private copy of that cache. The wall clock starts at outer process launch and stops
 when the last dependant finishes KDE's build-and-test script. Each project duration uses that script's own start and
 end. The full process envelope includes the audits and cleanup after the build-and-test boundary. The serial
 comparison subtracts the recorded interval between the first dependant's builder exit and the second
@@ -861,9 +862,9 @@ in a labelled post-test loader probe. The same checks apply in each schedule and
 requires rejection of a missing, altered or shadowed provider, including a shadowing case where CMake and CTest succeed.
 The scripts preserve the pinned KDE job's allowed failure policy.
 
-This is a single-host experiment with two pinned graphs. It does not measure transfer over a real network or predict
-performance for other projects, machines or KDE's production runner fleet. Only the measurements and input identities
-are published. The docs build reads the verified release record.
+Measurements here describe the recorded graph and placement on one host. Transfers between hosts, other graphs,
+and KDE's production runner fleet are outside that scope. The docs build reads measurements and input identities
+from the verified release record.
 
 ## Recorded execution inputs and formulas
 

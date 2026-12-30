@@ -15,13 +15,18 @@ function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(3)} s`;
 }
 
+function cleanSpread(median: number, range: {min: number; max: number}): string {
+  return `${seconds(median)} (${seconds(range.min)}–${seconds(range.max)})`;
+}
+
 function bytes(value: number): string {
   return `${value.toLocaleString('en-US')} B`;
 }
 
-function difference(ms: number): string {
-  if (ms === 0) return 'the same wall time';
-  return `${seconds(Math.abs(ms))} ${ms < 0 ? 'less' : 'more'} wall time`;
+function difference(ms: number, baseline?: string): string {
+  if (ms === 0) return baseline ? `the same wall time as ${baseline}` : 'the same wall time';
+  const elapsed = `${seconds(Math.abs(ms))} ${ms < 0 ? 'less' : 'more'} wall time`;
+  return baseline ? `${elapsed} than ${baseline}` : elapsed;
 }
 
 export function ExperimentsKDE(): React.ReactElement {
@@ -30,6 +35,8 @@ export function ExperimentsKDE(): React.ReactElement {
   const publication = release?.kde;
   if (!release || !publication) return <p>No verified KDE measurements are available for this docs version.</p>;
   const {record, sha256} = publication;
+  const smallOnly = record.schema === 'dispat-kde-experiment/v2';
+  const cleanHeading = smallOnly ? 'Clean median (range)' : 'Clean median';
   return (
     <>
       <p>
@@ -38,35 +45,80 @@ export function ExperimentsKDE(): React.ReactElement {
         <time dateTime={record.endedAt}>{record.endedAt}</time>.
         {' '}Placement: <strong>{record.placement}</strong>.
       </p>
+      {smallOnly && <p>No large row was measured.</p>}
       {kdeRows(record).map((row) => {
         const gaps = kdeFleetDifferences(row.arms);
         return (
           <section key={row.id}>
             <h3>{row.provider} → {row.dependants.join(' and ')} ({row.id})</h3>
+            {smallOnly && (
+              <p>
+                The elapsed clock starts with the attempt and ends when the last dependant finishes its build-and-test
+                script. Both serial rows use the same attempts. The adjusted row subtracts the gap between the first
+                dependant finishing its build-and-test script and the second starting its own. Each clean row summarizes
+                five runs. Each warm value comes from one run.
+              </p>
+            )}
             <table>
-              <thead><tr><th scope="col">Schedule</th><th scope="col">Clean median</th><th scope="col">Warm trial</th></tr></thead>
+              {smallOnly && <caption>Build-and-test elapsed time</caption>}
+              <thead><tr><th scope="col">Schedule</th><th scope="col">{cleanHeading}</th><th scope="col">Warm trial</th></tr></thead>
               <tbody>
                 {row.arms.map((arm) => (
                   <tr key={arm.arm}>
                     <th scope="row">{labels[arm.arm]}</th>
-                    <td>{seconds(arm.wall.clean)} ({arm.cleanCount} runs)</td>
+                    <td>{smallOnly ? cleanSpread(arm.wall.clean, arm.cleanRanges.wall) :
+                      `${seconds(arm.wall.clean)} (${arm.cleanCount} runs)`}</td>
                     <td>{seconds(arm.wall.warm)}</td>
                   </tr>
                 ))}
                 {row.arms.filter((arm) => arm.arm === 'kde-serial').map((arm) => (
                   <tr key="raw-serial">
                     <th scope="row">Serial dependants, raw clock</th>
-                    <td>{seconds(arm.rawWall.clean)}</td>
+                    <td>{smallOnly ? cleanSpread(arm.rawWall.clean, arm.cleanRanges.rawWall) :
+                      seconds(arm.rawWall.clean)}</td>
                     <td>{seconds(arm.rawWall.warm)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p>
-              Against the adjusted serial schedule, the fleet took {difference(gaps.serial.clean)} at the clean median
-              and {difference(gaps.serial.warm)} in the warm trial. Against the parallel schedule, it took{' '}
-              {difference(gaps.parallel.clean)} at the clean median and {difference(gaps.parallel.warm)} in the warm trial.
-            </p>
+            {smallOnly ? (
+              <>
+                <p>
+                  On the build-and-test clock, the fleet took {difference(gaps.parallel.clean, "KDE's parallel schedule")}
+                  {' '}at the clean median and {difference(gaps.parallel.warm, "KDE's parallel schedule")} in the warm trial. The clean ranges
+                  describe the observed runs. One warm trial per schedule gives no estimate of warm-run variability.
+                </p>
+                <p>
+                  The full attempt envelope runs from the same start through the remaining checks and cleanup.
+                  The serial envelope includes the gap between the dependent builds.
+                </p>
+                <table>
+                  <caption>Full attempt envelope</caption>
+                  <thead><tr><th scope="col">Schedule</th><th scope="col">{cleanHeading}</th><th scope="col">Warm trial</th></tr></thead>
+                  <tbody>
+                    {row.arms.map((arm) => (
+                      <tr key={arm.arm}>
+                        <th scope="row">{arm.arm === 'kde-serial' ? 'Serial dependants' : labels[arm.arm]}</th>
+                        <td>{cleanSpread(arm.envelope.clean, arm.cleanRanges.envelope)}</td>
+                        <td>{seconds(arm.envelope.warm)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p>
+                  Qualification passed the archive integrity and cache isolation checks. Both dependants rejected
+                  missing, altered and shadowed provider inputs. Each measured sample passed both dependants' checks
+                  that configuration, compilation, linking and runtime used the current library build.
+                  Runtime verification used a post-test probe.
+                </p>
+              </>
+            ) : (
+              <p>
+                Against the adjusted serial schedule, the fleet took {difference(gaps.serial.clean)} at the clean median
+                and {difference(gaps.serial.warm)} in the warm trial. Against the parallel schedule, it took{' '}
+                {difference(gaps.parallel.clean)} at the clean median and {difference(gaps.parallel.warm)} in the warm trial.
+              </p>
+            )}
             <details>
             <summary>Break-even against serial dependants</summary>
             <p>
