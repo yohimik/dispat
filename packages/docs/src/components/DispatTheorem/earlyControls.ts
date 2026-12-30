@@ -7,7 +7,12 @@ interface EarlyControlRegion extends HTMLElement {
   takeEarlyCarouselControls?: () => string[];
 }
 
+interface EarlyCarouselControlsOptions {
+  region: EarlyControlRegion | null;
+}
+
 const FIRST_SLIDE_INDEX = 0;
+const CAPTURE_HANDLER_TYPE = 'function';
 
 // Document capture runs before React can handle or replay the same click.
 // Keep the queue on the section so it does not change the hydrated markup.
@@ -42,6 +47,11 @@ function readAction(control: string, count: number): CarouselControlAction[] {
         : [];
     }
   }
+}
+
+export function hasEarlyCarouselControls(options: EarlyCarouselControlsOptions): boolean {
+  const {region} = options;
+  return typeof region?.takeEarlyCarouselControls === CAPTURE_HANDLER_TYPE;
 }
 
 export function takeEarlyCarouselActions(region: EarlyControlRegion | null, count: number): CarouselControlAction[] {

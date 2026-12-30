@@ -6,8 +6,8 @@ import {
   type FC, type FocusEventHandler, type PointerEventHandler, type ReactNode, type RefObject,
 } from 'react';
 
-import {INITIAL_CAROUSEL_STATE, isRotationActive, reduceCarousel, type CarouselAction} from './carousel';
-import {takeEarlyCarouselActions} from './earlyControls';
+import {INITIAL_CAROUSEL_STATE, isRotationActive, reduceCarousel, rotationDelay, type CarouselAction} from './carousel';
+import {hasEarlyCarouselControls, takeEarlyCarouselActions} from './earlyControls';
 
 export interface BaseHeroCarouselProviderProps {
   slideCount: number;
@@ -38,11 +38,14 @@ interface SwipeStart {
 
 export const HeroCarouselContext = createContext<HeroCarouselContextValue | null>(null);
 
-const ROTATION_INTERVAL_MILLISECONDS = 8000;
 const SWIPE_THRESHOLD_PIXELS = 48;
 const HOVER_CAPABILITY_QUERY = '(any-hover: hover)';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const TOUCH_POINTER_TYPE = 'touch';
+const EMPTY_ACTION_COUNT = 0;
+const FIRST_PAINT_ENTRY_INDEX = 0;
+const CONTENTFUL_PAINT_ENTRY_NAME = 'first-contentful-paint';
+const PAINT_ENTRY_TYPE = 'paint';
 
 export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
   const {slideCount, children} = props;
@@ -52,6 +55,7 @@ export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
   );
   const regionRef = useRef<HTMLElement | null>(null);
   const swipeStart = useRef<SwipeStart | null>(null);
+  const initialPaint = useRef<number | undefined>(undefined);
   const isPlaying = isRotationActive({state});
 
   useEffect(() => {
@@ -59,7 +63,15 @@ export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
     const lifetime = new AbortController();
     const update = () => dispatch({type: 'motion', matches: preference.matches});
     preference.addEventListener('change', update, {signal: lifetime.signal});
+    const updateVisibility = () => dispatch({type: 'visibility', matches: document.hidden});
+    document.addEventListener('visibilitychange', updateVisibility, {signal: lifetime.signal});
     const region = regionRef.current;
+    // Only the server markup's capture script can use this document's first paint.
+    const wasServerRendered = hasEarlyCarouselControls({region});
+    const earlyActions = takeEarlyCarouselActions(region, slideCount);
+    initialPaint.current = wasServerRendered && earlyActions.length === EMPTY_ACTION_COUNT
+      ? performance.getEntriesByName(CONTENTFUL_PAINT_ENTRY_NAME, PAINT_ENTRY_TYPE)[FIRST_PAINT_ENTRY_INDEX]?.startTime
+      : undefined;
 
     // The server-rendered panel can gain focus or hover before React hears any events.
     dispatch({
@@ -67,16 +79,22 @@ export const HeroCarouselProvider: FC<HeroCarouselProviderProps> = (props) => {
       hasFocus: region?.contains(document.activeElement) ?? false,
       isHovered: window.matchMedia(HOVER_CAPABILITY_QUERY).matches && region?.matches(':hover') === true,
       isMotionReduced: preference.matches,
-      earlyActions: takeEarlyCarouselActions(region, slideCount),
+      isHidden: document.hidden,
+      earlyActions,
     });
     return () => lifetime.abort();
   }, [slideCount]);
 
   useEffect(() => {
+    if (!state.isReady) return undefined;
+    const firstPaint = initialPaint.current;
+    initialPaint.current = undefined;
     if (!isPlaying) return undefined;
-    const timeout = window.setTimeout(() => dispatch({type: 'advance', count: slideCount}), ROTATION_INTERVAL_MILLISECONDS);
+    const timeout = window.setTimeout(() => {
+      if (!document.hidden) dispatch({type: 'advance', count: slideCount});
+    }, rotationDelay({firstPaint, now: performance.now()}));
     return () => window.clearTimeout(timeout);
-  }, [isPlaying, slideCount, state.index]);
+  }, [isPlaying, slideCount, state.index, state.isReady]);
 
   const onPointerEnter: PointerEventHandler = (event) => {
     if (event.pointerType !== TOUCH_POINTER_TYPE) dispatch({type: 'hover', matches: true});

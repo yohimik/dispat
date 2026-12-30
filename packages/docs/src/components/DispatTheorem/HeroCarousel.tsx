@@ -155,6 +155,7 @@ export const HeroCarousel: FC<HeroCarouselProps> = (props) => {
       onBlur={onBlur}
     >
       <div id={slideDeckId} className={styles.slides} data-ready={state.isReady}
+        data-slide-changed={state.hasChangedSlide}
         onPointerDown={onSwipeStart} onPointerUp={onSwipeEnd} onPointerCancel={onSwipeCancel}>
         {SLIDES.map((slide, index) => {
           const selected = index === state.index;

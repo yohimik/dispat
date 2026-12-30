@@ -188,7 +188,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .slides[data-ready='true'] .slide:not([aria-hidden]) {
+  .slides[data-slide-changed='true'] .slide:not([aria-hidden]) {
     animation: reveal .18s ease-out;
   }
 
