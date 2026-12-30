@@ -17,7 +17,7 @@ env:
 spaces:
   libs:
     env:
-      GOFLAGS: -mod=mod                            # every script of the libs packages
+      GOFLAGS: -trimpath                           # every script of the libs packages
 packages:
   core:
     env:

@@ -55,6 +55,14 @@ The app's build resolves dependencies from pub.dev. The waiting flag on the prov
 its version and build stages after the package uploads. The published version must be visible to pub.dev before
 the app can resolve it.
 
+The other option builds the app from the checkout. The app is not published to pub.dev, so it can depend on
+`acme_core` with a [`path` dependency](https://dart.dev/tools/pub/dependencies#path-packages), or both packages can be
+members of a [pub workspace](https://dart.dev/tools/pub/workspaces) (Dart 3.6 or later). In a workspace, a dependency
+on another member resolves to the local package, as long as the local version satisfies the constraint. The app's
+build then does not fetch `acme_core` from pub.dev, so it does not need the waiting flag. A package you publish cannot
+use a path dependency, because pub.dev refuses to upload a package that has one. A published workspace member keeps
+its hosted constraint, which consumers outside the workspace resolve from pub.dev.
+
 ## A release
 
 ```console

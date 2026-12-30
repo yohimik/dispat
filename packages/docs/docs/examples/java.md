@@ -39,9 +39,16 @@ dispat.json
 For modules with literal versions, dispat updates `pom.xml` before Maven runs. Maven then builds with those
 coordinates without a `-Dversion` flag, `versions:set`, or `${revision}` property.
 
-These examples run Maven separately in each package. Configure the service to resolve the library from the
-repository where `mvn deploy` publishes it. The waiting flag on `libs` makes the service wait for that publish
-before its version and build stages.
+This configuration runs Maven separately in each package folder, so the service resolves `com.acme:core` from a
+repository. Configure the service to resolve the library from the repository where `mvn deploy` publishes it. The
+waiting flag on `libs` makes the service wait for that publish before its version and build stages.
+
+The other option is a multi-module build. When a parent `pom.xml` lists both modules and Maven runs from that parent,
+Maven's reactor builds `core` before `api` and puts it on `api`'s classpath in the same invocation. See Maven's
+[guide to multiple modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html). The service then builds
+from the checkout instead of a repository, so that build does not need the waiting flag, as with a local Gradle
+project dependency. That setup runs the build at the parent rather than in each package folder, so it needs
+different scripts from the configuration above, which this page does not show.
 
 ## A release
 
