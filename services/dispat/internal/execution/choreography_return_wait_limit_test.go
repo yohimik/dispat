@@ -19,6 +19,7 @@ const (
 	heldLimitTestAtOnce        = 150 * time.Millisecond
 	heldLimitTestStackBytes    = 1 << 20
 	heldLimitTestGoroutineName = "holdFeedWait"
+	heldLimitTestExitDeadline  = 250 * time.Millisecond
 )
 
 // TestHeldEventRequestsOverTheLimitAreAnsweredAtOnce: the first node holds at
@@ -121,18 +122,37 @@ func TestHeldEventGoroutinesEndWithTheirRunAndTheNode(t *testing.T) {
 	worker, run := newHeldEventWorker(t, rig)
 
 	worker.reconcileFeedWaits(t.Context())
+	retiredWait := worker.feedWaits[run.binding.Run]
+	require.NotNil(t, retiredWait)
 	require.Eventually(t, func() bool { return countHoldingGoroutines() == 1 },
 		heldEventTestAnswerDeadline, heldEventTestAppendDelay, "one request is held for the run")
 	delete(worker.compiledRuns, run.binding.Run)
 	worker.reconcileFeedWaits(t.Context())
-	assert.Zero(t, countHoldingGoroutines(), "the retired run's request is joined")
+	requireHeldEventWaitEnded(t, retiredWait)
+	// The completion signal can arrive while the goroutine is still returning.
+	require.Eventually(t, func() bool { return countHoldingGoroutines() == 0 },
+		heldLimitTestExitDeadline, heldEventTestAppendDelay, "the retired run's holdFeedWait frame disappears")
 
 	worker.compiledRuns[run.binding.Run] = run
 	worker.reconcileFeedWaits(t.Context())
+	stoppedWait := worker.feedWaits[run.binding.Run]
+	require.NotNil(t, stoppedWait)
 	require.Eventually(t, func() bool { return countHoldingGoroutines() == 1 },
 		heldEventTestAnswerDeadline, heldEventTestAppendDelay, "the run's request is held again")
 	worker.stopFeedWaits()
-	assert.Zero(t, countHoldingGoroutines(), "nothing outlives the poll loop")
+	requireHeldEventWaitEnded(t, stoppedWait)
+	require.Eventually(t, func() bool { return countHoldingGoroutines() == 0 },
+		heldLimitTestExitDeadline, heldEventTestAppendDelay, "no holdFeedWait frame outlives the poll loop")
+}
+
+func requireHeldEventWaitEnded(t *testing.T, wait *workerFeedWait) {
+	t.Helper()
+	require.True(t, wait.isDone.Load(), "the request is complete when the stop returns")
+	select {
+	case <-wait.ended:
+	default:
+		t.Fatal("the completion channel is still open after the stop")
+	}
 }
 
 // countHoldingGoroutines counts the goroutines holding an event request.
