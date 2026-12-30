@@ -148,7 +148,7 @@ func derivePeerSweep(ctx context.Context, options peerReleasePlanningOptions) (_
 	if err != nil {
 		return nil, pinnedPlanningAbsentText, err
 	}
-	return &peerSweepPlan{app: private, inputs: materialized, plan: computed,
+	return &peerSweepPlan{app: private, inputs: materialized, plan: scriptSweepPlan(computed, selection.IgnoreOrder),
 		covered: covered, tasks: tasks, name: selection.Script, onError: selection.OnError}, graphDigest, nil
 }
 

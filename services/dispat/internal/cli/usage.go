@@ -163,7 +163,9 @@ still resolves no remote, dispatches nothing and takes no lock.`,
 		short:    "run the named script inside each changed package that defines it",
 		long: `Run the named script inside each changed package that defines it (its
 own scripts, then its space's, then the top-level ones), honouring the
-dependency graph, so a package waits for the providers it depends on.
+dependency graph by default. With --ignore-order, selected packages can run
+at once within the build budget. A failed provider still fails the run but
+does not skip consumers. Commands within each script keep their order.
 
 --package, --space and --group narrow that to part of the monorepo, as does
 the package or space folder the command is invoked from. --since replaces
@@ -181,7 +183,7 @@ carried back and merged into this checkout once every task has answered.
 A link with no endpoint reaches the repository being released.
 
 "dispat <script>" is a shorthand when <script> is not a command name.`,
-		flags: append(append([]string{"runtime"}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName, config.NetworkFlag),
+		flags: append(append([]string{"runtime", ignoreOrderFlagName}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName, config.NetworkFlag),
 	},
 	{
 		name:  cmdInit,

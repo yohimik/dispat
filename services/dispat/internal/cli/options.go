@@ -28,7 +28,7 @@ type options struct {
 
 	// run
 	onError, since, runtimeType *string
-	consumers                   *bool
+	consumers, ignoreOrder      *bool
 
 	// selection, shared by every package-selecting command
 	pkgFilter, spaceFilter, groupFilter *[]string
@@ -196,6 +196,7 @@ func (o *options) declareGlobalFlags(fs *pflag.FlagSet) {
 // selection every package-selecting command shares.
 func (o *options) declareSelectionFlags(fs *pflag.FlagSet) {
 	o.runtimeType = fs.String("runtime", "", "override command runtime for run or exec (os or docker)")
+	o.ignoreOrder = fs.Bool(ignoreOrderFlagName, false, ignoreOrderUsageText)
 	o.onError = fs.String("on-error", app.OnErrorSkip,
 		"what a failed package does to its dependents (skip or continue)")
 	o.since = fs.String("since", "",

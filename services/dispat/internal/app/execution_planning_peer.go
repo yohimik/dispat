@@ -273,7 +273,7 @@ func decodePinnedReleaseSelection(document json.RawMessage) (pinnedPlanningSelec
 		return pinnedPlanningSelection{}, fmt.Errorf(pinnedPlanningReleaseSelectionInvalidErrorText)
 	}
 	if selection.Runtime != pinnedPlanningAbsentText || selection.Script != pinnedPlanningAbsentText || selection.Since != pinnedPlanningAbsentText || selection.Consumers || selection.OnError != pinnedPlanningAbsentText ||
-		len(selection.Covered) != pinnedPlanningEmptyEntryCount ||
+		selection.IgnoreOrder || len(selection.Covered) != pinnedPlanningEmptyEntryCount ||
 		selection.ArgsSHA256 != pinnedPlanningAbsentText || filepath.IsAbs(selection.Dir) ||
 		selection.Dir == pinnedPlanningParentPath || strings.HasPrefix(filepath.Clean(selection.Dir), pinnedPlanningParentPath+string(filepath.Separator)) {
 		return pinnedPlanningSelection{}, fmt.Errorf(pinnedPlanningReleaseSelectionEscapeErrorText)

@@ -4,8 +4,8 @@ import DistributionModesStatus from '../_distribution-modes-status.mdx';
 # The run command
 
 Run `dispat run <script>` to execute a declared [script](../configuration/spaces.md#scripts-and-dispat-run) in each
-changed package that provides it. Packages run in dependency order. The command does not release packages or create
-tags; `--on-error` controls whether dependent packages continue after a script fails.
+changed package that provides it. Packages run in dependency order by default. Pass
+[`--ignore-order`](#ignore-order) to let them run independently. The command does not release packages or create tags.
 
 Script lookup starts at the package, then checks its space, then the top-level configuration. A package can therefore
 override a shared script with its own command.
@@ -39,8 +39,8 @@ Selection happens in three steps, in this order:
 3. **`--consumers`** then expands the result with every package that transitively depends on a selected one, so
    downstream packages re-run with a change the window alone would not reach. A consumer pulled in brings its own
    consumers, and this expansion is deliberately not filtered back out because asking for a package's consumers means
-   asking for packages you did not name. The added packages run whether or not they changed, executing after their
-   selected providers with the ordinary `--on-error` cascade.
+   asking for packages you did not name. The added packages run whether or not they changed. By default they
+   wait for their selected providers and follow the ordinary `--on-error` policy.
 
 The animation below runs `dispat run tests --since HEAD~1 --consumers` after a fix to `utils`.
 
@@ -59,7 +59,7 @@ narrow to the same folders.
 | run one shell command per item of a list            | [`dispat for <item>...`](./for.md) |
 
 `dispat run` knows about your monorepo. It computes a plan, finds which packages changed, and runs the script in each
-of them in dependency order; `--since all` widens the sweep to every package, changed or not. `dispat exec` ignores
+of them. Use `--since all` to widen the sweep to every package, changed or not. `dispat exec` ignores
 the dependency graph. It looks up one script by name and runs it.
 
 With a build budget above one, when more packages are ready than there are free slots, the package with the longest
@@ -80,7 +80,7 @@ from, with the item described by `DISPAT_*` variables. Use `dispat run` when eac
 With choreographer links, from [`execution.choreographers`](../configuration/execution.md#choreographers) or from
 `--choreographer`, a sweep runs on the pool the way a release runs its builds: each package's task is placed by
 its `runOnly`, with choreographers and the orchestrator both able to execute eligible work, and runs the script with
-`DISPAT_STAGE=run:<script>`. A provider's exports still reach its consumers, whichever machines they ran on. The sweep
+`DISPAT_STAGE=run:<script>`. By default, provider exports reach consumers across machines. The sweep
 takes no release lock, so it neither waits for nor excludes a release of the same repositories, and it ends with one
 `task outcome` line per task naming the node it ran on, its computation, its artifacts and how many values it exported,
 before the usual `run finished` line.
@@ -241,6 +241,25 @@ image or Buildx definition. The override does not edit the configuration or chan
 dispat run test --runtime docker --since all
 dispat run lint --runtime os --package web
 ```
+
+### `--ignore-order` {#ignore-order}
+
+Use this when each package can do its work independently. For example, to lint every package that declares `lint`, run
+
+```sh
+dispat run lint --since all --ignore-order
+```
+
+All selected packages can start without waiting for providers. The build concurrency limit, package weights and
+available slots still apply. Selection works as usual, including `--consumers`. Commands in a script array still
+run in order and stop at the first failure.
+
+A failing package still makes the run exit `1`. With either `--on-error` setting, other packages keep running and
+queued packages remain eligible. No package inherits exports from another package in this sweep, even if its provider
+finishes first. Local scripts share the checkout, so use the default order if a script needs files a provider creates.
+
+The same rule applies on choreographers in compilation, interpretation and hybrid modes. Live logs can interleave.
+The distributed summary still lists tasks in plan order, and dispat still merges declared `runArtifacts` at the end.
 
 ### `--on-error`
 

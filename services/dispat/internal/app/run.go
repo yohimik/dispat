@@ -52,6 +52,8 @@ type RunOptions struct {
 	// OnError is the failure policy for the failed package's dependents:
 	// OnErrorSkip (the default when empty) or OnErrorContinue.
 	OnError string
+	// IgnoreOrder makes packages independent after selection.
+	IgnoreOrder bool
 	// Window is which packages the run covers: the release window or --since,
 	// narrowed by the filter, expanded by --consumers.
 	Window WindowOptions
@@ -65,7 +67,7 @@ type RunOptions struct {
 
 // RunScript computes the plan and executes the named script inside each
 // changed package that resolves it, with the package's full DISPAT_*
-// environment, honouring the dependency graph: a package's script starts only
+// environment. Unless IgnoreOrder is set, a package's script starts only
 // after every changed provider's has finished, and independent packages run
 // concurrently within the build concurrency budget.
 //
@@ -210,7 +212,8 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false, sonic.MarketplaceFactory{})
 	defer session.Close()
 	work := &scriptWork{session: session,
-		app: a, pl: pl, name: name, args: opts.Args, onError: opts.OnError,
+		app: a, pl: scriptSweepPlan(pl, opts.IgnoreOrder), name: name, args: opts.Args, onError: opts.OnError,
+		miningPlan: scriptMiningPlan(pl, opts.IgnoreOrder, a.workspace != nil),
 		// The workspace listing depends only on the plan, so it is built once
 		// here and shared by every package's environment.
 		wsVars: release.WorkspaceEnv(pl, a.log),
@@ -339,7 +342,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		sweepPolicy.LocalRun = a.localSlotRunID
 		sweepPolicy.SlotWait = config.ResolveExecutionDurations(a.cfg.Execution).Task
 	}
-	rep, drainErr := a.runSweep(ctx, pl, covered, work, sweepPolicy)
+	rep, drainErr := a.runSweep(ctx, work.pl, covered, work, sweepPolicy)
 	if stopCompiledPicker != nil {
 		drainErr = errors.Join(drainErr, stopCompiledPicker())
 		stopCompiledPicker = nil
@@ -475,6 +478,28 @@ func (a *App) scriptDefinedAnywhere(name string) bool {
 	return false
 }
 
+// scriptSweepPlan projects only the edges that order packages, carry
+// exports and propagate failures. Selection and the plan digest use the
+// original graph on every node. The snapshot retains its repository inputs.
+func scriptSweepPlan(pl *plan.Plan, ignoreOrder bool) *plan.Plan {
+	if !ignoreOrder {
+		return pl
+	}
+	independent := *pl
+	independent.Providers = nil
+	return &independent
+}
+
+// Mining must still check the entire original repository closure. In a
+// workspace its output checks cannot read another package's live exports
+// once that package can run concurrently.
+func scriptMiningPlan(pl *plan.Plan, ignoreOrder, workspace bool) *plan.Plan {
+	if ignoreOrder && workspace {
+		return freezeChoreographySweepPlan(pl)
+	}
+	return pl
+}
+
 // scriptWork is `dispat run`'s share of a sweep: one shell command per
 // package, in the package's folder, with the release environment the pipeline's
 // own stages see.
@@ -489,6 +514,8 @@ type scriptWork struct {
 	wsVars  []string // the shared workspace listing, built once per run
 	runner  script.Runnerx
 	covered map[string]*plan.Release
+	// miningPlan retains the provider graph even in an independent sweep.
+	miningPlan *plan.Plan
 	// coordinator places every package's task on the pool when the sweep has
 	// worker links, and is nil for a sweep that runs everything here.
 	coordinator *execution.Coordinator
@@ -543,7 +570,7 @@ func (w *scriptWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 		seq := release.Sequence{Runner: runner, Dir: rel.Pkg.Dir, Stage: w.stage(),
 			Commands: script.AppendArgsToLast(cmds, w.args),
 			Log:      log, FailFast: true}
-		handled, fallback, err := w.app.mine(ctx, w.session, w.pl, rel, selection, cmds, w.wsVars, w.args...)
+		handled, fallback, err := w.app.mine(ctx, w.session, w.miningPlan, rel, selection, cmds, w.wsVars, w.args...)
 		if handled {
 			return err
 		}

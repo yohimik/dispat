@@ -1437,6 +1437,7 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 		}
 	case cmdRun:
 		if a.RunScript(ctx, r.inv.script, app.RunOptions{Runtime: *o.runtimeType, OnError: *o.onError, Window: window, Args: r.inv.args,
+			IgnoreOrder:      *o.ignoreOrder,
 			DistributionMode: public.DistributionMode(*o.distributionMode), ReturnEndpoint: *o.returnEndpoint,
 			ReturnListen: *o.returnListen}) != nil {
 			return 1

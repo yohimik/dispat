@@ -30,6 +30,7 @@ type pinnedPlanningSelection struct {
 	Since          string   `json:"since,omitempty"`
 	Consumers      bool     `json:"consumers,omitempty"`
 	OnError        string   `json:"onError,omitempty"`
+	IgnoreOrder    bool     `json:"ignoreOrder,omitempty"`
 	Covered        []string `json:"covered,omitempty"`
 	ArgsSHA256     string   `json:"argsSha256,omitempty"`
 }
@@ -105,6 +106,7 @@ func (a *App) pinnedSweepDocuments(name string, opts RunOptions, covered []strin
 	selection.Script, selection.Since, selection.Consumers = name, opts.Window.Since, opts.Window.Consumers
 	selection.Runtime = opts.Runtime
 	selection.OnError = opts.OnError
+	selection.IgnoreOrder = opts.IgnoreOrder
 	if selection.OnError == pinnedPlanningAbsentText {
 		selection.OnError = OnErrorSkip
 	}

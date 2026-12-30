@@ -9,6 +9,8 @@ const (
 	compiledDistributionModeName         = string(public.DistributionModeCompilation)
 	distributionModeFlagName             = "distribution-mode"
 	distributionModeUsageText            = "release, run and status: compilation (default), interpretation or hybrid (both experimental)"
+	ignoreOrderFlagName                  = "ignore-order"
+	ignoreOrderUsageText                 = "run selected packages independently within the build budget, without waiting for providers or inheriting their exports"
 	invalidInvocationExitCode            = 2
 	invalidPlanningConcurrencyErrorText  = "invalid concurrency override"
 	invalidReturnChannelAddressErrorText = "invalid return channel address"
