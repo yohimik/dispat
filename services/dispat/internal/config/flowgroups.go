@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package config
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+
+	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
+)
+
+// expandStageGroups only changes the package's fresh specifications, leaving
+// the underlying flow entries intact for its siblings and for config writes.
+func expandStageGroups(flow *SpaceFlowConfig, specs []model.StageSpec) error {
+	if len(flow.Groups) == 0 {
+		return nil
+	}
+	if err := flow.ValidateStageGroups(); err != nil {
+		return err
+	}
+	index := make(map[string]int, len(specs))
+	for i := range specs {
+		spec := &specs[i]
+		index[spec.Name] = i
+		// The first append to each borrowed slice must allocate. Later
+		// appends can use capacity owned by this package's expansion.
+		spec.Before = slices.Clip(spec.Before)
+		spec.After = slices.Clip(spec.After)
+		spec.Parallel = slices.Clip(spec.Parallel)
+	}
+	for _, name := range slices.Sorted(maps.Keys(flow.Groups)) {
+		group := flow.Groups[name]
+		members := make([]string, 0, len(group.Members))
+		for _, member := range group.Members {
+			if member == public.FlowStagePropagate {
+				member = public.FlowStageVersion
+			}
+			if _, present := index[member]; present {
+				members = append(members, member)
+				continue
+			}
+			switch member {
+			case public.FlowStageSign, public.FlowStageSyncLock, public.FlowStageTest,
+				public.FlowStagePublish, public.FlowStageAnnounce:
+				continue
+			}
+			return fmt.Errorf("%s.group: %q is not an ordinary stage of this package", group.GroupLocation(name), member)
+		}
+		slices.SortFunc(members, func(a, b string) int {
+			if order := cmp.Compare(model.StageRank(a), model.StageRank(b)); order != 0 {
+				return order
+			}
+			return cmp.Compare(a, b)
+		})
+		for i, member := range members {
+			spec := &specs[index[member]]
+			if len(group.Before) != 0 {
+				spec.Before = append(spec.Before, group.Before...)
+			}
+			if len(group.After) != 0 {
+				spec.After = append(spec.After, group.After...)
+			}
+			if i+1 < len(members) {
+				spec.Parallel = append(spec.Parallel, members[i+1:]...)
+			}
+		}
+	}
+	return nil
+}

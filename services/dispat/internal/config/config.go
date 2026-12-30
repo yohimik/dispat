@@ -1615,6 +1615,11 @@ func validateSpace(name string, s SpaceConfig) (SpaceConfig, error) {
 // same checks validate a package's merged override config ("space "libs":
 // package "core"") — an override is space-shaped and held to space rules.
 func validateSpaceAs(label string, s SpaceConfig) (SpaceConfig, error) {
+	if s.Flow != nil {
+		if err := s.Flow.ValidateStageGroups(); err != nil {
+			return s, fmt.Errorf("%s: %w", label, err)
+		}
+	}
 	if err := validateSpacePath(label, s.Path); err != nil {
 		return s, err
 	}
@@ -2467,7 +2472,10 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 	if err != nil {
 		return nil, err
 	}
-	stageGraph, stageRefusals := resolveStageGraph(sc)
+	stageGraph, stageRefusals, err := resolveStageGraph(sc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", label, err)
+	}
 	orderKinds, orderSet, err := resolvePublishKinds(label, "orderKinds", sc.Publish, false)
 	if err != nil {
 		return nil, err

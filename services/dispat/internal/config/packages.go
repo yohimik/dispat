@@ -850,6 +850,17 @@ func mergeFlow(base, over *SpaceFlowConfig) *SpaceFlowConfig {
 	}
 	out.Stages = replaceStages(out.Stages, over.Stages, restated)
 	out.StageHooks = overlayStageHooks(out.StageHooks, over.StageHooks)
+	if len(over.Groups) != 0 {
+		out.Groups = make(map[string]public.StageGroupConfig, len(out.Groups)+len(over.Groups))
+		if base != nil {
+			for key, group := range base.Groups {
+				out.Groups[key] = group
+			}
+		}
+		for key, group := range over.Groups {
+			out.Groups[key] = group
+		}
+	}
 	pick(&out.Login, over.Login)
 	pick(&out.BeforeAll, over.BeforeAll)
 	pick(&out.BeforeSign, over.BeforeSign)

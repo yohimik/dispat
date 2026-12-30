@@ -145,7 +145,7 @@ func resolveStageLabels(sc SpaceConfig) map[string]string {
 // stage this package does not run, so one shared flow fits every target. The
 // refusals come back as data, so the workspace is read whole before any
 // package is refused.
-func resolveStageGraph(sc SpaceConfig) (model.StageGraph, []model.StageDiagnostic) {
+func resolveStageGraph(sc SpaceConfig) (model.StageGraph, []model.StageDiagnostic, error) {
 	flow := sc.Flow
 	var specs []model.StageSpec
 	add := func(name string, entry public.StageConfig) {
@@ -175,7 +175,11 @@ func resolveStageGraph(sc SpaceConfig) (model.StageGraph, []model.StageDiagnosti
 	for _, name := range userStageNames(flow) {
 		add(name, flow.Stages[name])
 	}
-	return model.ResolveStageGraph(specs)
+	if err := expandStageGroups(flow, specs); err != nil {
+		return model.StageGraph{}, nil, err
+	}
+	graph, diagnostics := model.ResolveStageGraph(specs)
+	return graph, diagnostics, nil
 }
 
 // versionStageEntry is the version stage's object half under whichever of

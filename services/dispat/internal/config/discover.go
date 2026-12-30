@@ -275,9 +275,12 @@ func (d *discovery) resolveSpace(sn string) (*spaceScan, error) {
 	}
 	buildWeight, publishWeight := packageWeights(sc.Concurrency)
 	baseScope := packageScope(d.c, sc)
-	base, err := buildSpace(d.c, baseScope, fmt.Sprintf("space %q", sn), sn, dirs[0], sc)
-	if err != nil {
-		return nil, fmt.Errorf("config: %w", err)
+	var base *model.Space
+	if len(sc.Flow.Groups) == 0 {
+		base, err = buildSpace(d.c, baseScope, fmt.Sprintf("space %q", sn), sn, dirs[0], sc)
+		if err != nil {
+			return nil, fmt.Errorf("config: %w", err)
+		}
 	}
 	return &spaceScan{
 		name: sn, dirs: dirs, sc: sc, files: files, srcs: srcs,
@@ -448,6 +451,13 @@ func (d *discovery) spacePackage(s *spaceScan, pi int, name string) (*model.Pack
 			}
 			s.baseRefsChecked = true
 		}
+		if s.base == nil {
+			s.base, err = buildSpace(d.c, s.baseScope, label, s.name, s.dirs[0], s.sc)
+			if err != nil {
+				return nil, fmt.Errorf("config: %w", err)
+			}
+		}
+		pkg.Space = s.base
 		return pkg, nil
 	}
 	merged, ex, autoVersioned, withDeps, err := applyLayers(d.c, s.sc, name, layers, d.declared)
