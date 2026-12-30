@@ -1,7 +1,8 @@
 (* SPDX-License-Identifier: GPL-3.0-or-later
    Copyright (c) 2026 yohimik *)
 
-(* Optional exact checks for the ideal task-time claims in SPEC.md section 13.11.
+(* Optional exact checks for the ideal task-time claims in PROOFS.md, FINDINGS.md,
+   THEORIES.md and SPEC.md §13.11.
    Run from any directory: wolframscript -file specs/ccme-spec/verify-math.wls
    Finite enumeration below is evidence for small cases, not a proof for all DAGs.
    The claims first checked with FullSimplify or Reduce are decided by sign
@@ -496,7 +497,7 @@ requireTrue["bounded node game: ASAP and an inefficient weak equilibrium",
     isNash[{0, 0}] && payoff[{0, 0}] == Max[payoff /@ actions] &&
       isNash[{1, 1}] && payoff[{1, 1}] < payoff[{0, 0}]
   ]];
-(* Speculative version frames (SPEC.md sections 13.11 and 19.2a). Package i
+(* Speculative version frames (FINDINGS.md and SPEC.md section 19.2a). Package i
    is numbered in one topological order; a package edge {i, j} with i < j
    means j consumes i, picks up its version (a contribution of i to j) and
    publishes after it. Package i owns three tasks numbered upward: its
@@ -794,7 +795,7 @@ requireTrue["timing six, model span from measured medians (not a measurement): b
 requireTrue["timing wide, model span from measured medians (not a measurement): before and after speculation",
   releaseMeasuredSpan[41, releaseWideEdges, releaseWaitingRelation] == 4 &&
     releaseMeasuredSpan[41, releaseWideEdges, releaseSpeculativeRelation] == 79/25];
-(* Section 13.11's greedy example under budgets. Three packages; package 2
+(* FINDINGS.md's greedy example under budgets. Three packages; package 2
    consumes package 1 under build; builds of 1, publications of 1, 1 and 2;
    task k is package k's build and task 3 + k its publication; one build
    slot (pool 1) and two publication slots (pool 2). Ready tasks start in
@@ -1363,7 +1364,7 @@ laneSerialSchedule[preparations_, publications_, records_] := Module[
     clock = recordStarts[[package]] + records[[package]],
     {package, count}];
   laneIntervals[preparations, publications, records, starts, recordStarts]];
-(* The owner term O of section 13.11 clause 1, and O', which adds the
+(* The owner term O of PROOFS.md clause 1, and O', which adds the
    publication time of the publications with a preparing write. For at most
    two publications under premises (1) to (4) O' is the least makespan: with
    no preparing write the commands start together within the budget or run
@@ -1451,7 +1452,7 @@ requireTrue["vector 19c: recording capacity 1 gives 9 and capacity 2 gives 7 for
       laneMakespansWithin[preparations, publications, records, 3, 2, 6] === {} &&
       Min[laneMakespansWithin[preparations, publications, records, 3, 2, 7]] == 7 &&
       7 >= Total[preparations + publications + records]/2]];
-(* Section 13.11 corollary 2: ten publications with p_i = 9, r_i = 1 and a
+(* Corollary 2 of *The compiled plan* (PROOFS.md): ten publications with p_i = 9, r_i = 1 and a
    budget of ten have the owner term 19, and every command at 0 with the
    records one after another ends at 19. *)
 requireTrue["ten publications of 9 with records of 1 and a budget of 10: owner term 19, attained",
@@ -1515,7 +1516,7 @@ laneSpanMakespans[publications_, records_, slots_, horizon_, spanStarts_, rule_,
         {recordStarts, recordChoices}]],
     {starts, startChoices}];
   makespans];
-(* Section 13.11 and vector 19e: commands of 1, 2 and 1, records of 1, a
+(* FINDINGS.md and vector 19e: commands of 1, 2 and 1, records of 1, a
    budget of 2. With each span opening at its command (slot first), the
    order gives 6, whether the slot is held to the command's or the record's
    end. Where all three spans open at 0 and the slot is held only over the

@@ -1,6 +1,6 @@
 # Experiment measurements and formula reporting
 
-This reporting profile accompanies [CCME §13.11 and §28.7](./SPEC.md). The keywords MUST, MUST NOT and SHOULD
+This reporting profile accompanies [CCME §13.11 and §28.7](./SPEC.md) and the dispat theorem in [PROOFS.md](./PROOFS.md). The keywords MUST, MUST NOT and SHOULD
 apply to a report claiming to apply those formulas. This is a measurement contract, not a new executor,
 performance guarantee or claim that existing measurements contain every required input.
 
@@ -253,7 +253,7 @@ those durations on another schedule or host; these are not predictions of such a
 | `resource-lower-bound` | `B_resource = max(L, max_r W_r/c_r)`. Each fixed positive capacity `c_r` bounds a declared resource and `W_r` is its occupied resource-unit seconds. If task `i` holds weight `w_ir` throughout its modeled duration, `W_r = sum_i w_ir*d_i`; otherwise retain measured/declared holding intervals. Include recording/owner reservations explicitly and identify a window containing all counted intervals. Overlapping resources contribute a maximum, not a sum. |
 | `task-ratio` | `R_task = T_task/B`, identifying the selected valid lower-bound record `B`. Requires a comparable task span and `B > 0`. |
 | `enclosing-ratio` | `R_enclosing = T_enclosing/B`, identifying the release or coordinator interval and its containment evidence. Label the numerator; this is not the task-only ratio or a scheduler-efficiency percentage. |
-| `one-pool-upper-bound` | `U = W/s + (1 - 1/s)*L`, with `s = resources.usableOnePoolSlots.value`, not merely a concurrency ceiling. Only under all §13.11 clause 2 premises: one fixed available interchangeable unit-slot pool, fixed nonpreemptive tasks, immediate ready zero-time closure, no extra binding resource/placement restriction, zero transfer/scheduling overhead and work conservation. It bounds modeled task time, not an enclosing interval with unmodeled work. |
+| `one-pool-upper-bound` | `U = W/s + (1 - 1/s)*L`, with `s = resources.usableOnePoolSlots.value`, not merely a concurrency ceiling. Only under all clause 2 premises of the dispat theorem ([PROOFS.md](./PROOFS.md)): one fixed available interchangeable unit-slot pool, fixed nonpreemptive tasks, immediate ready zero-time closure, no extra binding resource/placement restriction, zero transfer/scheduling overhead and work conservation. It bounds modeled task time, not an enclosing interval with unmodeled work. Recorded reasons keep the historical wording “CCME §13.11 clause 2”, which means clause 2 of the dispat theorem in [PROOFS.md](./PROOFS.md). |
 | `observed-cap-diagnostic` | `B_obs = max(L, W/s_obs)` and the explicitly named numerator divided by `B_obs`, where `s_obs` is observed peak overlap. It describes that graph/run at its observed overlap. It is not a lower bound for schedules allowed more capacity or a cross-tool speed ranking. |
 
 An unavailable or violated premise MUST be listed, not assumed from a mode name, two executors, a successful

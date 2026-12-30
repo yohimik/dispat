@@ -46,8 +46,11 @@ sh test.sh
 
 The verifier checks version declarations, required normative sections and files, local links and license material, and refuses symlinked inputs. During the build it also checks `DISPAT_NEW_VERSION`. The lifecycle suite uses an executable `DISPAT_BIN` or dispat on `PATH`, disposable repositories, and local-only release records. It verifies a minor specification release with the parser held, packaging, and version substitution. It does not turn prose conformance vectors into implementation evidence for external adapters, rollback or distributed execution.
 
-The mathematical claims have explicit premises: [§13.7c](./SPEC.md#137c-guarantees) states the retry guarantees and
-[§13.11](./SPEC.md#1311-complexity-and-scale) gives the complexity accounting and scheduling proof. The scheduling
+The mathematical claims have explicit premises: [§13.7c](./SPEC.md#137c-guarantees) states the retry guarantees,
+[§13.11](./SPEC.md#1311-complexity-and-scale) gives the complexity accounting and [PROOFS.md](./PROOFS.md) the
+scheduling proof. [FINDINGS.md](./FINDINGS.md) holds further mathematical findings with their proofs,
+[THEORIES.md](./THEORIES.md) related theory models and [RELATED-WORK.md](./RELATED-WORK.md) related established work;
+these four documents are informative and part of this package. The scheduling
 bounds assume a failure-free task graph and the stated resource model; they do not prove unique recovery architecture,
 minimum memory use or a duration bound across failures. The package verifier and lifecycle suite do not machine-check
 these proofs.
