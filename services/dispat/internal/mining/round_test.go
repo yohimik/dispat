@@ -333,12 +333,25 @@ func TestGitAdmissionSaysThatProposalsFellBelowTheReputationFloor(t *testing.T) 
 	project, _ := localMailbox(t)
 	miner := roundPeer(t)
 	cfg := &models.MarketplaceConfig{MinerKeys: map[string]string{"newcomer": miner.identity()}}
-	var logs bytes.Buffer
-	session := &Session{cfg: cfg, attempts: 1, key: project.private, admission: 3 * time.Second, log: zerolog.New(&logs).Level(zerolog.DebugLevel)}
-	job := Work{ID: nonce(), Project: testMailboxURL, Run: "run", Task: "build", Attempt: 1, Count: 1, Outputs: []string{"out"}, Terms: Offer{Matches: 1, MaximumMiners: 1, IsPrivate: true, TimeoutSeconds: 3, Reward: zeroReward, MinimumReputation: 1}}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
+	published := make(chan struct{})
+	var logs bytes.Buffer
+	log := zerolog.New(&logs).Level(zerolog.DebugLevel).Hook(zerolog.HookFunc(func(_ *zerolog.Event, _ zerolog.Level, message string) {
+		if message == "opened miner assignment" {
+			// Let the admission window start once the miner has verified its proposal ref.
+			select {
+			case <-published:
+			case <-ctx.Done():
+			}
+		}
+	}))
+	session := &Session{cfg: cfg, attempts: 1, key: project.private, admission: 3 * time.Second, log: log}
+	job := Work{ID: nonce(), Project: testMailboxURL, Run: "run", Task: "build", Attempt: 1, Count: 1, Outputs: []string{"out"}, Terms: Offer{Matches: 1, MaximumMiners: 1, IsPrivate: true, TimeoutSeconds: 3, Reward: zeroReward, MinimumReputation: 1}}
 	done := make(chan struct{})
+	defer func() {
+		cancel()
+		<-done
+	}()
 	var attemptErr error
 	go func() {
 		defer close(done)
@@ -347,6 +360,7 @@ func TestGitAdmissionSaysThatProposalsFellBelowTheReputationFloor(t *testing.T) 
 	offer, advert := roundOffer(t, ctx, miner, project.identity(), "")
 	_, err := miner.publish(ctx, miner.artifacts, offer.ID+"/pending/"+nonce(), proposal{Name: "newcomer", Offer: advert})
 	require.NoError(t, err)
+	close(published)
 	<-done
 	require.EqualError(t, attemptErr, "miner admission: miners proposed, but no proposal met the reputation floor of minReputation 1 before the admission deadline (1 skipped)")
 	require.ErrorIs(t, attemptErr, errUnclaimed, "no miner was approved, so the task stays unclaimed")
