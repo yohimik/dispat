@@ -23,7 +23,15 @@ const campaignInputs = {
     settings: ['EXPERIMENTS_BUILD_WORKLOAD', 'EXPERIMENTS_BUILD_PROFILE', 'EXPERIMENTS_BUILD_TIMEOUT',
       'EXPERIMENTS_BUILD_CPUS', 'EXPERIMENTS_BUILD_JOBS', 'EXPERIMENTS_BUILD_REPETITIONS']},
 };
-const inputSchema = 'dispat-experiment-campaign/1';
+// The modules that turn a campaign's raw records into its archive's bytes:
+// the public projection, the record assembly in stageCampaign and the
+// archive packing. An archive is carried forward only to a release whose
+// modules would write the same bytes, so each campaign's input names the
+// modules this process runs, read beside this file rather than under the
+// measured root. download.mjs and cli.mjs only fetch, verify, install and
+// dispatch, and never shape an archive.
+const projectionModules = ['public-record.mjs', 'producer.mjs', 'records.mjs'];
+const inputSchema = 'dispat-experiment-campaign/2';
 const zeroVersion = '0.0.0';
 const planName = 'plan.json';
 const measuredDirectory = 'measurements';
@@ -36,6 +44,11 @@ function script(config, name) {
   let end = start + 1;
   while (end < lines.length && (lines[end] === '' || lines[end].startsWith('    '))) end += 1;
   return lines.slice(start + 1, end).join('\n').trimEnd();
+}
+
+async function projectionDigests() {
+  return Promise.all(projectionModules.map(async (name) =>
+    [name, digest(await fs.readFile(new URL(name, import.meta.url)))]));
 }
 
 async function entries(root, relative) {
@@ -53,12 +66,13 @@ export async function planInputs(root, facts, environment = process.env) {
   const config = await fs.readFile(path.join(root, harnessPath, 'dispat.yaml'), 'utf8');
   const shared = await Promise.all(commonFiles.map((name) => entries(root, name)));
   const commonScript = script(config, 'build');
+  const projection = await projectionDigests();
   return Object.fromEntries(await Promise.all(campaigns.map(async (campaign) => {
     const {files, additional = [], scripts, settings} = campaignInputs[campaign];
     const sources = [...files.map((name) => path.join(harnessPath, name)), ...additional];
     const parts = await Promise.all(sources.map((name) => entries(root, name)));
     const settingsUsed = settings.map((name) => [name, environment[name] ?? '']);
-    const input = JSON.stringify([inputSchema, facts, shared, commonScript, parts,
+    const input = JSON.stringify([inputSchema, facts, shared, projection, commonScript, parts,
       scripts.map((name) => script(config, name)), settingsUsed]);
     return [campaign, digest(input)];
   })));

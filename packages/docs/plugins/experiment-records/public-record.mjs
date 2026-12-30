@@ -21,7 +21,7 @@ kernelVersion kind label linkPool linkPoolReason linuxKernel llvm llvmVersion ma
 manualCommands max mbPerSec median memoryBytes method min mode model modes moduleCounts modules name
 nested ninjaJobs node nodeId nodes npmPublish nsPerOp observedCriticalChain observedCriticalPath
 observedPeakOverlap observedRelation ok omissions omittedWork operation orderViolations package
-packages parallelism passed percent phase plan planBuilds planDigest planningSeconds plansComputed
+packages parallelism passed path percent phase plan planBuilds planDigest planningSeconds plansComputed
 platform pointer poolIds pools precedenceReason precedenceValid prefix premises preparationEvents procs profile
 proposalsPerAcceptedClaim protocolRevision provenance publish publishGated publishHoldMilliseconds
 race ratio reason reasons recordKinds recovery reference referenceDomain refsCreated registry relation
