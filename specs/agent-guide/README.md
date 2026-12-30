@@ -471,9 +471,10 @@ release, native release records can publish the tags.
 
 Configure `autoVersion.syncLock` to run `go mod tidy` in each releasing module's own directory after version
 reconciliation, including modules outside `go.work`. It refreshes `go.mod` and `go.sum` for the versions that ship.
-Use `GOWORK=off` for this step and release checks that must resolve published versions, and remove temporary local
-`replace` directives before these steps. Use `go.work` for checkout-level testing when the project defines a
-workspace. For npm packages and container images, the registry upload is the publication boundary. Apply the
+`go mod tidy` ignores `go.work`, so it needs no `GOWORK=off` and needs the provider's tag either way. Remove temporary
+local `replace` directives before this step. Tests can run either way: with `go.work` they build against the
+checkout's modules, and with `GOWORK=off` against the published versions a module requires. A release check that must
+prove the published versions resolve uses `GOWORK=off`. For npm packages and container images, the registry upload is the publication boundary. Apply the
 provider publication wait where a consumer fetches that upload during the release. See this repository's
 [Go library flow](../../pkg/dispat.yaml) and [shared scripts](../../dispat.yaml).
 
