@@ -52,16 +52,19 @@ const {HeroCarouselContext, HeroCarouselProvider} = await import(new URL('HeroCa
 hooks.deregister();
 
 const OPENING_INDEX = 0;
-const TOKEN_INDEX = 1;
-const FORMULA_INDEX = 3;
+const LINE_INDEX = 1;
+const TOKEN_INDEX = 2;
+const FORMULA_INDEX = 4;
 const SLIDE_URLS = [
   '/next/comparison/#planning-and-release-time',
+  '/next/internals/experiments#release-workflow-and-retry-lines',
   '/next/internals/experiments#release-review-input-tokens',
   '/reference/releasing/recovery',
   'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/MATH.md#23-expected-completion-time-objective',
 ];
 const SLIDE_TITLES = [
   'Plan and release in seconds',
+  'A one-line release workflow',
   'Fewer input tokens for an AI review',
   'Resume an interrupted release',
   'Minimum expected modeled finish time',
@@ -106,7 +109,7 @@ test('auto rotation waits for hydration and stops when paused, hovered, focused 
     assert.equal(isRotationActive({state: stopped}), false, action.type);
     assert.equal(reduceCarousel({state: stopped, action: advance}), stopped, action.type);
     const manual = reduceCarousel({state: stopped, action: {type: 'next', count: HERO_SLIDE_COUNT}});
-    assert.equal(manual.index, TOKEN_INDEX, action.type);
+    assert.equal(manual.index, LINE_INDEX, action.type);
     const resumed = reduceCarousel({state: stopped, action: {...action, matches: false}});
     assert.equal(isRotationActive({state: resumed}), true, action.type);
   }
@@ -138,7 +141,7 @@ test('hydration starts rotation only after existing focus, hover and reduced mot
     assert.equal(isRotationActive({state: mouseLeft}), !snapshot.hasFocus);
     const focusLeft = reduceCarousel({state: mouseLeft, action: {type: 'focus', matches: false}});
     assert.equal(isRotationActive({state: focusLeft}), true);
-    assert.equal(reduceCarousel({state: focusLeft, action: advance}).index, TOKEN_INDEX);
+    assert.equal(reduceCarousel({state: focusLeft, action: advance}).index, LINE_INDEX);
   }
 });
 
@@ -147,7 +150,7 @@ test('the server shows the entire release recovery slide with its controls in th
     HeroCarouselProvider, {slideCount: HERO_SLIDE_COUNT}, createElement(HeroCarousel),
   ));
   assert.match(markup, /<section[^>]*aria-label="dispat features and scheduling" aria-roledescription="carousel"/);
-  assert.match(markup, /aria-label="1 of 4">/);
+  assert.match(markup, /aria-label="1 of 5">/);
   assert.match(markup, /If a send stops halfway, finish it without hitting the same people twice/);
   assert.match(markup, /dispat skips versions with a release record/);
   assert.match(markup, /dispat tags a release after its publish succeeds/);
@@ -202,11 +205,11 @@ test('early carousel presses are transferred into the first ready state in order
 
   press('previous');
   press('next');
-  press('3');
+  press('4');
   press('next');
   press('next');
   press('togglePause');
-  press('3', false);
+  press('4', false);
   press('togglePause', true, true);
 
   const earlyActions = Array.from(takeEarlyCarouselActions(region, HERO_SLIDE_COUNT));
@@ -223,8 +226,8 @@ test('early carousel presses are transferred into the first ready state in order
     action: {type: 'hydrate', hasFocus: true, isHovered: false, isMotionReduced: false, earlyActions},
   });
   assert.equal(ready.isReady, true);
-  assert.equal(ready.index, TOKEN_INDEX);
-  assert.equal(ready.announcedIndex, TOKEN_INDEX);
+  assert.equal(ready.index, LINE_INDEX);
+  assert.equal(ready.announcedIndex, LINE_INDEX);
   assert.equal(ready.isPaused, true);
   assert.equal(ready.hasFocus, true);
   assert.equal(capture, undefined);
@@ -239,7 +242,7 @@ test('all slides have real content, reachable links when active, and only manual
     const groups = markup.match(SLIDE_GROUP_PATTERN);
     assert.equal(groups?.length, HERO_SLIDE_COUNT);
     for (const [position, group] of groups.entries()) {
-      assert.ok(group.includes(`aria-label="${position + 1} of 4"`));
+      assert.ok(group.includes(`aria-label="${position + 1} of 5"`));
       assert.equal(group.includes('aria-hidden="true" inert=""'), position !== index);
     }
     const openingTag = groups[index];
@@ -248,7 +251,7 @@ test('all slides have real content, reachable links when active, and only manual
     const slide = markup.slice(slideStart, slideEnd);
     assert.ok(slide.includes(`>${title}</h2>`));
     assert.ok(slide.includes(`href="${SLIDE_URLS[index]}"`));
-    assert.ok(markup.includes(`role="status">${index + 1} of 4: ${title}</span>`));
+    assert.ok(markup.includes(`role="status">${index + 1} of 5: ${title}</span>`));
     assert.ok(markup.includes(`aria-label="Slide ${index + 1}: ${title}"`));
     assert.equal((markup.match(/aria-current="true"/g) ?? []).length, 1);
     assert.match(markup, /<button[^>]*aria-label="Previous slide"/);
@@ -259,8 +262,11 @@ test('all slides have real content, reachable links when active, and only manual
   assert.match(renderCarousel({state: paused}), /<button[^>]*><span aria-hidden="true">▶<\/span>Play<\/button>/);
 });
 
-test('token claims are conditional and the formula retains its MathML and original translation', () => {
+test('line and token claims are conditional and the formula retains its MathML and original translation', () => {
   const markup = renderCarousel({state: READY_STATE});
+  assert.match(markup, /<strong[^>]*>1 line<\/strong> of release workflow for dispat, retry included,\s+against 17 to 41 for five alternative examples in one release scenario/);
+  assert.match(markup, /With project settings, 29 lines for dispat and 27 to 51 for the alternatives\. Lerna’s example is two lines\s+shorter\./);
+  assert.match(markup, /Shared setup such as checkout and authentication is outside the count/);
   assert.match(markup, /<strong[^>]*>42–65%<\/strong> fewer input tokens for dispat than for five alternative workflow examples in one release-review scenario/);
   assert.match(markup, /139 tokens for dispat, 240 to 399 for the alternatives/);
   assert.match(markup, /<math[^>]*aria-label="T equals the minimum over strategies pi in capital Pi of the integral over the execution histories capital Omega sub pi of the completion time C sub pi of omega with respect to the probability measure P sub pi"/);

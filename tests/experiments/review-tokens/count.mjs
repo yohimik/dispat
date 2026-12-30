@@ -6,12 +6,12 @@ import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {argv} from 'node:process';
 
+import {DISPAT_WORKFLOW_NAME, readInput, WORKFLOWS} from './workflows.mjs';
+
 const TOKENIZER_ARGUMENT_INDEX = 2;
 const TOKENIZER_VERSION = '1.0.21';
 const TOKEN_ENCODING = 'o200k_base';
 const PERCENT_MULTIPLIER = 100;
-const DISPAT_WORKFLOW_NAME = 'dispat';
-const INPUT_DIRECTORY = new URL('./inputs/', import.meta.url);
 
 const tokenizerArgument = argv[TOKENIZER_ARGUMENT_INDEX];
 if (!tokenizerArgument) throw new Error('Pass the installed js-tiktoken directory as the first argument.');
@@ -24,19 +24,9 @@ const require = createRequire(import.meta.url);
 const {getEncoding} = require(tokenizerPath);
 const encoder = getEncoding(TOKEN_ENCODING);
 
-const workflows = [
-  {name: 'Changesets with Bash', steps: 'changesets.yml', settings: ['changesets.json'], retry: ['missing.sh']},
-  {name: 'Manual CI/CD', steps: 'manual.yml', settings: [], retry: []},
-  {name: 'Turborepo + Changesets', steps: 'turbo.yml', settings: ['turbo.json', 'changesets.json'], retry: ['missing.sh']},
-  {name: 'Nx', steps: 'nx.yml', settings: ['nx.json'], retry: ['nx-retry.yml']},
-  {name: 'Lerna', steps: 'lerna.yml', settings: ['lerna.json', 'lerna/nx.json'], retry: ['lerna-retry.yml']},
-  {name: DISPAT_WORKFLOW_NAME, steps: 'dispat.yml', settings: ['dispat.yaml'], retry: []},
-];
-
 function countTokens(options) {
   const {filename} = options;
-  const text = readFileSync(new URL(`${filename}.txt`, INPUT_DIRECTORY), 'utf8');
-  return encoder.encode(text).length;
+  return encoder.encode(readInput({filename})).length;
 }
 
 function countCategory(options) {
@@ -44,7 +34,7 @@ function countCategory(options) {
   return files.reduce((total, filename) => total + countTokens({filename}), 0);
 }
 
-const rows = workflows.map((workflow) => {
+const rows = WORKFLOWS.map((workflow) => {
   const {name, steps, settings, retry} = workflow;
   const stepCount = countTokens({filename: steps});
   const settingCount = countCategory({files: settings});

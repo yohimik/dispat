@@ -52,7 +52,7 @@ test('the first slide shows measured planning and release times with their condi
     HeroCarouselProvider, {slideCount: HERO_SLIDE_COUNT}, createElement(HeroCarousel),
   ));
   const openingSlide = markup.match(
-    /<div[^>]*role="group" aria-roledescription="slide" aria-label="1 of 4">([\s\S]*?)<a [^>]*href="([^"]*)"[^>]*>/,
+    /<div[^>]*role="group" aria-roledescription="slide" aria-label="1 of 5">([\s\S]*?)<a [^>]*href="([^"]*)"[^>]*>/,
   );
 
   assert.ok(openingSlide, 'the opening slide is visible in the server markup and has a link');

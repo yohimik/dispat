@@ -124,6 +124,29 @@ The [exact inputs and counting script](https://github.com/yohimik/dispat/tree/ma
 let you reproduce every row. The [recovery guide](../reference/releasing/recovery.md) explains what to check
 if a real upload's outcome is uncertain.
 
+## Release workflow and retry lines
+
+The same six examples, read from the same input files, are also counted by line. A line is one newline-terminated
+line of a file, and none of the inputs has a blank line. The workflow and retry lines are the release steps plus any
+separate retry files. Both Changesets examples count their registry-check helper there, a shell script rather than
+YAML. Project settings are a separate column, because dispat's settings are YAML too: its `dispat.yaml` has 28 lines.
+
+| Workflow | Release steps | Settings | Separate retry files | Workflow and retry lines | Total lines |
+|---|---:|---:|---:|---:|---:|
+| Changesets with Bash | 31 | 10 | 10 | 41 | 51 |
+| Manual CI/CD | 41 | 0 | 0 | 41 | 41 |
+| Turborepo + Changesets | 19 | 18 | 10 | 29 | 47 |
+| Nx | 4 | 17 | 15 | 19 | 36 |
+| Lerna | 3 | 10 | 14 | 17 | 27 |
+| dispat | 1 | 28 | 0 | 1 | 29 |
+
+dispat's release workflow, retry included, is one line, against 17 to 41 for the alternatives. With project settings
+counted, dispat's example has 29 lines and the alternatives 27 to 51: Lerna's example is two lines shorter in total.
+Shared setup such as checkout, runtime installation, and registry authentication is outside the count, as it is for
+the token count. These are example fragments, so formatting and workflow choices affect the result. The
+[line counter](https://github.com/yohimik/dispat/tree/main/tests/experiments/review-tokens) needs no dependencies
+and reproduces every row.
+
 ## By experiment
 
 <ExperimentsTable />

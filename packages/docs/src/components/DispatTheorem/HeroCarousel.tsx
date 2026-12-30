@@ -34,6 +34,7 @@ const MISSING_PROVIDER_ERROR = 'HeroCarousel requires HeroCarouselProvider';
 const MODEL_URL = 'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/MATH.md#23-expected-completion-time-objective';
 const TIMING_URL = '/next/comparison/#planning-and-release-time';
 const RECOVERY_URL = '/reference/releasing/recovery';
+const LINE_COUNT_URL = '/next/internals/experiments#release-workflow-and-retry-lines';
 const TOKEN_COUNT_URL = '/next/internals/experiments#release-review-input-tokens';
 
 const SLIDES: ReadonlyArray<HeroSlide> = [
@@ -59,6 +60,26 @@ const SLIDES: ReadonlyArray<HeroSlide> = [
     ),
     link: TIMING_URL,
     linkText: 'Compare planning and release times',
+  },
+  {
+    id: 'lines',
+    section: 'RELEASE WORKFLOW',
+    title: 'A one-line release workflow',
+    body: (
+      <>
+        <p className={styles.lead}>
+          <strong className={styles.stat}>1 line</strong> of release workflow for dispat, retry included,
+          against 17 to 41 for five alternative examples in one release scenario.
+        </p>
+        <p className={styles.notation}>
+          With project settings, 29 lines for dispat and 27 to 51 for the alternatives. Lerna’s example is two lines
+          shorter.
+        </p>
+        <p className={styles.notation}>Shared setup such as checkout and authentication is outside the count.</p>
+      </>
+    ),
+    link: LINE_COUNT_URL,
+    linkText: 'Read the line counts and method',
   },
   {
     id: 'tokens',
