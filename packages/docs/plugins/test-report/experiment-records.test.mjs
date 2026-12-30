@@ -311,3 +311,126 @@ test('still refuses entry names that look like paths, URLs or credentials', () =
       /an experiment public record contains an invalid entry name/, name);
   }
 });
+
+// The llvm section of llvm-smoke-compilation-dispat-951d3198918291a48ec3da378e3d6f8b-r1
+// from release run 52628613405, cut down to what the test-report build schema
+// reads, with each artifact's path as tools/llvmexperiment writes it.
+const measuredBuild = {
+  status: 'completed', mode: 'compilation', profile: 'smoke', llvmVersion: '20.1.8',
+  sourceRevision: '87f0227cb60147a26a1eeb4fb06e3b505e9c7261',
+  topology: 'two executor processes, isolated checkouts, one host', executorCount: 2, jobsPerExecutor: 2,
+  buildTargets: ['llvm-cxxfilt', 'llvm-size'], backends: ['X86', 'AArch64'], cache: 'cold build directories',
+  seconds: 512.733190685, repetition: 1, nodes: ['llvm-node-1', 'llvm-node-2'],
+  artifacts: [
+    {package: 'llvm-x86', path: 'llvm-cxxfilt', sha256: 'e4c82a8e9decbd964700c5cd3512e11f112e23fd0db4411ef20c3fe6ccb6d12c', bytes: 578256},
+    {package: 'llvm-x86', path: 'llvm-size', sha256: 'd78826cce154ca45b7ca96d6e650c38ecdd2898f5628eb58ddeb2eb568feb3f4', bytes: 5416472},
+    {package: 'llvm-aarch64', path: 'llvm-cxxfilt', sha256: 'e4c82a8e9decbd964700c5cd3512e11f112e23fd0db4411ef20c3fe6ccb6d12c', bytes: 578256},
+    {package: 'llvm-aarch64', path: 'llvm-size', sha256: 'f990ded3eea42db5d1fa4ee9308130df16d53d269883361e178b4d250481a855', bytes: 5416552},
+  ],
+};
+const measuredEvidence = {
+  id: 'configuration', sha256: '4913f97c20412957dbe144168f0d73655ee5a6995785e0bb11887a90db45c165',
+  path: 'execution-measurements/951d3198-9189-48ec-ba3d-a378e3d6f8b0/configuration.json',
+};
+
+function measuredBuildVerdict() {
+  return {
+    experiment: 'llvm', tool: 'dispat', scenario: 'smoke-compilation', passed: true, llvm: measuredBuild,
+    executionMeasurement: {trial: {id: '951d3198918291a48ec3da378e3d6f8b', evidence: [measuredEvidence]}},
+  };
+}
+
+test('keeps the path of every returned build artifact', () => {
+  assert.deepEqual(publicVerdict(measuredBuildVerdict()).llvm, measuredBuild);
+});
+
+test('publishes no evidence path now that path is a public field', () => {
+  const clean = publicVerdict(measuredBuildVerdict());
+  assert.deepEqual(clean.executionMeasurement.trial.evidence, [{
+    id: measuredEvidence.id, sha256: measuredEvidence.sha256, uri: `urn:sha256:${measuredEvidence.sha256}`,
+  }]);
+  assert.doesNotMatch(JSON.stringify(clean.executionMeasurement), /execution-measurements\//);
+});
+
+test('a staged build archive carries every artifact path', async (t) => {
+  const api = await fixture(t);
+  const local = await scratch(t);
+  const root = path.join(local, 'inputs');
+  await inputFiles(root);
+  const directory = path.join(local, initial);
+  await prepare(api.client, {root, directory, version: initial, previous: '0.0.0', ...facts});
+  const cell = path.join(local, 'source', 'builds', 'llvm-smoke-compilation-dispat-951d3198918291a48ec3da378e3d6f8b-r1');
+  await fs.mkdir(cell, {recursive: true});
+  await fs.writeFile(path.join(cell, 'verdict.json'), JSON.stringify({...measuredBuildVerdict(), steps: [], checks: []}));
+  await stageCampaign({directory, version: initial, campaign: 'builds', source: path.dirname(cell), image: facts.imageId,
+    startedAt: '2026-12-27T00:00:00Z', endedAt: '2026-12-27T00:01:00Z', expectedCells: ['dispat:compilation:1']});
+  const archive = JSON.parse(gunzipSync(await fs.readFile(path.join(directory, 'assets', archiveName('builds')))));
+  assert.deepEqual(archive.records[0].verdict.llvm.artifacts, measuredBuild.artifacts);
+});
+
+test('an archive written by another projection is measured again, not carried forward', async (t) => {
+  const api = await fixture(t);
+  const {local, files} = await sealed(t, api);
+  api.expose(initial, files);
+  const source = path.join(local, 'source');
+  await inputFiles(source);
+  const unchanged = {root: source, directory: path.join(local, 'unchanged'), version: next, previous: initial, ...facts};
+  assert.deepEqual(await prepare(api.client, unchanged), {release: 'reuse', modes: 'reuse', builds: 'reuse'});
+
+  // A copy of the record modules whose projection differs by one comment.
+  const modules = path.join(local, 'projection', 'experiment-records');
+  await fs.cp(fileURLToPath(new URL('../experiment-records/', import.meta.url)), modules, {recursive: true});
+  await fs.appendFile(path.join(modules, 'public-record.mjs'), '\n// another projection\n');
+  const changed = await import(new URL(`file://${path.join(modules, 'producer.mjs')}`).href);
+  const {releaseClient: changedClient} = await import(new URL(`file://${path.join(modules, 'download.mjs')}`).href);
+  const measured = {...unchanged, directory: path.join(local, 'changed')};
+  assert.deepEqual(await changed.prepare(changedClient(api.base), measured),
+    {release: 'measure', modes: 'measure', builds: 'measure'});
+});
+
+// The JSON fields of the Go types the test report decodes a verdict and an
+// observation into, and those of the execution measurement it validates,
+// followed through named, embedded and aliased types. Each must survive the
+// projection, or a published record loses what its reader checks. The
+// evidence uri is the one exception: publicVerdict writes it from the
+// evidence digest.
+const repository = new URL('../../../../', import.meta.url);
+const schemaRoots = [['tools/testreport', ['verdict', 'observation']], ['tools/internal/executionmeasurement', ['Measurement']]];
+const computedFields = new Set(['uri']);
+
+async function schemaFields(directory, roots) {
+  const types = new Map();
+  const folder = new URL(`${directory}/`, repository);
+  for (const name of (await fs.readdir(folder)).filter((file) => file.endsWith('.go') && !file.endsWith('_test.go'))) {
+    const text = await fs.readFile(new URL(name, folder), 'utf8');
+    for (const match of text.matchAll(/^type (\w+) struct \{\n([\s\S]*?)^\}/gm)) types.set(match[1], {body: match[2]});
+    for (const match of text.matchAll(/^type (\w+) = (\w+)$/gm)) types.set(match[1], {alias: match[2]});
+  }
+  const fields = new Set();
+  const visited = new Set();
+  const visit = (name) => {
+    if (visited.has(name) || !types.has(name)) return;
+    visited.add(name);
+    const type = types.get(name);
+    if (type.alias) return visit(type.alias);
+    for (const line of type.body.split('\n')) {
+      const code = line.replace(/\/\/.*$/, '').trim();
+      const field = code.match(/`json:"([^",]*)/)?.[1];
+      if (field && field !== '-') fields.add(field);
+      for (const identifier of code.replace(/`.*`/, '').matchAll(/[A-Za-z_]\w*/g)) visit(identifier[0]);
+    }
+  };
+  roots.forEach(visit);
+  return fields;
+}
+
+test('keeps every field the test report schemas read', async () => {
+  for (const [directory, roots] of schemaRoots) {
+    const fields = await schemaFields(directory, roots);
+    assert.ok(fields.has(directory === 'tools/testreport' ? 'path' : 'evidence'), `no schema fields read from ${directory}`);
+    for (const field of fields) {
+      if (computedFields.has(field)) continue;
+      assert.ok(Object.hasOwn(publicVerdict({[field]: 1}), field), `${directory} reads ${field}, which the projection drops`);
+    }
+  }
+});
