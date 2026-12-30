@@ -13,7 +13,7 @@
 <html>
 <head>
 <style>
-  /* The cover headline comes from notes.yaml. Keep it to two lines. */
+  /* The cover compares planning commands only. See the planning and release time table. */
   @font-face { font-family: "Poppins"; font-weight: 400; src: url("fonts/poppins/Poppins-Regular.ttf") }
   @font-face { font-family: "Poppins"; font-weight: 700; src: url("fonts/poppins/Poppins-Bold.ttf") }
   @font-face { font-family: "Space Mono"; font-weight: 400; src: url("fonts/space-mono/SpaceMono-Regular.ttf") }
@@ -159,18 +159,20 @@
     transform-origin: 0 0; transform: scale(.45);
   }
   .intro {
-    position: absolute; top: 124px; left: 566px; right: 38px;
+    position: absolute; top: 114px; left: 566px; right: 38px;
     font-weight: 700;
   }
-  .title { font-size: 49px; line-height: 1.2; letter-spacing: -1px }
-  .badge {
-    font: 700 48px/1.3 "Space Mono", monospace; letter-spacing: -2px;
-    {{ if gt (len (printf "%s" .new_version)) 15 }}font-size: 31px;{{ end }}
+  .stat { display: block; font-size: 85px; line-height: 1.15; letter-spacing: -3px }
+  .headline { margin: 0; font-size: 35px; line-height: 1.25; letter-spacing: -1px }
+  .rc .stat, .rc .how, .rc .label { color: #ffcd42 }
+  .stable .stat, .stable .how, .stable .label { color: #8eebbb }
+  .scope { margin-top: 11px; font-size: 26px; line-height: 1.34 }
+  .caveat { font-weight: 400; color: #cadfd4 }
+  .domain { margin-top: 9px; font: 700 22px/1.2 "Space Mono", monospace; color: #b7cfc1 }
+  .version {
+    margin-left: 21px; font: 700 29px/1.2 "Space Mono", monospace;
+    {{ if gt (len (printf "%s" .new_version)) 15 }}font-size: 22px;{{ end }}
   }
-  .rc .badge, .rc .how, .rc .label { color: #ffcd42 }
-  .stable .badge, .stable .how, .stable .label { color: #8eebbb }
-  .lede { margin-top: 14px; font-size: 26px; line-height: 1.3 }
-  .domain { margin-top: 22px; font: 700 25px/1.2 "Space Mono", monospace; color: #b7cfc1 }
 
   /* Only the first card uses this guide. Shell commands wrap at spaces. */
   .guide {
@@ -214,16 +216,21 @@
     background: {{ $accent }}; color: #101713;
     padding: 3px 14px;
   }
-  .install { break-before: page; padding-top: 40px }
+  .install { break-before: page; padding-top: 12px }
   .install .cmd {
-    font-family: "Space Mono", monospace;
-    font-size: 22px; line-height: 1.4; color: #e2eee7;
-    margin-bottom: 18px; overflow-wrap: anywhere;
+    font: 400 22px/1.35 "Space Mono", monospace; color: #e2eee7;
+    margin-bottom: 13px; overflow-wrap: anywhere;
     break-inside: avoid;
   }
   .install .cmd span { color: {{ $accent }} }
-  .install .link span { display: block; font-weight: 700 }
-  .install .cmd + h2 { margin-top: 28px }
+  .install .link {
+    position: relative; padding-left: 216px;
+  }
+  .install .link span {
+    position: absolute; left: 0;
+    font: 700 20px/30px "Poppins", sans-serif;
+  }
+  .install .cmd + h2 { margin-top: 18px }
 </style>
 </head>
 <body>
@@ -264,13 +271,14 @@
         {{ end }}
       </div>
       <div class="intro">
-        <div class="title">Install this version</div>
-        <div class="badge">v{{ .new_version }}</div>
-        <div class="lede">Every completed step<br>should count.</div>
-        <div class="domain">dispat.dev</div>
+        <h1 class="headline"><span class="stat">88–99%</span>less time to plan releases</h1>
+        <div class="scope">vs Changesets and Lerna<br>41 packages · one run each<br>
+          <span class="caveat">Plan commands differ.</span>
+        </div>
+        <div class="domain">Dec 2026 benchmark · dispat.dev</div>
       </div>
       <div class="guide">
-        <div class="how">GitHub Releases<span class="hint">Download the binary for your platform</span></div>
+        <div class="how">Install this version<span class="version">v{{ .new_version }}</span><span class="hint">GitHub Releases</span></div>
         <div class="download">https://github.com/yohimik/dispat/releases/tag/<br>services/dispat/v{{ .new_version }}</div>
         <div class="how">Update a standalone binary</div>
         <div class="row exact"><span class="label">This version</span>dispat self-update --release {{ .new_version }}</div>
@@ -298,14 +306,22 @@
   </div>
 
   <div class="install">
-    <h2>LINKS</h2>
-    <div class="cmd link"><span>Release notes</span> https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}</div>
-    <div class="cmd link"><span>Worker nodes guide</span> https://dispat.dev/distributed-execution/</div>
-    <div class="cmd link"><span>Linked repositories guide</span> https://dispat.dev/choreographed-repositories/</div>
-    <div class="cmd link"><span>Get started</span> https://dispat.dev/</div>
-    <h2>INSTALL</h2>
+    <h2>INSTALL THIS VERSION</h2>
+    <div class="cmd link"><span>GitHub release</span> https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}</div>
     <div class="cmd"><span>$</span> curl -fsSL https://raw.githubusercontent.com/yohimik/dispat/v{{ .new_version }}/install.sh | DISPAT_VERSION={{ .new_version }} sh</div>
     <div class="cmd"><span>$</span> dispat self-update --release {{ .new_version }}</div>
+    <h2>INSTALLATION GUIDES</h2>
+    <div class="cmd link"><span>Install guide</span> https://dispat.dev/getting-started/#install</div>
+    <div class="cmd link"><span>npm instructions</span> https://dispat.dev/getting-started/#install-with-npm</div>
+    <div class="cmd link"><span>npm package</span> https://www.npmjs.com/package/@dispat/bin</div>
+    <div class="cmd link"><span>Docker images</span> https://dispat.dev/reference/ci/#the-container-images</div>
+    <div class="cmd link"><span>GitHub Actions</span> https://dispat.dev/reference/ci/#the-github-action</div>
+    <div class="cmd link"><span>Self-update</span> https://dispat.dev/reference/self-update/</div>
+    <h2>MORE LINKS</h2>
+    <div class="cmd link"><span>Benchmarks</span> https://dispat.dev/next/comparison/#planning-and-release-time</div>
+    <div class="cmd link"><span>Worker nodes</span> https://dispat.dev/distributed-execution/</div>
+    <div class="cmd link"><span>Linked repositories</span> https://dispat.dev/choreographed-repositories/</div>
+    <div class="cmd link"><span>Documentation</span> https://dispat.dev/</div>
   </div>
 </body>
 </html>

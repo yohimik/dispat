@@ -20,7 +20,7 @@
   Include RCs · `dispat self-update --prerelease`
 
   The cover shows npm, Docker and GitHub Actions. Versions may differ.
-  Docs · https://dispat.dev/next/
+  Docs · https://dispat.dev/next/getting-started/
 
   Faster releases, measured against Nx, Lerna and Changesets.
 
@@ -38,4 +38,4 @@
 
   Preview with `dispat status`; it publishes nothing.{{ if ne .Platform "discord" }}
 
-  #dispat #ReleaseCandidate #GoLang #OpenSource #DevTools #CLI #CICD #DevOps #Monorepo #Polyrepo #ReleaseEngineering #Automation #BuildTools #DistributedBuilds #Docker #Buildx #npm #Nx #Lerna #Changesets #Benchmarks #SmartContracts #Sonic #SagaPattern #Git{{ end }}
+  #dispat #ReleaseCandidate #GoLang #OpenSource #DevTools #CLI #CICD #DevOps #Monorepo #Polyrepo #ReleaseEngineering #Automation #BuildTools #DistributedBuilds #Docker #Buildx #npm #Nx #Lerna #Changesets #Benchmarks #SmartContracts #Sonic #Git{{ end }}
