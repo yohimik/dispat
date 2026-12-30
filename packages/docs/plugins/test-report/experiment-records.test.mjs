@@ -390,13 +390,13 @@ test('an archive written by another projection is measured again, not carried fo
 
 // The JSON fields of the Go types the test report decodes a verdict and an
 // observation into, and those of the execution measurement it validates,
-// followed through named, embedded and aliased types. Each must survive the
-// projection, or a published record loses what its reader checks. The
-// evidence uri is the one exception: publicVerdict writes it from the
-// evidence digest.
+// followed through named, embedded and aliased types. This catches schema
+// additions outside the nested fixtures. Artifact paths and computed
+// evidence URIs are covered at their actual positions by the archive and
+// projection tests.
 const repository = new URL('../../../../', import.meta.url);
 const schemaRoots = [['tools/testreport', ['verdict', 'observation']], ['tools/internal/executionmeasurement', ['Measurement']]];
-const computedFields = new Set(['uri']);
+const contextFields = new Set(['path', 'uri']);
 
 async function schemaFields(directory, roots) {
   const types = new Map();
@@ -415,21 +415,29 @@ async function schemaFields(directory, roots) {
     if (type.alias) return visit(type.alias);
     for (const line of type.body.split('\n')) {
       const code = line.replace(/\/\/.*$/, '').trim();
-      const field = code.match(/`json:"([^",]*)/)?.[1];
-      if (field && field !== '-') fields.add(field);
-      for (const identifier of code.replace(/`.*`/, '').matchAll(/[A-Za-z_]\w*/g)) visit(identifier[0]);
+      if (!code) continue;
+      const [declaration] = code.split('`');
+      const [name, type] = declaration.trim().split(/\s+/, 2);
+      const tag = code.match(/`json:"([^",]*)/)?.[1];
+      if (!type) {
+        if (tag !== '-') visit(name.replace(/^\*/, ''));
+        continue;
+      }
+      if (!/^[A-Z]/.test(name) || tag === '-') continue;
+      fields.add(tag || name);
+      visit(type.replace(/^(?:\*|\[\]|map\[\w+\])+/, ''));
     }
   };
   roots.forEach(visit);
   return fields;
 }
 
-test('keeps every field the test report schemas read', async () => {
+test('keeps fields reached through the Go reader schema types', async () => {
   for (const [directory, roots] of schemaRoots) {
     const fields = await schemaFields(directory, roots);
     assert.ok(fields.has(directory === 'tools/testreport' ? 'path' : 'evidence'), `no schema fields read from ${directory}`);
     for (const field of fields) {
-      if (computedFields.has(field)) continue;
+      if (contextFields.has(field)) continue;
       assert.ok(Object.hasOwn(publicVerdict({[field]: 1}), field), `${directory} reads ${field}, which the projection drops`);
     }
   }
