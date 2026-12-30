@@ -1,5 +1,78 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.17 (2026-12-30)
+
+### Fixes
+
+- keep build artifact paths in published experiment records ([7954b19](https://github.com/yohimik/dispat/commit/7954b1995089caf2bc3ca797040ea56da0d81560)) (by yohimik, Claude Opus 5.5)
+  The first experiments release published its LLVM records without the path
+  of any returned artifact, and the docs report refused all six completed
+  cells: the public projection allowed no `path` field, though the test
+  report's build schema names each artifact by it and checks that every
+  configuration returned each expected tool. The projection now keeps it.
+  Execution measurement evidence still publishes only its id, digest and
+  digest URI.
+
+  A campaign's archive was carried forward whenever its measured inputs were
+  unchanged, so a release with a corrected projection would have republished
+  the same archives. Each campaign's input digest now also covers the record
+  modules that write an archive's bytes (the projection, the record assembly
+  and the packing), read from the modules that run, and the input schema
+  moves to its second form. No archive of 0.1.0-rc.1 can be carried forward,
+  and the next experiments release measures all three campaigns again.
+
+- accept task ids as experiment record entry names ([e12b475](https://github.com/yohimik/dispat/commit/e12b4757c10823c74bf9516dd88c343ad909215d)) (by yohimik, Claude Opus 5.5)
+  The first experiments release stopped after its release campaign, while
+  turning the measured records into public attachments. Each execution
+  measurement names its tasks `<package>:<stage>` (core:build, leaf01:publish),
+  and those names are the keys of the analysis inputs. The public projection
+  allowed no colon in an entry name, so it refused every such record.
+
+  An entry name may now carry one colon followed by a stage word. The stage
+  holds no slash, so a Windows drive path, a URL and anything else whose colon
+  starts a path are still refused, as are the private values, `..` and a
+  leading slash that were refused before.
+
+- feature planning time savings in the hero ([c5964f0](https://github.com/yohimik/dispat/commit/c5964f0d8e842b6cff498b338779abb452c37338)) (by yohimik, GPT-6.2 Sol)
+  Use the token slide’s percentage layout for measured planning savings.
+  Keep the measured planning and release times with their conditions.
+
+- lead the home hero with measured speed ([3711cda](https://github.com/yohimik/dispat/commit/3711cdac783b8c21b8988d2afd46c762bb9e3d32)) (by yohimik, GPT-6.2 Sol)
+  Add planning and release timings with their fixture and command caveats.
+  Put the speed slide first, ahead of tokens, recovery and the theorem.
+
+- document the timing of the selected deployment in Next ([eb3894e](https://github.com/yohimik/dispat/commit/eb3894e47d16099f5bf13882f24044e788fba1c4)) (by yohimik, GPT-6.2 Sol)
+
+- attribute experiment measurements to their release ([d05049a](https://github.com/yohimik/dispat/commit/d05049a2acac6bf1690ab7d27512710e8cd28dfa)) (by yohimik, GPT-6)
+  Use the experiments manifest to identify the source of published
+  figures. Keep the report stamp for local records without a manifest.
+
+- reuse experiment records measured on older Alpine versions ([76267b8](https://github.com/yohimik/dispat/commit/76267b8c05ecea8e44f92b9db04fc9aabde13c05)) (by yohimik, GPT-6)
+  Verify the experiments release selected by the plan and label the
+  actual measurement version beside the figures. Add a note when the
+  documented Alpine version is newer.
+
+- publish versioned experiment records ([8261de4](https://github.com/yohimik/dispat/commit/8261de42e4d489ed4d535cbc97b76f911d75f900)) (by yohimik, GPT-6)
+  Publish a sealed release with measurement identities and reuse unchanged
+  campaign archives. Have docs verify the exact planned release before its
+  test report and display where each campaign was measured.
+
+- clarify which miner case step spends no gas ([07a36da](https://github.com/yohimik/dispat/commit/07a36daed07cb6f50a571a4a34a1b82dc501dbf5)) (by yohimik, GPT-6)
+
+- document fee bumps and the complete signer journal ([3e9b796](https://github.com/yohimik/dispat/commit/3e9b796e1612bd3b0402d11ec0e9e08c6fe38f4d)) (by yohimik, GPT-6)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.22): 1.11.0-rc.21 -> 1.11.0-rc.22
+- [experiments](https://github.com/yohimik/dispat/releases/tag/tests/experiments/v0.1.0-rc.2): 0.1.0-rc.1 -> 0.1.0-rc.2
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+- GPT-6.2 Sol
+
+
 ## packages/docs/v1.11.0-rc.16 (2026-12-29)
 
 ### Fixes
