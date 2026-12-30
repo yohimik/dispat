@@ -125,12 +125,16 @@ func (r *ShellRunner) Run(ctx context.Context, dir, command string, env []string
 	// that may contain literal credentials into the log.
 	started := time.Now()
 	err := cmd.Run()
+	log := r.resolveLogger()
 	if r.RequireStoppedGroup {
 		err = settleOwnedProcessGroup(cmd, err)
+		if errors.Is(err, ErrProcessGroupUnsettled) {
+			reportUnsettledStop(ctx, log, cmd)
+		}
 	} else if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
-	if log := r.resolveLogger(); log.IsEnabled(logger.LevelTrace) {
+	if log.IsEnabled(logger.LevelTrace) {
 		log.Trace("script finished",
 			logger.Str("shell", shell[0]),
 			logger.Str("dir", dir),
