@@ -813,24 +813,43 @@ trial.
 <ExperimentsKDE />
 
 The small graph builds libkdegames before K Mines and KFourInLine. The large graph builds KTextEditor before
-Kate and KDevelop. KTextEditor uses the tagged Frameworks 6.32.0 source. For Frameworks dependency archives,
-KDE's `@latest-kf6` rule selects the newest `master` catalogue entries at the input freeze. The input lock pins
-those archive identities independently of the KTextEditor source tag. KDE's stable Linux job uses a VM image named `suse-qt612` on KDE's runners. The original same-name container
-provided Qt 6.12.0. The frozen Frameworks archives referenced Qt 6.12.1 private ABI symbols, and the linker
-could not resolve them. The revised setup uses the unchanged amd64 VM root filesystem as a container on our host.
-It uses the host kernel and does not run the VM's kernel or boot its services. The input lock pins the container
-image, KDE build-and-test script, options and dependency archives.
-The three schedules share that container, pinned sources and per-job vCPU and memory budgets. Each schedule runs
-the library once. The dependants run serially, in parallel, or on two dispat compilation workers after the first node
-builds the provider. Overlapping jobs reserve disjoint vCPUs, with sibling threads assigned together.
+Kate and KDevelop. KTextEditor uses the tagged Frameworks 6.32.0 source. KDE's `@latest-kf6` rule selects
+the newest `master` Frameworks dependency archives in the frozen catalogue. The input lock pins those
+archives independently of the KTextEditor source tag.
+
+KDE's stable Linux job uses the `suse-qt612` VM image. The same-name container had Qt 6.12.0.
+The first small qualification failed while linking libkdegames because a frozen Frameworks library
+referenced Qt 6.12.1 private ABI symbols that the container could not resolve. Read-only inspection of
+the pinned amd64 VM disk confirmed Qt 6.12.1, including the GUI private development package.
+
+The replacement export procedure reads the guest filesystem with `guestfish --ro -i` from an offline
+`debian:trixie` helper. The helper uses a Linux 7.3.8 backports kernel for its guestfish appliance because
+the older kernels refused the guest's XFS filesystem. Inspection mounts the XFS root at `/` and the EFI
+filesystem at `/boot/efi`. The root tar export preserves numeric ownership, extended attributes, ACLs
+and SELinux metadata. The procedure hashes the export stream as it feeds the container import. The container
+uses the host kernel and runs jobs as the unprivileged host operator's UID and GID. The inspected
+guest account is UID 1000 and GID 1001. The VM's kernel and services do not boot, and its runner's shared mount is absent.
+The input lock records the VM disk, root export and imported image identities.
+
+On one host, all three schedules use that filesystem, the same pinned source and dependency inputs, and KDE's
+build-and-test script and options. Each schedule builds the library once. Its dependants run serially,
+in parallel, or on two dispat compilation workers after the first node builds the provider. Each job
+gets eight pinned vCPUs and a hard 16 GiB memory limit. The allocations keep SMT siblings together
+and keep overlapping jobs on separate physical cores.
 
 <KDEFleetConfigs />
 
 Each clean median uses five independent runs with the compiler cache off. The separate warm trial uses
 the compiler cache, which may reuse dependency paths. The wall clock starts at outer process launch and stops
 when the last dependant finishes KDE's build-and-test script. Each project duration uses that script's own start and
-end. The full process envelope includes the audits and cleanup after the build-and-test boundary. Detail medians are computed per metric. They can come from different
-runs and can overlap in time, so they do not add up to the end-to-end median.
+end. The full process envelope includes the audits and cleanup after the build-and-test boundary. The serial
+comparison subtracts the recorded interval between the first dependant's builder exit and the second
+dependant's builder start, which includes the first probe, shutdown, teardown, receipt check and the next
+container start. The adapter floors each offset from the same sample start to whole milliseconds before
+subtracting the recorded gap. The record and table show both the raw and adjusted serial walls. CPU is
+summed over the full job envelopes.
+The phase intervals are measured parts that can overlap. Detail medians are computed per metric and may
+come from different runs, so they do not add up to the end-to-end median.
 
 Each dependant must show that it uses the current provider. The configuration check reads the CMake cache.
 For compilation, the verifier uses Ninja's dependency records or compiler dependency files to resolve and hash
