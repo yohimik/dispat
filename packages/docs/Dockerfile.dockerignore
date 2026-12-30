@@ -90,6 +90,17 @@ tools/testreport/*
 tools/testreport/testdata/*
 !tools/testreport/testdata/modes-experiments
 
+# plugins/test-report/experiment-records.test.mjs checks the public projection
+# against the fields of these Go types; their tests are no part of it.
+!tools/testreport/*.go
+tools/testreport/*_test.go
+!tools/internal
+tools/internal/*
+!tools/internal/executionmeasurement
+tools/internal/executionmeasurement/*
+!tools/internal/executionmeasurement/*.go
+tools/internal/executionmeasurement/*_test.go
+
 # .git is here on purpose: showLastUpdateTime reads the history of every page.
 !.git
 

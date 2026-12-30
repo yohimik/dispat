@@ -90,6 +90,12 @@ COPY tests/integration/bonded_rounds_test.go ./tests/integration/
 # The recorded mode cells plugins/test-report/modes.test.mjs renders, the same
 # fixtures testreport's tests read, so the two readings cannot drift apart.
 COPY tools/testreport/testdata/modes-experiments ./tools/testreport/testdata/modes-experiments
+# plugins/test-report/experiment-records.test.mjs reads the Go types the test
+# report decodes a verdict into, and the execution measurement it validates,
+# and checks that the public projection keeps every field they read. The
+# context holds only their non-test sources.
+COPY tools/testreport/*.go ./tools/testreport/
+COPY tools/internal/executionmeasurement/*.go ./tools/internal/executionmeasurement/
 RUN pnpm --filter dispat-docs typecheck \
  && pnpm --filter dispat-docs test
 
