@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from provider import digest
+from vm_image import SMALL_LOCK_SHA256, load
 
 def read(file):
     return json.loads(file.read_bytes())
@@ -25,8 +26,11 @@ def main(inputs, inventory, wrapper_commit, binary, selection="combined"):
     rows = {"small": ("small",), "combined": ("small", "large")}[selection]
     row_locks = [read(inputs / f"lock-{row}.json") for row in rows]
     pins = [line.split("\t") for line in (script / "pins.tsv").read_text().splitlines()]
-    image = read(script / "image-descriptors.json")
-    image["packageInventorySha256"] = digest(inventory)
+    image = load(inputs)
+    if digest(inventory) != image["packageInventorySha256"]:
+        raise ValueError("RPM inventory differs from the VM image receipt")
+    if digest(inputs / "lock-small.json") != SMALL_LOCK_SHA256:
+        raise ValueError("original small archive lock bytes changed")
     expected_image = (script / "image.txt").read_text().strip()
     sources = {}
     for name, upstream, ref, revision, channel in pins:
@@ -47,9 +51,9 @@ def main(inputs, inventory, wrapper_commit, binary, selection="combined"):
         sources[name] = dict(id=name, url=entry["url"], ref=ref, revision=revision, channel=channel,
                              tree=entry["tree"], payload=dict(sha256=sha.hexdigest(), bytes=length))
     archives = {}
-    for lock in row_locks:
-        if lock["image"] != expected_image:
-            raise ValueError("different OCI reference")
+    for row, lock in zip(rows, row_locks, strict=True):
+        if lock["image"] != (expected_image if row == "small" else image):
+            raise ValueError(f"{row} archive lock has unexpected image provenance")
         for key, entry in lock["archives"].items():
             name, version = key.split("/")
             item = dict(identifier=name, channel=entry["branch"], version=version, revision=entry["revision"])

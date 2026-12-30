@@ -17,6 +17,9 @@ import time
 from node import cpu_set
 
 FLEET = Path(__file__).resolve().parent
+sys.path.insert(0, str(FLEET.parent / "input"))
+from vm_image import load as load_vm_image, verify_local
+
 FLEET_HOME = Path("/job/fleet-home")
 MEMORY = 16 * 1024**3
 CPU_VARS = ("KDE_PROVIDER_CPUS", "KDE_CONSUMER_A_CPUS", "KDE_CONSUMER_B_CPUS",
@@ -24,10 +27,6 @@ CPU_VARS = ("KDE_PROVIDER_CPUS", "KDE_CONSUMER_A_CPUS", "KDE_CONSUMER_B_CPUS",
 CPU_DEFAULTS = ("0-7", "8-15", "16-23", "24-31")
 PLACEMENT = "one host, separate pinned cores per worker"
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
-IMAGE = (
-    "invent-registry.kde.org/sysadmin/ci-images/suse-qt612@sha256:"
-    "f6e8d50bcebbf8bc0a60ad7e7518aa0010beb873213ef1bf5d4e0c88556ed336"
-)
 PROJECTS = {
     "small": ("libkdegames", "kmines", "kfourinline"),
     "large": ("ktexteditor", "kate", "kdevelop"),
@@ -155,13 +154,6 @@ def verify_container(container, node, args, shared):
         "requestedCpuset": setup["CpusetCpus"], "memoryBytes": setup["Memory"],
         "memoryAndSwapBytes": setup["MemorySwap"], "mounts": info["Mounts"],
     }
-
-
-def verify_image():
-    image, = json.loads(docker("image", "inspect", IMAGE))
-    require(image["Os"] == "linux" and image["Architecture"] == "amd64"
-            and IMAGE in image["RepoDigests"],
-            "exact approved linux/amd64 image must already be loaded locally")
 
 
 def state(container):
@@ -526,7 +518,7 @@ def run(args):
     os.sched_setaffinity(0, coordinator)
     require(sorted(os.sched_getaffinity(0)) == coordinator,
             "host driver did not receive its entire coordinator CPU allocation")
-    verify_image()
+    verify_local(load_vm_image(args.inputs), args.image, docker)
     started = time.monotonic_ns()
     deadline = time.monotonic() + args.timeout
     evidence.mkdir(parents=True, exist_ok=True)
@@ -556,7 +548,7 @@ def run(args):
                 "--env", "KDE_DISPAT=/usr/local/bin/dispat",
                 "--env", "KDE_RUN_ID=" + args.run_id,
                 *(("--env", "KDE_WARM_SEED=/warm-seed") if args.cache == "warm" else ()),
-                "--entrypoint", "/usr/bin/python3", IMAGE,
+                "--entrypoint", "/usr/bin/python3", args.image,
                 "/kde-fleet/node.py", "python3", "/kde-fleet/relay.py",
                 "orchestrator" if node.role == "provider" else node.name,
                 "--", "python3", "/kde-fleet/fleet.py", *command,
@@ -586,7 +578,7 @@ def cli():
     parser.add_argument("--row", required=True, choices=PROJECTS)
     parser.add_argument("--inputs", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--image", required=True, choices=[IMAGE])
+    parser.add_argument("--image", required=True)
     parser.add_argument("--dispat", required=True, type=Path)
     parser.add_argument("--tools", required=True, type=Path)
     parser.add_argument("--cache", required=True, choices=["clean", "warm"])

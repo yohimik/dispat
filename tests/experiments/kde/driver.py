@@ -20,6 +20,7 @@ os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 from arms import Arms, CONTROLS
 from host import Monitor, command, digest, evidence, now, placement, read_json, require, utc, write_json
 from validate import validate_arm
+from input.vm_image import load as load_vm_image, verify_local
 
 ROWS = {"small": ("libkdegames", "kmines", "kfourinline"),
         "large": ("ktexteditor", "kate", "kdevelop")}
@@ -36,12 +37,11 @@ class Campaign:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.slots, self.topology = placement(command("lscpu", "--physical", "-p=CPU,CORE,SOCKET,ONLINE"),
                                               os.sched_getaffinity(0))
-        image_platform = command("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", options.image)
-        require(image_platform == "linux/amd64", "the frozen image is not linux/amd64")
         public_lock = read_json(options.public_inputs)
         require(public_lock["schema"] == "dispat-kde-input-lock/v1", "public inputs are not a frozen KDE lock")
-        image_hash = public_lock["image"]["manifest"]["sha256"]
-        require(options.image.endswith(f"@sha256:{image_hash}"), "image does not match the input lock")
+        receipt = load_vm_image(options.root / "inputs")
+        require(receipt == public_lock["image"], "public image does not match the VM receipt")
+        verify_local(receipt, options.image, lambda *args: command("docker", *args))
         dispat = public_lock["harness"]["dispat"]
         require(digest(options.dispat) == dispat["sha256"], "dispat binary does not match the input lock")
         self.identity = {

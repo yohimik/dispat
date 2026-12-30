@@ -10,6 +10,7 @@ import tarfile
 from urllib.parse import quote
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler
 import yaml
+from vm_image import SMALL_LOCK_SHA256, load as load_vm_image
 
 API = "https://invent.kde.org/api/v4/projects/25919"
 ROWS = {"small": ("libkdegames", "kmines", "kfourinline"),
@@ -56,9 +57,14 @@ def download(url, path):
     return record
 
 def main(inputs, row):
+    if digest(inputs / "lock-small.json") != SMALL_LOCK_SHA256:
+        raise ValueError("original small archive lock bytes changed")
+    image = load_vm_image(inputs) if row == "large" else None
     lock_path = inputs / f"lock-{row}.json"
     if lock_path.exists():
         locked = read_json(lock_path)
+        if image is not None and locked["image"] != image:
+            raise ValueError("existing large archive lock differs from the VM image receipt")
         objects = [("project.json", locked["project"])]
         objects.extend((f"page-{index}.json", entry) for index, entry in enumerate(locked["catalogue"], 1))
         for key, record in locked["archives"].items():
@@ -84,7 +90,7 @@ def main(inputs, row):
         if head != revision:
             raise ValueError(f"wrong revision for {name}")
         sources[name] = dict(revision=revision, branch=branch, tree=tree, url=f"https://invent.kde.org/{upstream}.git")
-    data = {"image": (script / "image.txt").read_text().strip(), "sources": sources,
+    data = {"image": image, "sources": sources,
             "catalogue": [], "archives": {}, "jobs": {}}
     mirror = inputs / "mirror"
     mirror.mkdir(exist_ok=True)
