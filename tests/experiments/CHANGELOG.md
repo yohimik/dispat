@@ -1,5 +1,32 @@
 # Changelog
 
+## tests/experiments/v0.1.0-rc.2 (2026-12-30)
+
+### Fixes
+
+- keep build artifact paths in published experiment records ([7954b19](https://github.com/yohimik/dispat/commit/7954b1995089caf2bc3ca797040ea56da0d81560)) (by yohimik, Claude Opus 5.5)
+  The first experiments release published its LLVM records without the path
+  of any returned artifact, and the docs report refused all six completed
+  cells: the public projection allowed no `path` field, though the test
+  report's build schema names each artifact by it and checks that every
+  configuration returned each expected tool. The projection now keeps it.
+  Execution measurement evidence still publishes only its id, digest and
+  digest URI.
+
+  A campaign's archive was carried forward whenever its measured inputs were
+  unchanged, so a release with a corrected projection would have republished
+  the same archives. Each campaign's input digest now also covers the record
+  modules that write an archive's bytes (the projection, the record assembly
+  and the packing), read from the modules that run, and the input schema
+  moves to its second form. No archive of 0.1.0-rc.1 can be carried forward,
+  and the next experiments release measures all three campaigns again.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## tests/experiments/v0.1.0-rc.1 (2026-12-30)
 
 ### Features
