@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {reviewedKdeImage} from './kde-image-pin.mjs';
 
 const rows = {
   small: ['libkdegames', 'kmines', 'kfourinline'],
@@ -17,7 +18,6 @@ const pins = {
 const utilities = '0d79e12bec49cbafbc9b5695b8704e62d1980f39';
 const metadata = '2adbc7bce252c652917522f951b1de494539d77b';
 const dispatCommit = '72f5a05d5a4174d5e7635d4102552dceeba279aa';
-const imageDigest = 'f6e8d50bcebbf8bc0a60ad7e7518aa0010beb873213ef1bf5d4e0c88556ed336';
 const arms = ['kde-serial', 'kde-parallel', 'dispat-fleet'];
 const memoryLimit = 16 * 1024 ** 3;
 const fleetRoles = ['first-node', 'worker-a', 'worker-b'];
@@ -57,29 +57,33 @@ function validateSource(value, id, pin) {
   descriptor(value.payload, id);
 }
 
+function validateImageShape(image) {
+  fields(image, 'reference platform qcow2 rootfs dockerImageId packageInventorySha256 qtVersion', 'VM image');
+  check(image.reference === 'https://s3.kde.org/ci-vm-images/suse-qt612.qcow2' &&
+    image.platform === 'linux/amd64' && image.qtVersion === '6.12.1' &&
+    typeof image.dockerImageId === 'string' && /^sha256:[0-9a-f]{64}$/.test(image.dockerImageId) &&
+    sha(image.packageInventorySha256), 'VM image identity, platform or Qt version does not match');
+  descriptor(image.qcow2, 'QCOW2 image');
+  check(image.qcow2.bytes === 14308540416, 'QCOW2 image size does not match');
+  descriptor(image.rootfs, 'VM root filesystem');
+}
+
+function validateImage(image) {
+  validateImageShape(image);
+  check(reviewedKdeImage !== null, 'VM image identities are awaiting review');
+  validateImageShape(reviewedKdeImage);
+  check(image.qcow2.sha256 === reviewedKdeImage.qcow2.sha256 &&
+    image.rootfs.sha256 === reviewedKdeImage.rootfs.sha256 && image.rootfs.bytes === reviewedKdeImage.rootfs.bytes &&
+    image.dockerImageId === reviewedKdeImage.dockerImageId &&
+    image.packageInventorySha256 === reviewedKdeImage.packageInventorySha256,
+  'VM image identities do not match the reviewed pin');
+}
+
 function validateInputs(inputs, requiredProjects) {
   fields(inputs, 'schema image sources harness archiveResolutionSha256 archives', 'input lock');
   check(inputs.schema === 'dispat-kde-input-lock/v1' && sha(inputs.archiveResolutionSha256), 'invalid input lock version or archive resolution digest');
   const {image, harness, sources, archives} = inputs;
-  fields(image, 'reference platform manifest config layers packageInventorySha256', 'image');
-  check(image.reference === 'invent-registry.kde.org/sysadmin/ci-images/suse-qt612' && image.platform === 'linux/amd64' &&
-    sha(image.packageInventorySha256), 'image identity or platform does not match');
-  descriptor(image.manifest, 'image manifest');
-  check(image.manifest.sha256 === imageDigest && image.manifest.bytes === 1163, 'image manifest does not match the pinned descriptor');
-  descriptor(image.config, 'image config');
-  check(Array.isArray(image.layers) && image.layers.length === 4, 'wrong image layer inventory');
-  check(image.config.sha256 === '4185d24a9626aea2144642b42a0d3282adb649bfe3895012d2f440772ccc870e' &&
-    image.config.bytes === 4102, 'image configuration does not match the pinned descriptor');
-  const layers = [
-    ['1a4811a8e7b8e252fcb7342777c15847cd172d593d731d090227e93b339705cc', 44166285],
-    ['a7f9fd057035d4301c434d987ad8fdeeb1c9220e3a7d21fc68c3f978fe264679', 1594],
-    ['a0f0c210d642a77bdf0d402f410700c1da1047c65729a2c04d2041548a4406af', 6752],
-    ['79ccf791551f08d5efe22398e5252b6e3ebc3c8bebfa016cec71d9d3303d7260', 4858240475],
-  ];
-  for (const [index, layer] of image.layers.entries()) {
-    descriptor(layer, 'image layer');
-    check(layer.sha256 === layers[index][0] && layer.bytes === layers[index][1], 'image layer does not match the pinned descriptor');
-  }
+  validateImage(image);
   check(Array.isArray(sources) && sources.length === Object.keys(pins).length, 'wrong source inventory');
   for (const [id, pin] of Object.entries(pins)) validateSource(sources.find(source => source?.id === id), id, pin);
   fields(harness, 'commit dispat ciUtilities repoMetadata', 'harness');

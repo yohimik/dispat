@@ -26,16 +26,13 @@ function inputsFixture() {
   return {
     schema: 'dispat-kde-input-lock/v1',
     image: {
-      reference: 'invent-registry.kde.org/sysadmin/ci-images/suse-qt612', platform: 'linux/amd64',
-      manifest: descriptor('f6e8d50bcebbf8bc0a60ad7e7518aa0010beb873213ef1bf5d4e0c88556ed336', 1163),
-      config: descriptor('4185d24a9626aea2144642b42a0d3282adb649bfe3895012d2f440772ccc870e', 4102),
-      layers: [
-        descriptor('1a4811a8e7b8e252fcb7342777c15847cd172d593d731d090227e93b339705cc', 44166285),
-        descriptor('a7f9fd057035d4301c434d987ad8fdeeb1c9220e3a7d21fc68c3f978fe264679', 1594),
-        descriptor('a0f0c210d642a77bdf0d402f410700c1da1047c65729a2c04d2041548a4406af', 6752),
-        descriptor('79ccf791551f08d5efe22398e5252b6e3ebc3c8bebfa016cec71d9d3303d7260', 4858240475),
-      ],
-      packageInventorySha256: sha,
+      reference: 'https://s3.kde.org/ci-vm-images/suse-qt612.qcow2',
+      platform: 'linux/amd64',
+      qcow2: {sha256: '372f966449cf6b73ccd7cf4af1d43d1a67122f002592d8197a7db1e924fc9468', bytes: 14308540416},
+      rootfs: {sha256: '8352bde2d32a6934911ffd00b72f88ccafb1408a4dfd0c42af79cfad4cc08de7', bytes: 13956792320},
+      dockerImageId: 'sha256:b50365b68f8cadbdf9a40abe4ef3f67bf86815b7a6b8d3fcc107d36410421bf1',
+      packageInventorySha256: '1a0d6f2303966844fae2ffbdb5544723e3d6a2752122c3b9c88e0d50b344942a',
+      qtVersion: '6.12.1',
     },
     sources: projects.map(fields => source(...fields)),
     harness: {
