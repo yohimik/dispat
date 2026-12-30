@@ -814,9 +814,11 @@ trial.
 The small graph builds libkdegames before K Mines and KFourInLine. The large graph builds KTextEditor before
 Kate and KDevelop. KTextEditor uses the tagged Frameworks 6.32.0 source. For Frameworks dependency archives,
 KDE's `@latest-kf6` rule selects the newest `master` catalogue entries at the input freeze. The input lock pins
-those archive identities independently of the KTextEditor source tag. KDE's stable Linux job uses a VM image named `suse-qt612` on KDE's runners. This experiment
-uses KDE's build-and-test script, options and dependency archives in the amd64
-`invent-registry.kde.org/sysadmin/ci-images/suse-qt612` container pinned by digest on our own host.
+those archive identities independently of the KTextEditor source tag. KDE's stable Linux job uses a VM image named `suse-qt612` on KDE's runners. The original same-name container
+provided Qt 6.12.0. The frozen Frameworks archives referenced Qt 6.12.1 private ABI symbols, and the linker
+could not resolve them. The revised setup uses the unchanged amd64 VM root filesystem as a container on our host.
+It uses the host kernel and does not run the VM's kernel or boot its services. The input lock pins the container
+image, KDE build-and-test script, options and dependency archives.
 The three schedules share that container, pinned sources and per-job vCPU and memory budgets. Each schedule runs
 the library once. The dependants run serially, in parallel, or on two dispat compilation workers after the first node
 builds the provider. Overlapping jobs reserve disjoint vCPUs, with sibling threads assigned together.
