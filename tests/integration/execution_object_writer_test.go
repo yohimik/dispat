@@ -92,17 +92,13 @@ const (
 	objectWriterUnservedRepeats    = 2
 	objectWriterAfterRunEndMessage = "a proposal was not decided because the run has ended"
 	objectWriterHeldSlotMessage    = "the node watches the leases an earlier process left held until the first node signs their end, or until the node stops"
-	// objectWriterVerdictLookup is the listing of the build's branch that
-	// judges a refused decision in a build of
-	// harness.ImmediateRefusedDecisionLDFlag: the store refuses the decision
-	// in the node's first submission, whose opening is the first listing, and
-	// again in its second, after the node's receipt query and the second
-	// opening.
-	// The failed ones up to objectWriterLastFailedLookup also cover the
-	// node's next few submissions: its receipt query and the next opening
-	// each list the branch once.
-	objectWriterVerdictLookup    = 4
-	objectWriterLastFailedLookup = 14
+	// The broker reports the repeated write failure before it judges the
+	// receipt. The earlier claim openings and receipt queries use the same
+	// Git arguments, so their order cannot identify the judgment.
+	objectWriterRepeatedRefusalMessage = "the store refused the decision on a node's claim again; " +
+		"the run stops if it still refuses after the span"
+	objectWriterVerdictOutputFile   = "orchestrator.stdout"
+	objectWriterVerdictRecoveryFile = "store-restored"
 	// objectWriterRefusedMessage is the first node's warning when its store
 	// refuses the decision on a node's claim the first time, and
 	// objectWriterUnjudgedMessage its debug line when the lookup after a
@@ -455,8 +451,13 @@ func startObjectWriterWorkerClaim(t *testing.T, span string, next ...harness.Git
 		gate, scenario.next = harness.NewGitFaultChain(t, hold, next[0])
 	}
 	t.Cleanup(gate.Resume)
-	scenario.run = rig.repo.StartReleaseEnv(rig.env(gate.Env()...), "release", "--return-endpoint", rig.returnURL,
-		"--log-level", "debug")
+	flags := []string{"release", "--return-endpoint", rig.returnURL, "--log-level", "debug"}
+	var stdoutPath string
+	if scenario.next != nil {
+		stdoutPath = scenario.next.WhileOutput.File
+		flags = append(flags, "--log-format", "json")
+	}
+	scenario.run = rig.repo.StartReleaseEnvRecordingOutput(stdoutPath, rig.env(gate.Env()...), flags...)
 	isHeld := assert.Eventually(t, gate.IsHeld, objectWriterHoldWait, objectWriterHoldPoll)
 	isPrepared := assert.Eventually(t, func() bool {
 		stdout, _ := scenario.run.CapturedOutput()
@@ -467,8 +468,8 @@ func startObjectWriterWorkerClaim(t *testing.T, span string, next ...harness.Git
 		return strings.Contains(stdout, objectWriterJoinedMessage)
 	}, objectWriterHoldWait, objectWriterHoldPoll)
 	stdout, _ := scenario.run.CapturedOutput()
-	require.True(t, isHeld && isPrepared && isJoined, "held %t, prepared %t, joined %t\nstdout:\n%s",
-		isHeld, isPrepared, isJoined, stdout)
+	require.True(t, isHeld && isPrepared && isJoined, "held %t, prepared %t, joined %t\nstdout:\n%s\nGit hold:\n%s",
+		isHeld, isPrepared, isJoined, stdout, gate.Record())
 	scenario.unblock = blockObjectStore(t, scenario.gitDir)
 	gate.Resume()
 	return scenario
@@ -643,20 +644,36 @@ func TestExecutionUnstorableWorkerClaimDecisionIsNeverAccepted(t *testing.T) {
 // store accepts objects again meanwhile, and the release completes with the
 // build run once.
 func TestExecutionUnstorableWorkerClaimDecisionUnknownRetries(t *testing.T) {
-	lookups := harness.GitFault{Pattern: objectWriterClaimLookup(objectWriterWorkerTask),
-		ArmAfter: objectWriterGraphPattern, Nth: objectWriterVerdictLookup, Onward: true,
-		Through: objectWriterLastFailedLookup}
+	verdictDir := t.TempDir()
+	lookups := harness.GitFault{
+		Pattern: objectWriterClaimLookup(objectWriterWorkerTask),
+		WhileOutput: harness.GitFaultOutputWindow{
+			File:    filepath.Join(verdictDir, objectWriterVerdictOutputFile),
+			Marker:  `"message":"` + objectWriterRepeatedRefusalMessage + `"`,
+			EndFile: filepath.Join(verdictDir, objectWriterVerdictRecoveryFile),
+		},
+	}
 	scenario := startObjectWriterWorkerClaim(t, harness.ImmediateRefusedDecisionLDFlag, lookups)
 	isJudged := assert.Eventually(t, func() bool {
 		stdout, _ := scenario.run.CapturedOutput()
-		return strings.Contains(stdout, objectWriterUnjudgedMessage)
+		for _, event := range harness.ParseEvents(stdout) {
+			if event.Str("message") == objectWriterUnjudgedMessage &&
+				strings.Contains(event.Str("error"), harness.GitFaultMarker) {
+				return true
+			}
+		}
+		return false
 	}, objectWriterHoldWait, objectWriterHoldPoll)
 	scenario.unblock()
-	res := scenario.run.WaitFor(objectWriterRunWait)
+	require.NoError(t, os.WriteFile(lookups.WhileOutput.EndFile, nil, 0o600))
+	res := scenario.run.WaitForDiagnostic(objectWriterRunWait, func() {
+		t.Logf("verdict Git lookups:\n%s", scenario.next.Record())
+	})
 	stopAll(t, []*executionWorker{scenario.worker})
 
-	require.True(t, isJudged, "the decision refused again was left unsettled\nstdout:\n%s", res.Stdout)
-	assert.GreaterOrEqual(t, scenario.next.Matches(), objectWriterVerdictLookup, "the lookup that judges it was reached")
+	require.True(t, isJudged, "the decision was left unsettled after the injected lookup failure\nstdout:\n%s\nverdict Git lookups:\n%s",
+		res.Stdout, scenario.next.Record())
+	assert.Positive(t, scenario.next.Matches(), "the lookup that judges it was reached")
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	assert.NotContains(t, res.Stdout, objectWriterUnstoredDecisionMessage)
 	assert.Equal(t, 1, executionBuildCount(scenario.rig, "core"), "the build ran once: %v", scenario.rig.runs())

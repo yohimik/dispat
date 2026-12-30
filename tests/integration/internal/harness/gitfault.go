@@ -96,6 +96,10 @@ type GitFault struct {
 	// names "the first read after the build was offered" without counting the
 	// reads before it, whose number depends on timing.
 	ArmAfter string
+	// WhileOutput selects a phase identified by event text already emitted by
+	// the process itself. The first matching command after that event can be
+	// faulted regardless of how many calls used the same arguments earlier.
+	WhileOutput GitFaultOutputWindow
 	// Hold stops a selected invocation before it runs, until the scenario
 	// calls Resume, and then runs the real command. It models a remote that
 	// is slow to answer, which is how a scenario puts an interrupt inside one
@@ -113,6 +117,14 @@ type GitFault struct {
 	// next is the fault a chain hands every invocation this one passes on,
 	// in place of the real Git.
 	next *GitFault
+}
+
+// GitFaultOutputWindow opens when File contains Marker and closes when
+// EndFile is created. File must be written directly by the process under test.
+type GitFaultOutputWindow struct {
+	File    string
+	Marker  string
+	EndFile string
 }
 
 // gitFaultPrefix is the environment prefix of a fault that is not chained
@@ -254,6 +266,9 @@ func (f *GitFault) settings() []string {
 		f.prefix + "HOLD=" + hold,
 		f.prefix + "HOLD_DIR=" + f.dir,
 		f.prefix + "ARM=" + f.ArmAfter,
+		f.prefix + "OUTPUT_WINDOW_FILE=" + f.WhileOutput.File,
+		f.prefix + "OUTPUT_WINDOW_MARKER=" + f.WhileOutput.Marker,
+		f.prefix + "OUTPUT_WINDOW_END=" + f.WhileOutput.EndFile,
 	}
 }
 
@@ -406,6 +421,12 @@ if [ -n "$DISPAT_IT_GIT_FAULT_ARM" ] && [ ! -f "$DISPAT_IT_GIT_FAULT_HOLD_DIR/ar
 fi
 case "$*" in
 $DISPAT_IT_GIT_FAULT_PATTERN)
+	if [ -n "$DISPAT_IT_GIT_FAULT_OUTPUT_WINDOW_FILE" ]; then
+		if [ -f "$DISPAT_IT_GIT_FAULT_OUTPUT_WINDOW_END" ] ||
+			! grep -Fq -- "$DISPAT_IT_GIT_FAULT_OUTPUT_WINDOW_MARKER" "$DISPAT_IT_GIT_FAULT_OUTPUT_WINDOW_FILE"; then
+			pass_through "$@"
+		fi
+	fi
 	if [ -n "$DISPAT_IT_GIT_FAULT_FIRST_INPUT_LINE" ]; then
 		input_read=1
 		if ! IFS= read -r first_input_line; then

@@ -682,6 +682,7 @@ type Proc struct {
 	cmd            *exec.Cmd
 	scope          processScope
 	stdout, stderr *synchronizedBuffer
+	stdoutPath     string
 }
 
 // synchronizedBuffer lets a test snapshot a serving process's log while
@@ -716,6 +717,14 @@ func (r *Repo) StartRelease(flags ...string) *Proc {
 // the scenarios that interrupt a run the release lock is guarding.
 func (r *Repo) StartReleaseEnv(env []string, flags ...string) *Proc {
 	r.T.Helper()
+	return r.StartReleaseEnvRecordingOutput("", env, flags...)
+}
+
+// StartReleaseEnvRecordingOutput lets a stand-in observe a log event before
+// dispat can start its next child process. A pipe copied by the test process
+// provides no such ordering. An empty path keeps the usual in-memory capture.
+func (r *Repo) StartReleaseEnvRecordingOutput(path string, env []string, flags ...string) *Proc {
+	r.T.Helper()
 	full := append(append([]string{}, flags...), "--root", r.Root)
 	cmd := exec.Command(r.dispatBin, full...)
 	cmd.Env = append(append(baseEnv(), defaultEnv...), env...)
@@ -724,10 +733,16 @@ func (r *Repo) StartReleaseEnv(env []string, flags ...string) *Proc {
 	}
 	var stdout, stderr synchronizedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if path != "" {
+		output, err := os.Create(path)
+		require.NoError(r.T, err, "opening dispat stdout")
+		defer output.Close()
+		cmd.Stdout = output
+	}
 	scope, err := startScopedProcess(cmd)
 	require.NoError(r.T, err, "launching dispat")
 	r.T.Cleanup(scope.close)
-	return &Proc{repo: r, cmd: cmd, scope: scope, stdout: &stdout, stderr: &stderr}
+	return &Proc{repo: r, cmd: cmd, scope: scope, stdout: &stdout, stderr: &stderr, stdoutPath: path}
 }
 
 // StartCommandEnv launches dispat with exactly the given arguments, in the
@@ -800,6 +815,13 @@ func (p *Proc) WaitFor(limit time.Duration) RunResult {
 // CapturedOutput snapshots the streams, including while the child is running.
 // A live snapshot may end in a partial line; ParseEvents ignores that line.
 func (p *Proc) CapturedOutput() (string, string) {
+	if p.stdoutPath != "" {
+		stdout, err := os.ReadFile(p.stdoutPath)
+		if err != nil {
+			p.repo.T.Errorf("reading dispat stdout: %v", err)
+		}
+		return string(stdout), p.stderr.String()
+	}
 	return p.stdout.String(), p.stderr.String()
 }
 
@@ -831,8 +853,9 @@ func (p *Proc) WaitForDiagnostic(limit time.Duration, onTimeout func()) RunResul
 		if onTimeout != nil {
 			onTimeout()
 		}
+		stdout, stderr := p.CapturedOutput()
 		p.repo.T.Fatalf("dispat was still running %s after the test began waiting for it, and was killed\nstdout:\n%s\nstderr:\n%s",
-			limit, p.stdout.String(), p.stderr.String())
+			limit, stdout, stderr)
 		return RunResult{}
 	}
 }
@@ -877,7 +900,8 @@ func (p *Proc) result(err error) RunResult {
 		code = exitErr.ExitCode()
 		logSignaledChildExit(p.repo.T, exitErr)
 	}
-	return RunResult{Code: code, Stdout: p.stdout.String(), Stderr: p.stderr.String(), Events: ParseEvents(p.stdout.String())}
+	stdout, stderr := p.CapturedOutput()
+	return RunResult{Code: code, Stdout: stdout, Stderr: stderr, Events: ParseEvents(stdout)}
 }
 
 const (
