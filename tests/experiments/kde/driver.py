@@ -19,6 +19,7 @@ os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 from arms import Arms, CONTROLS
 from host import Monitor, command, digest, evidence, now, placement, read_json, require, utc, write_json
+from prune import prune_sample
 from validate import validate_arm
 from input.vm_image import load as load_vm_image, verify_local
 
@@ -152,6 +153,7 @@ class Campaign:
         collection = read_json(path) if path.exists() else {**fixed, "attempts": []}
         require(all(collection[key] == value for key, value in fixed.items()), "collection inputs changed")
         accepted = set()
+        completed = []
         for attempt in collection["attempts"]:
             sample = read_json(evidence(self.directory, attempt["samplePath"]))
             require(all(sample[key] == attempt[key] for key in ("id", "arm", "cache", "repetition", "exitStatus"))
@@ -160,6 +162,10 @@ class Campaign:
                 key = (attempt["arm"], attempt["cache"], attempt["repetition"])
                 require(key not in accepted, "duplicate accepted measurement")
                 accepted.add(key)
+                completed.append(attempt)
+        # A restart can follow an indexed success whose cleanup was interrupted.
+        for attempt in completed:
+            prune_sample(self.directory, attempt, self.projects)
         for repetition in range(1, CLEAN_REPETITIONS + 1):
             start = (repetition - 1) % len(ARMS)
             for arm in ARMS[start:] + ARMS[:start]:
@@ -184,6 +190,7 @@ class Campaign:
         collection["attempts"].append(reference)
         write_json(path, collection)
         require(reference["exitStatus"] == 0, "measurement refused; inspect the preserved attempt before retrying")
+        prune_sample(self.directory, reference, self.projects)
         accepted.add((arm, cache, repetition))
 
 
