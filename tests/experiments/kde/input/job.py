@@ -8,12 +8,12 @@ import sys
 import tarfile
 import time
 import uuid
-from xml.etree import ElementTree
 
 from control import alter_archive, reference, reject, shadow_config
 from mirror import start, PROJECT
 from provider import MANIFEST, digest, entries, prepare, verify
 from witness import CONFIG, ProviderPrefixMismatch, observe
+from ctest_results import counts
 
 INPUTS = Path("/inputs")
 JOB = Path("/job")
@@ -52,25 +52,6 @@ def validate_inputs(lock, spec, expected):
                     name = member.name.removeprefix("./")
                     if not member.isdir() and any(name == path or path.startswith(name + "/") for path in expected):
                         raise ValueError(f"archive shadows provider: {key}/{name}")
-
-def counts(source, project):
-    result = dict(passed=0, failed=0, skipped=0)
-    junit = source / "JUnitTestResults.xml"
-    if not junit.exists():
-        discovery = subprocess.check_output(["ctest", "-N"], cwd=source / "_build", text=True)
-        if "Total Tests: 0" not in discovery:
-            raise ValueError("CTest discovery reports tests but JUnit results are missing")
-        return result, "passed"
-    for case in ElementTree.parse(junit).iter("testcase"):
-        if case.find("failure") is not None or case.find("error") is not None:
-            result["failed"] += 1
-        elif case.find("skipped") is not None:
-            result["skipped"] += 1
-        else:
-            result["passed"] += 1
-    if result["failed"] and project != "kdevelop":
-        raise ValueError("required CTest tests failed")
-    return result, "allowed-failure" if result["failed"] else "passed"
 
 def cache_stats(env):
     raw = subprocess.check_output(["ccache", "--print-stats"], env=env, text=True)

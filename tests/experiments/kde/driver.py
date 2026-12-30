@@ -3,6 +3,8 @@
 
 import argparse
 import fcntl
+import json
+import math
 import os
 import platform
 import re
@@ -18,6 +20,8 @@ sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 from arms import Arms, CONTROLS
+from attempt_limit import bounded_attempt, remove_attempt_containers
+from identity import verify_phase
 from host import Monitor, command, digest, evidence, now, placement, read_json, require, utc, write_json
 from prune import prune_sample
 from validate import validate_arm
@@ -38,7 +42,8 @@ class Campaign:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.slots, self.topology = placement(command("lscpu", "--physical", "-p=CPU,CORE,SOCKET,ONLINE"),
                                               os.sched_getaffinity(0))
-        public_lock = read_json(options.public_inputs)
+        public_lock, public_digest, harness = verify_phase(
+            options.root, options.checkout, options.public_inputs, options.row, options.dispat)
         require(public_lock["schema"] == "dispat-kde-input-lock/v1", "public inputs are not a frozen KDE lock")
         receipt = load_vm_image(options.root / "inputs")
         require(receipt == public_lock["image"], "public image does not match the VM receipt")
@@ -46,14 +51,10 @@ class Campaign:
         dispat = public_lock["harness"]["dispat"]
         require(digest(options.dispat) == dispat["sha256"], "dispat binary does not match the input lock")
         self.identity = {
-            "inputsSha256": digest(options.public_inputs),
-            "harnessCommit": command("git", "-C", str(options.checkout), "rev-parse", "HEAD"),
+            "inputsSha256": public_digest,
+            "harnessCommit": harness,
             "dispatCommit": dispat["commit"],
         }
-        require(self.identity["harnessCommit"] == public_lock["harness"]["commit"],
-                "checkout does not match the frozen harness commit")
-        require(not command("git", "-C", str(options.checkout), "status", "--porcelain", "--", "tests/experiments/kde"),
-                "the benchmark harness has uncommitted changes")
         docker_root = Path(command("docker", "info", "--format", "{{.DockerRootDir}}"))
         self.disk_mounts = list({options.root.stat().st_dev: options.root, docker_root.stat().st_dev: docker_root}.values())
         self.arms = Arms(options, self.slots, self.projects)
@@ -65,33 +66,45 @@ class Campaign:
         output = directory / "arm"
         directory.mkdir(parents=True)
         monitor = Monitor(directory / "gate-activity.jsonl", identifier, self.disk_mounts)
-        failure = None
-        completed = None
         started_at, started = utc(), now()
+
+        def run_arm():
+            failure = None
+            completed = None
+            try:
+                with monitor:
+                    if arm == "dispat-fleet":
+                        record = self.arms.fleet(output, identifier, cache, seed)
+                    else:
+                        output.mkdir()
+                        record = self.arms.baseline(output, identifier, arm, cache, seed)
+                ended, ended_at = now(), utc()
+                if monitor.invalid:
+                    raise RuntimeError("; ".join(dict.fromkeys(monitor.invalid)))
+                reported_topology = record.get("cpuTopology")
+                if reported_topology is not None:
+                    require(all(self.topology.get(str(cpu)) == reported_topology.get(str(cpu))
+                                for job in record["jobs"].values() for cpu in job["cpus"]),
+                            "fleet topology differs from the host observation")
+                record["cpuTopology"] = self.topology
+                completed = validate_arm(record, output, self.projects, self.slots,
+                                         (identifier, self.options.row, arm, cache), started, ended, primer)
+                write_json(output / "arm.json", record)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+                ended, ended_at = now(), utc()
+                failure = str(error)
+            observed_disk = None if monitor.peak is None else monitor.peak - monitor.baseline
+            return ended, ended_at, failure, completed, observed_disk
+
         try:
-            with monitor:
-                if arm == "dispat-fleet":
-                    record = self.arms.fleet(output, identifier, cache, seed)
-                else:
-                    output.mkdir()
-                    record = self.arms.baseline(output, identifier, arm, cache, seed)
+            ended, ended_at, failure, completed, observed_disk = bounded_attempt(
+                run_arm, self.options.attempt_timeout_seconds, lambda: remove_attempt_containers(identifier))
+        except RuntimeError as error:
             ended, ended_at = now(), utc()
-            if monitor.invalid:
-                raise RuntimeError("; ".join(dict.fromkeys(monitor.invalid)))
-            reported_topology = record.get("cpuTopology")
-            if reported_topology is not None:
-                require(all(self.topology.get(str(cpu)) == reported_topology.get(str(cpu))
-                            for job in record["jobs"].values() for cpu in job["cpus"]),
-                        "fleet topology differs from the host observation")
-            record["cpuTopology"] = self.topology
-            completed = validate_arm(record, output, self.projects, self.slots,
-                                     (identifier, self.options.row, arm, cache), started, ended, primer)
-            write_json(output / "arm.json", record)
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
-            ended, ended_at = now(), utc()
-            failure = str(error)
+            failure, completed = str(error), None
+            observed_disk = partial_disk_usage(monitor.path)
+        if failure is not None:
             (directory / "failure.txt").write_text(failure + "\n")
-        observed_disk = None if monitor.peak is None else monitor.peak - monitor.baseline
         sample = {
             "schema": "dispat-kde-sample/v1", **self.identity, "id": identifier, "row": self.options.row,
             "arm": arm, "cache": cache, "repetition": repetition, "startedAt": started_at, "endedAt": ended_at,
@@ -111,9 +124,14 @@ class Campaign:
         control_directory = self.directory / run_id
         control_directory.mkdir()
         monitor = Monitor(control_directory / "gate-activity.jsonl", run_id, self.disk_mounts)
-        with monitor:
-            outcomes = self.arms.controls(control_directory, serial_arm, run_id)
-        require(not monitor.invalid, "qualification controls overlapped unrelated host activity")
+        def run_controls():
+            with monitor:
+                outcomes = self.arms.controls(control_directory, serial_arm, run_id)
+            require(not monitor.invalid, "qualification controls overlapped unrelated host activity")
+            return outcomes
+
+        outcomes = bounded_attempt(run_controls, self.options.attempt_timeout_seconds,
+                                   lambda: remove_attempt_containers(run_id))
         result = {
             "row": self.options.row, **self.identity, "startedNs": started, "endedNs": now(),
             "startedAt": started_at, "endedAt": utc(), "archiveIntegrity": "passed", "cacheIsolation": "passed",
@@ -122,7 +140,9 @@ class Campaign:
         write_json(self.directory / "qualification-controls.json", result)
 
     def qualify(self):
-        require(not (self.directory / "collection.json").exists(), "cannot replace a measured campaign's qualification")
+        require(all(not (self.directory / name).exists() for name in (
+            "qualification.json", "qualification-controls.json", "collection.json")),
+            "campaign already has qualification evidence; use a new campaign ID")
         started_at, started = utc(), now()
         refs = []
         for arm in ARMS:
@@ -194,6 +214,30 @@ class Campaign:
         accepted.add((arm, cache, repetition))
 
 
+def partial_disk_usage(path):
+    if not path.is_file():
+        return None
+    samples = []
+    with path.open() as stream:
+        for line in stream:
+            try:
+                samples.append(json.loads(line)["filesystemAllocatedBytes"])
+            except (json.JSONDecodeError, KeyError):
+                # The deadline can interrupt the last gate-observation write.
+                continue
+    return max(samples) - samples[0] if samples else None
+
+
+def positive_seconds(value):
+    try:
+        seconds = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("attempt timeout must be a positive finite number") from error
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("attempt timeout must be a positive finite number")
+    return seconds
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("qualify", "measure"))
@@ -202,6 +246,8 @@ def main():
     for name in ("root", "checkout", "dispat", "public-inputs"):
         parser.add_argument(f"--{name}", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--attempt-timeout-seconds", type=positive_seconds,
+                        help="maximum wall seconds for one attempt, including setup and cleanup inside the arm")
     options = parser.parse_args()
     require(platform.system() == "Linux" and platform.machine() == "x86_64", "measure on the approved linux/amd64 host")
     require(ID_PATTERN.fullmatch(options.campaign), "invalid campaign identifier")
