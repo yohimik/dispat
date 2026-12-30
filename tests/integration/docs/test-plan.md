@@ -1372,6 +1372,8 @@ These cases repeat conformance vectors of CCME §28.8 in the interpretation and 
 | `TestExecutionWorkerStageUsesCleanBaselineAndGraphInputs` | An actual worker build and two unordered worker stages retain a tracked file under an ignored declared output root, receive only their graph predecessor outputs even after a peer is admitted, remap an exported absolute output-root path into each checkout, and publish the joined verified sets on the orchestrator. |
 | `TestExecutionLocalParallelStagesHaveIsolatedOutputs` | Two unordered stages placed on the orchestrator run concurrently in distinct private source checkouts, each sees the tracked seed and its build predecessor's output but not its peer's output, and the local publisher sees both verified output sets together. |
 | `TestExecutionLocalPublishKeepsReleaseStepAuthority` | A local publish stays in the authoritative checkout: nested `dispat changelog` and `dispat commit --tag --push` put the tag on the source and its remote, and the outer release recognizes that nested tag with W223. |
+| `TestFlowNamedGroupsRespectScopeAndSiblingIsolation` | A group declared at workspace, space, space file or package file scope places both stages. The nearest declaration replaces the whole inherited group, and the package override leaves its sibling on the original shared placement. |
+| `TestExecutionNamedFlowGroupsPreservePeerIsolation` | Compilation, interpretation and hybrid in both peer completion orders. Each member receives only ancestor exports, the publisher receives both member exports and deterministic duplicate provenance, and stage events name real stages. |
 
 ### Goal 60: the provider relation (`stage_relation_test.go`, `speculative_release_test.go`, `speculative_folder_test.go`, `contribution_survival_test.go`, `contribution_blocked_test.go`, `dev_cycle_test.go`, `execution_prepare_test.go`)
 
@@ -2111,6 +2113,7 @@ tool is a script that reports its own version, so every claim about which file l
 | `TestFinalComputeRejectsBrokenInputBeforeApplyingAcceptedChanges` | An oversized interactive answer reports its read error and discards earlier accepted suggestions before changing configuration or backups. |
 | `TestComputeWritesThroughARef`           | A `packages` map kept in a `$ref` fragment is edited in the fragment, at the key it holds, with the reference intact in the root config and the backup beside the file that was written.                                                                                                       |
 | `TestComputeRefusesAComposedKey`         | A key composed from a fragment and the keys beside the reference is refused rather than guessed at, leaving every file and every backup untouched.                                                                                                                                             |
+| `TestComputeWritePreservesNamedFlowGroups` | A real initial-version edit in a JSON or YAML workspace preserves the authored group without serializing its expanded form. A second compute write leaves the config byte-identical. |
 
 Unit tests in `services/dispat/internal/app` cover the finer-grained rules, testing each case in memory rather than
 invoking the full binary. These include cross-ecosystem matching, interactive selection, TOML snippet fallbacks,
