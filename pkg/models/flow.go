@@ -15,10 +15,10 @@ import (
 // stage gets a label and a place in the order: `script` is the list the
 // string form stands for, `label` is what the logs and the events show, and
 // `before`, `after` and `parallel` each name another stage of the same
-// package. A key that is neither a built-in stage nor a hook defines a stage
-// of that name, with `before<Name>` and `post<Name>` hooks like the built-in
-// ones. Everything downstream of decoding sees typed fields and never learns
-// which form the file used.
+// package. A non-null `group` declares a named group of existing stages with
+// shared placement. Otherwise a key that is neither a built-in stage nor a
+// hook defines a stage of that name, with `before<Name>` and `post<Name>` hooks
+// like the built-in ones. Downstream code sees the decoded typed entries.
 
 // StageConfig is the object form of one flow stage entry.
 //
@@ -185,9 +185,9 @@ type FlowListReader func(val any, where string) ([]string, error)
 
 // NormalizeFlow reads one `flow` object into the typed configuration: the
 // typed entries under their keys, the object form of a stage entry split into
-// its script half and its stage half, and every other key as a stage the
-// configuration defines or a hook of one. where names the object for error
-// messages, since the same object is read at four levels.
+// its script half and its stage half, and other keys as stages, their hooks,
+// or named stage groups. where names the object for error messages, since
+// the same object is read at four levels.
 //
 // It is the single implementation behind both entry points, UnmarshalJSON
 // here and the CLI's config reader, so a file and the public type cannot come
@@ -222,6 +222,12 @@ func NormalizeFlow(raw map[string]any, where string, readList FlowListReader) (*
 			continue
 		}
 		at := where + "." + key
+		if object, ok := stringKeyed(value); ok && declaresStageGroup(object) {
+			if err := out.readStageGroup(key, object, at, readList); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if field, isTyped := entries[fold]; isTyped {
 			if err := out.readTypedEntry(fold, field, value, at, readList); err != nil {
 				return nil, err
@@ -232,7 +238,7 @@ func NormalizeFlow(raw map[string]any, where string, readList FlowListReader) (*
 			return nil, err
 		}
 	}
-	return out, nil
+	return out, out.ValidateStageGroups()
 }
 
 // readTypedEntry fills one entry the type has a field for. Only a stage entry
@@ -397,10 +403,20 @@ func (f *SpaceFlowConfig) UnmarshalJSON(data []byte) error {
 // says: a list for an entry that is only its scripts, and the object form for
 // a stage that carries a label or a constraint. A stage the configuration
 // defines is written under its own key, and its hooks under theirs.
-func (f SpaceFlowConfig) MarshalJSON() ([]byte, error) { return json.Marshal(f.canonical()) }
+func (f SpaceFlowConfig) MarshalJSON() ([]byte, error) {
+	if err := f.ValidateStageGroups(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(f.canonical())
+}
 
 // MarshalYAML is MarshalJSON's counterpart for a YAML config.
-func (f SpaceFlowConfig) MarshalYAML() (any, error) { return f.canonical(), nil }
+func (f SpaceFlowConfig) MarshalYAML() (any, error) {
+	if err := f.ValidateStageGroups(); err != nil {
+		return nil, err
+	}
+	return f.canonical(), nil
+}
 
 // canonical renders the flow in the shape both marshallers write: the typed
 // entries under their keys, the defined stages under theirs and their hooks
@@ -429,6 +445,16 @@ func (f SpaceFlowConfig) canonical() map[string]any {
 	}
 	for key, hook := range f.StageHooks {
 		out[key] = hook
+	}
+	for name, group := range f.Groups {
+		entry := map[string]any{"group": group.Members}
+		if len(group.Before) != 0 {
+			entry["before"] = group.Before
+		}
+		if len(group.After) != 0 {
+			entry["after"] = group.After
+		}
+		out[name] = entry
 	}
 	return out
 }

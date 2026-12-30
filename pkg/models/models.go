@@ -1481,7 +1481,7 @@ func (c *AutoSignConfig) IsEnabled() bool {
 // scalar concurrency becomes a pair), and a stage entry also accepts the
 // object form StageConfig describes, which is how a stage gets a label and a
 // place in the order. A key that is neither a built-in stage nor a hook
-// defines a stage of that name; see Stages and StageHooks.
+// defines a stage of that name unless its object declares a named group.
 type SpaceFlowConfig struct {
 	Build []string `json:"build,omitempty"`
 	// Test is the optional stage that checks built artifacts before publish.
@@ -1542,8 +1542,7 @@ type SpaceFlowConfig struct {
 	// the file wrote it: the label and the ordering constraints of a built-in
 	// stage written in its object form, whose scripts stay in the typed field
 	// above, and every stage the configuration defines whole, scripts
-	// included. The ladder overlays an entry field by field, so a nearer level
-	// stating only a constraint keeps the inherited scripts. The marshallers
+	// included. The ladder replaces the whole entry when a nearer level states it. The marshallers
 	// fold the map back into the stage keys, which is why it has no key of
 	// its own.
 	Stages map[string]StageConfig `json:"-"`
@@ -1552,6 +1551,9 @@ type SpaceFlowConfig struct {
 	// a stage `lint`. They merge entry by entry like the built-in hooks, and
 	// gate the release like them where the stage does.
 	StageHooks map[string][]string `json:"-"`
+	// Groups are named placement declarations for ordinary stages. A nearer
+	// declaration replaces the whole group under the same key.
+	Groups map[string]StageGroupConfig `json:"-"`
 }
 
 // DependencyConfig is one consumer -> provider relation: the decoded form of
