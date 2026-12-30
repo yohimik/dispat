@@ -41,7 +41,7 @@ checks, and explains what still belongs to the native toolchain.
 |---------|----------------|
 | [An npm monorepo](./npm.md) | Package scripts, a build and a publish, versions from commits. |
 | [A pnpm workspace](./pnpm.md) | `workspace:` ranges, the shared lock file, and `pnpm publish` mid-release. |
-| [A Go module workspace](./go.md) | Tag-driven versions, the `replace` link bracket, and why `tagFormat` matters. |
+| [Releasing Go modules](./go.md) | Module tags pushed mid-release, testing with or without a `go.work` workspace, and why `tagFormat` matters. |
 | [A Cargo workspace](./rust.md) | `path` dependencies, `[patch.crates-io]` links, and workspace inheritance. |
 | [A Python monorepo](./python.md) | `pyproject.toml` and `requirements*.txt` reconciled in one pass. |
 | [Maven modules](./java.md) | `pom.xml`, `${property}` skips, and parent-managed versions. |

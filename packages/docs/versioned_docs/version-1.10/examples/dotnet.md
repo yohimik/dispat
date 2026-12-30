@@ -39,6 +39,9 @@ Set `range: exact` in your configuration because NuGet already resolves a bare v
 
 `dotnet pack` restores the web package's NuGet dependencies. The waiting flag on `src` makes it wait for the
 core upload. The new version must be visible on the web package's configured feed before restore can use it.
+If `web` references `core` with a `ProjectReference` instead, it builds against the checkout and restore does not
+fetch `Acme.Core` from a feed, so the build does not need the waiting flag. `dotnet pack` then records `core`'s
+project version as the package dependency.
 
 ## A release
 

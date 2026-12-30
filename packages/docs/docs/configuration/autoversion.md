@@ -86,10 +86,11 @@ releases for a reason of its own. That next release's version stage reconciles t
 released version, even though the provider releases nothing in that run. The parsing strategy resolves every declared
 provider against the plan. The `syncLock` scripts run after the rewrite, from the package directory.
 
-For Go modules, use `GOWORK=off go mod tidy` in each module's `syncLock` script. It updates `go.sum` and can add,
-remove or change requirements in `go.mod`. When a consumer needs a version published in the same run, declare its
-dependency and set `isBuildWaitingPublish: true` on the provider so the provider's publish stage pushes the tag before
-the consumer starts its version stage and runs `syncLock`. See [Releasing Go modules](../examples/go.md).
+For Go modules, use `go mod tidy` in each module's `syncLock` script. It updates `go.sum` and can add, remove or
+change requirements in `go.mod`. It ignores `go.work`, so it behaves the same with or without a Go workspace and needs
+the provider's version to be fetchable either way. When a consumer needs a version published in the same run, declare
+its dependency and set `isBuildWaitingPublish: true` on the provider so the provider's publish stage pushes the tag
+before the consumer starts its version stage and runs `syncLock`. See [Releasing Go modules](../examples/go.md).
 
 A consumer can also be released without a provider's new version in the same run: where taking it would close a
 cycle through `devDependencies`, dispat gives that version up for the run and logs one info line naming the package
@@ -150,7 +151,7 @@ Three shapes cover most repositories:
 ```yaml
 scripts:
   npm-install: npm install --package-lock-only
-  go-mod-tidy: GOWORK=off go mod tidy
+  go-mod-tidy: go mod tidy
 spaces:
   js:                            # manifests dispat can parse
     path: packages

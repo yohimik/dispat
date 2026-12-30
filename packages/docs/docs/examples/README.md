@@ -35,7 +35,7 @@ These guides keep your existing build tools and show where dispat supplies versi
 |---------|----------------|
 | [An npm monorepo](./npm.md) | Package scripts, a build and a publish, versions from commits. |
 | [A pnpm workspace](./pnpm.md) | `workspace:` ranges, the shared lock file, and `pnpm publish` mid-release. |
-| [A Go module workspace](./go.md) | Module tags, temporary local `replace` entries, and why `tagFormat` matters. |
+| [Releasing Go modules](./go.md) | Module tags pushed mid-release, testing with or without a `go.work` workspace, and why `tagFormat` matters. |
 | [A Cargo workspace](./rust.md) | `path` dependencies, `[patch.crates-io]` links, and workspace inheritance. |
 | [A Python monorepo](./python.md) | `pyproject.toml` and `requirements*.txt` reconciled in one pass. |
 | [Python without uv, including Pants](./python-pants.md) | Build/Twine commands, BUILD targets and shared version sources. |

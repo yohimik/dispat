@@ -7,7 +7,9 @@ Start with the configuration and release walkthrough below. The later sections c
 Changesets and correcting a note before it ships.
 
 Each folder under `packages/` has its own `package.json` and `package-lock.json`. The basic example assumes
-independent packages. Use the [pnpm example](./pnpm.md) for a shared workspace lockfile.
+independent packages. In an npm workspace, packages build against each other from the checkout and share the
+root `package-lock.json`; the [npm and Docker example](./mixed.md) shows that setup. The [pnpm example](./pnpm.md)
+covers a pnpm workspace.
 
 ```json
 {

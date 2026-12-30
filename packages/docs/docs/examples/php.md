@@ -125,6 +125,6 @@ before retrying.
 
 ## See also
 
-- [A Go module workspace](./go.md) shows the other ecosystem where the tag is the whole publish.
+- [Releasing Go modules](./go.md) shows the other ecosystem where the tag is the whole publish.
 - [Release records](../configuration/records.md) explains pushing tags and writing the changelog.
 - [Commit message reference](../reference/commits.md) covers scopes, propagation, and channels.
