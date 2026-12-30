@@ -49,6 +49,8 @@ const (
 	fleetReceiptRemovedLogText             = "publication receipt settled by the release push"
 	fleetReceiptLocalRemovalFailureLogText = "the release push removed the receipt from the remote and its local copy could not be removed; the next run removes it"
 	fleetPreparedRemovalFailureLogText     = "could not remove local prepared release"
+	fleetPlannedTagCollisionErrorFormat    = "E335: repository %s packages %s and %s both plan release tag %s; configure distinct tag formats"
+	fleetPlannedTagCollisionLogText        = "refusing to publish packages with the same release tag"
 	fleetRecordedVersionLogText            = "refusing to publish a version its repository already records"
 )
 
@@ -524,23 +526,47 @@ func fleetPushBranch(ctx context.Context, r *repositoryRecord) (string, error) {
 // reaches, so a record on a commit the checkout's pin does not reach, such as a
 // source record whose control checkpoint was never pushed, plans the version
 // again (§27.7 forbids republishing it). The fixed tag snapshot lists every tag
-// of the package's namespace, so the check costs no Git process.
+// of the package's namespace, so the check costs no Git process. A pushing
+// repository also needs a distinct tag for each planned package because its
+// receipts are keyed by tag.
 func (w *workspaceRecorder) refuseRecordedVersions(pl *plan.Plan) error {
+	type repositoryTag struct {
+		repository string
+		tag        string
+	}
+	planned := make(map[repositoryTag]string)
 	for _, rel := range pl.Releasing() {
 		r := w.byName[rel.Pkg.Repository]
 		if r == nil {
 			continue
 		}
-		commit, isRecorded := w.recordedCommit(r, rel.TagName())
+		tag := rel.TagName()
+		if isFleetRecordPushing(r) {
+			key := repositoryTag{repository: r.repo.Name, tag: tag}
+			previous, isPlanned := planned[key]
+			if isPlanned && previous != rel.Pkg.Name {
+				err := config.WithDiagnostic("E335", fmt.Errorf(fleetPlannedTagCollisionErrorFormat,
+					r.repo.Name, previous, rel.Pkg.Name, tag))
+				logbridge.FromZerolog(r.git.Log).Error(fleetPlannedTagCollisionLogText,
+					logger.Err(err),
+					logger.Str("repository", r.repo.Name),
+					logger.Str("tag", tag),
+					logger.Str("code", "E335"),
+				)
+				return err
+			}
+			planned[key] = rel.Pkg.Name
+		}
+		commit, isRecorded := w.recordedCommit(r, tag)
 		if !isRecorded {
 			continue
 		}
 		err := config.WithDiagnostic("E335", fmt.Errorf(fleetRecordedVersionErrorFormat,
-			r.repo.Name, rel.TagName(), commit, pl.RepositoryHeads[r.repo.Name]))
+			r.repo.Name, tag, commit, pl.RepositoryHeads[r.repo.Name]))
 		logbridge.FromZerolog(r.git.Log).Error(fleetRecordedVersionLogText,
 			logger.Err(err),
 			logger.Str("package", rel.Pkg.Name),
-			logger.Str("tag", rel.TagName()),
+			logger.Str("tag", tag),
 			logger.Str("code", "E335"),
 		)
 		return err
