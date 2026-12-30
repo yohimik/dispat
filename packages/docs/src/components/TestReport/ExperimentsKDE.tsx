@@ -6,7 +6,7 @@ import type {ReportData} from '@site/plugins/test-report/types';
 import React from 'react';
 
 const labels = {
-  'kde-serial': 'Serial dependants',
+  'kde-serial': 'Serial dependants, adjusted',
   'kde-parallel': 'Parallel dependants',
   'dispat-fleet': 'dispat compilation fleet',
 };
@@ -53,10 +53,17 @@ export function ExperimentsKDE(): React.ReactElement {
                     <td>{seconds(arm.wall.warm)}</td>
                   </tr>
                 ))}
+                {row.arms.filter((arm) => arm.arm === 'kde-serial').map((arm) => (
+                  <tr key="raw-serial">
+                    <th scope="row">Serial dependants, raw clock</th>
+                    <td>{seconds(arm.rawWall.clean)}</td>
+                    <td>{seconds(arm.rawWall.warm)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
             <p>
-              Against the serial schedule, the fleet took {difference(gaps.serial.clean)} at the clean median
+              Against the adjusted serial schedule, the fleet took {difference(gaps.serial.clean)} at the clean median
               and {difference(gaps.serial.warm)} in the warm trial. Against the parallel schedule, it took{' '}
               {difference(gaps.parallel.clean)} at the clean median and {difference(gaps.parallel.warm)} in the warm trial.
             </p>
@@ -71,7 +78,7 @@ export function ExperimentsKDE(): React.ReactElement {
               <thead><tr><th scope="col">Paired trial</th><th scope="col">Shorter serial build</th>
                 <th scope="col">Fleet overlap</th><th scope="col">Planning difference</th>
                 <th scope="col">Transfer difference</th><th scope="col">Added cost</th>
-                <th scope="col">Observed wall difference</th></tr></thead>
+                <th scope="col">Adjusted wall difference</th></tr></thead>
               <tbody>
                 {row.breakEven.map((pair) => (
                   <tr key={`${pair.cache}-${pair.repetition}`}>
@@ -89,8 +96,7 @@ export function ExperimentsKDE(): React.ReactElement {
             <p>
               Trials are paired by cache condition and repetition. Differences subtract serial from fleet.
               Overlap is the intersection of the dependants’ build-through-tests intervals. Added cost is
-              the sum of the two measured phase differences. The observed wall difference comes directly
-              from the two clocks and includes any other schedule effects. The phase comparison does not
+              the sum of the two measured phase differences. The wall difference uses the adjusted serial clock and includes any other schedule effects. The phase comparison does not
               decompose that wall difference.
             </p>
           </details>
@@ -105,7 +111,7 @@ export function ExperimentsKDE(): React.ReactElement {
                       ['Full process envelope', arm.envelope, seconds],
                       ['Planning and coordination', arm.planning, seconds],
                       ['Transfer and verification', arm.verification, seconds],
-                      ['Total job CPU time', arm.cpu, seconds],
+                      ['Total job-envelope CPU time', arm.cpu, seconds],
                       ['Largest job peak RSS', arm.rss, bytes],
                       ['Peak disk', arm.disk, bytes],
                       ['Logical provider artifact', arm.logical, bytes],

@@ -146,7 +146,9 @@ function validateWitness(witness, consumer, sample) {
 }
 
 function validateSample(sample, projects, campaignCPU) {
-  fields(sample, 'id arm cache repetition wallMs envelopeMs planningAndCoordinationMs transferAndVerificationMs logicalArtifactBytes consumerTransferBytes peakDiskBytes egressDenied privateInputCopies jobs providerManifestSha256 witnesses', 'sample');
+  const isSerial = sample?.arm === 'kde-serial';
+  const sampleFields = 'id arm cache repetition wallMs envelopeMs planningAndCoordinationMs transferAndVerificationMs logicalArtifactBytes consumerTransferBytes peakDiskBytes egressDenied privateInputCopies jobs providerManifestSha256 witnesses';
+  fields(sample, isSerial ? sampleFields + ' adjustedSerialWallMs' : sampleFields, 'sample');
   check(token(sample.id) && arms.includes(sample.arm) &&
     (sample.cache === 'clean' && [1, 2, 3, 4, 5].includes(sample.repetition) || sample.cache === 'warm' && sample.repetition === 1),
   'invalid sample identity or repetition');
@@ -165,6 +167,12 @@ function validateSample(sample, projects, campaignCPU) {
   const [first, second] = dependants.map(project => sample.jobs.find(job => job.project === project));
   check(sample.wallMs === Math.max(first.buildEndedMs, second.buildEndedMs),
     `${sample.id} wall time does not end with the measured dependant jobs`);
+  if (isSerial) {
+    const expected = sample.wallMs - (second.buildStartedMs - first.buildEndedMs);
+    check(count(sample.adjustedSerialWallMs) && sample.adjustedSerialWallMs > 0 &&
+      sample.adjustedSerialWallMs <= sample.wallMs && sample.adjustedSerialWallMs === expected,
+    `${sample.id} has inconsistent adjusted serial wall time`);
+  }
   check(sample.arm !== 'dispat-fleet' || first.nodeRole !== second.nodeRole,
     `${sample.id} does not use two distinct fleet workers`);
   const jobCPUs = [producer, first, second].map((job, index) => ({

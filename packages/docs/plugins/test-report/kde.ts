@@ -20,6 +20,7 @@ type Sample = {
   cache: 'clean' | 'warm';
   repetition: number;
   wallMs: number;
+  adjustedSerialWallMs?: number;
   envelopeMs: number;
   planningAndCoordinationMs: number;
   transferAndVerificationMs: number;
@@ -52,6 +53,12 @@ function median(values: number[]): number {
   return ordered[Math.floor(ordered.length / 2)];
 }
 
+function comparisonWall(sample: Sample): number {
+  if (sample.arm !== 'kde-serial') return sample.wallMs;
+  if (sample.adjustedSerialWallMs === undefined) throw new Error('KDE experiment: missing adjusted serial wall time');
+  return sample.adjustedSerialWallMs;
+}
+
 /** Summarize only accepted observations in the checked release record. */
 export function kdeRows(record: KDERecord) {
   return record.rows.map((row) => ({
@@ -74,7 +81,8 @@ export function kdeRows(record: KDERecord) {
       return {
         arm,
         cleanCount: clean.length,
-        wall: metrics((sample) => sample.wallMs),
+        wall: metrics(comparisonWall),
+        rawWall: metrics((sample) => sample.wallMs),
         envelope: metrics((sample) => sample.envelopeMs),
         planning: metrics((sample) => sample.planningAndCoordinationMs),
         verification: metrics((sample) => sample.transferAndVerificationMs),
@@ -134,7 +142,7 @@ function kdeBreakEven(samples: Sample[]) {
       planningDelta,
       transferDelta,
       extraCost: planningDelta + transferDelta,
-      wallDelta: fleet.wallMs - serial.wallMs,
+      wallDelta: fleet.wallMs - comparisonWall(serial),
     };
   });
   return pairs.sort((left, right) => left.cache.localeCompare(right.cache) || left.repetition - right.repetition);

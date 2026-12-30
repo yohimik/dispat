@@ -139,6 +139,14 @@ def witness(root, consumer, job, manifest):
                                         "installedManifestSha256", *checks, "runtimeMethod")}
 
 
+
+def serial_comparison_wall_ms(wall_ms, first, second):
+    first_end = integer(first["buildEndedMs"])
+    second_start = integer(second["buildStartedMs"])
+    check(first_end <= second_start <= wall_ms, "serial dependant builders are out of order or overlap")
+    return wall_ms - (second_start - first_end)
+
+
 def project_sample(root, attempt, allocation=None):
     check(attempt["exitStatus"] == 0, "failed attempt supplied as a measured sample")
     for key in ("id", "row", "arm", "cache", "repetition"):
@@ -194,7 +202,7 @@ def project_sample(root, attempt, allocation=None):
     check(overlaps(left_build, right_build) == (attempt["arm"] != "kde-serial"),
           "actual build overlap disagrees with the arm")
     if attempt["arm"] == "kde-serial":
-        check(not overlaps(left, right), "serial jobs overlapped")
+        check(left[1] <= right[0], "serial jobs overlap or are out of order")
     provider_result = read_json(arm_root, raw[0]["resultPath"])
     logical_bytes = integer(arm["providerPayloadBytes"])
     check(logical_bytes > 0 and integer(provider_result["providerPayloadBytes"]) == logical_bytes,
@@ -234,7 +242,7 @@ def project_sample(root, attempt, allocation=None):
           "required measured phases are missing")
     check(all(value == 0 for value in counters.values()) if attempt["arm"] == "kde-serial"
           else all(value > 0 for value in counters.values()), "wire count disagrees with the arm")
-    return {
+    sample = {
         "id": attempt["id"], "arm": attempt["arm"], "cache": attempt["cache"],
         "repetition": integer(attempt["repetition"]),
         "wallMs": max(job["buildEndedMs"] for job in jobs[1:]),
@@ -244,6 +252,9 @@ def project_sample(root, attempt, allocation=None):
         "peakDiskBytes": integer(attempt["peakDiskBytes"]), "egressDenied": True, "privateInputCopies": True,
         "jobs": jobs, "providerManifestSha256": manifest, "witnesses": witnesses,
     }
+    if attempt["arm"] == "kde-serial":
+        sample["adjustedSerialWallMs"] = serial_comparison_wall_ms(sample["wallMs"], jobs[1], jobs[2])
+    return sample
 
 
 def validate_gate_activity(root, attempt, bounds):
