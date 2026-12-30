@@ -6,6 +6,7 @@ package release
 import (
 	"context"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,7 +131,7 @@ func TestOwnerLanePrefersAWaitingWriterOverANewReader(t *testing.T) {
 }
 
 func TestOwnerLaneCancelledWaitTakesNothingAndLeavesNoGoroutine(t *testing.T) {
-	before := runtime.NumGoroutine()
+	caller, before := captureOwnerLaneStacks(t)
 	holds := openTestHolds("a", "cancelled", "reader")
 	require.NoError(t, holds["a"].exclusive(t.Context()))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -145,7 +146,53 @@ func TestOwnerLaneCancelledWaitTakesNothingAndLeavesNoGoroutine(t *testing.T) {
 	require.NoError(t, holds["reader"].shared(t.Context()),
 		"a writer that gave up waiting must not keep holding readers back")
 	holds["reader"].release()
-	assert.Equal(t, before, runtime.NumGoroutine())
+	// An earlier enterAsync can return between snapshots. An unrelated
+	// exit must neither mask a new waiter nor fail this cancellation.
+	_, after := captureOwnerLaneStacks(t)
+	creator := ownerLaneCreatorPrefix + caller + ownerLaneLineEnd
+	for id, stack := range after {
+		if _, existed := before[id]; existed {
+			continue
+		}
+		if strings.Contains(stack, creator) || strings.Contains(stack, t.Name()) ||
+			strings.Contains(stack, ownerLaneHoldFrame) || strings.Contains(stack, ownerLaneWaitFrame) {
+			t.Errorf(ownerLaneSurvivorFormat, stack)
+		}
+	}
+}
+
+const (
+	ownerLaneStackBytes      = 64 << 10
+	ownerLaneStackSeparator  = "\n\n"
+	ownerLaneStateSeparator  = " ["
+	ownerLaneCreatorPrefix   = " in "
+	ownerLaneLineEnd         = "\n"
+	ownerLaneHoldFrame       = "/release.(*laneHold)."
+	ownerLaneWaitFrame       = "/release.(*ownerLane)."
+	ownerLaneSurvivorFormat  = "goroutine survived owner lane cancellation:\n%s"
+	ownerLaneBadHeaderFormat = "missing goroutine identity in stack:\n%s"
+)
+
+func captureOwnerLaneStacks(t *testing.T) (string, map[string]string) {
+	t.Helper()
+	for size := ownerLaneStackBytes; ; size *= 2 {
+		buf := make([]byte, size)
+		n := runtime.Stack(buf, true)
+		if n == len(buf) {
+			continue
+		}
+		dump := string(buf[:n])
+		stacks := make(map[string]string)
+		for stack := range strings.SplitSeq(dump, ownerLaneStackSeparator) {
+			// The runtime puts the stable goroutine ID before its changing state.
+			id, _, ok := strings.Cut(stack, ownerLaneStateSeparator)
+			require.Truef(t, ok, ownerLaneBadHeaderFormat, stack)
+			stacks[id] = stack
+		}
+		caller, _, _ := strings.Cut(dump, ownerLaneStateSeparator)
+		require.Contains(t, stacks[caller], t.Name())
+		return caller, stacks
+	}
 }
 
 func TestOwnerLaneSharedToExclusiveLetsGoFirst(t *testing.T) {
