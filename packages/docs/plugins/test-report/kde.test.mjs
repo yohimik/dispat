@@ -28,6 +28,7 @@ function recordFixture(inputs) {
         repetition: index === 5 ? 1 : index + 1,
         envelopeMs: wallMs + 10,
         wallMs: index === 5 ? wallMs - armIndex : wallMs + armIndex,
+        ...(arm === 'kde-serial' ? {adjustedSerialWallMs: wallMs} : {}),
         planningAndCoordinationMs: index,
         transferAndVerificationMs: 1,
         logicalArtifactBytes: 23,
