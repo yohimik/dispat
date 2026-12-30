@@ -1,10 +1,12 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from identity import verify_phase, verify_tree
+from identity import verify_mirror_project, verify_phase, verify_tree
 
 
 def git(root, *args):
@@ -76,12 +78,34 @@ class PreflightTests(unittest.TestCase):
         lock_path = self.inputs / "lock-small.json"
         public_path.write_bytes(exact)
         lock_path.write_bytes(exact)
+        self.enterContext(patch("identity.verify_mirror_project"))
         actual, _, head = verify_phase(self.root, checkout, public_path, "small", self.root / "dispat")
         self.assertEqual(actual, public)
         self.assertEqual(head, wrapper["revision"])
         lock_path.write_bytes(exact + b" ")
         with self.assertRaisesRegex(ValueError, "no longer produce the same exact bytes"):
             verify_phase(self.root, checkout, public_path, "small", self.root / "dispat")
+
+    def test_mirror_project_is_pinned_for_both_rows(self):
+        mirror = self.inputs / "mirror"
+        mirror.mkdir()
+        metadata = mirror / "project.json"
+        metadata.write_bytes(b"official project metadata")
+        descriptor = dict(bytes=metadata.stat().st_size,
+                          sha256=hashlib.sha256(metadata.read_bytes()).hexdigest())
+        raw = json.dumps({"project": descriptor}).encode()
+        (self.inputs / "lock-small.json").write_bytes(raw)
+        large = self.inputs / "lock-large.json"
+        large.write_bytes(raw)
+        with patch("identity.SMALL_LOCK_SHA256", hashlib.sha256(raw).hexdigest()):
+            verify_mirror_project(self.inputs, "small")
+            verify_mirror_project(self.inputs, "large")
+            large.write_bytes(json.dumps({"project": dict(descriptor, bytes=1)}).encode())
+            with self.assertRaisesRegex(ValueError, "large archive lock disagrees"):
+                verify_mirror_project(self.inputs, "small")
+            metadata.write_bytes(b"changed metadata")
+            with self.assertRaisesRegex(ValueError, "pinned small archive lock"):
+                verify_mirror_project(self.inputs, "large")
 
 
 if __name__ == "__main__":

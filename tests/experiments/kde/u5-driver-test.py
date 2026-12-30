@@ -23,11 +23,12 @@ class AttemptTests(unittest.TestCase):
         cleanup = Mock()
         self.assertEqual(attempt_limit.bounded_attempt(lambda: "done", 3, cleanup), "done")
         cleanup.assert_not_called()
-        with patch.object(attempt_limit.subprocess, "check_output", return_value="job-one\n") as inspect, \
+        with patch.object(attempt_limit.subprocess, "check_output", side_effect=["job-one\n", "job-late\n", "", ""]) as inspect, \
              patch.object(attempt_limit.subprocess, "run") as remove:
             attempt_limit.remove_attempt_containers("fixture")
         self.assertIn("label=kde.run=fixture", inspect.call_args.args[0])
-        self.assertEqual(remove.call_args.args[0], ["docker", "container", "rm", "--force", "job-one"])
+        self.assertEqual([call.args[0][-1] for call in remove.call_args_list], ["job-one", "job-late"])
+        self.assertEqual(inspect.call_count, 4)
 
     def test_attempt_deadline_keeps_failed_sample_and_own_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,6 +46,28 @@ class AttemptTests(unittest.TestCase):
             clean.assert_called_once_with(attempt["id"])
             self.assertIn("whole-attempt deadline exceeded", (path / "failure.txt").read_text())
             self.assertIsNone(json.loads((path / "sample.json").read_bytes())["armPath"])
+
+    def test_cleanup_runs_even_if_process_group_stop_fails(self):
+        cleanup = Mock()
+        with patch.object(attempt_limit, "stop_group", side_effect=RuntimeError("stop failed")):
+            self.assertEqual(attempt_limit.abort_attempt(Mock(), cleanup),
+                             ["attempt process group cleanup failed: stop failed"])
+        cleanup.assert_called_once_with()
+
+    def test_controls_timeout_records_failure_without_success_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            campaign = driver.Campaign.__new__(driver.Campaign)
+            campaign.directory = Path(tmp)
+            campaign.options = SimpleNamespace(attempt_timeout_seconds=0.1)
+            campaign.disk_mounts = []
+            campaign.arms = SimpleNamespace(controls=lambda *_: time.sleep(10))
+            with patch.object(driver, "Monitor", MagicMonitor), patch.object(driver, "remove_attempt_containers") as clean:
+                with self.assertRaisesRegex(RuntimeError, "whole-attempt deadline exceeded"):
+                    campaign.qualification_controls(Path(tmp))
+            attempt, = campaign.directory.glob("qualification-controls-*")
+            self.assertIn("whole-attempt deadline exceeded", (attempt / "failure.txt").read_text())
+            self.assertFalse((campaign.directory / "qualification-controls.json").exists())
+            clean.assert_called_once_with(attempt.name)
 
     def test_second_qualification_refuses_existing_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:

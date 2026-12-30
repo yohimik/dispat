@@ -98,6 +98,22 @@ def verify_sources(inputs, public):
     verify_tree(utilities / "repo-metadata", public["harness"]["repoMetadata"])
 
 
+SMALL_LOCK_SHA256 = "ab6fe1b0c0e2a194207c8e607f2c47f08ec9f82441e0c3b3c19786135642b0ed"
+
+
+def verify_mirror_project(inputs, row):
+    small = (inputs / "lock-small.json").read_bytes()
+    if hashlib.sha256(small).hexdigest() != SMALL_LOCK_SHA256:
+        raise ValueError("original small archive lock bytes changed")
+    descriptor = json.loads(small)["project"]
+    metadata = (inputs / "mirror/project.json").read_bytes()
+    if len(metadata) != descriptor["bytes"] or hashlib.sha256(metadata).hexdigest() != descriptor["sha256"]:
+        raise ValueError("mirror project metadata differs from the pinned small archive lock")
+    large = inputs / "lock-large.json"
+    if (row == "large" or large.exists()) and json.loads(large.read_bytes())["project"] != descriptor:
+        raise ValueError("large archive lock disagrees with the pinned mirror project metadata")
+
+
 def verify_phase(root, checkout, public_path, row, dispat):
     old = public_path.read_bytes()
     public = json.loads(old)
@@ -107,6 +123,7 @@ def verify_phase(root, checkout, public_path, row, dispat):
     if git(checkout, "status", "--porcelain=v1", "--untracked-files=all", "--", "tests/experiments/kde"):
         raise ValueError("benchmark harness working files changed")
     inputs = root / "inputs"
+    verify_mirror_project(inputs, row)
     verify_sources(inputs, public)
     projector = checkout / "tests/experiments/kde/input/public-lock.py"
     regenerated = subprocess.check_output([

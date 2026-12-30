@@ -130,8 +130,15 @@ class Campaign:
             require(not monitor.invalid, "qualification controls overlapped unrelated host activity")
             return outcomes
 
-        outcomes = bounded_attempt(run_controls, self.options.attempt_timeout_seconds,
-                                   lambda: remove_attempt_containers(run_id))
+        try:
+            outcomes = bounded_attempt(run_controls, self.options.attempt_timeout_seconds,
+                                       lambda: remove_attempt_containers(run_id))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            with (control_directory / "failure.txt").open("x") as diagnostic:
+                diagnostic.write(str(error) + "\n")
+                diagnostic.flush()
+                os.fsync(diagnostic.fileno())
+            raise
         result = {
             "row": self.options.row, **self.identity, "startedNs": started, "endedNs": now(),
             "startedAt": started_at, "endedAt": utc(), "archiveIntegrity": "passed", "cacheIsolation": "passed",

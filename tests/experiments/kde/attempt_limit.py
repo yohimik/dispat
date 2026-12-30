@@ -37,12 +37,36 @@ def stop_group(process):
 
 
 def remove_attempt_containers(run_id):
-    names = subprocess.check_output(
-        ["docker", "container", "ls", "--all", "--quiet", "--filter", f"label=kde.run={run_id}"],
-        text=True, timeout=CLEANUP_SECONDS).splitlines()
-    if names:
-        subprocess.run(["docker", "container", "rm", "--force", *names],
-                       stdout=subprocess.DEVNULL, check=True, timeout=CLEANUP_SECONDS)
+    end = time.monotonic() + CLEANUP_SECONDS
+    listing = ["docker", "container", "ls", "--all", "--quiet", "--filter", f"label=kde.run={run_id}"]
+    empty = 0
+    while empty < 2:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("could not verify absence of attempt containers")
+        names = subprocess.check_output(listing, text=True, timeout=remaining).splitlines()
+        if names:
+            empty = 0
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("attempt containers remain after cleanup deadline")
+            subprocess.run(["docker", "container", "rm", "--force", *names],
+                           stdout=subprocess.DEVNULL, check=True, timeout=remaining)
+        else:
+            empty += 1
+
+
+def abort_attempt(process, cleanup):
+    problems = []
+    try:
+        stop_group(process)
+    except (OSError, RuntimeError) as error:
+        problems.append(f"attempt process group cleanup failed: {error}")
+    try:
+        cleanup()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        problems.append(f"attempt container cleanup failed: {error}")
+    return problems
 
 
 def bounded_attempt(action, limit, cleanup):
@@ -56,9 +80,9 @@ def bounded_attempt(action, limit, cleanup):
         try:
             try:
                 process.join(max(0, end - time.monotonic()))
-            except BaseException:
-                stop_group(process)
-                cleanup()
+            except BaseException as error:
+                for problem in abort_attempt(process, cleanup):
+                    error.add_note(problem)
                 raise
             if not process.is_alive() and time.monotonic() <= end:
                 result_file.seek(0)
@@ -71,12 +95,7 @@ def bounded_attempt(action, limit, cleanup):
                 failure = "attempt process ended without returning its evidence"
             else:
                 failure = f"whole-attempt deadline exceeded ({limit:g} seconds)"
-            stop_group(process)
-            try:
-                cleanup()
-            except (OSError, subprocess.SubprocessError) as error:
-                failure += f"; attempt container cleanup failed: {error}"
-            raise RuntimeError(failure)
+            raise RuntimeError("; ".join([failure, *abort_attempt(process, cleanup)]))
         finally:
             if not process.is_alive():
                 process.close()
