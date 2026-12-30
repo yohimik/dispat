@@ -620,6 +620,7 @@ FROM src-dispat AS chain
 COPY --from=chain-toolchain /usr/local/bin/node /usr/local/bin/node
 COPY --from=chain-toolchain /opt/anvil /opt/anvil
 COPY --from=chain-contracts --chown=gopher:gopher /src/contracts/sonic/out ./contracts/sonic/out
+COPY --chown=gopher:gopher contracts/sonic/src ./contracts/sonic/src
 RUN --mount=type=cache,target=/home/gopher/.cache/go-build,uid=1001,gid=1001 <<'EOF'
 set -eu
 cd services/dispat
