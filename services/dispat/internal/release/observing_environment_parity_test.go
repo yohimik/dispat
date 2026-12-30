@@ -121,19 +121,26 @@ func TestRunObservingStageAndHooksReceivePublishEnvironment(t *testing.T) {
 		t.Run(capture.stage, func(t *testing.T) {
 			env := readEnv(t, capture.file)
 			require.NotEmpty(t, env[OutputEnvVar], "each sequence gets its own output file")
+			for _, key := range []string{"DISPAT_ARTIFACT", "DISPAT_ARTIFACTS", "DISPAT_ARTIFACT_FX16_RESULT", "DISPAT_ARTIFACT_SOURCE_FX16_RESULT"} {
+				require.Contains(t, env, key)
+			}
+			require.Equal(t, env[OutputEnvVar], env["DISPAT_ARTIFACT"], "both names identify this sequence's capture file")
+			require.Equal(t, env["DISPAT_OUTPUTS"], env["DISPAT_ARTIFACTS"])
+			require.Equal(t, capture.value, env["DISPAT_ARTIFACT_FX16_RESULT"])
+			require.Equal(t, capture.source, env["DISPAT_ARTIFACT_SOURCE_FX16_RESULT"])
 			require.False(t, outputFiles[env[OutputEnvVar]], "output files must be distinct")
 			outputFiles[env[OutputEnvVar]] = true
 			require.Len(t, env, len(publish), "same set of DISPAT_* names")
 			for key, value := range publish {
 				switch key {
-				case OutputEnvVar:
+				case OutputEnvVar, "DISPAT_ARTIFACT":
 					// The output file is per sequence and was checked above.
 					continue
 				case "DISPAT_STAGE":
 					value = capture.stage
-				case "DISPAT_OUTPUT_FX16_RESULT":
+				case "DISPAT_OUTPUT_FX16_RESULT", "DISPAT_ARTIFACT_FX16_RESULT":
 					value = capture.value
-				case "DISPAT_OUTPUT_SOURCE_FX16_RESULT":
+				case "DISPAT_OUTPUT_SOURCE_FX16_RESULT", "DISPAT_ARTIFACT_SOURCE_FX16_RESULT":
 					value = capture.source
 				}
 				require.Contains(t, env, key)
