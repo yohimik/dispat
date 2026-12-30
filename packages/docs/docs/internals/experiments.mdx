@@ -17,6 +17,7 @@ import {
 } from '@site/src/components/TestReport';
 
 import {ExperimentsKDE} from '@site/src/components/TestReport/ExperimentsKDE';
+import KDEFleetConfigs from '@site/src/components/KDEFleetConfigs';
 
 # Release experiments
 
@@ -822,6 +823,8 @@ image, KDE build-and-test script, options and dependency archives.
 The three schedules share that container, pinned sources and per-job vCPU and memory budgets. Each schedule runs
 the library once. The dependants run serially, in parallel, or on two dispat compilation workers after the first node
 builds the provider. Overlapping jobs reserve disjoint vCPUs, with sibling threads assigned together.
+
+<KDEFleetConfigs />
 
 Each clean median uses five independent runs with the compiler cache off. The separate warm trial uses
 the compiler cache, which may reuse dependency paths. The wall clock starts at outer process launch and stops
