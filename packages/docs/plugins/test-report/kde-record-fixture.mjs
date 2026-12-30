@@ -75,6 +75,9 @@ function makeSample(config, projectNames, row) {
     planningAndCoordinationMs: 1, transferAndVerificationMs: 2, logicalArtifactBytes: 10,
     consumerTransferBytes: Object.fromEntries(dependants.map(name => [name, arm === 'kde-serial' ? 0 : 10])),
     peakDiskBytes: 100, egressDenied: true, privateInputCopies: true, jobs, providerManifestSha256: sha,
+    ...(arm === 'kde-serial' ? {
+      adjustedSerialWallMs: jobs[2].buildEndedMs - (jobs[2].buildStartedMs - jobs[1].buildEndedMs),
+    } : {}),
     witnesses: dependants.map(consumer => ({
       consumer, providerManifestSha256: sha, servedArchiveSha256: sha, installedManifestSha256: sha,
       configure: 'passed', compileHeader: 'passed', linkLibrary: 'passed', runtimeLibrary: 'passed', runtimeMethod: 'test',
