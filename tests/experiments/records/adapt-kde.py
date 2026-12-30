@@ -15,6 +15,14 @@ ARMS = ("kde-serial", "kde-parallel", "dispat-fleet")
 MEMORY = 16 * 1024**3
 NS_PER_MS = 1_000_000
 
+# Independently audited small campaign z0-20261230T190957Z.
+PUBLISH_SMALL_PROJECTION = "65f4375ab163b4706a47eaea689b5dac8c5454123ff2bebce99c28e96b6e0b6a"
+PUBLISH_SMALL_RECEIPT = "d98190971f4048d84818b4ad5eb70e0a78953e77c8a7b1f55433a0fbe2c7d7ce"
+PUBLISH_SMALL_LOCK = "12e0fe6f0268299b415fbe266c1e3cae3c50470d25921cf8dba8be6e9db86210"
+PUBLISH_SMALL_RESOLUTION = "cfb8cfa6e713d2aabc35339170a1a375ab0afb3544d433f04b5a58aa37e838ba"
+PUBLISH_SMALL_HARNESS = "fed094e6e41186d99b73244daec2ac1a1633c9e7"
+PUBLISH_SMALL_DISPAT = "72f5a05d5a4174d5e7635d4102552dceeba279aa"
+
 
 def check(condition, message):
     if not condition:
@@ -390,26 +398,78 @@ def validate_small_projection(small, small_bytes, combined):
     check(canonical(derived) == small_bytes, "combined input lock does not preserve the original small lock")
 
 
+def promotion_input(root, relative):
+    data = evidence_path(root, relative).read_bytes()
+    value = json.loads(data, object_pairs_hook=unique_object)
+    check(data == canonical(value), "promotion input is not canonical")
+    return value, hashlib.sha256(data).hexdigest(), data
+
+
+def promote_small(root, args):
+    projection, projection_digest, _ = promotion_input(root, args.small)
+    check(projection_digest == PUBLISH_SMALL_PROJECTION, "private projection is not the audited small result")
+    lock, lock_digest, lock_bytes = promotion_input(root, args.small_inputs)
+    check(lock_digest == PUBLISH_SMALL_LOCK, "small lock is not the audited input lock")
+    receipt, _, _ = promotion_input(root, args.audit)
+    receipt_digest = receipt.pop("receiptSha256", None)
+    check(receipt_digest == hashlib.sha256(canonical(receipt)).hexdigest() == PUBLISH_SMALL_RECEIPT,
+          "audit receipt digest does not match the reviewed receipt")
+    check(receipt["schema"] == "dispat-kde-audit/v1" and receipt["mode"] == "private-small"
+          and receipt["fixture"] is False and receipt["acceptedSamples"] == 18
+          and receipt["failedAttempts"] == 0 and receipt["qualifiedControls"] == 6
+          and receipt["projectionSha256"] == projection_digest and receipt["locks"] == {"small": lock_digest},
+          "audit receipt does not attest to the accepted small projection and lock")
+    record = projection["record"]
+    check(projection["releaseReady"] is False and record["schema"] == "dispat-kde-experiment/v1"
+          and record["campaign"] == "kde-stable-linux" and len(record["rows"]) == 1
+          and record["rows"][0]["id"] == "small", "private projection is not a small-only record")
+    row = record["rows"][0]
+    check(record["harnessCommit"] == lock["harness"]["commit"] == PUBLISH_SMALL_HARNESS
+          and record["dispatCommit"] == lock["harness"]["dispat"]["commit"] == PUBLISH_SMALL_DISPAT,
+          "measurement identity differs from the accepted small run")
+    check(lock["schema"] == "dispat-kde-input-lock/v1"
+          and record["inputsSha256"] == row["inputsSha256"] == lock_digest
+          and row["archiveResolutionSha256"] == lock["archiveResolutionSha256"] == PUBLISH_SMALL_RESOLUTION,
+          "record and lock do not share the audited archive resolution and input identity")
+    promoted = {"schema": "dispat-kde-experiment/v2", "largeRow": "not-measured"}
+    promoted.update((key, value) for key, value in record.items() if key != "schema")
+    return promoted, lock_bytes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host_evidence", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--inputs", default="inputs/public-inputs.json", help="combined lock path relative to host evidence")
-    parser.add_argument("--small-inputs", default="inputs/public-inputs-small.json", help="frozen small lock path")
-    parser.add_argument("--small", required=True, help="small collection path relative to host evidence")
+    parser.add_argument("--inputs", help="combined lock path (default: inputs/public-inputs.json)")
+    parser.add_argument("--small-inputs", help="frozen small lock path (default: inputs/public-inputs-small.json outside promotion)")
+    parser.add_argument("--small", required=True, help="small collection path or, with --publish-small, audited private projection path")
     parser.add_argument("--large", help="large collection path relative to host evidence")
     parser.add_argument("--small-only", action="store_true", help="private handoff, never creates release inputs")
+    parser.add_argument("--publish-small", action="store_true", help="promote only the reviewed private small record")
+    parser.add_argument("--audit", help="reviewed audit receipt path, required with --publish-small")
     args = parser.parse_args()
+    if args.publish_small:
+        if args.small_inputs is None or args.audit is None:
+            parser.error("--publish-small requires explicit --small-inputs and --audit")
+        if args.inputs is not None or args.large is not None or args.small_only:
+            parser.error("--publish-small excludes --inputs, --large and --small-only")
+    elif args.audit is not None:
+        parser.error("--audit requires --publish-small")
     root = args.host_evidence.resolve(strict=True)
-    small, small_bytes = read_lock(root, args.small_inputs)
-    locks = {"small": small_bytes}
-    if not args.small_only:
-        combined, locks["large"] = read_lock(root, args.inputs)
-        validate_small_projection(small, small_bytes, combined)
-    check(args.small_only == (args.large is None), "use --large or --small-only")
-    paths = [args.small] if args.small_only else [args.small, args.large]
-    record = project_campaign(root, paths, locks, args.small_only)
-    lock_bytes = locks["small" if args.small_only else "large"]
+    if args.publish_small:
+        record, lock_bytes = promote_small(root, args)
+    else:
+        small_path = args.small_inputs if args.small_inputs is not None else "inputs/public-inputs-small.json"
+        small, small_bytes = read_lock(root, small_path)
+        locks = {"small": small_bytes}
+        if not args.small_only:
+            combined_path = args.inputs if args.inputs is not None else "inputs/public-inputs.json"
+            combined, locks["large"] = read_lock(root, combined_path)
+            validate_small_projection(small, small_bytes, combined)
+        check(args.small_only == (args.large is None), "use --large or --small-only")
+        paths = [args.small] if args.small_only else [args.small, args.large]
+        record = project_campaign(root, paths, locks, args.small_only)
+        lock_bytes = locks["small" if args.small_only else "large"]
     check(not args.out.exists() and not args.out.is_symlink(), "output directory already exists")
     with tempfile.TemporaryDirectory(prefix=".kde-adapter-", dir=args.out.parent) as temp:
         staged = Path(temp) / "staged"
