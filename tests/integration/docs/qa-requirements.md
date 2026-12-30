@@ -301,6 +301,7 @@ repository exclusion are all in this set.
 | PUB-57 | no | The closing syncLock rerun receives an output file | The closing syncLock rerun can append to its output file and records only the published versions in the release commit. | `TestReleaseClosingSyncLockReceivesOutputFile` | mapped |
 | PUB-58 | yes | A choreography lifecycle failure stops normal release closing | A local task lifecycle failure in any of the six choreography branches is returned as an executor error. The release uses its unsettled closing path, exits nonzero and does not run postAll. | `services/dispat/internal/release/executor_finality_stop_test.go::TestChoreographyFinalityFailureStopsRelease` | mapped |
 | PUB-59 | yes | A conflicting prepared release retry leaves a clean checkout | A remote change that conflicts with a prepared retry returns the merge error and leaves no merge in progress, unmerged index entries or conflict markers. The prepared tags and receipts survive, and a later run reaches the merge attempt again. | `services/dispat/internal/app/release_prepared_conflict_test.go::TestReleasePreparedRetryAbortsAConflictingMerge` | mapped |
+| PUB-60 | yes | A refused fleet receipt needs a new remote write | A definite receipt refusal is attempted once and reports `E335`. The local receipt remains, while the remote receipt and release tag are absent and the consumer does not publish. A new invocation in the same checkout pushes and settles a receipt before the consumer publishes. | `TestFleetReceiptRefusalEndsTheAttemptAndTheNextRunPushes` | mapped |
 
 ## Distribution
 
