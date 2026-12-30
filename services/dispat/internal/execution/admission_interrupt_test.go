@@ -55,7 +55,7 @@ func TestInterruptedSweepAdmissionRejectsNothing(t *testing.T) {
 		admissions, err := admit(t, false)
 
 		requireInterruptedNotRejected(t, err, admissions.log.String())
-		assert.Contains(t, err.Error(), "the outputs core:run reported are not admitted")
+		assert.Contains(t, err.Error(), "the artifacts core:run reported are not admitted")
 		outcome, _ := admissions.coordinator.sweepOutputs.resolveOutcome("core:run")
 		assert.Equal(t, OutputsRejected, outcome,
 			"a set the run's end stopped while it was checked is summarized as rejected, as its settlement records")

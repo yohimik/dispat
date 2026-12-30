@@ -213,7 +213,7 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 // outputs, or the merge of a sweep set that was already admitted.
 const (
 	admissionInterruptedErrorFormat      = "execution: the build artifacts of %s are not admitted, the admission was interrupted: %w: %w"
-	sweepAdmissionInterruptedErrorFormat = "execution: the outputs %s reported are not admitted, the admission was interrupted: %w: %w"
+	sweepAdmissionInterruptedErrorFormat = "execution: the artifacts %s reported are not admitted, the admission was interrupted: %w: %w"
 	sweepMergeInterruptedErrorFormat     = "execution: the artifacts of %s were admitted and not merged, the merge was interrupted: %w: %w"
 )
 
