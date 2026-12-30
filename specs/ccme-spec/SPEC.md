@@ -162,6 +162,7 @@ to be interpreted as described in RFC 2119.
 | **Artifact (execution theory)** | Identified input or output data for a task, including required content, metadata and provenance. An output may become another task's input. The informative two-node continuation policy in [THEORIES.md](./THEORIES.md) gates every consumed artifact version, including admitted external inputs; an artifact is distinct from an ordinary release record. |
 | **Node (execution theory)** | A derived group of identified artifacts that provides a task execution environment when realized on its declared resources. Tasks and artifacts are the two primitive entity kinds in this model; a node is an artifact assembly, with explicit operational identity, usable capacity, compatibility, authority and failure boundaries ([THEORIES.md](./THEORIES.md)). |
 | **Task receipt** | Identity-bound execution evidence; never an ordinary release or rollback-completion record (§28.6). |
+| **Fenced (external attempt)** | An earlier attempt of an external effect is fenced once it is confirmed that the attempt cannot commit at the destination (§28.4): for example, the request is verified never to have been sent, or the destination itself rejects it, as where a create-only immutable key already holds a different object. A missing response, a momentary absence, process death, a changed generation or a revoked unclaimed task is not such confirmation (§§19.4, 28.4, 28.6). Where no such confirmation exists, only settlement or destination deduplication applies. Fences on CCME's own coordination and execution, such as a generation, claim, offer, task ref, queue, capacity, delayed start or output transport (§28), are a separate sense. |
 
 `max(a, b)` over bumps returns the higher of the two in the ordering above.
 
@@ -4810,7 +4811,7 @@ every run-scoped error requires (§16).
 
 An ordinary publish failure caused by an absent or unanswered destination response neither settles nor fences
 an earlier request that may still be in flight, and does not authorize a fresh non-idempotent publication attempt.
-Before retry, settle or fence every prior attempt and verify destination state,
+Before retry, settle or fence (§2) every prior attempt and verify destination state,
 or use destination deduplication of the same stable request identity ([MATH.md §§10–11](./MATH.md#10-forward-recovery-necessity-the-saga-class), §28.6). A timeout, unanswered query or
 momentary absence alone is insufficient.
 

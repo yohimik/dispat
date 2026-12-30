@@ -106,7 +106,7 @@ means the reference was verified but not read.
   bibliography only. In §28.4 the first node's ledger acts as that checking resource for claims and task results, and
   §28.6 binds claims, assignments and results to the orchestrator's ownership generation. An attempt at an external
   destination is fenced by the destination only where that destination performs such a check, for example where a
-  create-only immutable key already holds a different object.
+  create-only immutable key already holds a different object. §2 defines this sense of *fenced*.
 
 *References for this section.*
 

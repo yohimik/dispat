@@ -6264,6 +6264,51 @@ requireTrue["runOnly placement: scalar expansion refuses choreographer publicati
        {"orchestrator", "choreographer"}} &&
     runOnlyAcceptsPlacementQ[{"choreographer", "orchestrator"}]]];
 
+(* Fenced external attempt (SPEC.md §2, §28.4). A stale attempt was sent
+   while the sender's generation was 1, and its successor, sent under
+   generation 2, wrote first. The sender's check would refuse the stale
+   attempt now, but it was already sent, so only the destination can refuse
+   it. Destination modes: "createOnly" refuses a different object at a key
+   that already holds one, "token" refuses a token below the highest it
+   accepted, "none" checks nothing. Safety: no stale write is accepted after
+   a successor's write. A create-only key that is still absent accepts the
+   stale write, so the key alone is no fence. Negative control: a
+   destination that checks nothing accepts the stale write. *)
+fenceDefSenderAdmitsQ[generation_, {token_, write_}] := token >= generation;
+fenceDefStep[mode_, {value_, top_}, {token_, write_}] := Which[
+  mode === "createOnly",
+    If[value === "absent" || value === write, {{write, Max[top, token]}, True}, {{value, top}, False}],
+  mode === "token",
+    If[token >= top, {{write, token}, True}, {{value, top}, False}],
+  True, {{write, Max[top, token]}, True}];
+fenceDefAccepted[mode_, arrivals_] := Module[{state = {"absent", 0}, step, accepted = {}},
+  Do[step = fenceDefStep[mode, state, attempt]; state = First[step];
+    AppendTo[accepted, {First[attempt], Last[step]}], {attempt, arrivals}];
+  accepted];
+fenceDefSafeQ[mode_, arrivals_] := Module[{successorSeen = False, safe = True},
+  Do[If[Last[entry],
+      If[First[entry] === 2, successorSeen = True, If[successorSeen, safe = False]]],
+    {entry, fenceDefAccepted[mode, arrivals]}];
+  safe];
+fenceDefStale = {1, "J1"};
+fenceDefSuccessor = {2, "J2"};
+
+requireTrue["fenced external attempt: a stale attempt sent under generation 1 and arriving after the successor's write is refused by a create-only key holding a different object and by a destination token check",
+  fenceDefSenderAdmitsQ[1, fenceDefStale] && !fenceDefSenderAdmitsQ[2, fenceDefStale] &&
+  fenceDefSenderAdmitsQ[2, fenceDefSuccessor] &&
+  fenceDefAccepted["createOnly", {fenceDefSuccessor, fenceDefStale}] === {{2, True}, {1, False}} &&
+  fenceDefAccepted["token", {fenceDefSuccessor, fenceDefStale}] === {{2, True}, {1, False}} &&
+  fenceDefSafeQ["createOnly", {fenceDefSuccessor, fenceDefStale}] &&
+  fenceDefSafeQ["token", {fenceDefSuccessor, fenceDefStale}]];
+requireTrue["fenced external attempt: a create-only key that is still absent accepts the stale write, so the key alone is no fence, and a stale attempt never sent leaves every destination safe",
+  fenceDefAccepted["createOnly", {fenceDefStale}] === {{1, True}} &&
+  fenceDefAccepted["createOnly", {fenceDefStale, fenceDefSuccessor}] === {{1, True}, {2, False}} &&
+  AllTrue[{"createOnly", "token", "none"}, fenceDefSafeQ[#, {fenceDefSuccessor}] &&
+    fenceDefAccepted[#, {fenceDefSuccessor}] === {{2, True}} &]];
+requireTrue["fenced external attempt, negative control: a destination that checks nothing accepts the stale write after the successor's, whatever the sender's generation",
+  fenceDefAccepted["none", {fenceDefSuccessor, fenceDefStale}] === {{2, True}, {1, True}} &&
+  !fenceDefSafeQ["none", {fenceDefSuccessor, fenceDefStale}]];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
