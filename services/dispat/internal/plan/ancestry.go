@@ -118,7 +118,8 @@ func commitSetOf(n int, ranks func(yield func(int))) *commitSet {
 
 // ancestryIndex answers "is a an ancestor-or-self of marker b" among the
 // commits of the union, by a rank interval on a verified chain or the marker
-// pass of CCME §13.11 on a general DAG.
+// pass of CCME SPEC.md §13.11 on a general DAG. Its correctness argument and
+// cost are in CCME MATH.md §2.3, and the pass restricted to the union in §2.4.
 //
 // Every ancestry question planning asks has that shape, and its b is one of a
 // few commits: a window boundary, a cancel barrier, the commit of a

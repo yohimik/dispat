@@ -31,7 +31,7 @@ const SLIDE_NUMBER_OFFSET = 1;
 const EMPTY_CLASS_NAME = '';
 const EMPTY_ANNOUNCEMENT = '';
 const MISSING_PROVIDER_ERROR = 'HeroCarousel requires HeroCarouselProvider';
-const MODEL_URL = 'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/PROOFS.md#expected-completion-time-objective';
+const MODEL_URL = 'https://github.com/yohimik/dispat/blob/main/specs/ccme-spec/MATH.md#23-expected-completion-time-objective';
 const TIMING_URL = '/next/comparison/#planning-and-release-time';
 const RECOVERY_URL = '/reference/releasing/recovery';
 const TOKEN_COUNT_URL = '/next/internals/experiments#release-review-input-tokens';
@@ -97,7 +97,7 @@ const SLIDES: ReadonlyArray<HeroSlide> = [
   {
     id: 'math',
     section: 'THE DISPAT OBJECTIVE',
-    marker: 'PROOFS.md',
+    marker: 'Math § 23',
     title: 'Minimum expected modeled finish time',
     body: <DispatTheorem />,
     link: MODEL_URL,

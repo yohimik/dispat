@@ -6,11 +6,12 @@ package app
 // A single history's record of each package, pushed after the publish command
 // succeeds and before dependent work (CCME SPEC.md §19.1, §19.4).
 //
-// The release bound holds only for a run that records every completed task in
-// the shared history as it completes (CCME PROOFS.md, clause 5). A single history used to reach
-// its remote once, at the end of the run, so a run stopped after a package
-// published and before that push left the publication recorded in a checkout
-// a CI runner was about to delete. A receipt closes that window:
+// Recovery requires a durable publication record before dependent work that
+// waits on it proceeds or success is reported (CCME MATH.md §8, clause 5).
+// A single history used to reach its remote once, at the end of the run, so a
+// run stopped after a package published and before that push left the
+// publication recorded in a checkout a CI runner was about to delete. A
+// receipt closes that window:
 //
 //   - With no release commit, a receipt is pushed before the local tag is
 //     created; the tag is then pushed and the receipt removed.
