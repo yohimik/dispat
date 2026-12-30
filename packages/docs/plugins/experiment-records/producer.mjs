@@ -19,8 +19,7 @@ const campaignInputs = {
   modes: {files: ['Dockerfile.modes', 'Dockerfile.modes.dockerignore'],
     additional: ['tools/llvmexperiment', 'tools/testreport'], scripts: ['mode-image', 'mode-cells', 'mode-cell', 'mode-experiments'],
     settings: ['EXPERIMENTS_MODES_SCOPE', 'EXPERIMENTS_MODES_CPUS', 'EXPERIMENTS_MODES_REPETITIONS']},
-  builds: {files: ['Dockerfile.llvm', 'Dockerfile.llvm.dockerignore'],
-    additional: ['tools/llvmexperiment'], scripts: ['build-image', 'build-cells', 'build-cell', 'build-experiments'],
+  builds: {additional: ['tools/llvmexperiment'], scripts: ['build-image', 'build-cells', 'build-cell', 'build-experiments'],
     settings: ['EXPERIMENTS_BUILD_WORKLOAD', 'EXPERIMENTS_BUILD_PROFILE', 'EXPERIMENTS_BUILD_TIMEOUT',
       'EXPERIMENTS_BUILD_CPUS', 'EXPERIMENTS_BUILD_JOBS', 'EXPERIMENTS_BUILD_REPETITIONS']},
 };
@@ -32,7 +31,8 @@ const campaignInputs = {
 // measured root. download.mjs and cli.mjs only fetch, verify, install and
 // dispatch, and never shape an archive.
 const projectionModules = ['public-record.mjs', 'producer.mjs', 'records.mjs'];
-const inputSchema = 'dispat-experiment-campaign/2';
+const inputSchema = 'dispat-experiment-campaign/3';
+const buildImages = new Map([['llvm', 'Dockerfile.llvm'], ['linux-kernel', 'Dockerfile.kernel']]);
 const zeroVersion = '0.0.0';
 const planName = 'plan.json';
 const measuredDirectory = 'measurements';
@@ -70,12 +70,18 @@ export async function planInputs(root, facts, environment = process.env) {
   const config = await fs.readFile(path.join(root, harnessPath, 'dispat.yaml'), 'utf8');
   const shared = await Promise.all(commonFiles.map((name) => entries(root, name)));
   const commonScript = script(config, 'build');
+  const workload = environment.EXPERIMENTS_BUILD_WORKLOAD ?? 'llvm';
+  const image = buildImages.get(workload);
+  if (!image) throw new Error('experiment build workload must be llvm or linux-kernel');
   const projection = await projectionDigests();
   return Object.fromEntries(await Promise.all(campaigns.map(async (campaign) => {
-    const {files, additional = [], scripts, settings} = campaignInputs[campaign];
-    const sources = [...files.map((name) => path.join(harnessPath, name)), ...additional];
+    const {files = [], additional = [], scripts, settings} = campaignInputs[campaign];
+    const selectedFiles = campaign === 'builds' ? [image, image + '.dockerignore'] : files;
+    const sources = [...selectedFiles.map((name) => path.join(harnessPath, name)), ...additional];
     const parts = await Promise.all(sources.map((name) => entries(root, name)));
-    const settingsUsed = settings.map((name) => [name, environment[name] ?? '']);
+    const settingsUsed = settings.map((name) => [name,
+      name === 'EXPERIMENTS_BUILD_WORKLOAD' ? workload : environment[name] ?? '',
+    ]);
     const input = JSON.stringify([inputSchema, facts, shared, projection, commonScript, parts,
       scripts.map((name) => script(config, name)), settingsUsed]);
     return [campaign, digest(input)];

@@ -21,7 +21,7 @@ kernelVersion kind label linkPool linkPoolReason linuxKernel llvm llvmVersion ma
 manualCommands max mbPerSec median memoryBytes method min mode model modes moduleCounts modules name
 nested ninjaJobs node nodeId nodes npmPublish nsPerOp observedCriticalChain observedCriticalPath
 observedPeakOverlap observedRelation ok omissions omittedWork operation orderViolations package
-packages parallelism passed path percent phase plan planBuilds planDigest planningSeconds plansComputed
+packages parallelism passed percent phase plan planBuilds planDigest planningSeconds plansComputed
 platform pointer poolIds pools precedenceReason precedenceValid prefix premises preparationEvents procs profile
 proposalsPerAcceptedClaim protocolRevision provenance publish publishGated publishHoldMilliseconds
 race ratio reason reasons recordKinds recovery reference referenceDomain refsCreated registry relation
@@ -43,7 +43,25 @@ const namedMaps = new Set(['toolchain', 'toolVersions', 'packages', 'inputs',
 const mapName = /^[A-Za-z0-9_@.+\/-]+(?::[A-Za-z][A-Za-z0-9_-]*)?$/;
 const privateValue = /(?:\b(?:ghp_|github_pat_|gho_|npm_|xox[bp]-)[A-Za-z0-9_-]+|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bBearer\s+\S+|(?:https?:\/\/)[^\s/]+@|file:\/\/|(?:^|[\s"'(=])(?:\/(?:tmp|private|home|root|Users|var|etc|mnt|opt|workspace|workspaces|artifacts|builds|runner|__w)\/|[A-Za-z]:\\))/i;
 
-function project(value, identity, key = '') {
+// These filenames are outputs of the corresponding profile, as checked by
+// validateLLVM and validateLinuxKernel in tools/testreport.
+const buildOutputs = {
+  llvm: {smoke: ['llvm-cxxfilt', 'llvm-size'], full: ['llc', 'opt', 'llvm-config']},
+  linuxKernel: {smoke: ['vmlinux.stripped', 'boot-image', '.config'],
+    full: ['Module.symvers', 'modules.order', 'modules-manifest.json', 'sample-module.ko.stripped']},
+};
+const backendKeys = new Set(['x86_64', 'arm64']);
+const arrayItem = Symbol('array item');
+
+function expectedOutputs(section, profile) {
+  if (profile === 'smoke') return buildOutputs[section].smoke;
+  if (profile === 'full') return [...buildOutputs[section].smoke, ...buildOutputs[section].full];
+  return [];
+}
+
+function project(value, identity, position = [], outputs = {}) {
+  const last = position.at(-1);
+  const key = position.findLast((part) => part !== arrayItem);
   if (key === 'hostId' && typeof value === 'string') {
     if (!identity.has(value)) identity.set(value, `host-${identity.size + 1}`);
     return identity.get(value);
@@ -51,22 +69,36 @@ function project(value, identity, key = '') {
   if (typeof value === 'string') {
     return privateValue.test(value) ? '[redacted private value]' : value;
   }
-  if (Array.isArray(value)) return value.map((item) => project(item, identity, key));
+  if (Array.isArray(value)) return value.map((item) => project(item, identity, [...position, arrayItem], outputs));
   if (value === null || typeof value !== 'object') return value;
+  const section = position[0];
+  const isArtifact = (section === 'llvm' || section === 'linuxKernel') &&
+    position.length === 3 && position[1] === 'artifacts' && last === arrayItem;
+  const isKernelBackendMap = position.length === 2 && section === 'linuxKernel' &&
+    (key === 'configDigests' || key === 'moduleCounts');
   return Object.fromEntries(Object.entries(value).flatMap(([name, item]) => {
-    if (namedMaps.has(key)) {
+    if (name === 'path') {
+      return isArtifact && outputs[section].includes(item) ? [[name, item]] : [];
+    }
+    if (isKernelBackendMap) {
+      if (!backendKeys.has(name)) return [];
+    } else if (namedMaps.has(key)) {
       if (!mapName.test(name) || privateValue.test(name) || name.includes('..') || name.startsWith('/')) {
         throw new Error('an experiment public record contains an invalid entry name');
       }
     } else if (!publicFields.has(name)) {
       return [];
     }
-    return [[name, project(item, identity, name)]];
+    return [[name, project(item, identity, [...position, name], outputs)]];
   }));
 }
 
 export function publicVerdict(verdict) {
-  const clean = project(verdict, new Map());
+  const outputs = {
+    llvm: expectedOutputs('llvm', verdict?.llvm?.profile),
+    linuxKernel: expectedOutputs('linuxKernel', verdict?.linuxKernel?.profile),
+  };
+  const clean = project(verdict, new Map(), [], outputs);
   if (clean.executionMeasurement?.trial?.evidence) {
     clean.executionMeasurement.trial.evidence = clean.executionMeasurement.trial.evidence.map(
       ({id, sha256}) => ({id, sha256, uri: `urn:sha256:${sha256}`}),
