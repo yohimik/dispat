@@ -3,7 +3,7 @@ import path from 'node:path';
 import {archiveName, campaigns, digest, manifestName, newManifest, packArchive,
   releaseTag, unpackArchive, validateKdeAttachment, validateManifest} from './records.mjs';
 import {fetchRelease, MissingRelease} from './download.mjs';
-import {readKdeRecord} from './kde.mjs';
+import {readKdeCheckout, readKdeRecord} from './kde.mjs';
 import {publicLastObservation, publicVerdict} from './public-record.mjs';
 
 const harnessPath = 'tests/experiments';
@@ -107,7 +107,7 @@ async function readSealed(directory, version) {
   }
 }
 
-export async function readKde(root, required) {
+export async function readKde(root, required, reviewed = false) {
   const directory = path.join(root, harnessPath, 'records', 'kde');
   try {
     await fs.stat(directory);
@@ -116,7 +116,7 @@ export async function readKde(root, required) {
     if (required) throw new Error('the checked-in KDE experiment record is required');
     return undefined;
   }
-  const kde = await readKdeRecord(directory);
+  const kde = await (reviewed ? readKdeCheckout : readKdeRecord)(directory);
   validateKdeAttachment(kde);
   return kde;
 }
@@ -133,10 +133,10 @@ function sameInputs(manifest, hashes) {
   }
 }
 
-export async function prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit, requireKde = false}) {
+export async function prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit, requireKde = false, requireReviewedKde = false}) {
   releaseTag(version);
   const facts = {alpineVersion, imageId, platform, runner};
-  const kde = await readKde(root, requireKde);
+  const kde = await readKde(root, requireKde || requireReviewedKde, requireReviewedKde);
   const hashes = await planInputs(root, facts);
   const assets = path.join(directory, assetsDirectory);
   await fs.mkdir(directory, {recursive: true});

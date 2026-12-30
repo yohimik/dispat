@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {compareRelease, fetchRelease, installRecords, MissingRelease, releaseClient} from './download.mjs';
-import {checkCandidateCampaign, prepare, readKde, ready, seal, stageCampaign} from './producer.mjs';
+import {checkCandidateCampaign, prepare, ready, seal, stageCampaign} from './producer.mjs';
+import {readKdeCheckout} from './kde.mjs';
 
 async function readDocs(client, [version, documentedAlpineVersion, destination, manifest, output]) {
   const bundle = await fetchRelease(client, version);
@@ -22,7 +23,7 @@ async function readDocs(client, [version, documentedAlpineVersion, destination, 
 }
 
 function requiredKde() {
-  return readKde(fileURLToPath(new URL('../../../../', import.meta.url)), true);
+  return readKdeCheckout(fileURLToPath(new URL('../../../../tests/experiments/records/kde/', import.meta.url)));
 }
 
 async function main(mode, args) {
@@ -46,7 +47,7 @@ async function main(mode, args) {
     case 'prepare': {
       const [version, root, directory, previous, alpineVersion, imageId, platform, runner, harnessCommit] = args;
       const decisions = await prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit,
-        requireKde: true});
+        requireReviewedKde: true});
       for (const [campaign, decision] of Object.entries(decisions)) console.log(`${campaign} ${decision}`);
       return;
     }

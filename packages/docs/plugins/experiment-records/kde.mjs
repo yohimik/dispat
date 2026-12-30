@@ -18,6 +18,16 @@ const pins = {
 const utilities = '0d79e12bec49cbafbc9b5695b8704e62d1980f39';
 const metadata = '2adbc7bce252c652917522f951b1de494539d77b';
 const dispatCommit = '72f5a05d5a4174d5e7635d4102552dceeba279aa';
+const legacySchema = 'dispat-kde-experiment/v1';
+const smallPublicationSchema = 'dispat-kde-experiment/v2';
+const legacyFields = 'schema campaign placement startedAt endedAt harnessCommit dispatCommit inputsSha256 rows';
+const smallPublicationFields = ['schema', 'largeRow', ...legacyFields.split(' ').slice(1)];
+const reviewedSmall = {
+  projection: '65f4375ab163b4706a47eaea689b5dac8c5454123ff2bebce99c28e96b6e0b6a',
+  inputs: '12e0fe6f0268299b415fbe266c1e3cae3c50470d25921cf8dba8be6e9db86210',
+  archiveResolution: 'cfb8cfa6e713d2aabc35339170a1a375ab0afb3544d433f04b5a58aa37e838ba',
+  harness: 'fed094e6e41186d99b73244daec2ac1a1633c9e7',
+};
 const arms = ['kde-serial', 'kde-parallel', 'dispat-fleet'];
 const memoryLimit = 16 * 1024 ** 3;
 const fleetRoles = ['first-node', 'worker-a', 'worker-b'];
@@ -79,7 +89,7 @@ function validateImage(image) {
   'VM image identities do not match the reviewed pin');
 }
 
-function validateInputs(inputs, requiredProjects) {
+function validateInputs(inputs, requiredProjects, smallPublication) {
   fields(inputs, 'schema image sources harness archiveResolutionSha256 archives', 'input lock');
   check(inputs.schema === 'dispat-kde-input-lock/v1' && sha(inputs.archiveResolutionSha256), 'invalid input lock version or archive resolution digest');
   const {image, harness, sources, archives} = inputs;
@@ -107,6 +117,7 @@ function validateInputs(inputs, requiredProjects) {
     seen.add(key);
     for (const project of entry.projects) {
       check(typeof project === 'string' && Object.hasOwn(pins, project), 'archive names an unknown project');
+      check(!smallPublication || requiredProjects.includes(project), 'small lock contains an archive for an unmeasured project');
       covered.add(project);
       if (entry.channel === 'master') masterProjects.add(project);
     }
@@ -197,12 +208,12 @@ function validateSample(sample, projects, campaignCPU) {
 }
 
 function validateRow(row, context) {
-  const {id, inputs, sampleIds, campaignCPU} = context;
+  const {id, inputs, sampleIds, campaignCPU, smallPublication} = context;
   fields(row, 'id provider dependants inputsSha256 archiveResolutionSha256 qualification samples', id);
   const projects = rows[id];
   check(row.id === id && row.provider === projects[0] && match(row.dependants, projects.slice(1)), `${id} has wrong projects`);
   check(sha(row.archiveResolutionSha256), `${id} has an invalid archive resolution digest`);
-  const rowInputs = id === 'large' ? inputs : {
+  const rowInputs = id === 'large' || smallPublication ? inputs : {
     ...inputs,
     archiveResolutionSha256: row.archiveResolutionSha256,
     archives: inputs.archives.map(archive => ({
@@ -234,24 +245,43 @@ function utc(value) {
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === (value.includes('.') ? value : value.replace(/Z$/, '.000Z'));
 }
 
-function validateCampaign(record, inputs, rowIDs) {
-  fields(record, 'schema campaign placement startedAt endedAt harnessCommit dispatCommit inputsSha256 rows', 'campaign');
-  check(record.schema === 'dispat-kde-experiment/v1' && record.campaign === 'kde-stable-linux' &&
+function validateCampaign(record, inputs, rowIDs, smallPublication = false) {
+  fields(record, smallPublication ? smallPublicationFields.join(' ') : legacyFields, 'campaign');
+  if (smallPublication) {
+    check(match(Object.keys(record), smallPublicationFields), 'small campaign fields are not in canonical order');
+    check(record.largeRow === 'not-measured', 'small campaign must state that the large row was not measured');
+  }
+  check(record.schema === (smallPublication ? smallPublicationSchema : legacySchema) && record.campaign === 'kde-stable-linux' &&
     record.placement === 'one host, separate pinned cores per worker' && utc(record.startedAt) && utc(record.endedAt) &&
     Date.parse(record.startedAt) < Date.parse(record.endedAt) && record.dispatCommit === dispatCommit, 'invalid campaign metadata');
-  validateInputs(inputs, rowIDs.flatMap(id => rows[id]));
+  validateInputs(inputs, rowIDs.flatMap(id => rows[id]), smallPublication);
   check(record.harnessCommit === inputs.harness.commit && record.inputsSha256 === hash(canonicalKdeJSON(inputs)),
     'campaign does not match the verified input lock');
   check(Array.isArray(record.rows) && record.rows.length === rowIDs.length, 'campaign has the wrong row count');
   const sampleIds = new Set();
   const campaignCPU = new Map();
   for (const [index, id] of rowIDs.entries()) {
-    validateRow(record.rows[index], {id, inputs, sampleIds, campaignCPU});
+    validateRow(record.rows[index], {id, inputs, sampleIds, campaignCPU, smallPublication});
   }
 }
 
 export function validateKdeRecord(record, inputs) {
-  validateCampaign(record, inputs, ['small', 'large']);
+  if (record?.schema !== smallPublicationSchema) {
+    validateCampaign(record, inputs, ['small', 'large']);
+    return;
+  }
+  validateCampaign(record, inputs, ['small'], true);
+  const [small] = record.rows;
+  check(record.inputsSha256 === reviewedSmall.inputs && small.inputsSha256 === reviewedSmall.inputs &&
+    hash(canonicalKdeJSON(inputs)) === reviewedSmall.inputs, 'small input lock does not match the reviewed pin');
+  check(inputs.archiveResolutionSha256 === reviewedSmall.archiveResolution &&
+    small.archiveResolutionSha256 === reviewedSmall.archiveResolution,
+  'small archive resolution does not match the reviewed pin');
+  check(record.harnessCommit === reviewedSmall.harness, 'small campaign does not match the reviewed harness');
+  const legacyRecord = {schema: legacySchema};
+  for (const key of smallPublicationFields.slice(2)) legacyRecord[key] = record[key];
+  const privateRecord = {releaseReady: false, record: legacyRecord};
+  check(hash(canonicalKdeJSON(privateRecord)) === reviewedSmall.projection, 'small campaign does not match the reviewed projection');
 }
 
 export function validateKdeSmallRecord(record, inputs) {
@@ -280,4 +310,10 @@ export async function readKdeRecord(directory) {
   check(recordBytes.equals(canonicalKdeJSON(record)) && inputsBytes.equals(canonicalKdeJSON(inputs)), 'JSON bytes are not canonical');
   validateKdeRecord(record, inputs);
   return {sha256, record, inputs};
+}
+
+export async function readKdeCheckout(directory) {
+  const attachment = await readKdeRecord(directory);
+  check(attachment.record.schema === smallPublicationSchema, 'checkout requires the reviewed small-only publication');
+  return attachment;
 }
