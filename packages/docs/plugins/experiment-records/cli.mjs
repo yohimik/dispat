@@ -29,6 +29,7 @@ async function main(mode, args) {
     const cellList = await fs.readFile(cellListFile, 'utf8');
     const record = await checkCandidateCampaign({campaign, source, cellList,
       repetitions: repetitions === undefined ? undefined : Number(repetitions)});
+    for (const {name, reason} of record.failures ?? []) console.log(`Failed candidate ${campaign} cell ${name}: ${reason}.`);
     console.log(`Projected ${record.cells.length} candidate ${campaign} cells (SHA-256 ${record.sha256}).`);
     return;
   }

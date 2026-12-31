@@ -36,6 +36,9 @@ const zeroVersion = '0.0.0';
 const planName = 'plan.json';
 const measuredDirectory = 'measurements';
 const assetsDirectory = 'assets';
+const candidateModeCell = /^modes-(wide|chain|release|skew|long|ladder|chains)-(nx|lerna|turbo)-[a-f0-9]{32}$/;
+const candidateBuildCell = /^(llvm|linux-kernel)-(full|smoke)-(manual-split|distributed)-(nx|lerna|turbo)-[a-f0-9]{32}-r([1-9][0-9]*)$/;
+const missingComparisonVerdictReason = 'comparison attempt produced no verdict.json';
 
 function script(config, name) {
   const lines = config.split('\n');
@@ -189,35 +192,96 @@ function campaignRecordError(error, campaign, cell, field) {
   return new Error(`${campaign}/${cell} ${field}: ${detail}`);
 }
 
-async function projectCampaign({campaign, source, expectedCells}) {
+function missingComparisonIdentity(campaign, name) {
+  if (campaign === 'modes') {
+    const match = candidateModeCell.exec(name);
+    if (!match) return null;
+    const [, scenario, tool] = match;
+    return {identity: `${scenario}:${tool}`, experiment: 'modes', scenario, tool};
+  }
+  if (campaign !== 'builds') return null;
+  const match = candidateBuildCell.exec(name);
+  if (!match) return null;
+  const [, experiment, profile, mode, tool, repetition] = match;
+  if (tool === 'turbo' && mode !== 'manual-split') return null;
+  return {identity: `${tool}:${mode}:${repetition}`, experiment, scenario: `${profile}-${mode}`, tool};
+}
+
+async function statIfPresent(file) {
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
+async function missingCandidateVerdict({campaign, directory, name, expected}) {
+  const attempt = missingComparisonIdentity(campaign, name);
+  if (!attempt || !expected.has(attempt.identity)) return null;
+  // An ENOENT from readFile can also mean the target of an existing symlink is absent.
+  if (await statIfPresent(path.join(directory, 'verdict.json'))) return null;
+  if (!(await statIfPresent(path.join(directory, 'transcript.txt')))?.isFile()) return null;
+  const {identity, ...description} = attempt;
+  return {
+    identity,
+    verdict: {...description, passed: false, checks: [{check: missingComparisonVerdictReason, ok: false}]},
+  };
+}
+
+async function projectCampaign({campaign, source, expectedCells, isCandidate = false}) {
   const cells = (await fs.readdir(source, {withFileTypes: true})).filter((entry) => entry.isDirectory() &&
     entry.name !== 'execution-measurements').map((entry) => entry.name).sort();
   const expected = [...expectedCells].sort();
+  const expectedIdentities = new Set(expected);
   if (!expected.length) throw new Error(`${campaign}: campaign cell list is empty`);
-  if (new Set(expected).size !== expected.length) throw new Error(`${campaign}: duplicate expected cell identity`);
+  if (expectedIdentities.size !== expected.length) throw new Error(`${campaign}: duplicate expected cell identity`);
   const measured = [];
   const records = [];
+  const failures = [];
   for (const name of cells) {
+    const directory = path.join(source, name);
     let original;
     let verdict;
+    let failedAttempt;
     try {
-      original = await readJSON(path.join(source, name, 'verdict.json'));
-      verdict = publicVerdict(original);
+      original = await readJSON(path.join(directory, 'verdict.json'));
+    } catch (error) {
+      if (isCandidate && error.code === 'ENOENT') {
+        try {
+          failedAttempt = await missingCandidateVerdict({campaign, directory, name, expected: expectedIdentities});
+        } catch (evidenceError) {
+          throw campaignRecordError(evidenceError, campaign, name, 'failure evidence');
+        }
+      }
+      if (!failedAttempt) throw campaignRecordError(error, campaign, name, 'verdict');
+    }
+    try {
+      verdict = failedAttempt?.verdict ?? publicVerdict(original);
     } catch (error) {
       throw campaignRecordError(error, campaign, name, 'verdict');
     }
-    if (campaign === 'release') measured.push(name);
-    if (campaign === 'modes') measured.push(`${original.modes?.cell?.name}:${original.tool}`);
-    if (campaign === 'builds') {
+    if (failedAttempt) {
+      measured.push(failedAttempt.identity);
+      failures.push({name, passed: false, reason: missingComparisonVerdictReason});
+    } else if (campaign === 'release') {
+      measured.push(name);
+    } else if (campaign === 'modes') {
+      measured.push(`${original.modes?.cell?.name}:${original.tool}`);
+    } else if (campaign === 'builds') {
       const build = original.llvm ?? original.linuxKernel;
       measured.push(`${original.tool}:${build?.mode}:${build?.repetition ?? 1}`);
     }
     if (verdict?.tool === 'dispat' && verdict.passed !== true) throw new Error(`failed dispat cell ${name}`);
     let observation = null;
     try {
-      observation = publicLastObservation(await fs.readFile(path.join(source, name, 'observations.jsonl'), 'utf8'));
+      observation = publicLastObservation(await fs.readFile(path.join(directory, 'observations.jsonl'), 'utf8'));
     } catch (error) {
       if (error.code !== 'ENOENT') throw campaignRecordError(error, campaign, name, 'observation');
+    }
+    if (failedAttempt && observation !== null) {
+      // The harness writes observations only after it has written a verdict.
+      throw new Error(`${campaign}/${name} verdict: observation exists without its verdict`);
     }
     records.push({name, verdict, observation});
   }
@@ -228,13 +292,13 @@ async function projectCampaign({campaign, source, expectedCells}) {
   const data = packArchive(campaign, records);
   const record = {archive: archiveName(campaign), bytes: data.length, sha256: digest(data), cells};
   unpackArchive(campaign, record, data);
-  return {data, record};
+  return {data, record, failures};
 }
 
 export async function checkCandidateCampaign({campaign, source, cellList, repetitions = 1}) {
   const expectedCells = candidateCellIdentities(campaign, cellList, repetitions);
-  const {record} = await projectCampaign({campaign, source, expectedCells});
-  return record;
+  const {record, failures} = await projectCampaign({campaign, source, expectedCells, isCandidate: true});
+  return failures.length ? {...record, failures} : record;
 }
 
 export async function stageCampaign({directory, version, campaign, source, image, startedAt, endedAt, expectedCells}) {
