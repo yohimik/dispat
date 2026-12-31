@@ -379,9 +379,6 @@ func (d *discovery) scanSpace(sn string) error {
 			d.pkgs = append(d.pkgs, pkg)
 		}
 	}
-	if len(foundIn) == 0 && s.missingMember != nil {
-		return fmt.Errorf("config: space %q: %w", sn, s.missingMember)
-	}
 	// The key checks run only once every folder is scanned, so an entry
 	// matching a folder of a later path is not called missing by an earlier.
 	if err := (keyCheck{

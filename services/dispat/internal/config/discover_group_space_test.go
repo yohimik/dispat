@@ -66,11 +66,19 @@ func TestGroupedSpaceResolvesMembersInEachPackage(t *testing.T) {
 		require.NoError(t, CheckStageGraphs(pkgs))
 		require.Equal(t, []string{"version", "lint", "local"}, coreOf(t, pkgs).StageGraph.Predecessors("summary"))
 	})
-	t.Run("empty space cannot resolve the member", func(t *testing.T) {
-		root := writeRawFile(t, document, "pkgs")
-		_, err := discoverPackages(t, root)
-		require.ErrorContains(t, err, `space "libs":`)
-		require.ErrorContains(t, err, `checks.group: "local" is not an ordinary stage`)
+	t.Run("empty space loads like a plain flow", func(t *testing.T) {
+		const plain = `{
+			"scripts":{"ok":"echo ok"},
+			"spaces":{"libs":{"path":"pkgs","flow":{
+				"build":"ok", "summary":{"after":"local"}
+			}}}
+		}`
+		for name, raw := range map[string]string{"group": document, "plain": plain} {
+			root := writeRawFile(t, raw, "pkgs")
+			pkgs, err := discoverPackages(t, root)
+			require.NoError(t, err, name)
+			require.Empty(t, pkgs, name)
+		}
 	})
 	t.Run("package with no override must resolve the member", func(t *testing.T) {
 		root := writeRawFile(t, document, "pkgs/core")
