@@ -133,4 +133,24 @@ func TestJurorClaimBackoffLeavesNewRoundsAndFinalIntervalAvailable(t *testing.T)
 		require.Len(t, runtime.polls, 3)
 		require.Equal(t, []uint64{23}, runtime.attempts)
 	})
+
+	t.Run("a late tick inside the backoff still polls before claim close", func(t *testing.T) {
+		juror, runtime, now := newClaimBackoffFixture()
+		interval := paced(juror.market.MiningTiming().DutyInterval)
+		runtime.tickets = nil
+		claimEnd := time.Unix(int64(runtime.claimEnd), 0)
+		*now = claimEnd.Add(-4 * interval)
+		checkJurorClaimTick(t, juror)
+		*now = now.Add(interval)
+		checkJurorClaimTick(t, juror)
+		require.Len(t, runtime.polls, 2)
+
+		// The sweep's work pushed this tick past the plain interval, and the
+		// next one lands after claim close: this is the last useful tick.
+		runtime.tickets = []uint64{29}
+		*now = claimEnd.Add(-interval - time.Second)
+		checkJurorClaimTick(t, juror)
+		require.Len(t, runtime.polls, 3)
+		require.Equal(t, []uint64{29}, runtime.attempts)
+	})
 }

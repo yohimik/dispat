@@ -37,6 +37,9 @@ const (
 	invalidReexecutionWork = "bonded offer has no valid project, source, directory or platform"
 	// Back off by one extra duty interval after repeated unresolved claim polls.
 	jurorClaimRetryIntervals = 2
+	// Duty ticks are an interval plus the sweep's work apart, so a window of two
+	// intervals before claim close always holds a tick that polls.
+	jurorFinalClaimPollIntervals = 2
 )
 
 var errMissingInputs = errors.New(missingInputsError)
@@ -604,7 +607,7 @@ func (d *duty) judge(ctx context.Context, id string, head uint64, vote marketapi
 		retry := d.claimRetries[id]
 		sameWindow := retry.round == current.Round && retry.claimEnd == r.ClaimEnd
 		interval := paced(d.market.MiningTiming().DutyInterval)
-		lastPoll := time.Unix(int64(r.ClaimEnd), 0).Add(-interval)
+		lastPoll := time.Unix(int64(r.ClaimEnd), 0).Add(-jurorFinalClaimPollIntervals * interval)
 		if !sameWindow || !checkedAt.Before(retry.after) || !checkedAt.Before(lastPoll) {
 			lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
 			seats := jurySize
