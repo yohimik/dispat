@@ -1644,12 +1644,16 @@ func (c *File) Script(ref string) (Script, bool) {
 
 // FindRunOutputs resolves the roots a sweep of one script declares, with the
 // script name matched case-insensitively for the same reason as Script. It is
-// nil-safe, so a configuration nobody loaded declares nothing.
+// nil-safe and returns no roots for conflicting run artifact declarations.
 func (c *File) FindRunOutputs(script string) ([]string, bool) {
-	if c == nil {
+	if c == nil || c.hasConflictingRunArtifacts() {
 		return nil, false
 	}
-	_, roots, ok := FoldLookup(c.RunOutputs, script)
+	declared := c.RunArtifacts
+	if declared == nil {
+		declared = c.RunOutputs
+	}
+	_, roots, ok := FoldLookup(declared, script)
 	return roots, ok
 }
 

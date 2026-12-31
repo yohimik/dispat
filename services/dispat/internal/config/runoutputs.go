@@ -39,13 +39,35 @@ func runOutputMap(dst *map[string][]string) setter {
 	})
 }
 
+func resolveRunRoots(c *File) (map[string][]string, error) {
+	if c.RunArtifacts == nil {
+		return c.RunOutputs, nil
+	}
+	if c.RunOutputs != nil && !equalRunArtifacts(c.RunArtifacts, c.RunOutputs) {
+		return nil, WithDiagnostic(DiagnosticExecution, fmt.Errorf("runArtifacts and runOutputs must have equal values"))
+	}
+	return c.RunArtifacts, nil
+}
+
+func checkDeclaredRunRoots(c *File, pkgs []*model.Package, root string) error {
+	roots, err := resolveRunRoots(c)
+	if err != nil {
+		return err
+	}
+	return checkRunOutputRoots(roots, pkgs, root)
+}
+
 // validateRunOutputs checks the shape of every declared root: a path every
 // machine a sweep reaches can write, relative to a repository root, and one
 // list holding no root twice or one inside another.
 func validateRunOutputs(c *File) error {
-	for _, script := range sortedKeys(c.RunOutputs) {
+	roots, err := resolveRunRoots(c)
+	if err != nil {
+		return err
+	}
+	for _, script := range sortedKeys(roots) {
 		label := fmt.Sprintf("runArtifacts[%q]", script)
-		if err := validateRunOutputRoots(label, c.RunOutputs[script]); err != nil {
+		if err := validateRunOutputRoots(label, roots[script]); err != nil {
 			return WithDiagnostic(DiagnosticExecution, err)
 		}
 	}

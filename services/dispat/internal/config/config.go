@@ -1134,7 +1134,7 @@ func validateRootKeys(c *File) error {
 	if err := validateAliasTags("aliasTags", c.AliasTags); err != nil {
 		return err
 	}
-	if err := validateBuildKeys("", c.BuildOutputs, c.BuildPlatforms); err != nil {
+	if err := validateBuildKeys("", buildArtifactNames{c.BuildArtifacts, c.BuildOutputs}, c.BuildPlatforms); err != nil {
 		return err
 	}
 	if err := gitx.TagFormat(c.TagFormat).Validate(); err != nil {
@@ -1624,7 +1624,7 @@ func validateSpaceAs(label string, s SpaceConfig) (SpaceConfig, error) {
 	if err := validateWebhookList(label+": webhooks", s.Webhooks); err != nil {
 		return s, err
 	}
-	if err := validateBuildKeys(label, s.BuildOutputs, s.BuildPlatforms); err != nil {
+	if err := validateBuildKeys(label, buildArtifactNames{s.BuildArtifacts, s.BuildOutputs}, s.BuildPlatforms); err != nil {
 		return s, err
 	}
 	if err := validateSrc(label, s.Src); err != nil {
@@ -2153,7 +2153,7 @@ func discoverPackagesWithin(c *File, root, sourceRoot string) ([]*model.Package,
 	// The sweep roots are asked here rather than with the other whole-set
 	// checks, because in a composed workspace they are the entry's alone and
 	// are asked once every repository's packages are known.
-	if err := checkRunOutputRoots(c.RunOutputs, pkgs, root); err != nil {
+	if err := checkDeclaredRunRoots(c, pkgs, root); err != nil {
 		return nil, nil, nil, err
 	}
 	return pkgs, declared, excluded, nil
@@ -2518,7 +2518,7 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 		OnSkipScript:            scope.commands(sc.Flow.OnSkip),
 		TagFormat:               sc.TagFormat,
 		AliasTags:               resolvedAliases,
-		BuildOutputs:            sc.BuildOutputs,
+		BuildOutputs:            buildArtifactNames{sc.BuildArtifacts, sc.BuildOutputs}.paths(),
 		BuildPlatforms:          sc.BuildPlatforms,
 		RunOnly:                 sc.RunOnly,
 		Runtime:                 sc.Runtime, Runtimes: sc.Runtimes, Mining: sc.Mining,

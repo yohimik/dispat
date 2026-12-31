@@ -392,7 +392,7 @@ func validatePackageLayer(label string, po PackageConfig) error {
 	if err := validateWebhookList(label+": webhooks", po.Webhooks); err != nil {
 		return err
 	}
-	if err := validateBuildKeys(label, po.BuildOutputs, po.BuildPlatforms); err != nil {
+	if err := validateBuildKeys(label, buildArtifactNames{po.BuildArtifacts, po.BuildOutputs}, po.BuildPlatforms); err != nil {
 		return err
 	}
 	return validateSrc(label, po.Src)
@@ -532,9 +532,8 @@ func mergePackageOverride(sc SpaceConfig, po PackageConfig) SpaceConfig {
 	// reason twice over: a package inside a space that declares `dist` may
 	// produce nothing at all, and a package built only on one platform must
 	// be able to narrow a list its space stated rather than add to it.
-	if po.BuildOutputs != nil {
-		sc.BuildOutputs = po.BuildOutputs
-		sc.BuildArtifacts = po.BuildOutputs
+	if paths := (buildArtifactNames{po.BuildArtifacts, po.BuildOutputs}).paths(); paths != nil {
+		sc.BuildOutputs, sc.BuildArtifacts = paths, paths
 	}
 	if po.BuildPlatforms != nil {
 		sc.BuildPlatforms = po.BuildPlatforms
@@ -642,6 +641,7 @@ func mergePublish(base, over *PublishConfig) *PublishConfig {
 // package itself say so" that the layered maps cannot. Anything added to the
 // root file belongs in one pile or the other, never both.
 func rootDefaults(c *File) SpaceConfig {
+	paths := buildArtifactNames{c.BuildArtifacts, c.BuildOutputs}.paths()
 	return SpaceConfig{
 		IsBuildWaitingPublish: c.IsBuildWaitingPublish,
 		RevertOnFail:          c.RevertOnFail,
@@ -650,8 +650,8 @@ func rootDefaults(c *File) SpaceConfig {
 		TagFormat:             c.TagFormat,
 		AliasTags:             c.AliasTags,
 		Webhooks:              c.Webhooks,
-		BuildOutputs:          c.BuildOutputs,
-		BuildArtifacts:        c.BuildOutputs,
+		BuildOutputs:          paths,
+		BuildArtifacts:        paths,
 		BuildPlatforms:        c.BuildPlatforms,
 		RunOnly:               c.RunOnly,
 		Runtime:               c.Runtime, Runtimes: c.Runtimes, Mining: c.Mining,
@@ -671,6 +671,7 @@ func rootDefaults(c *File) SpaceConfig {
 // `path` is the space's identity rather than an overridable value, and
 // `packages` and `dependencies` are layers of their own.
 func spaceAsOverride(sc SpaceConfig) PackageConfig {
+	paths := buildArtifactNames{sc.BuildArtifacts, sc.BuildOutputs}.paths()
 	return PackageConfig{
 		IsBuildWaitingPublish: sc.IsBuildWaitingPublish,
 		RevertOnFail:          sc.RevertOnFail,
@@ -679,8 +680,8 @@ func spaceAsOverride(sc SpaceConfig) PackageConfig {
 		TagFormat:             sc.TagFormat,
 		AliasTags:             sc.AliasTags,
 		Webhooks:              sc.Webhooks,
-		BuildOutputs:          sc.BuildOutputs,
-		BuildArtifacts:        sc.BuildOutputs,
+		BuildOutputs:          paths,
+		BuildArtifacts:        paths,
 		BuildPlatforms:        sc.BuildPlatforms,
 		RunOnly:               sc.RunOnly,
 		Runtime:               sc.Runtime, Runtimes: sc.Runtimes, Mining: sc.Mining,
@@ -722,6 +723,7 @@ func spaceBase(c *File, sc SpaceConfig) SpaceConfig {
 // layer too. Its `packages` map is not part of the merge: it is a layer of
 // its own, applied per package.
 func spaceOverride(f SpaceFile) PackageConfig {
+	paths := buildArtifactNames{f.BuildArtifacts, f.BuildOutputs}.paths()
 	return PackageConfig{
 		IsBuildWaitingPublish: f.IsBuildWaitingPublish,
 		RevertOnFail:          f.RevertOnFail,
@@ -730,8 +732,8 @@ func spaceOverride(f SpaceFile) PackageConfig {
 		TagFormat:             f.TagFormat,
 		AliasTags:             f.AliasTags,
 		Webhooks:              f.Webhooks,
-		BuildOutputs:          f.BuildOutputs,
-		BuildArtifacts:        f.BuildOutputs,
+		BuildOutputs:          paths,
+		BuildArtifacts:        paths,
 		BuildPlatforms:        f.BuildPlatforms,
 		RunOnly:               f.RunOnly,
 		Runtime:               f.Runtime, Runtimes: f.Runtimes, Mining: f.Mining,

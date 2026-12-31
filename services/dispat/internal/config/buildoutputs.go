@@ -51,11 +51,35 @@ func buildKeyLabel(level, key string) string {
 	return level + ": " + key
 }
 
+// A typed configuration can reach discovery without going through the CLI
+// decoder. Check each pair before a nearer layer can hide a disagreement.
+type buildArtifactNames struct {
+	artifacts, outputs []string
+}
+
+func (n buildArtifactNames) validate(level string) error {
+	if n.artifacts != nil && n.outputs != nil && !slices.Equal(n.artifacts, n.outputs) {
+		return WithDiagnostic(DiagnosticExecution, fmt.Errorf("%s and buildOutputs must have equal values",
+			buildKeyLabel(level, "buildArtifacts")))
+	}
+	return nil
+}
+
+func (n buildArtifactNames) paths() []string {
+	if n.artifacts != nil {
+		return n.artifacts
+	}
+	return n.outputs
+}
+
 // validateBuildKeys checks one level's two build keys. Every level calls this
 // rather than the two halves, so no level can come to be held to one of the
 // rules and not the other.
-func validateBuildKeys(level string, outputs, platforms []string) error {
-	if err := validateBuildOutputs(buildKeyLabel(level, "buildArtifacts"), outputs); err != nil {
+func validateBuildKeys(level string, names buildArtifactNames, platforms []string) error {
+	if err := names.validate(level); err != nil {
+		return err
+	}
+	if err := validateBuildOutputs(buildKeyLabel(level, "buildArtifacts"), names.paths()); err != nil {
 		return WithDiagnostic(DiagnosticExecution, err)
 	}
 	if err := validateBuildPlatforms(buildKeyLabel(level, "buildPlatforms"), platforms); err != nil {

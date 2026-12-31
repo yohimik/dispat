@@ -134,6 +134,9 @@ func newDiscoveryWithin(c *File, root string, folderInputs folderInputPolicy, so
 	if folderInputs == nil {
 		folderInputs = allowAllFolderInputs
 	}
+	if err := (buildArtifactNames{c.BuildArtifacts, c.BuildOutputs}).validate(""); err != nil {
+		return nil, err
+	}
 	rootIgnore, err := ignoreLayer(root, c.Ignore)
 	if err != nil {
 		return nil, fmt.Errorf("config: %s: %w", DispatignoreName, err)
@@ -161,7 +164,11 @@ func newDiscoveryWithin(c *File, root string, folderInputs folderInputPolicy, so
 // is the first phase of resolveSpace, and the whole of what
 // ResolvedSpaceConfigs needs.
 func (d *discovery) resolveSpaceConfig(sn string) (SpaceConfig, []string, []SpaceFile, []string, error) {
-	sc := spaceBase(d.c, d.c.Spaces[sn])
+	entry := d.c.Spaces[sn]
+	if err := (buildArtifactNames{entry.BuildArtifacts, entry.BuildOutputs}).validate(sn); err != nil {
+		return SpaceConfig{}, nil, nil, nil, err
+	}
+	sc := spaceBase(d.c, entry)
 	dirs := make([]string, len(sc.Path))
 	for i, p := range sc.Path {
 		dirs[i] = filepath.Join(d.root, filepath.FromSlash(p))
