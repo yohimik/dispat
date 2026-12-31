@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+args = sys.argv[1:]
+command = [os.environ["K2_REAL_CMAKE"], *args]
+if len(args) != 4 or args[0] != "--build" or args[2:] != ["-j", "8"]:
+    os.execv(command[0], command)
+started = time.monotonic_ns()
+result = subprocess.run(command)
+ended = time.monotonic_ns()
+with Path("/job/compile.json").open("x") as stream:
+    json.dump(dict(compileStartedNs=started, compileEndedNs=ended), stream)
+sys.exit(result.returncode)

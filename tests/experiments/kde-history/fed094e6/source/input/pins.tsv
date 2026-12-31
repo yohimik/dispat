@@ -1,0 +1,8 @@
+ktexteditor	frameworks/ktexteditor	refs/tags/v6.32.0	b729072096847ede21a6f62e4ad0159aa00dbd57	master
+kate	utilities/kate	refs/tags/v26.08.3	6d59387789f1a3d57cb9b93e23138606381be36e	release/26.08
+kdevelop	kdevelop/kdevelop	refs/tags/v26.08.3	6bc5d0dd843cf8e9108bbecc5c85a8dfd88a9b5e	release/26.08
+libkdegames	games/libkdegames	refs/tags/v26.08.3	06d0001946685647ba47e85b620955ea4ea6f53c	release/26.08
+kmines	games/kmines	refs/tags/v26.08.3	d9a03b0edfb8f0a1ec0dec0690217593d65ca8ed	release/26.08
+kfourinline	games/kfourinline	refs/tags/v26.08.3	49b55624c61a35dca2feaf1d30659520c783e593	release/26.08
+ci-utilities	sysadmin/ci-utilities	0d79e12bec49cbafbc9b5695b8704e62d1980f39	0d79e12bec49cbafbc9b5695b8704e62d1980f39	-
+repo-metadata	sysadmin/repo-metadata	2adbc7bce252c652917522f951b1de494539d77b	2adbc7bce252c652917522f951b1de494539d77b	-

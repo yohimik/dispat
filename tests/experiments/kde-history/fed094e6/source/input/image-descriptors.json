@@ -1,0 +1,30 @@
+{
+  "reference": "invent-registry.kde.org/sysadmin/ci-images/suse-qt612",
+  "platform": "linux/amd64",
+  "manifest": {
+    "sha256": "f6e8d50bcebbf8bc0a60ad7e7518aa0010beb873213ef1bf5d4e0c88556ed336",
+    "bytes": 1163
+  },
+  "config": {
+    "sha256": "4185d24a9626aea2144642b42a0d3282adb649bfe3895012d2f440772ccc870e",
+    "bytes": 4102
+  },
+  "layers": [
+    {
+      "sha256": "1a4811a8e7b8e252fcb7342777c15847cd172d593d731d090227e93b339705cc",
+      "bytes": 44166285
+    },
+    {
+      "sha256": "a7f9fd057035d4301c434d987ad8fdeeb1c9220e3a7d21fc68c3f978fe264679",
+      "bytes": 1594
+    },
+    {
+      "sha256": "a0f0c210d642a77bdf0d402f410700c1da1047c65729a2c04d2041548a4406af",
+      "bytes": 6752
+    },
+    {
+      "sha256": "79ccf791551f08d5efe22398e5252b6e3ebc3c8bebfa016cec71d9d3303d7260",
+      "bytes": 4858240475
+    }
+  ]
+}
