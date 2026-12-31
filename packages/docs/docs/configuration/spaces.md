@@ -165,8 +165,8 @@ flow:
   render: { script: docs, before: publish, label: "Build the docs" }   # may run beside the build
 ```
 
-- `before: <stage>` runs the stage before the named one and `after: <stage>` after it. Each names a stage of the
-  package, or a list of them. A stage that states one **places itself**: it gives up its default place and sits where
+- `before` and `after` each take a stage name, a [group name](#named-stage-groups) or a list of either.
+  A stage with at least one remaining target **places itself**. It gives up its default place and sits where
   its constraints and the two edges the engine needs put it.
 - `parallel: <stage>` states that the two are unordered, so a run with room starts them at once. It adds no edge and
   moves nothing: a stage stating only `parallel` keeps its default place. It is refused where the other edges relate
@@ -197,14 +197,17 @@ What a stage exports through `DISPAT_ARTIFACT` reaches exactly the stages that r
 that may run at once never see each other's exports, and the record sees every export of the stages before it, merged
 in the stage order (rank, then name).
 
-A configuration no order realises is refused once the configuration is read, before `release`, `status` or `run` does
-anything, under the `execution-configuration` identifier with a code per condition: `E230` when a constraint names a
-word that is no stage, a stage of your own the package does not define, or the stage that carries it; `E231` when the
-constraints, the default edges and the engine's edges form a cycle, which `before` and `after` naming one stage, two
-stages each placed before the other and a preparing stage moved behind the build all are; `E232` when a `parallel`
-pair is related by the edges, the publication and record edges included. Every package of the workspace is read first,
-planned or not, and the diagnostics come by package name, then by condition, then in the stage order, each naming the
-package, the stage and the names involved. See
+Before `release`, `status` or `run` does anything, dispat checks the expanded order for every package,
+including those outside the plan. It reports refusals under `execution-configuration`.
+
+- `E230` means a constraint names an unknown stage, the stage that carries it or a group in `parallel`.
+- `E231` means the order forms a cycle. Check the default and required edges too. For example, putting a
+  preparing stage after the build contradicts the required edge from that stage to the build.
+- `E232` means the graph orders a pair that a group or `parallel` requires to be unordered. This includes
+  paths through publication or the record.
+
+Diagnostics appear by package name, then by condition, then in stage order. Each names the package,
+the stage and the names involved. See
 [a stage order the engine cannot run](../reference/plan-errors.md#a-stage-order-the-engine-cannot-run).
 
 The resolved release plan has a second cycle check before any task starts. It includes the provider outcome waits
@@ -219,11 +222,38 @@ A flow entry still merges entry by entry along the ladder, and an entry is one v
 that writes a stage key, as a list or as an object, replaces the whole inherited entry, scripts, label and constraints
 alike, and keeps the entries it does not write. To move an inherited stage, restate its scripts beside the constraint.
 
+#### Named stage groups
+
+Use a group to give several stages the same place in the flow. You can also name the group in `before` or
+`after` on a stage or another group.
+
+```yaml
+flow:
+  build: build
+  lint: lint
+  test: test
+  checks: { group: [lint, test], after: build }
+  coverage: coverage
+  summary: summary
+  reports: { group: [coverage, summary], after: checks }
+  review: { script: review, before: reports }
+```
+
+Here `after: checks` makes **each** report wait for **both** checks, whichever finishes first.
+Likewise, `before: reports` puts `review` before both reports. The members of each group must be
+unordered with one another. They can run together when enough slots are available. Each stage keeps its own
+commands and hooks. The group itself runs nothing.
+
+List at least two distinct stage names in `group`. Only stages can be members or targets of `parallel`.
+A nearer flow entry replaces the entire inherited group. dispat uses the members left in each package after
+dropping absent built-ins. One remaining member stands for the group. With none left, the group adds no
+constraint, even as a target. If you place a member before or after its own group, it would have to precede
+or follow itself, which gives `E230`.
+
 ### Stages of your own
 
-A flow key that is neither a built-in stage nor a hook defines a stage of that name, written in letters and starting
-with a lower-case one. Name a stage with a verb such as `scan`, `lint` or `deploy`; the name is
-not checked against an English dictionary:
+A flow key outside the built-in stages, hooks and named groups defines a stage. Write the name in letters,
+starting with a lower-case one. A verb such as `scan`, `lint` or `deploy` works well.
 
 ```yaml
 scripts:

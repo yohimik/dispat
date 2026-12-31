@@ -24,15 +24,13 @@ func expandStageGroups(flow *SpaceFlowConfig, specs []model.StageSpec) error {
 	}
 	index := make(map[string]int, len(specs))
 	for i := range specs {
-		spec := &specs[i]
-		index[spec.Name] = i
-		// The first append to each borrowed slice must allocate. Later
-		// appends can use capacity owned by this package's expansion.
-		spec.Before = slices.Clip(spec.Before)
-		spec.After = slices.Clip(spec.After)
-		spec.Parallel = slices.Clip(spec.Parallel)
+		index[specs[i].Name] = i
 	}
-	for _, name := range slices.Sorted(maps.Keys(flow.Groups)) {
+	// A group may target one declared later. Even an empty group must
+	// stay in the index so its name drops instead of reaching E230.
+	names := slices.Sorted(maps.Keys(flow.Groups))
+	membersByGroup := make(map[string][]string, len(names))
+	for _, name := range names {
 		group := flow.Groups[name]
 		members := make([]string, 0, len(group.Members))
 		for _, member := range group.Members {
@@ -56,18 +54,43 @@ func expandStageGroups(flow *SpaceFlowConfig, specs []model.StageSpec) error {
 			}
 			return cmp.Compare(a, b)
 		})
+		membersByGroup[name] = members
+	}
+	for i := range specs {
+		spec := &specs[i]
+		spec.Before = expandPlacementTargets(spec.Before, membersByGroup)
+		spec.After = expandPlacementTargets(spec.After, membersByGroup)
+		// Parallel still borrows its backing array from the shared flow.
+		spec.Parallel = slices.Clip(spec.Parallel)
+	}
+	for _, name := range names {
+		members := membersByGroup[name]
+		if len(members) == 0 {
+			continue
+		}
+		group := flow.Groups[name]
+		before := expandPlacementTargets(group.Before, membersByGroup)
+		after := expandPlacementTargets(group.After, membersByGroup)
 		for i, member := range members {
 			spec := &specs[index[member]]
-			if len(group.Before) != 0 {
-				spec.Before = append(spec.Before, group.Before...)
-			}
-			if len(group.After) != 0 {
-				spec.After = append(spec.After, group.After...)
-			}
+			spec.Before = append(spec.Before, before...)
+			spec.After = append(spec.After, after...)
 			if i+1 < len(members) {
 				spec.Parallel = append(spec.Parallel, members[i+1:]...)
 			}
 		}
 	}
 	return nil
+}
+
+func expandPlacementTargets(targets []string, membersByGroup map[string][]string) []string {
+	var expanded []string
+	for _, target := range targets {
+		if members, isGroup := membersByGroup[target]; isGroup {
+			expanded = append(expanded, members...)
+			continue
+		}
+		expanded = append(expanded, target)
+	}
+	return expanded
 }
