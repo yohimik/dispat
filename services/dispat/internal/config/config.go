@@ -2472,10 +2472,6 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 	if err != nil {
 		return nil, err
 	}
-	stageGraph, stageRefusals, err := resolveStageGraph(sc)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", label, err)
-	}
 	orderKinds, orderSet, err := resolvePublishKinds(label, "orderKinds", sc.Publish, false)
 	if err != nil {
 		return nil, err
@@ -2483,6 +2479,12 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 	blockingKinds, blockingSet, err := resolvePublishKinds(label, "blockingKinds", sc.Publish, true)
 	if err != nil {
 		return nil, err
+	}
+	// Check the space's own policy before group expansion, which can
+	// depend on a stage supplied by a package.
+	stageGraph, stageRefusals, err := resolveStageGraph(sc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	return &model.Space{
 		Name: spaceName,

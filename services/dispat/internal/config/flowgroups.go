@@ -13,6 +13,17 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
 
+const missingGroupMemberErrorFormat = "%s.group: %q is not an ordinary stage of this package"
+
+type missingGroupMemberError struct {
+	location string
+	member   string
+}
+
+func (e *missingGroupMemberError) Error() string {
+	return fmt.Sprintf(missingGroupMemberErrorFormat, e.location, e.member)
+}
+
 // expandStageGroups only changes the package's fresh specifications, leaving
 // the underlying flow entries intact for its siblings and for config writes.
 func expandStageGroups(flow *SpaceFlowConfig, specs []model.StageSpec) error {
@@ -46,7 +57,7 @@ func expandStageGroups(flow *SpaceFlowConfig, specs []model.StageSpec) error {
 				public.FlowStagePublish, public.FlowStageAnnounce:
 				continue
 			}
-			return fmt.Errorf("%s.group: %q is not an ordinary stage of this package", group.GroupLocation(name), member)
+			return &missingGroupMemberError{location: group.GroupLocation(name), member: member}
 		}
 		slices.SortFunc(members, func(a, b string) int {
 			if order := cmp.Compare(model.StageRank(a), model.StageRank(b)); order != 0 {

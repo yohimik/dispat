@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -92,8 +93,9 @@ type spaceScan struct {
 	files []SpaceFile
 	srcs  []string
 
-	base      *model.Space
-	baseScope scriptScope
+	base          *model.Space
+	baseScope     scriptScope
+	missingMember *missingGroupMemberError
 	// baseRefsChecked records that the space's own references have been
 	// resolved: every package without an override layer shares the space's
 	// scope, so its references are the same question with the same answer.
@@ -275,17 +277,17 @@ func (d *discovery) resolveSpace(sn string) (*spaceScan, error) {
 	}
 	buildWeight, publishWeight := packageWeights(sc.Concurrency)
 	baseScope := packageScope(d.c, sc)
-	var base *model.Space
-	if len(sc.Flow.Groups) == 0 {
-		base, err = buildSpace(d.c, baseScope, fmt.Sprintf("space %q", sn), sn, dirs[0], sc)
-		if err != nil {
-			return nil, fmt.Errorf("config: %w", err)
-		}
+	// A package can supply a stage named by an inherited group. Defer only
+	// that missing member until the package's own layers have been merged.
+	base, err := buildSpace(d.c, baseScope, fmt.Sprintf("space %q", sn), sn, dirs[0], sc)
+	var missing *missingGroupMemberError
+	if err != nil && !errors.As(err, &missing) {
+		return nil, fmt.Errorf("config: %w", err)
 	}
 	return &spaceScan{
 		name: sn, dirs: dirs, sc: sc, files: files, srcs: srcs,
 		spaceEntries: newPackageEntries(sc.Packages), fileEntries: newFileEntries(files),
-		base: base, baseScope: baseScope,
+		base: base, baseScope: baseScope, missingMember: missing,
 		chains:        chains,
 		changelog:     changelogSpec(sc.Changelog, sc.GitHub),
 		github:        githubSpec(sc.GitHub),
@@ -377,6 +379,9 @@ func (d *discovery) scanSpace(sn string) error {
 			d.pkgs = append(d.pkgs, pkg)
 		}
 	}
+	if len(foundIn) == 0 && s.missingMember != nil {
+		return fmt.Errorf("config: space %q: %w", sn, s.missingMember)
+	}
 	// The key checks run only once every folder is scanned, so an entry
 	// matching a folder of a later path is not called missing by an earlier.
 	if err := (keyCheck{
@@ -451,13 +456,9 @@ func (d *discovery) spacePackage(s *spaceScan, pi int, name string) (*model.Pack
 			}
 			s.baseRefsChecked = true
 		}
-		if s.base == nil {
-			s.base, err = buildSpace(d.c, s.baseScope, label, s.name, s.dirs[0], s.sc)
-			if err != nil {
-				return nil, fmt.Errorf("config: %w", err)
-			}
+		if s.missingMember != nil {
+			return nil, fmt.Errorf("config: %s: %w", label, s.missingMember)
 		}
-		pkg.Space = s.base
 		return pkg, nil
 	}
 	merged, ex, autoVersioned, withDeps, err := applyLayers(d.c, s.sc, name, layers, d.declared)
