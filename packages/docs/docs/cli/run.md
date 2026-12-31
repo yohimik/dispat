@@ -258,9 +258,9 @@ A failing package still makes the run exit `1`. With either `--on-error` setting
 queued packages remain eligible. No package inherits exports from another package in this sweep, even if its provider
 finishes first. Local scripts share the checkout, so use the default order if a script needs files a provider creates.
 
-The same rule applies on choreographers in compilation, interpretation and hybrid modes. With `--ignore-order`,
-a remote consumer does not receive the prepared build artifacts of a provider that is not releasing. Keep the
-default order if the script needs those files.
+The same rule applies on choreographers in compilation, interpretation and hybrid modes. A sweep task never receives
+a provider's build artifacts, in either order. With `--ignore-order`, a remote consumer also receives no value its
+providers export and no file an exported path points at. Keep the default order if the script needs them.
 
 Live logs can interleave. The distributed summary still lists tasks in plan order, and dispat still merges
 declared `runArtifacts` at the end.

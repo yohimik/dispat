@@ -1051,7 +1051,7 @@ The task receives `DISPAT_STAGE=run:<script>`, computed `DISPAT_*` values, unres
 values exported by providers earlier in the same sweep. The worker prepares the package's source input closure and
 returns exported values to its consumers, wherever they run.
 
-Sweep tasks have no surrounding hooks and install no artifact files from other tasks. If a script needs a provider's
+Sweep tasks have no surrounding hooks and receive no build artifacts from other tasks. If a script needs a provider's
 `dist`, configure it as a build instead.
 
 ```sh
