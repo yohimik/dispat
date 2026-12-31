@@ -59,14 +59,14 @@ space apply to all its packages. To keep space-wide settings beside the code, us
 
 ## Stages and hooks
 
-The space's `flow` object configures stages and hooks. Key it by stage or hook name, and pass a script name or an array
-of names. See the [sequence rules](./scripts.md). dispat looks up each name against the package the stage is running
-for. It checks that package's `scripts`, then the space's, then the file's. Writing `flow.build: build` can mean a
-single shared command or a different command per package, depending on where you write `build`. See
+The space's `flow` object configures stages, hooks and [named stage groups](#named-stage-groups).
+For a stage or hook, pass a script name or an array of names. See the [sequence rules](./scripts.md).
+For each name dispat checks the running package's `scripts`, then the space's, then the file's.
+Writing `flow.build: build` can mean a single shared command or a different command per package, depending on where you write `build`. See
 [`scripts` and `dispat run`](#scripts-and-dispat-run). A stage entry also accepts an object that names the scripts
 under `script` and gives the stage a `label` and a place in the order (see [the order of the
-stages](#the-order-of-the-stages)), and a key that is neither a built-in stage nor a hook defines a
-[stage of your own](#stages-of-your-own).
+stages](#the-order-of-the-stages)). You can define [stages of your own](#stages-of-your-own) alongside the
+built-in stages.
 
 In the animation below, three packages in two spaces walk the same stages, each with only the hooks its own `flow`
 sets and one login per space.
@@ -75,8 +75,7 @@ sets and one login per space.
 
 A releasing package follows the order below by default. The table includes built-in writes alongside scripts so you
 can see exactly when files, tags, and records change. Every package has a version stage and a build; the other stages
-are in its graph where the flow gives them something to do, a script or a hook, and have no task, hook or event
-otherwise.
+are present where configured. A group never enables an absent stage.
 
 | # | Key | Kind | Runs |
 |---|-----|------|------|
@@ -94,7 +93,7 @@ otherwise.
 | 12 | `build` | stage | Build stage command(s). Every package has a build stage; one with no `build` entry runs no command there. |
 | 13 | `postBuild` | hook | After the build stage. Fails the release. |
 | 14 | `beforeTest` | hook | Before the test stage. Fails the release. |
-| 15 | `test` | stage | Command(s) checking what the build produced. Runs only for a package whose space sets any of `test`, `beforeTest` and `postTest`; a package without them has no test stage at all. |
+| 15 | `test` | stage | Command(s) checking what the build produced. The stage exists where the flow sets `test`, `beforeTest` or `postTest` or places `test` explicitly. |
 | 16 | `postTest` | hook | After the test stage. Fails the release. |
 | - | *(your stages)* | stage | [Stages the flow defines](#stages-of-your-own) sit here by default, where the test sits, unordered with the test and with each other, each inside its `before<Name>` and `post<Name>` hooks. A constraint moves one anywhere between the preparing stages and the announce. |
 | 17 | `login` | stage | Authentication command(s). Runs once **per space**, before that space's first publish. Every other publish of the space waits on it. See [`flow.login`](#flowlogin). |
@@ -131,129 +130,173 @@ first stage: `beforeAll` runs before it, and it waits for the package's provider
 it comes first. It shares the build budget with the version stage and the build, and it runs on the machine the
 release was started on. A package without that configuration runs exactly the stages it always did.
 
-The test stage exists only where it is configured, like the sign stage. A package gets one when its space sets any of
-`flow.test`, `flow.beforeTest` and `flow.postTest`. It runs after the build and before the publish, so a package
-whose artefact fails its checks is never published, and a failure there blocks its consumers exactly as a failed build
-does. What the build [exported](../reference/environment.md#script-artifacts) reaches it, and what it exports reaches the
-publish. It shares the build budget, and with choreographers it is placed the way the build is (see
-[distributed execution](../distributed-execution.md#the-test-stage)). `dispat run tests` still runs the script named
-`tests`, whatever the flow names. The old prerelease `flow.tests`, `flow.beforeTests` and
-`flow.postTests` spellings are refused; rename them to `flow.test`, `flow.beforeTest` and `flow.postTest`.
-Stage constraints that name `tests` must name `test` instead.
+Give a package a test stage with `flow.test`, `flow.beforeTest` or `flow.postTest`, or place `test` explicitly
+with `before` or `after`. By default it runs after the build and before publication. It reads the build’s
+[exports][group-exports] and gates the release. If you change its place, the graph determines which exports
+it sees and whether it gates. It shares the build budget. Before the records it follows the build’s
+[placement rules][test-placement].
+
+Use `test`, `beforeTest` and `postTest` in the flow. The prerelease names `tests`, `beforeTests` and `postTests`
+are refused there. A stage constraint that names `tests` must use `test` too.
+`dispat run tests` still runs the script named `tests`.
 
 ### The order of the stages
 
-A package's stages form a graph, and the graph says what runs before what and what may run at once (the model is
-CCME §13.11). The preparing stages (`sign`, then `version` or `propagate`, then `autoVersion.syncLock`) always come
-first: they rewrite the files every other stage reads. Every package has a `version` stage and a `build`; `test`,
-`publish` and `announce` are in the graph where the flow gives them a script, a hook, or a `before` or `after`
-placement. Stages you define are in the graph when they have an entry. With no constraint the built-in stages form
-the chain `sign → version → syncLock → build → test → publish → announce`.
-Stages the package lacks are omitted.
-Each [stage of your own](#stages-of-your-own) sits where `test` sits: after the
-build and before the publish, unordered with the test and with each other, so a run with room starts them at once.
-
-A stage entry written as an object places its stage:
-
-```yaml
-flow:
-  build: build
-  test: test
-  publish: publish
-  announce: { script: announce, after: build }   # before the publication, where it gates
-  lint: { script: lint, parallel: test }        # beside the test, in its default place
-  render: { script: docs, before: publish, label: "Build the docs" }   # may run beside the build
-```
-
-- `before` and `after` each take a stage name, a [group name](#named-stage-groups) or a list of either.
-  A stage with at least one remaining target **places itself**. It gives up its default place and sits where
-  its constraints and the two edges the engine needs put it.
-- `parallel: <stage>` states that the two are unordered, so a run with room starts them at once. It adds no edge and
-  moves nothing: a stage stating only `parallel` keeps its default place. It is refused where the other edges relate
-  the pair, so `parallel: publish` is refused for a stage before the publication; place it after the publish instead.
-- A stage that does not place itself keeps its default edge from the stages of the greatest rank below it (the ranks
-  are `sign` 1, `version` 2, `syncLock` 3, `build` 4, `test` and your stages 5, `publish` 6, `announce` 7), whether
-  or not those place themselves: `test` keeps `build → test` when the build moves, and `announce` keeps
-  `publish → announce` when the publish moves. The edge belongs to the stage it enters, so an
-  `announce: { after: build }` entry drops it and lands before publication, whatever the publish states.
-- Two edges hold whatever the constraints say: the preparing stages precede every other stage, and the build precedes
-  the publish, which ships what the build produced.
-- A name that is a built-in stage this package lacks (an unconfigured `test` or `announce`, the `publish` of a
-  package with none) is dropped rather than refused, so one shared flow stays valid across packages that differ.
-
-The release records (the changelog entry, the GitHub release and the tag) follow the publish at once, so
-`after: publish` means after the records too. Every stage the publish does not reach runs before the publication, and
-the stages it reaches run after the records. A package whose flow has no `publish` is recorded once every other stage
-has completed, except an `announce` that does not place itself, which follows the record with what it reaches. A
-package whose flow configures no script at all still runs its build, which runs no command, and is recorded after it,
-so no release is ever silently skipped.
-
-A stage **gates** the release when it precedes the record: its failure fails the package, nothing is tagged,
-`revertOnFail` and `onFail` apply. A stage after the record never withholds it: it only warns, its failure blocks only
-the stages that wait on it, and it runs on the machine the release was started on. A moved `announce` gates where it
-lands before the publish.
-
-What a stage exports through `DISPAT_ARTIFACT` reaches exactly the stages that run after it in the graph. Two stages
-that may run at once never see each other's exports, and the record sees every export of the stages before it, merged
-in the stage order (rank, then name).
-
-Before `release`, `status` or `run` does anything, dispat checks the expanded order for every package,
-including those outside the plan. It reports refusals under `execution-configuration`.
-
-- `E230` means a constraint names an unknown stage, the stage that carries it or a group in `parallel`.
-- `E231` means the order forms a cycle. Check the default and required edges too. For example, putting a
-  preparing stage after the build contradicts the required edge from that stage to the build.
-- `E232` means the graph orders a pair that a group or `parallel` requires to be unordered. This includes
-  paths through publication or the record.
-
-Diagnostics appear by package name, then by condition, then in stage order. Each names the package,
-the stage and the names involved. See
-[a stage order the engine cannot run](../reference/plan-errors.md#a-stage-order-the-engine-cannot-run).
-
-The resolved release plan has a second cycle check before any task starts. It includes the provider outcome waits
-needed by that plan, including waits before version preparation when a script or automatic versioning consumes a
-provider's selected version. An impossible combined task graph is reported as `E233`. This check can find a cycle
-even when the configuration-wide stage graph is valid.
-
-A `label` is shown beside the stage name in the log lines, in the `label` field of the
-[events](./webhooks.md#the-events), and in the summary. `DISPAT_STAGE` and the hook names keep the key.
-
-A flow entry still merges entry by entry along the ladder, and an entry is one value in both its forms: a nearer level
-that writes a stage key, as a list or as an object, replaces the whole inherited entry, scripts, label and constraints
-alike, and keeps the entries it does not write. To move an inherited stage, restate its scripts beside the constraint.
-
 #### Named stage groups
 
-Use a group to give several stages the same place in the flow. You can also name the group in `before` or
-`after` on a stage or another group.
+Use a named group to put several checks in the same place. In this example the checks can run together.
+The build waits for both.
+
+```yaml
+scripts:
+  'test:unit': 'echo "$DISPAT_STAGE"'
+  'test:integration': 'echo "$DISPAT_STAGE"'
+  build: echo build
+  publish: echo publish
+flow:
+  build: build
+  publish: publish
+  unit: 'test:unit'
+  integration: 'test:integration'
+  checks: { group: [unit, integration], before: build }
+```
+
+Here `unit` and `integration` are [stage names](#stages-of-your-own). The names with colons are scripts.
+The two commands print `unit` and `integration`, in either order. Each has its own hooks, log lines, events
+and failure reporting. `checks` names the configuration entry only. No stage or command runs under that
+name. If you also define a script called `checks`, `dispat run checks` runs that script.
+
+A group says that no member waits for another. Available slots, eligible machines, provider readiness
+and other dependencies decide whether they actually overlap. You can say the same thing with ordinary
+entries. Keep the scripts above and replace the flow with this one.
 
 ```yaml
 flow:
   build: build
-  lint: lint
-  test: test
-  checks: { group: [lint, test], after: build }
+  publish: publish
+  unit: { script: 'test:unit', before: build }
+  integration: { script: 'test:integration', before: build, parallel: unit }
+```
+
+#### Choosing a place
+
+Use `before` and `after` on a stage or a group. Each accepts a stage name, a group name or a list of both.
+A group name stands for **every remaining member**. For example, add these entries to the first flow and
+define the three scripts they reference.
+
+```yaml
+flow:
   coverage: coverage
   summary: summary
   reports: { group: [coverage, summary], after: checks }
   review: { script: review, before: reports }
 ```
 
-Here `after: checks` makes **each** report wait for **both** checks, whichever finishes first.
-Likewise, `before: reports` puts `review` before both reports. The members of each group must be
-unordered with one another. They can run together when enough slots are available. Each stage keeps its own
-commands and hooks. The group itself runs nothing.
+Each report waits for both checks and for `review`, in any completion order. Likewise, `after: checks` on
+a single stage makes it wait for both checks. A group can refer to a group declared later. dispat uses its
+members without copying the target group's own placement. `compute --write` keeps the group name.
 
-List at least two distinct stage names in `group`. Only stages can be members or targets of `parallel`.
-A nearer flow entry replaces the entire inherited group. dispat uses the members left in each package after
-dropping absent built-ins. One remaining member stands for the group. With none left, the group adds no
-constraint, even as a target. If you place a member before or after its own group, it would have to precede
-or follow itself, which gives `E230`.
+- `parallel` on an ordinary stage accepts only stages. It checks each named stage against the one carrying
+  the constraint. A group checks **every pair** among its members. Neither form moves a stage by itself.
+- A group needs a list of at least two distinct stage names. A scalar, an empty list, a single name or any
+  repeated member is a configuration error. Define user stages in the flow, even if a script has the same
+  name. Built-ins can be members. `version` and `propagate` count as the same stage.
+  A package drops absent built-ins from member lists and placement targets. One remaining member keeps the
+  group's placement. With no remaining members, the group states nothing, even as a target. Listing `test`
+  in a group never enables it.
+- Use only `group`, `before` and `after` in the entry. Give it a fresh [stage name](#stages-of-your-own).
+  Built-in and reserved names and hook keys are unavailable. A name cannot clash with another group or a
+  stage, even by case alone. Use the exact spelling of each member. Unknown stages, hooks, `record` and
+  other groups cannot be members.
+- A stage can belong to several groups and keep its own `before`, `after` and `parallel`. The graph checks
+  the constraints together. If two groups share a member, each still checks only its own pairs.
+- Preparing stages can be members. For instance, a group can name `syncLock` when `autoVersion.syncLock`
+  already gives the package that stage. Each preparing stage must precede every non-preparing stage, so
+  pairing one of each fails the order check.
+
+#### Defaults, publication and records
+
+The default order is `sign → version → syncLock → build → test → publish → announce`. Omit the stages the
+package lacks. Every package has `version` (also spelled `propagate`) and `build`. The preparing stages
+`sign`, `version` and `autoVersion.syncLock` precede all other stages. The build always precedes publication.
+Stages of your own share the rank of `test`. By default, they wait for the build and may run beside one
+another and the test.
+
+A stage with any remaining `before` or `after` target gives up its incoming default edges. Every other stage
+keeps its edges from all stages at the nearest lower rank present. For example, moving `build` leaves the
+default `build → test` edge intact. Putting a check before the build means it cannot rely on the build’s output.
+
+Every other stage the publish does not reach runs before publication. The records follow publication, and every
+stage the publish reaches runs after those records. To move both checks there, replace these two entries
+in the first flow.
+
+```yaml
+flow:
+  publish: { script: publish, after: build }
+  checks: { group: [unit, integration], after: publish }
+```
+
+Placing `publish` explicitly removes its default wait for the checks. Otherwise each would wait for the
+other side. On a package without publication, the record follows every stage except an `announce` in its
+default place and the stages that follow it. A commandless build still participates.
+
+A stage before the record **gates** the package. Failure blocks publication and recording. The usual
+`revertOnFail`, `onFail` and consumer blocking rules apply. A stage after the record runs on the orchestrator.
+Its failure warns and blocks its dependants, leaving the recorded outcome intact. An `announce` explicitly
+placed before publication gates like any other stage.
+
+A script's exports through `DISPAT_ARTIFACT` (alias `DISPAT_OUTPUT`) reach only stages downstream in the
+graph. Group members never receive each other's exports, even if they finish one at a time. A stage
+downstream of both merges exports in stage order, by rank then name. If both write the same name, the
+later entry wins. Use separate paths for files the commands write to a shared working directory.
+
+#### Inheriting a group
+
+A nearer level replaces the whole entry it names. This applies from the workspace through the space,
+its configuration file, the `packages` entry and the package file. With the first flow at the root, this
+space keeps both stage definitions and changes the checks to run **after** the build.
+
+```yaml
+spaces:
+  libs:
+    path: packages
+    flow:
+      checks: { group: [unit, integration], after: build }
+```
+
+The earlier `before: build` is gone. Restate all members you want to keep. An omitted member retains its
+ordinary stage entry and loses the placement and pair constraints contributed by that group.
+Keep the same kind of entry under a name throughout the inheritance path. A stage, including one created
+by a hook, cannot double as a group. When you replace an ordinary stage, restate any scripts, label and
+constraints you want to keep. Its hooks have their own entries.
+
+#### Checking the result
+
+Run `dispat status` before releasing. A bad group declaration is a configuration error. For a valid
+declaration the engine checks the expanded stage order of every package, including those outside the
+release. A release, a status check and a command sweep all refuse an impossible order. A group's
+placement can trigger any of the first three errors below. For example, if you mistype `build` as
+`biuld` in the first group, dispat reports `flow.checks.before` once for that unknown target.
+
+| Code | What to check |
+| --- | --- |
+| `E230` | A target is unknown, `parallel` names a group, or a stage names itself after expansion. Check for a group naming itself or a member naming its own group. |
+| `E231` | An order loops back on itself. Check default edges as well as explicit placements. |
+| `E232` | A path orders a pair that should be unordered. Check indirect paths and the publication and record edges. A present `publish` cannot be unordered with any other present member. |
+| `E233` | The workspace execution dependencies or the final plan’s tasks form a cycle. |
+
+Stage diagnostics use `execution-configuration`. Within each package the first failing condition decides
+which diagnostics you see. Pairs appear once, in stage order. The resolved plan has a further cycle check
+before dispatch, including any provider outcome waits needed for version preparation.
+See [a stage order the engine cannot run][group-errors] and CCME §13.11.
+
+Use the group form only after all tools that read the configuration understand it. Keep the ordinary form
+when sharing a flow with readers that support the individual constraints alone.
 
 ### Stages of your own
 
-A flow key outside the built-in stages, hooks and named groups defines a stage. Write the name in letters,
-starting with a lower-case one. A verb such as `scan`, `lint` or `deploy` works well.
+An ordinary flow entry outside the built-in stages, hooks, named groups and reserved keys defines a stage.
+Use ASCII letters, starting with a lower-case letter. A verb such as `scan`, `lint` or `deploy` works well.
 
 ```yaml
 scripts:
@@ -266,25 +309,27 @@ flow:
   publish: publish
 ```
 
-The stage gets `before<Name>` and `post<Name>` hooks (`beforeScan` and `postScan`), and a hook alone is enough to
-define it, so a hook somebody configured never goes silent. Its scripts read `DISPAT_STAGE=scan`, and its hooks read
-their own names. The stage reports as `scan` in the events, the log and a failed package's stage. What the stages
-before it in the graph [exported](../reference/environment.md#script-artifacts) reaches it, and what it exports reaches
-the stages after it. It gates or observes by its place, like a built-in stage. It draws the build budget wherever it
-sits, and with choreographers it is placed the way the build is: see [stages of your own in distributed
-execution](../distributed-execution.md#stages-of-your-own). `dispat run scan` still runs the script named `scan`.
+Your stage gets `before<Name>` and `post<Name>` hooks, such as `beforeScan` and `postScan`. A hook alone
+defines the stage it brackets. This also reserves that stage name against use as a group. Scripts see
+`DISPAT_STAGE=scan` and hooks see their own names. The events, log and failure summary use the stage key.
+If you give the stage a `label`, it appears alongside that key in logs, the event's `label` field and the
+summary. Your stage shares the build budget. Before the records it follows the build's placement.
+See [stages of your own in distributed execution][group-placement].
+`dispat run scan` still runs the script named `scan`.
+
+[group-exports]: ../reference/environment.md#script-artifacts
+[test-placement]: ../distributed-execution.md#the-test-stage
+[group-placement]: ../distributed-execution.md#stages-of-your-own
+[group-errors]: ../reference/plan-errors.md#a-stage-order-the-engine-cannot-run
 
 All script references are optional. A stage without a script still runs and preserves ordering, skip semantics,
 statuses, tags and release records. It just executes no shell command. An unconfigured hook is a no-op. Scripts run
 through the configured `shell` (default `/bin/sh -c`) with the package folder as the working directory.
 
-The hooks bracket the stages of every package of the space. Each hook gets the full stage environment, and
-`DISPAT_STAGE` carries the hook's name. Everything up to `flow.beforePublish` exists to *gate* the release. A failure
-there fails the package exactly like a failing stage script. The pipeline stops, nothing is published or tagged, and
-`revertOnFail` applies. `flow.postPublish` and the announce hooks run after the package's status has settled and only
-warn. Failing the package then would report an unpublished release for a published one. The version hooks share the
-version stage's skip rule. When a package had providers to pick a version up from and every one of them failed, neither
-the version script nor its hooks run.
+Hooks bracket each stage and receive its environment, with `DISPAT_STAGE` set to the hook’s own name.
+A failing hook before publication gates the release just like a failing stage. The `postPublish` hook
+only warns. The hooks of `announce` follow its place in the graph, so by default they warn after the
+record. When a version stage skips because none of its providers supplied a version, its hooks skip too.
 
 ### `flow.login`
 
