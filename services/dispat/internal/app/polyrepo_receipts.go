@@ -54,6 +54,12 @@ const (
 	fleetRecordedVersionLogText            = "refusing to publish a version its repository already records"
 )
 
+// repositoryTag identifies one tag in the repository that owns its receipt.
+type repositoryTag struct {
+	repository string
+	tag        string
+}
+
 // fleetReceipts is what one run knows about receipts in each repository it
 // records to, keyed by repository name. Each repository has a ledger of its
 // own because each has its own store and its own planned head.
@@ -61,8 +67,8 @@ type fleetReceipts struct {
 	mu           sync.Mutex
 	byRepository map[string]*receiptLedger
 	// unsettled are the receipts settlement left as they are because the
-	// checkout's head does not reach their planned head, keyed by release tag.
-	unsettled map[string]gitx.Receipt
+	// checkout's head does not reach their planned head.
+	unsettled map[repositoryTag]gitx.Receipt
 }
 
 // isFleetRecordPushing reports whether a repository writes its release record
@@ -349,9 +355,10 @@ func (w *workspaceRecorder) rememberUnsettled(ctx context.Context, sets []fleetR
 				continue
 			}
 			if w.receipts.unsettled == nil {
-				w.receipts.unsettled = make(map[string]gitx.Receipt)
+				w.receipts.unsettled = make(map[repositoryTag]gitx.Receipt)
 			}
-			w.receipts.unsettled[receipt.Tag] = receipt
+			key := repositoryTag{repository: set.record.repo.Name, tag: receipt.Tag}
+			w.receipts.unsettled[key] = receipt
 		}
 		w.receipts.mu.Unlock()
 	}
@@ -530,10 +537,6 @@ func fleetPushBranch(ctx context.Context, r *repositoryRecord) (string, error) {
 // repository also needs a distinct tag for each planned package because its
 // receipts are keyed by tag.
 func (w *workspaceRecorder) refuseRecordedVersions(pl *plan.Plan) error {
-	type repositoryTag struct {
-		repository string
-		tag        string
-	}
 	planned := make(map[repositoryTag]string)
 	for _, rel := range pl.Releasing() {
 		r := w.byName[rel.Pkg.Repository]
@@ -584,7 +587,8 @@ func (w *workspaceRecorder) recordedCommit(r *repositoryRecord, tag string) (str
 	}
 	w.receipts.mu.Lock()
 	defer w.receipts.mu.Unlock()
-	receipt, isHeld := w.receipts.unsettled[tag]
+	key := repositoryTag{repository: r.repo.Name, tag: tag}
+	receipt, isHeld := w.receipts.unsettled[key]
 	if !isHeld {
 		return "", false
 	}

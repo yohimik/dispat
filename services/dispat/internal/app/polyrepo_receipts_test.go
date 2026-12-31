@@ -65,7 +65,7 @@ func TestWorkspaceRefusesAVersionItsRepositoryAlreadyRecords(t *testing.T) {
 	assert.ErrorContains(t, err, recordedCommit)
 
 	source.snapshot = nil
-	w.receipts.unsettled = map[string]gitx.Receipt{rel.TagName(): {Tag: rel.TagName(), Commit: recordedCommit}}
+	w.receipts.unsettled = map[repositoryTag]gitx.Receipt{{repository: source.repo.Name, tag: rel.TagName()}: {Tag: rel.TagName(), Commit: recordedCommit}}
 	err = w.refuseRecordedVersions(pl)
 	require.Error(t, err, "an unsettled receipt is a publication too")
 	assert.Equal(t, "E335", config.DiagnosticCode(err))
