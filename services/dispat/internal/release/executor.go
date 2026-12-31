@@ -107,6 +107,11 @@ const (
 	executorLocalLifecycleLogMessage     = "local task capacity or authority failed"
 	executorDiagnosticCodeLogKey         = "code"
 	executorFailureDigestFormat          = "%x"
+	delegatedNoClaimProofLogMessage      = "delegated task no-claim proof could not be read"
+	delegatedNoClaimAbsentLogMessage     = "delegated task no-claim proof has no blocker"
+	delegatedBlockedRecorderLogMessage   = "delegated task finality has no recorder"
+	delegatedCausalFinalityLogMessage    = "delegated task finality has no settled causal sibling"
+	acceptedCausalFinalityLogMessage     = "accepted task finality has no settled causal sibling"
 	delegatedNoClaimProofErrorFormat     = "proving no claim for task %s: %w"
 	delegatedNoClaimAbsentErrorFormat    = "delegated task %s has no proven no-claim finality"
 	delegatedFailureEvidenceErrorFormat  = "release: failed no-claim task %s lacks typed first-node failure evidence"
@@ -1514,7 +1519,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		cancel()
 		if err != nil {
 			wrapped := fmt.Errorf(delegatedNoClaimProofErrorFormat, taskGraphID(tc.t), err)
-			tc.failTaskFinality(wrapped)
+			tc.failTaskFinality(delegatedNoClaimProofLogMessage, wrapped)
 			return
 		}
 		if proven {
@@ -1524,7 +1529,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 	if tc.noClaim != nil {
 		if tc.noClaim.Blocker == executorNoTaskBlocker {
 			err := fmt.Errorf(delegatedNoClaimAbsentErrorFormat, taskGraphID(tc.t))
-			tc.failTaskFinality(err)
+			tc.failTaskFinality(delegatedNoClaimAbsentLogMessage, err)
 			return
 		}
 		var taskOutcome PackageOutcome
@@ -1533,7 +1538,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		}
 		if tc.noClaim.Blocker == tc.t.pkg && taskOutcome == executorNoPackageOutcome && status == OutcomeFailed {
 			if causalDone == nil {
-				tc.failTaskFinality(fmt.Errorf(delegatedCausalFinalityErrorFormat, taskGraphID(tc.t)))
+				tc.failTaskFinality(delegatedCausalFinalityLogMessage,
+					fmt.Errorf(delegatedCausalFinalityErrorFormat, taskGraphID(tc.t)))
 				return
 			}
 			select {
@@ -1552,12 +1558,14 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		defer cancel()
 		if tc.noClaim.SignedTerminal {
 			if tc.TaskOutcomeSettled == nil {
-				tc.failTaskFinality(fmt.Errorf(delegatedBlockedRecorderErrorFormat, taskGraphID(tc.t)))
+				tc.failTaskFinality(delegatedBlockedRecorderLogMessage,
+					fmt.Errorf(delegatedBlockedRecorderErrorFormat, taskGraphID(tc.t)))
 				return
 			}
 			if err := persistTaskOutcome(settleCtx, tc.TaskOutcomeSettled,
 				taskGraphID(tc.t), taskOutcome); err != nil {
-				tc.failTaskFinality(fmt.Errorf(delegatedNoClaimPersistErrorFormat, taskGraphID(tc.t), err))
+				tc.failTaskFinality(executorTaskPersistLogMessage,
+					fmt.Errorf(delegatedNoClaimPersistErrorFormat, taskGraphID(tc.t), err))
 			} else if tc.noClaim.Blocker == executorSignedRunStoppingBlocker {
 				tc.firstOnlySettled = executorLocalTaskSettled
 			}
@@ -1598,7 +1606,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		// cause waits above until every sibling has stopped.
 		if status == OutcomeFailed && cause != tc.t {
 			if causalDone == nil {
-				tc.failTaskFinality(fmt.Errorf(acceptedCausalFinalityErrorFormat, taskGraphID(tc.t)))
+				tc.failTaskFinality(acceptedCausalFinalityLogMessage,
+					fmt.Errorf(acceptedCausalFinalityErrorFormat, taskGraphID(tc.t)))
 				return
 			}
 			select {
@@ -1633,9 +1642,9 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 	}
 }
 
-// failTaskFinality reports a persistence failure to RunCompiled before stopping the tasks.
-func (tc *taskCtx) failTaskFinality(err error) {
-	tc.runLog.Error(executorTaskPersistLogMessage, logger.Err(err),
+// failTaskFinality reports a finality failure to RunCompiled before stopping the tasks.
+func (tc *taskCtx) failTaskFinality(message string, err error) {
+	tc.runLog.Error(message, logger.Err(err),
 		logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
 	tc.mu.Lock()
 	if tc.outcomeErr == nil {
