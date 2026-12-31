@@ -34,6 +34,8 @@ const (
 	jurorLockMultiple      = 11
 	missingInputsError     = "no announced offer for this bonded job hashes to its recipe"
 	invalidReexecutionWork = "bonded offer has no valid project, source, directory or platform"
+	// Back off by one extra duty interval after repeated unresolved claim polls.
+	jurorClaimRetryIntervals = 2
 )
 
 var errMissingInputs = errors.New(missingInputsError)
@@ -163,6 +165,12 @@ func reexecute(ctx context.Context, work Work, mirrors []string, limits minerCap
 	return result.digest(work)
 }
 
+type jurorClaimRetry struct {
+	round    uint8
+	claimEnd uint64
+	after    time.Time
+}
+
 // duty keeps the bonded jobs this node staked on moving to their end and, for a juror, serves its seats.
 type duty struct {
 	market  *marketplace
@@ -175,6 +183,7 @@ type duty struct {
 	cases map[string]bool
 	// revealed and claimed hold round + 1 once that round's vote was revealed or its tickets claimed.
 	revealed, claimed map[string]uint8
+	claimRetries      map[string]jurorClaimRetry
 	appealed          map[string]bool
 	// appealReasons holds why the sweep last left a disputed job unappealed, so each reason is traced once.
 	appealReasons map[string]string
@@ -516,6 +525,7 @@ func (d *duty) serveJury(ctx context.Context) error {
 			delete(d.cases, id)
 			delete(d.revealed, id)
 			delete(d.claimed, id)
+			delete(d.claimRetries, id)
 			if err := client.ForgetVote(ctx, id); err != nil {
 				return err
 			}
@@ -562,7 +572,12 @@ func (d *duty) judge(ctx context.Context, id string, head uint64, vote marketapi
 	if err != nil {
 		return false, err
 	}
-	now := uint64(time.Now().Unix())
+	clock := d.now
+	if clock == nil {
+		clock = time.Now
+	}
+	checkedAt := clock()
+	now := uint64(checkedAt.Unix())
 	ctx = d.market.budget(ctx, job)
 	phase := current.Phase
 	if phase == marketapi.CaseSeeding {
@@ -585,28 +600,45 @@ func (d *duty) judge(ctx context.Context, id string, head uint64, vote marketapi
 			d.claimed[id] = current.Round + 1
 			return !hasVote || vote.Round != current.Round, nil
 		}
-		lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
-		seats := jurySize
-		if current.Round == 1 {
-			seats = appealSize
-		}
-		tickets, err := client.BestTickets(ctx, id, current.Round, lock, seats)
-		if err != nil {
-			return false, err
-		}
-		allReverted, isSeated := len(tickets) > 0, false
-		for _, ticket := range tickets {
-			if _, err := client.ClaimSeat(ctx, id, ticket); err != nil {
-				log.Debug().Err(err).Uint64("ticket", ticket).Msg("winning ticket not seated")
-				allReverted = allReverted && errors.Is(err, marketapi.ErrContractReverted)
-				continue
+		retry := d.claimRetries[id]
+		sameWindow := retry.round == current.Round && retry.claimEnd == r.ClaimEnd
+		interval := paced(d.market.MiningTiming().DutyInterval)
+		lastPoll := time.Unix(int64(r.ClaimEnd), 0).Add(-interval)
+		if !sameWindow || !checkedAt.Before(retry.after) || !checkedAt.Before(lastPoll) {
+			lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
+			seats := jurySize
+			if current.Round == 1 {
+				seats = appealSize
 			}
-			isSeated = true
-			log.Info().Uint8("round", current.Round).Uint64("ticket", ticket).Msg("claimed a jury seat")
-			d.work.reserve(reexecutionKey{job: id, round: current.Round}, time.Duration(job.TimeoutSeconds)*time.Second)
-		}
-		if isSeated || allReverted {
-			d.claimed[id] = current.Round + 1
+			tickets, err := client.BestTickets(ctx, id, current.Round, lock, seats)
+			if err != nil {
+				return false, err
+			}
+			allReverted, isSeated := len(tickets) > 0, false
+			for _, ticket := range tickets {
+				if _, err := client.ClaimSeat(ctx, id, ticket); err != nil {
+					log.Debug().Err(err).Uint64("ticket", ticket).Msg("winning ticket not seated")
+					allReverted = allReverted && errors.Is(err, marketapi.ErrContractReverted)
+					continue
+				}
+				isSeated = true
+				log.Info().Uint8("round", current.Round).Uint64("ticket", ticket).Msg("claimed a jury seat")
+				d.work.reserve(reexecutionKey{job: id, round: current.Round}, time.Duration(job.TimeoutSeconds)*time.Second)
+			}
+			if isSeated || allReverted {
+				d.claimed[id] = current.Round + 1
+				delete(d.claimRetries, id)
+			} else {
+				// Leave the first retry available on the next tick.
+				after := time.Time{}
+				if sameWindow {
+					after = clock().Add(jurorClaimRetryIntervals * interval)
+				}
+				if d.claimRetries == nil {
+					d.claimRetries = make(map[string]jurorClaimRetry)
+				}
+				d.claimRetries[id] = jurorClaimRetry{round: current.Round, claimEnd: r.ClaimEnd, after: after}
+			}
 		}
 	}
 	seated, err := client.Seats(ctx, id, current.Round)
