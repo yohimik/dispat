@@ -65,12 +65,13 @@ var conversionsAndBuiltins = map[string]bool{
 // strictLogPackages are the packages, by folder under the service, in which
 // every trace and debug call must be guarded, each with its reason. Their hot
 // paths are per-object functions (a ref, a task, a store entry) that the loop
-// rule cannot see. internal/execution and internal/gitx join the list in the
-// commits that convert them to kit.
+// rule cannot see.
 var strictLogPackages = map[string]string{
-	"internal/gitx":    "its helpers log per object, ref and Git operation",
-	"internal/plan":    "its phases run per package, per commit and per edge in helpers no loop of their own holds",
-	"internal/release": "its stage and task lines run once per stage of every package, in task helpers",
+	"internal/app":       "its helpers log per package and per step of a command",
+	"internal/execution": "its workers and coordinators log per task and per claim",
+	"internal/gitx":      "its helpers log per object, ref and Git operation",
+	"internal/plan":      "its phases run per package, per commit and per edge in helpers no loop of their own holds",
+	"internal/release":   "its stage and task lines run once per stage of every package, in task helpers",
 }
 
 // unguardedLogs excuses a function's unguarded calls under one rule, keyed by
