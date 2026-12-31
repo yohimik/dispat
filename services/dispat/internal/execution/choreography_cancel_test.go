@@ -234,7 +234,18 @@ func TestCompiledNoClaimExpirySeparatesTaskFinalityAndPackageSettlement(t *testi
 	require.NoError(t, err)
 	deadline, err := time.Parse(choreographyAdmissionTimeFormat, broker.admissionDeadlineUTC)
 	require.NoError(t, err)
-	time.Sleep(time.Until(deadline) + time.Millisecond)
+	waitCtx, cancel := context.WithTimeout(t.Context(), brokerRecoveryContactWaitLimit)
+	defer cancel()
+	for now := broker.choreographyNow(); now.Before(deadline); now = broker.choreographyNow() {
+		timer := time.NewTimer(deadline.Sub(now))
+		select {
+		case <-timer.C:
+		case <-waitCtx.Done():
+			timer.Stop()
+			t.Fatal(waitCtx.Err())
+		}
+	}
+	require.NoError(t, waitCtx.Err())
 	require.NoError(t, broker.ExpireUnclaimed(t.Context(), spec.Task))
 	noClaimOID := broker.tasks[spec.Task].tip
 	require.Equal(t, noClaimOID, remoteChoreographyOID(t, fixture, spec.Branch))

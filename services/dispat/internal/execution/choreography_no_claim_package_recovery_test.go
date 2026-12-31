@@ -41,13 +41,16 @@ func TestBrokerNoClaimSettlementRecoversOneCausalFailureForTwoExpiredSiblings(t 
 	require.NoError(t, err)
 	deadline, err := time.Parse(choreographyAdmissionTimeFormat, broker.admissionDeadlineUTC)
 	require.NoError(t, err)
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	for now := broker.choreographyNow(); now.Before(deadline); now = broker.choreographyNow() {
+		timer := time.NewTimer(deadline.Sub(now))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			t.Fatal(ctx.Err())
+		}
 	}
+	require.NoError(t, ctx.Err())
 	for _, spec := range []ChoreographyTaskSpec{first, second} {
 		require.NoError(t, broker.ExpireUnclaimed(ctx, spec.Task))
 		require.True(t, broker.IsNoClaimExpired(spec.Task))
