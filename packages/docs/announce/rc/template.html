@@ -301,7 +301,7 @@
   <div class="install">
     <h2>INSTALL THIS VERSION</h2>
     <div class="cmd link"><span>GitHub release</span> https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}</div>
-    <div class="cmd"><span>$</span> curl -fsSL https://raw.githubusercontent.com/yohimik/dispat/v{{ .new_version }}/install.sh | DISPAT_VERSION={{ .new_version }} sh</div>
+    <div class="cmd"><span>$</span> curl -fsSL https://raw.githubusercontent.com/yohimik/dispat/main/install.sh | sh -s -- --version {{ .new_version }}</div>
     <div class="cmd"><span>$</span> dispat self-update --release {{ .new_version }}</div>
     <h2>INSTALLATION GUIDES</h2>
     <div class="cmd link"><span>Install guide</span> https://dispat.dev/next/getting-started/#install</div>
