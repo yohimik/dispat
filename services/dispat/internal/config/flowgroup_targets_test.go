@@ -115,11 +115,11 @@ func TestFlowGroupTargetsUseOrdinaryStageChecks(t *testing.T) {
 		want  string
 	}{
 		{"unknown", "checks", map[string]any{"group": []string{"scan", "lint"}, "after": "missing"},
-			model.CodeStageUnknown, `flow.lint.after names "missing"`},
+			model.CodeStageUnknown, `flow.checks.after names "missing"`},
 		{"parallel", "docs", map[string]any{"parallel": "checks"},
 			model.CodeStageUnknown, `flow.docs.parallel names "checks"`},
 		{"self", "checks", map[string]any{"group": []string{"scan", "lint"}, "before": "checks"},
-			model.CodeStageUnknown, "flow.scan.before names the stage itself"},
+			model.CodeStageUnknown, `flow.checks.before names "checks"`},
 		{"member", "lint", map[string]any{"after": "checks"},
 			model.CodeStageUnknown, "flow.lint.after names the stage itself"},
 		{"cycle", "docs", map[string]any{"after": "checks", "before": "checks"},

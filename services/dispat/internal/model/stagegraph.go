@@ -164,6 +164,8 @@ type StageDiagnostic struct {
 	// the stage order, or the greater stage of a pair.
 	Names   []string
 	Message string
+	// OtherPlacements names the other declarations of the same rejected pair.
+	OtherPlacements []string `json:"-"`
 }
 
 // Error renders the diagnostic as the sentence a refusal prints.
@@ -357,13 +359,14 @@ func (r *stageResolver) checkNames() []StageDiagnostic {
 		slices.SortFunc(stated, compareStageOrder)
 		for _, target := range stated {
 			refusals = append(refusals, StageDiagnostic{Code: CodeStageUnknown, Condition: 1, Stage: name,
-				Names: []string{target}, Message: unknownStageMessage(name, keyOf[target], target)})
+				Names: []string{target}, Message: UnknownStageMessage(name, keyOf[target], target)})
 		}
 	}
 	return refusals
 }
 
-func unknownStageMessage(carrier, key, target string) string {
+// UnknownStageMessage names the authored constraint behind a condition 1 refusal.
+func UnknownStageMessage(carrier, key, target string) string {
 	if target == "tests" {
 		return fmt.Sprintf("flow.%s.%s names tests; use test for the optional stage (stage order condition 1)",
 			carrier, key)

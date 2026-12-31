@@ -179,6 +179,7 @@ func resolveStageGraph(sc SpaceConfig) (model.StageGraph, []model.StageDiagnosti
 		return model.StageGraph{}, nil, err
 	}
 	graph, diagnostics := model.ResolveStageGraph(specs)
+	attributeGroupPlacements(flow, diagnostics)
 	return graph, diagnostics, nil
 }
 
@@ -213,9 +214,17 @@ type PackageStageDiagnostic struct {
 }
 
 func (e *StageGraphError) Error() string {
+	// One declaration can explain several rejected member pairs in a package.
 	lines := make([]string, 0, len(e.Diagnostics))
+	seen := make(map[string]bool)
 	for _, d := range e.Diagnostics {
-		lines = append(lines, fmt.Sprintf("package %q: %s", d.Package, d.Message))
+		for _, message := range append([]string{d.Message}, d.OtherPlacements...) {
+			line := fmt.Sprintf("package %q: %s", d.Package, message)
+			if !seen[line] {
+				seen[line] = true
+				lines = append(lines, line)
+			}
+		}
 	}
 	return strings.Join(lines, "; ")
 }
