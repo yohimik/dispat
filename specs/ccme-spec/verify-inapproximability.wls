@@ -648,6 +648,171 @@ requireTrue["No M1: with records serial a non-idling topological order finishes 
 requireTrue["No M1 control: with concurrent records (mrec = k) the I4(c) instance finishes at 1 < Wrec = k, k = 2..5",
   AllTrue[Range[2, 5], Function[k, simulate[k, Range[k], Table[1, {k}], Table[{}, {k}], k, "priority", {#1} &, {}] == 1 && 1 < k]]];
 
+(* ---------------------------------------------------------------------
+   Finite witnesses for the narrowed wording of the owner-lane results:
+   the request and grant model, the serial comparison, the I1 token
+   accounting at every capacity up to k, the exact offline optimum and the
+   rank argument of I3, the prompt-start assumption of I4, the strict
+   comparison of Remark B2(iii), and arithmetic boundaries of the cited
+   results. Every symbol of this block starts with olw. Each check
+   evaluates a claim and its control together and passes only on the pair
+   {True, False}: the claim holds and its control fails. Intervals are
+   half open. These finite checks do not verify the cited papers.
+   --------------------------------------------------------------------- *)
+
+olwPair[claim_, control_] := {claim, control} === {True, False};
+olwPeak[windows_] := Max[Table[
+  Total[Table[If[olwW[[1]] <= olwT < olwW[[2]], 1, 0], {olwW, windows}]],
+  {olwT, windows[[All, 1]]}]];
+
+(* A request holds no token: a second record granted when the first ends
+   fits one token; granted at its request it does not. *)
+olwGrant[start_] := olwPeak[{{0, 1}, {start, 2}}] <= 1;
+requireTrue["Request and grant: a request waits without a token; one token fits two records only if the second is granted when the first ends",
+  olwPair[olwGrant[1], olwGrant[0]]];
+
+(* Separate owners. A and B are ready at zero with durations 1 and 2. A
+   unlocks C and D at time 1. Grant C first and D when a token returns.
+   Token chains A-C and B-D make both grants attainable with two tokens. *)
+olwFour[dGrant_] := Module[{aEnd = 1, bEnd = 2, cGrant = 1, dEnd = dGrant + 1},
+  dGrant >= aEnd && dGrant >= bEnd && cGrant >= aEnd &&
+    olwPeak[{{0, aEnd}, {0, bEnd}, {cGrant, cGrant + 1}, {dGrant, dEnd}}] <= 2 &&
+    Max[cGrant + 1, dEnd] == 3];
+requireTrue["Request and grant: with two tokens a deferred grant of D finishes at 3, and granting D at its request exceeds the capacity",
+  olwPair[olwFour[2], olwFour[1]]];
+
+(* A then B on one owner with one token. Giving B the only token would
+   create the cycle B finish -> A grant -> A finish -> B start. *)
+olwStarts[ready_, admitted_] := Count[Intersection[ready, admitted], 1] == 1;
+requireTrue["Request and grant: with one token admitting the owner's first record lets it start, and admitting the second alone blocks the first",
+  olwPair[olwStarts[{1, 2}, {1}], olwStarts[{1, 2}, {2}]]];
+
+(* Serial execution that starts every record without delay takes Wrec;
+   an idle unit makes it longer. *)
+olwSerial[d_, delay_] := Last[FoldList[Plus, delay, d]] == Total[d];
+requireTrue["Serial comparison: records started without delay finish at Wrec, and one idle unit does not",
+  olwPair[olwSerial[{1, 2, 1}, 0], olwSerial[{1, 2, 1}, 1]]];
+
+(* A zero-duration task closes at readiness inside a positive interval. *)
+olwZero[wait_] := Module[{olwTz = If[wait, 2, 1]},
+  olwTz == 1 && olwPeak[{{0, 2}, {olwTz, olwTz}}] == 1];
+requireTrue["Request and grant: a zero-duration task closes at readiness without a token, and a delayed closure does not",
+  olwPair[olwZero[False], olwZero[True]]];
+
+(* A literal reservation from request time can break the left shift: A's
+   two children both reserve when A finishes, and B finishes at 2. *)
+olwLiteral[aEnd_] := olwPeak[{{0, aEnd}, {0, 2}, {aEnd, aEnd + 1}, {aEnd, aEnd + 1}}] <= 2;
+requireTrue["Request and grant: two children of A reserving at A's finish fit two tokens only if A ends with B",
+  olwPair[olwLiteral[2], olwLiteral[1]]];
+
+(* I1. k layers that must finish in turn, k unit jobs per lane per layer.
+   Dropping the layer barrier allows simultaneous layers. *)
+olwLayerEnd[k_, step_] := Max[Table[(olwI - 1) step + olwJ, {olwI, k}, {olwJ, k}]];
+requireTrue["I1 wording: k barriers between layers give T* = k^2, k = 1..5, and without barriers k = 3 does not finish at 9",
+  olwPair[And @@ Table[olwLayerEnd[k, k] == k^2, {k, 1, 5}], olwLayerEnd[3, 0] == 9]];
+
+(* I1. The named duration-based terms equal k at mrec = k; time held from
+   grant at readiness, divided by k, exceeds k already at k = 2. *)
+olwTerms[k_, elapsed_] := Module[{rec = k k, owner = k, span = k, slot = 0, unit},
+  unit = If[elapsed, Total[Flatten[Table[olwJ, {olwI, k}, {olwJ, k}]]], rec];
+  Max[span, slot, owner, rec/k, unit/k] == k];
+requireTrue["I1 wording: the named duration-based terms of Bcap equal k at mrec = k, k = 1..5, and counting time held from readiness does not give k at k = 2",
+  olwPair[And @@ Table[olwTerms[k, False], {k, 1, 5}], olwTerms[2, True]]];
+olwHeld[k_, reserve_] := Total[Flatten[Table[
+  olwJ - If[reserve, 0, olwJ - 1], {olwI, k}, {olwJ, k}]]]/k;
+requireTrue["I1 wording: token time held from readiness divided by k is k(k + 1)/2, k = 1..5, and time spent executing alone does not give 6 at k = 3",
+  olwPair[And @@ Table[olwHeld[k, True] == k (k + 1)/2, {k, 1, 5}], olwHeld[3, False] == 6]];
+
+(* I1. Token h passes from record h to record h + m. One new job per time
+   unit can start even when a grant has to wait. *)
+olwLayer[k_, m_] := Module[{g = Table[Max[0, olwJ - m], {olwJ, k}], f = Range[k]},
+  {Max[g], Max[f], olwPeak[Transpose[{g, f}]]}];
+requireTrue["I1 wording: in one layer of k = 4 with m tokens, grant j waits until max(0, j - m) while the layer still ends at k, m = 4, 3, 1",
+  olwPair[olwLayer[4, 4] == {0, 4, 4} && olwLayer[4, 3] == {1, 4, 3} && olwLayer[4, 1] == {3, 4, 1},
+    olwLayer[4, 3][[2]] > olwLayer[4, 4][[2]]]];
+olwGap[k_, m_] := k^2/Max[k, k^2/m];
+requireTrue["I1 wording: for 1 <= mrec <= k the optimum k^2 over the named bound k^2/mrec is mrec, k = 2..5, and is not 1 at k = 4, mrec = 2",
+  olwPair[And @@ Flatten[Table[olwGap[k, m] == m, {k, 2, 5}, {m, 1, k}]], olwGap[4, 2] == 1]];
+
+(* I3. A run that never finishes costs infinity, even beside a finite
+   outcome, and one stalled path of a finite uniform support makes the
+   mean infinite. *)
+olwWorst[times_] := Max[times];
+requireTrue["I3 wording: a supported input on which the run never finishes makes the worst cost infinite, and a finished one does not",
+  olwPair[olwWorst[{3, Infinity}] === Infinity, olwWorst[{3}] === Infinity]];
+olwStall[paths_] := Total[paths]/Length[paths] === Infinity;
+requireTrue["I3 wording: one stalled path of a finite uniform support makes the expected cost infinite, and finite paths do not",
+  olwPair[olwStall[{3, 4, 5, Infinity}], olwStall[{3, 4, 5, 9}]]];
+
+(* I3. Offline active levels, with the child-unlocking unit first. Bound
+   the inactive suffix that branches off at each active level; the final
+   level forces k - 1 earlier completions and k units on one lane. *)
+olwPath[k_, rank_, eps_] := Max[Table[(olwL - 1) rank + k + (k - olwL) k eps, {olwL, k}]];
+olwOffline[k_, rank_, eps_] := olwPath[k, rank, eps] == (k - 1) + k;
+requireTrue["I3 wording: with eps = 1/k^2 the clairvoyant schedule ends at T* = 2k - 1, k = 2..6, and starting the unlocking unit second does not at k = 3",
+  olwPair[And @@ Table[olwOffline[k, 1, 1/k^2], {k, 2, 6}], olwOffline[3, 2, 1/9]]];
+requireTrue["I3 wording: every inactive branch leaving at level l < k ends before 2k - 1, k = 2..6, and eps = 1/2 breaks T* = 2k - 1 at k = 3",
+  olwPair[And @@ Table[Max[Table[(olwL - 1) + k + (k - olwL) k/k^2, {olwL, k - 1}]] < 2 k - 1, {k, 2, 6}],
+    olwOffline[3, 1, 1/2]]];
+
+(* I3. The path choosing the last completion pays k per level; a hidden
+   label has a uniform rank in a fixed order, while a clairvoyant puts it
+   first; the mean over uniform ranks is (k^2 + 2k - 1)/2. *)
+olwLast[k_, rank_] := Last[FoldList[Plus, k, Table[rank, {k - 1}]]];
+requireTrue["I3 wording: the path of last completions takes k^2, k = 2..6, and first completions do not take 9 at k = 3",
+  olwPair[And @@ Table[olwLast[k, k] == k^2, {k, 2, 6}], olwLast[3, 1] == 9]];
+olwUniform[k_, know_] := And @@ Table[
+  Sort[Table[If[know, 1, First[First[Position[olwOrder, olwJ]]]], {olwJ, k}]] == Range[k],
+  {olwOrder, Permutations[Range[k]]}];
+requireTrue["I3 wording: in every fixed order the hidden label's rank runs over 1..k, k = 2, 3, and a clairvoyant rank does not",
+  olwPair[olwUniform[2, False] && olwUniform[3, False], olwUniform[3, True]]];
+olwMean[k_, allowed_] := Module[{costs},
+  costs = (k + Total[#] &) /@ Tuples[allowed, k - 1];
+  Total[costs]/Length[costs] == (k^2 + 2 k - 1)/2];
+requireTrue["I3 wording: uniform ranks give mean cost (k^2 + 2k - 1)/2, k = 2..4, and ranks restricted to {1, 2} do not at k = 3",
+  olwPair[And @@ Table[olwMean[k, Range[k]], {k, 2, 4}], olwMean[3, {1, 2}]]];
+
+(* I4. (a) a fixed order, (b) eager helpers with strict arrival priority,
+   (c) a global serial order compared with the M1 feasible set, each under
+   the assumption that a permitted record starts without delay. *)
+olwFixed[k_, rank_, idle_] := (k - 1) (rank + idle) + k + idle;
+requireTrue["I4 wording (a): the fixed order takes k^2 at k = 3 and the unlocking order 2k - 1, and one idle unit per level breaks k^2",
+  olwPair[olwFixed[3, 3, 0] == 9 && olwFixed[3, 1, 0] == 5, olwFixed[3, 3, 1] == 9]];
+olwFIFO[k_, helper_, idle_] := Module[{arrivals, order, gateway},
+  arrivals = Join[Table[0, {k - 1}], {helper}];
+  order = Sort[Table[{arrivals[[olwJ]], -olwJ}, {olwJ, k}]];
+  gateway = First[First[Position[order, {helper, -k}]]];
+  (k - 1) (idle + gateway) + idle + k];
+requireTrue["I4 wording (b): with the helper arriving one unit after the fillers arrival order takes k^2, k = 3..6, and one idle unit breaks it",
+  olwPair[And @@ Table[olwFIFO[k, 1, 0] == k^2, {k, 3, 6}], olwFIFO[3, 1, 1] == 9]];
+requireTrue["I4 wording (b): every filler keeps priority over the helper's record, and a helper arriving with the fillers would go first",
+  olwPair[olwFIFO[3, 1, 0] == 9, olwFIFO[3, 0, 0] == 9]];
+olwSerialGap[k_, m_, idle_] := (k + idle)/Ceiling[k/m];
+requireTrue["I4 wording (c): serial time over the M1 optimum is k with k tokens and 1 with one token, k = 2..5, and is not 3 with one token at k = 3",
+  olwPair[And @@ Table[olwSerialGap[k, k, 0] == k && olwSerialGap[k, 1, 0] == 1, {k, 2, 5}], olwSerialGap[3, 1, 0] == 3]];
+requireTrue["I4 wording (c): the factor k assumes no delay; one idle unit gives no factor 3 at k = 3",
+  olwPair[olwSerialGap[3, 3, 0] == 3, olwSerialGap[3, 3, 1] == 3]];
+
+(* Remark B2(iii): I1 at k = 3 as three one-slot pools. The time is
+   strictly between 2 Bcap and the upper bound; equality holds only
+   between the two upper bounds. *)
+olwB2[k_, span_] := Module[{tt = olwLayerEnd[k, k], w = Total[Table[k, {k}]], b = k},
+  2 b < tt < span + w && span + w == (k + 1) b];
+requireTrue["Remark B2(iii) wording: at k = 3, 2 Bcap < T = 9 < Lk + sum W_o = 12 = (q_o + 1) Bcap, and with span 0 the comparison fails",
+  olwPair[olwB2[3, 3], olwB2[3, 0]]];
+
+(* Arithmetic and information boundaries of the cited results. *)
+olwProduct[k_, step_] := olwLayerEnd[k, step] == Max[Table[k, {k}]] k;
+requireTrue["Related work: unit layers in series give span times maximum load at k = 3, and overlapping layers do not",
+  olwPair[olwProduct[3, 3], olwProduct[3, 1]]];
+olwRevealed[k_, all_] := Module[{n = k Total[Table[k^olwI, {olwI, 0, k - 1}]]},
+  {If[all, n, k], n} == {k, n} && n > k];
+requireTrue["Related work: revealing jobs at readiness shows k of the N units at the start at k = 3, while I3 reveals all N",
+  olwPair[olwRevealed[3, False], olwRevealed[3, True]]];
+olwTyped[m_] := Length[m] + 1 - 1/Max[m];
+requireTrue["Related work: q + 1 - 1/max m_i is q for singleton types, q = 3, and not with a type of two processors",
+  olwPair[olwTyped[{1, 1, 1}] == 3, olwTyped[{1, 2, 1}] == 3]];
+
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
   StringLength[trimmed] >= StringLength[prefix] && StringTake[trimmed, StringLength[prefix]] === prefix];
 checksSourceLines = Check[ReadList[$InputFileName, String], $Failed];
