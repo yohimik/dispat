@@ -42,6 +42,16 @@ func parseOutputs(path, source string) ([]plan.Output, error) {
 	if err != nil {
 		return nil, err
 	}
+	outs, err := parseOutputLines(data, source)
+	if err != nil {
+		return nil, malformedOutputError{err}
+	}
+	return outs, nil
+}
+
+type malformedOutputError struct{ error }
+
+func parseOutputLines(data []byte, source string) ([]plan.Output, error) {
 	var out []plan.Output
 	index := make(map[string]int)
 	for i, line := range strings.Split(string(data), "\n") {
@@ -234,6 +244,18 @@ func (s Sequence) RunMergingOutputs(ctx context.Context, rel *plan.Release) erro
 // without one. Exported so that both callers run the same rules rather than
 // two implementations of them.
 func (s Sequence) RunCollectingOutputs(ctx context.Context, source string) ([]plan.Output, error) {
+	return s.runCollectingOutputs(ctx, source, false)
+}
+
+// RunDiscardingOutputs attaches the output file and warns on malformed export
+// lines. Command failures and errors creating or reading the file still abort
+// a fail-fast sequence.
+func (s Sequence) RunDiscardingOutputs(ctx context.Context, source string) error {
+	_, err := s.runCollectingOutputs(ctx, source, true)
+	return err
+}
+
+func (s Sequence) runCollectingOutputs(ctx context.Context, source string, discard bool) ([]plan.Output, error) {
 	if len(s.Commands) == 0 {
 		return nil, nil
 	}
@@ -242,7 +264,8 @@ func (s Sequence) RunCollectingOutputs(ctx context.Context, source string) ([]pl
 		return outs, seqErr
 	}
 	if parseErr != nil {
-		if s.FailFast {
+		_, malformed := parseErr.(malformedOutputError)
+		if s.FailFast && !(discard && malformed) {
 			return outs, parseErr
 		}
 		s.resolveLogger().Warn("script outputs invalid (not fatal)", logger.Err(parseErr), logger.Str("stage", s.Stage))

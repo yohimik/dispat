@@ -121,7 +121,7 @@ func (a *App) syncLock(ctx context.Context, pl *plan.Plan, pkgs []string) error 
 		seq := release.Sequence{Runner: a.stageRunner(rel.Pkg.Space, "syncLock", runner), Dir: rel.Pkg.Dir, Stage: "syncLock",
 			Commands: av.SyncLock, Env: release.CommandEnv(pl, name, "syncLock", wsVars),
 			Log: log, FailFast: true}
-		if _, err := seq.RunCollectingOutputs(ctx, name+":syncLock"); err != nil {
+		if err := seq.RunDiscardingOutputs(ctx, name+":syncLock"); err != nil {
 			log.Error().Err(err).Msg("syncLock failed")
 			return err
 		}
