@@ -21,7 +21,7 @@ func TestBootLoggerEncodesGenericFieldsThroughKit(t *testing.T) {
 	UseLogger(zerolog.New(&output).Level(zerolog.TraceLevel))
 
 	// Generic fields have no production callers in the pinned config module.
-	// Keep the bridge's current encoding visible if that changes.
+	// Keep the released zerolog.Interface encoding if that changes.
 	const durationMicroseconds = 1500
 	(bootLogger{}).Log(lib.LevelDebug, "config fixture",
 		lib.Any("binary", []byte("AB")),
@@ -29,7 +29,7 @@ func TestBootLoggerEncodesGenericFieldsThroughKit(t *testing.T) {
 		lib.Any("share", bootLogStringer{Value: "fixture"}),
 		lib.Any("genericError", errors.New("fixture failure")),
 	)
-	const line = `{"level":"debug","binary":"AB","duration":1.5,"share":"string fixture","genericError":"fixture failure","message":"config fixture"}`
+	const line = `{"level":"debug","binary":"QUI=","duration":1500000,"share":{"Value":"fixture"},"genericError":{},"message":"config fixture"}`
 	require.Equal(t, line+"\n", output.String())
 }
 

@@ -68,7 +68,7 @@ func bootLogField(field lib.Field) logger.Field {
 	case lib.KindError:
 		return logger.NamedErr(field.Key, field.Cause())
 	}
-	return logger.Any(field.Key, field.Value())
+	return logbridge.NewInterfaceField(field.Key, field.Value())
 }
 
 // Unknown config levels retain the boot logger's debug fallback.

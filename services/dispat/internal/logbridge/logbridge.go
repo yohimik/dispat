@@ -106,13 +106,23 @@ func (b *zerologBackend) Log(level logger.Level, message string, fields ...logge
 	event.Msg(message)
 }
 
-// appendField writes a field the way kit's own JSON encoder does, which is
+// NewInterfaceField preserves zerolog's Interface encoding for callers that
+// explicitly selected it, even for values with a typed kit representation.
+func NewInterfaceField(key string, value any) logger.Field {
+	return logger.Any(key, interfaceValue{value: value})
+}
+
+type interfaceValue struct{ value any }
+
+// appendField writes ordinary fields the way kit's own JSON encoder does, which is
 // zerolog's method for the value's type.
 func appendField(event *zerolog.Event, field logger.Field) *zerolog.Event {
 	if field.IsOmitted() {
 		return event
 	}
 	switch value := field.Value.(type) {
+	case interfaceValue:
+		return event.Interface(field.Key, value.value)
 	case string:
 		return event.Str(field.Key, value)
 	case int:
