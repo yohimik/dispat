@@ -3003,3 +3003,26 @@ Section 28.2 now uses `runOnly: [choreographer, orchestrator]` to restrict eligi
 non-first nodes. A scalar `runOnly` applies to both build and publication, so scalar `choreographer`
 is refused before dispatch as already specified by §28.6 and vector 13. The finite placement check
 compares all three scalar values and all nine ordered pairs against that rule.
+
+## 2026-12-31: Named stage groups
+
+Section 13.11 now lets a flow name a group of stages that may run at once, with one placement for all of them, as
+in `checks: {group: [unit, integration], before: build}`. The group is shorthand: it defines no stage, script, hook
+or label, and its key names no vertex. After the ordinary entries resolve, absent built-ins drop from its members
+and targets, its `before` and `after` are copied to each remaining member and one `parallel` assertion is added
+for each pair of remaining members. The ordinary realisability conditions and diagnostics then decide the graph.
+A stage or group can name a group in `before` or `after`. The name stands for all its remaining
+members, even when that leaves no target. A stage's `parallel` still names stages only.
+Declaration refusals are limited to the entry's shape: a member list of fewer than two distinct stages, an unknown
+member, a hook, the record or another group as member, a field other than `group`, `before` and `after`, and a key
+that collides with a built-in, reserved, hook or stage name. A member that keeps its own placement, a stage in two
+groups and a preparing stage as member are accepted, and an inconsistent result is refused by the existing cycle
+and incomparability checks. `C_p` counts the generated names and `Cg_p` the declarations read; MATH.md §§2.1 and 3
+add the expansion's time and storage.
+
+The finite checks count the expansion, its handling of absent built-ins and sole members, whole-declaration
+replacement, the shape rules and the graph verdicts for own placements, overlapping groups and preparing members.
+A negative control asserting only adjacent pairs misses a pair and breaks the count.
+Further checks expand group targets: a group before another and the other after it give the same four edges,
+an empty target leaves the default place, and self-reference, cycles and ordered pairs meet the ordinary checks.
+A negative control expanding a target to its first member only misses two of the four edges.

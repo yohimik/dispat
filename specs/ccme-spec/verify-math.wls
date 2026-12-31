@@ -6309,6 +6309,298 @@ requireTrue["fenced external attempt, negative control: a destination that check
   fenceDefAccepted["none", {fenceDefSuccessor, fenceDefStale}] === {{2, True}, {1, True}} &&
   !fenceDefSafeQ["none", {fenceDefSuccessor, fenceDefStale}]];
 
+(* Named stage groups (SPEC.md §13.11, Named groups; MATH.md §§2.1, 3).
+   Finite witnesses. Numbers denote names: 1 version, 2 build, 3 integration,
+   4 unit, 5 publish, 6 record, 7 announce, 8 test, 9 checks (a group key),
+   10 an unknown name, 11 bridge, 12 sign, 13 syncLock, 14 propagate (the
+   other spelling of 1). namedGroupExpand receives members already sorted by
+   stage order and returns the copied placements and the pair assertions.
+   namedGroupShape is the declaration check on effective declarations before
+   absent built-ins are dropped; namedGroupVerdict applies the ordinary
+   conditions in diagnostic order to a reach relation. A member keeping its
+   own placement, a stage in two groups and a preparing member are not
+   declaration errors: the graph checks decide them. Negative control: pairs
+   of adjacent members instead of all pairs miss a pair and undercount. *)
+namedGroupRaw[m_, b_, a_] := 1 + Length[m] + Length[b] + Length[a];
+namedGroupExpand[m_, b_, a_] := {
+  Join[Tuples[{m, b}], Tuples[{a, m}]],
+  If[Length[m] < 2, {}, Subsets[m, {2}]]};
+namedGroupExpandAdjacent[m_, b_, a_] := {
+  Join[Tuples[{m, b}], Tuples[{a, m}]],
+  If[Length[m] < 2, {}, Partition[m, 2, 1]]};
+namedGroupCount[steps_] := Length[steps[[1]]] + Length[steps[[2]]];
+namedGroupCountGridQ[expand_] := And @@ Flatten[Table[
+  namedGroupCount[expand[Range[n], ConstantArray[20, h], Range[k]]] == n (h + k) + n (n - 1)/2,
+  {n, 0, 5}, {h, 0, 3}, {k, 0, 2}]];
+namedGroupThree = namedGroupExpand[{3, 8, 4}, {2}, {1}];
+namedGroupCanon[m_] := m /. 14 -> 1;
+namedGroupShape[m_, stages_] :=
+  Length[m] >= 2 && Length[Union[namedGroupCanon[m]]] == Length[m] &&
+  Complement[m, Union[stages, {5, 7, 8, 12, 13, 14}]] === {} &&
+  Intersection[m, {6, 9}] === {};
+(* Keys: reserved keys and hook spellings are tokens here; knownOrdinary
+   holds the ordinary stage names, those a hook defines included. *)
+namedGroupKey[key_, knownOrdinary_] :=
+  StringMatchQ[key, RegularExpression["[a-z][A-Za-z]*"]] &&
+  !MemberQ[{"version", "build", "publish", "syncLock", "record", "beforeUnit"}, key] &&
+  !MemberQ[ToLowerCase /@ knownOrdinary, ToLowerCase[key]];
+namedGroupFields[v_] := With[{keys = ToLowerCase /@ v},
+  MemberQ[keys, "group"] && Length[keys] == Length[Union[keys]] &&
+  Complement[keys, {"group", "before", "after"}] === {}];
+namedGroupStages = {1, 2, 3, 4, 5};
+namedGroupTyp[m_] := namedGroupShape[m, namedGroupStages];
+namedGroupFilter[x_] := Select[x, MemberQ[namedGroupStages, #] || !MemberQ[{5, 7, 8, 12, 13}, #] &];
+(* Repeated squaring covers every path through |vertices| edges, cycles included. *)
+namedGroupCompose[q_] := {q[[1, 1]], q[[2, 2]]};
+namedGroupSquare[edges_] := Union[edges, namedGroupCompose /@
+  Select[Tuples[{edges, edges}], #[[1, 2]] == #[[2, 1]] &]];
+namedGroupClose[edges_, vertices_] := Nest[namedGroupSquare, edges, Ceiling[Log[2, Length[vertices]]]];
+namedGroupVerdict[vertices_, references_, reach_, pairs_] := Which[
+  Select[references, First[#] == Last[#] || !MemberQ[vertices, Last[#]] &] =!= {}, "E230",
+  Select[reach, First[#] == Last[#] &] =!= {}, "E231",
+  Intersection[reach, Join[pairs, Reverse /@ pairs]] =!= {}, "E232",
+  True, "ok"];
+namedGroupDuo = namedGroupExpand[{3, 4}, {2}, {}];
+namedGroupNodes = Append[namedGroupStages, 6];
+namedGroupBase = {{1, 2}, {1, 3}, {1, 4}, {1, 5}, {2, 5}};
+namedGroupEdges = Union[namedGroupBase, namedGroupDuo[[1]], {{3, 5}, {4, 5}, {5, 6}}];
+namedGroupReach = namedGroupClose[namedGroupEdges, namedGroupNodes];
+namedGroupCycle = namedGroupClose[Join[namedGroupBase, {{3, 5}, {4, 5}, {5, 3}, {5, 4}}], namedGroupStages];
+namedGroupBridge = {{4, 11}, {11, 3}};
+namedGroupBoundary = {{1, 2}, {1, 4}, {1, 5}, {1, 7}, {2, 4}, {2, 5}, {5, 7}};
+namedGroupFull = namedGroupClose[Join[namedGroupBoundary, {{4, 5}, {5, 6}, {6, 7}}], {1, 2, 4, 5, 6, 7}];
+namedGroupLate = namedGroupClose[Join[namedGroupBase, {{5, 3}, {5, 4}, {5, 6}, {6, 3}, {6, 4}}], namedGroupNodes];
+namedGroupSamePlacement = namedGroupExpand[{3, 4}, {2}, {}];
+namedGroupOverlap = namedGroupExpand[{4, 8}, {2}, {}];
+
+requireTrue["named stage groups: a group of n members with h placement names adds n h + n(n - 1)/2 stated names, for n up to 5 with up to three before and two after names",
+  namedGroupCountGridQ[namedGroupExpand]];
+requireTrue["named stage groups: three members after version and before build give six copied placements and three pair assertions, from six names read",
+  namedGroupThree === {{{3, 2}, {8, 2}, {4, 2}, {1, 3}, {1, 8}, {1, 4}}, {{3, 8}, {3, 4}, {8, 4}}} &&
+  namedGroupCount[namedGroupThree] == 9 && namedGroupRaw[{3, 8, 4}, {2}, {1}] == 6];
+requireTrue["named stage groups: repeated targets and an ordinary duplicate count before coalescing",
+  With[{e = namedGroupExpand[{3, 4}, {2, 2}, {}]},
+    namedGroupCount[e] + 1 == 6 &&
+    Length[Union[e[[1]]]] + Length[Union[e[[2]], {{3, 4}}]] == 3]];
+requireTrue["named stage groups: every pair of members is asserted, not only adjacent ones",
+  MemberQ[namedGroupThree[[2]], {3, 4}] && !MemberQ[{{3, 8}, {8, 4}}, {3, 4}]];
+requireTrue["named stage groups: a nearer declaration replaces the whole inherited group",
+  With[{root = namedGroupExpand[{3, 4}, {2}, {}], local = namedGroupExpand[{3, 4}, {}, {2}]},
+    local[[1]] === {{2, 3}, {2, 4}} && Intersection[root[[1]], local[[1]]] === {} &&
+    local =!= namedGroupExpand[{3, 4}, {2}, {2}]]];
+requireTrue["named stage groups: a group key has the form of a user stage name, so a script key with a colon or a leading underscore is none",
+  namedGroupKey["unit", {}] && !namedGroupKey["test:unit", {}] && !namedGroupKey["_parallel", {}]];
+requireTrue["named stage groups: built-in, reserved and hook keys and a stage name in any case are unavailable as group keys",
+  namedGroupKey["checks", {"unit"}] && !namedGroupKey["checks", {"unit", "checks"}] &&
+  !namedGroupKey["checks", {"checKs"}] && !namedGroupKey["build", {}] && !namedGroupKey["beforeUnit", {}]];
+requireTrue["named stage groups: a group entry holds group and at most before and after, each once",
+  namedGroupFields[{"GROUP", "before", "after"}] && !namedGroupFields[{"group", "GROUP"}] &&
+  And @@ Table[!namedGroupFields[{"group", x}], {x, {"script", "label", "parallel"}}]];
+requireTrue["named stage groups: membership is at least two distinct stage names",
+  namedGroupTyp[{3, 4}] && !namedGroupTyp[{}] && !namedGroupTyp[{3}] && !namedGroupTyp[{3, 3}]];
+requireTrue["named stage groups: preparing stages are valid members before absent built-ins drop, the record is not",
+  And @@ Table[namedGroupTyp[{3, x}], {x, {1, 12, 13, 14}}] && !namedGroupTyp[{6, 13}]];
+requireTrue["named stage groups: an absent optional built-in is a valid member, an unknown name, a group or the record is not",
+  namedGroupTyp[{3, 8}] && namedGroupTyp[{5, 7}] && !namedGroupTyp[{3, 10}] &&
+  !namedGroupTyp[{3, 9}] && !namedGroupTyp[{3, 6}]];
+requireTrue["named stage groups: an absent built-in member drops from each group it is in and activates nothing",
+  namedGroupTyp[{3, 8}] && namedGroupTyp[{4, 8}] &&
+  namedGroupExpand[namedGroupFilter[{3, 8}], {2}, {}] === {{{3, 2}}, {}} &&
+  namedGroupExpand[namedGroupFilter[{4, 8}], {2}, {}] === {{{4, 2}}, {}}];
+requireTrue["named stage groups: propagate names version and absent preparing members drop",
+  namedGroupFilter[namedGroupCanon[{14, 3}]] === {1, 3} &&
+  namedGroupFilter[namedGroupCanon[{12, 13, 3}]] === {3} &&
+  namedGroupExpand[namedGroupFilter[namedGroupCanon[{12, 13, 3}]], {2}, {}] === {{{3, 2}}, {}}];
+requireTrue["named stage groups: a group with no member left is omitted, though its declaration was read",
+  namedGroupRaw[{7, 8}, {10}, {}] == 4 &&
+  namedGroupExpand[namedGroupFilter[{7, 8}], {10}, {}] === {{}, {}} &&
+  namedGroupExpand[{7, 8}, {10}, {}] =!= {{}, {}}];
+requireTrue["named stage groups: a sole remaining member keeps the copied placement",
+  namedGroupExpand[namedGroupFilter[{4, 8}], {2}, {}] === {{{4, 2}}, {}}];
+requireTrue["named stage groups: when every placement target drops, only the pair assertions remain",
+  namedGroupExpand[{3, 4}, namedGroupFilter[{7, 8}], {}] === {{}, {{3, 4}}}];
+requireTrue["named stage groups: two members before build are realisable, and the group key names no vertex",
+  !MemberQ[namedGroupNodes, 9] &&
+  namedGroupVerdict[namedGroupStages, namedGroupDuo[[1]], namedGroupReach, namedGroupDuo[[2]]] == "ok" &&
+  namedGroupDuo === {{{3, 2}, {4, 2}}, {{3, 4}}} &&
+  namedGroupReach === Union[namedGroupEdges, {{1, 6}, {2, 6}, {3, 6}, {4, 6}}]];
+requireTrue["named stage groups: members gain no order between them, and an order between them fails condition 3",
+  Select[{3, 4}, MemberQ[namedGroupReach, {#, 2}] &] === {3, 4} &&
+  Intersection[namedGroupReach, {{3, 4}, {4, 3}}] === {} &&
+  namedGroupVerdict[namedGroupStages, {}, Append[namedGroupReach, {3, 4}], {{3, 4}}] == "E232"];
+requireTrue["named stage groups: a parallel constraint naming the group key fails condition 1",
+  namedGroupVerdict[namedGroupStages, {{3, 9}, {4, 9}}, namedGroupReach, {}] == "E230" &&
+  namedGroupVerdict[Append[namedGroupStages, 9], {{3, 9}, {4, 9}}, namedGroupReach, {}] == "ok"];
+requireTrue["named stage groups: the ordinary diagnostic order holds after expansion",
+  namedGroupVerdict[namedGroupStages, {{4, 4}}, namedGroupCycle, {{3, 4}}] == "E230" &&
+  namedGroupVerdict[namedGroupStages, {{3, 10}}, namedGroupCycle, {{3, 4}}] == "E230" &&
+  namedGroupVerdict[namedGroupStages, {}, namedGroupCycle, {{3, 4}}] == "E231" &&
+  Select[namedGroupStages, MemberQ[namedGroupCycle, {#, #}] &] === {3, 4, 5}];
+requireTrue["named stage groups: an order between members through another stage fails condition 3 in either direction",
+  namedGroupVerdict[{3, 4, 11}, {}, namedGroupBridge, {{3, 4}}] == "ok" &&
+  namedGroupVerdict[{3, 4, 11}, {}, namedGroupClose[namedGroupBridge, {3, 4, 11}], {{3, 4}}] == "E232"];
+requireTrue["named stage groups: the record and publication edges decide a pair as for ordinary parallel",
+  namedGroupVerdict[{1, 2, 4, 5, 7}, {}, namedGroupClose[namedGroupBoundary, {1, 2, 4, 5, 7}], {{4, 7}}] == "ok" &&
+  namedGroupVerdict[{1, 2, 4, 5, 7}, {}, namedGroupFull, {{4, 7}}] == "E232" &&
+  namedGroupVerdict[{1, 2, 4, 5, 7}, {}, namedGroupFull, {{4, 5}}] == "E232"];
+requireTrue["named stage groups: members placed after the record do not gate it",
+  namedGroupVerdict[namedGroupStages, {}, namedGroupLate, {{3, 4}}] == "ok" &&
+  Select[namedGroupStages, MemberQ[namedGroupReach, {#, 6}] &] === {1, 2, 3, 4, 5} &&
+  Select[namedGroupStages, MemberQ[namedGroupLate, {#, 6}] &] === {1, 2, 5} &&
+  Select[namedGroupStages, MemberQ[namedGroupLate, {6, #}] &] === {3, 4}];
+requireTrue["named stage groups: a member's own placement is kept beside the copied one and counted, not refused",
+  With[{union = Join[{{4, 2}}, namedGroupSamePlacement[[1]]]},
+    union === {{4, 2}, {3, 2}, {4, 2}} &&
+    Length[union] + Length[namedGroupSamePlacement[[2]]] == 4 &&
+    namedGroupVerdict[namedGroupStages, union, namedGroupReach, namedGroupSamePlacement[[2]]] == "ok" &&
+    Length[namedGroupSamePlacement[[1]]] =!= Length[union]]];
+requireTrue["named stage groups: a member's own opposing placement is refused by the ordinary cycle check",
+  With[{union = Join[{{2, 4}}, namedGroupSamePlacement[[1]]]},
+    namedGroupVerdict[namedGroupStages, union, namedGroupClose[Join[namedGroupEdges, union], namedGroupNodes],
+      namedGroupSamePlacement[[2]]] == "E231" &&
+    namedGroupVerdict[namedGroupStages, namedGroupSamePlacement[[1]], namedGroupReach, namedGroupSamePlacement[[2]]] == "ok"]];
+requireTrue["named stage groups: a stage in two groups receives both groups' placements and pairs",
+  Join[namedGroupSamePlacement[[1]], namedGroupOverlap[[1]]] === {{3, 2}, {4, 2}, {4, 2}, {8, 2}} &&
+  Join[namedGroupSamePlacement[[2]], namedGroupOverlap[[2]]] === {{3, 4}, {4, 8}} &&
+  namedGroupCount[namedGroupSamePlacement] + namedGroupCount[namedGroupOverlap] == 6];
+requireTrue["named stage groups: overlapping groups assert nothing between stages that share no group",
+  With[{vertices = {2, 3, 4, 8}, edges = {{3, 2}, {4, 2}, {8, 2}, {3, 8}}},
+    namedGroupVerdict[vertices, {}, namedGroupClose[edges, vertices], {{3, 4}, {4, 8}}] == "ok" &&
+    namedGroupVerdict[vertices, {}, namedGroupClose[edges, vertices], {{3, 4}, {4, 8}, {3, 8}}] == "E232"]];
+requireTrue["named stage groups: conflicting placements of overlapping groups are refused by the ordinary cycle check",
+  With[{vertices = {2, 3, 4, 8}, other = namedGroupExpand[{4, 8}, {}, {2}]},
+    namedGroupVerdict[vertices, {}, namedGroupClose[Join[namedGroupSamePlacement[[1]], other[[1]]], vertices],
+      Join[namedGroupSamePlacement[[2]], other[[2]]]] == "E231" &&
+    namedGroupVerdict[vertices, {}, namedGroupClose[namedGroupSamePlacement[[1]], vertices], namedGroupSamePlacement[[2]]] == "ok"]];
+requireTrue["named stage groups: a present preparing member keeps its required edge, so pairing it with an ordinary stage fails condition 3",
+  And @@ Table[
+    With[{vertices = {2, 3, p}, edges = {{p, 2}, {p, 3}}},
+      namedGroupVerdict[vertices, {}, namedGroupClose[edges, vertices], {{p, 3}}] == "E232" &&
+      namedGroupVerdict[vertices, {}, namedGroupClose[DeleteCases[edges, {p, 3}], vertices], {{p, 3}}] == "ok"],
+    {p, {1, 12, 13}}]];
+requireTrue["named stage groups: two preparing members that both place themselves follow the ordinary placement rules",
+  With[{vertices = {12, 1, 2}, placed = {{12, 2}, {1, 2}}, pair = {{12, 1}}},
+    namedGroupVerdict[vertices, placed, namedGroupClose[placed, vertices], pair] == "ok" &&
+    namedGroupVerdict[vertices, placed, namedGroupClose[Append[placed, {12, 1}], vertices], pair] == "E232"]];
+requireTrue["named stage groups: version and propagate in one group are a repeated member",
+  !namedGroupTyp[{1, 14}] && Length[Union[{1, 14}]] == 2 &&
+  namedGroupTyp[{14, 2}] && namedGroupFilter[namedGroupCanon[{14, 2}]] === {1, 2} &&
+  namedGroupVerdict[{1, 2}, {}, {{1, 2}}, {{1, 2}}] == "E232"];
+requireTrue["named stage groups, negative control: asserting only adjacent pairs misses the pair of the first and last of three members and breaks the count",
+  !namedGroupCountGridQ[namedGroupExpandAdjacent] &&
+  !MemberQ[namedGroupExpandAdjacent[{3, 8, 4}, {2}, {1}][[2]], {3, 4}] &&
+  namedGroupCount[namedGroupExpandAdjacent[{3, 8, 4}, {2}, {1}]] == 8];
+
+(* Named stage groups as targets (SPEC.md §13.11, Entries and Named groups;
+   MATH.md §2.1). A name in before or after that is a group stands for every
+   remaining member. The finite alphabet extends the witnesses above:
+   1 version, 2 build, 3 integration, 4 unit, 5 publish, 6 record,
+   7 announce, 8 test, 9 checks, 10 unknown, 11 bridge, 12 sign,
+   13 syncLock, 14 propagate, 15 audit, 16 summary, 17 reports,
+   18 optional, 19 mixed. Each row is an effective key and its member
+   list. Existing entry, key and collision checks precede these witnesses.
+   Only user stages of equal rank occur in the two complete groups here.
+   Inputs with surviving pairs are in stage order. Negative control: a
+   target projection that keeps only the first member misses two edges. *)
+namedGroupTargetStages = {1, 2, 3, 4, 5, 11, 15, 16};
+namedGroupTargetOptional = {5, 7, 8, 12, 13};
+namedGroupTargetRows = {{9, {3, 4}}, {17, {15, 16}}, {18, {7, 8}}, {19, {4, 8}}};
+namedGroupTargetCanon[x_] := x /. 14 -> 1;
+namedGroupTargetValidMembers[names_] := With[{m = namedGroupTargetCanon[names]},
+  Length[m] >= 2 && Length[Union[m]] == Length[m] &&
+  Complement[m, Union[namedGroupTargetStages, namedGroupTargetOptional]] === {}];
+namedGroupTargetKeep[names_] := Select[namedGroupTargetCanon[names],
+  MemberQ[namedGroupTargetStages, #] || !MemberQ[namedGroupTargetOptional, #] &];
+namedGroupTargetIndex[rows_] := If[And @@ (namedGroupTargetValidMembers[Last[#]] & /@ rows),
+  ({First[#], namedGroupTargetKeep[Last[#]]} & /@ rows), $Failed];
+namedGroupTargetTable = namedGroupTargetIndex[namedGroupTargetRows];
+namedGroupTargetMembers[ix_, name_] := With[{row = Select[ix, First[#] == name &]},
+  If[row === {}, {name}, Last[First[row]]]];
+namedGroupTargetAll[m_] := m;
+namedGroupTargetOne[m_] := If[m === {}, {}, {First[m]}];
+namedGroupTargetSubstitute[ix_, names_, project_] := If[names === {}, {},
+  Join[project[namedGroupTargetMembers[ix, First[names]]], namedGroupTargetSubstitute[ix, Rest[names], project]]];
+namedGroupTargetList[ix_, raw_, project_] := namedGroupTargetSubstitute[ix, namedGroupTargetKeep[raw], project];
+(* Return carrier-to-target references for condition 1, directed edges for
+   condition 2 and asserted pairs for condition 3. A target key supplies
+   only its members. An explicit parallel name remains a stage reference. *)
+namedGroupTargetCross[x_, y_] := If[x === {} || y === {}, {}, Tuples[{x, y}]];
+namedGroupTargetPairs[m_] := If[Length[m] < 2, {}, Subsets[m, {2}]];
+namedGroupTargetEmit[m_, b_, a_, p_] := {
+  Join[namedGroupTargetCross[m, Join[b, a, p]], namedGroupTargetPairs[m]],
+  Join[namedGroupTargetCross[m, b], namedGroupTargetCross[a, m]],
+  Join[namedGroupTargetCross[m, p], namedGroupTargetPairs[m]]};
+namedGroupTargetExpand[ix_, source_, before_, after_, parallel_, project_] := namedGroupTargetEmit[
+  namedGroupTargetMembers[ix, source], namedGroupTargetList[ix, before, project],
+  namedGroupTargetList[ix, after, project], namedGroupTargetKeep[parallel]];
+namedGroupTargetStep[s_, b_, a_] := namedGroupTargetExpand[namedGroupTargetTable, s, b, a, {}, namedGroupTargetAll];
+namedGroupTargetVerdict[refs_, reach_, pairs_] := Which[
+  Select[refs, First[#] == Last[#] || !MemberQ[namedGroupTargetStages, Last[#]] &] =!= {}, "E230",
+  Select[reach, First[#] == Last[#] &] =!= {}, "E231",
+  Intersection[reach, Join[pairs, Reverse /@ pairs]] =!= {}, "E232",
+  True, "ok"];
+namedGroupTargetForward = {{3, 15}, {3, 16}, {4, 15}, {4, 16}};
+namedGroupTargetReverse = {{15, 3}, {15, 4}, {16, 3}, {16, 4}};
+namedGroupTargetFromChecks = namedGroupTargetStep[9, {17}, {}];
+namedGroupTargetToReports = namedGroupTargetStep[17, {}, {9}];
+namedGroupTargetParallel = namedGroupTargetExpand[namedGroupTargetTable, 11, {}, {}, {9, 18}, namedGroupTargetAll];
+namedGroupTargetMutant = namedGroupTargetExpand[namedGroupTargetTable, 17, {}, {9}, {}, namedGroupTargetOne];
+namedGroupTargetComplete[step_] := step[[2]] === namedGroupTargetForward && step[[3]] === {{15, 16}};
+
+requireTrue["named stage groups: group targets are indexed after the members pass the declaration check, and a group with no member left keeps its key",
+  namedGroupTargetTable === {{9, {3, 4}}, {17, {15, 16}}, {18, {}}, {19, {4}}} &&
+  namedGroupTargetIndex[{{9, {3, 17}}}] === $Failed && namedGroupTargetIndex[{{9, {3, 10}}}] === $Failed &&
+  namedGroupTargetIndex[{{9, {1, 14}}}] === $Failed && namedGroupTargetIndex[{{9, {8}}}] === $Failed &&
+  namedGroupTargetIndex[{{9, {14, 12, 13}}}] === {{9, {1}}}];
+requireTrue["named stage groups: a stage before or after a group is placed against both members, and the group key adds no vertex",
+  namedGroupTargetStep[11, {9}, {}] === {{{11, 3}, {11, 4}}, {{11, 3}, {11, 4}}, {}} &&
+  namedGroupTargetStep[11, {}, {9}] === {{{11, 3}, {11, 4}}, {{3, 11}, {4, 11}}, {}} &&
+  Intersection[namedGroupTargetStages, First /@ namedGroupTargetTable] === {}];
+requireTrue["named stage groups: a group before another group and the other after it agree on all four edges",
+  namedGroupTargetComplete[namedGroupTargetToReports] && namedGroupTargetFromChecks[[2]] === namedGroupTargetForward &&
+  namedGroupTargetFromChecks[[3]] === {{3, 4}} && namedGroupTargetStep[9, {}, {17}][[2]] === namedGroupTargetReverse &&
+  namedGroupTargetStep[17, {9}, {}][[2]] === namedGroupTargetReverse &&
+  namedGroupTargetVerdict[Join[namedGroupTargetFromChecks[[1]], namedGroupTargetToReports[[1]]], namedGroupTargetForward,
+    Join[namedGroupTargetFromChecks[[3]], namedGroupTargetToReports[[3]]]] === "ok"];
+requireTrue["named stage groups: a group target is read from the effective declarations in any declaration order",
+  namedGroupTargetExpand[namedGroupTargetIndex[Reverse[namedGroupTargetRows]], 9, {17}, {}, {}, namedGroupTargetAll] === namedGroupTargetFromChecks &&
+  namedGroupTargetExpand[namedGroupTargetIndex[{{9, {3, 8}}}], 11, {}, {9}, {}, namedGroupTargetAll][[2]] === {{3, 11}}];
+requireTrue["named stage groups: a target list mixing stages and groups keeps order and repeats while absent built-ins drop",
+  namedGroupTargetList[namedGroupTargetTable, {8, 9, 14, 18, 19, 9}, namedGroupTargetAll] === {3, 4, 1, 4, 3, 4} &&
+  Length[namedGroupTargetStep[17, {9, 9}, {19, 8}][[1]]] == 2 (2 + 2 + 1) + 1];
+requireTrue["named stage groups: targets that expand to nothing leave the default place and the pair assertions",
+  namedGroupTargetStep[11, {18}, {8}] === {{}, {}, {}} &&
+  namedGroupTargetStep[9, {}, {18}] === {{{3, 4}}, {}, {{3, 4}}} &&
+  namedGroupTargetStep[18, {10}, {18}] === {{}, {}, {}} &&
+  namedGroupTargetStep[19, {}, {17}] === {{{4, 15}, {4, 16}}, {{15, 4}, {16, 4}}, {}}];
+requireTrue["named stage groups: a target that is neither a stage nor a group stays with its carrying stage and fails condition 1",
+  With[{r = namedGroupTargetStep[17, {}, {18, 10}]},
+    r[[1]] === {{15, 10}, {16, 10}, {15, 16}} &&
+    namedGroupTargetVerdict[r[[1]], {}, {}] === "E230"] &&
+  namedGroupTargetVerdict[namedGroupTargetStep[11, {10}, {}][[1]], {}, {}] === "E230"];
+requireTrue["named stage groups: a group naming itself or a member naming its own group reaches the ordinary check of condition 1",
+  And @@ (namedGroupTargetVerdict[#[[1]], {}, {}] === "E230" & /@
+    {namedGroupTargetStep[9, {9}, {}], namedGroupTargetStep[3, {}, {9}], namedGroupTargetStep[19, {}, {9}], namedGroupTargetStep[19, {}, {19}]})];
+requireTrue["named stage groups: a parallel naming a group, with or without members left, fails condition 1",
+  namedGroupTargetParallel === {{{11, 9}, {11, 18}}, {}, {{11, 9}, {11, 18}}} &&
+  namedGroupTargetVerdict[namedGroupTargetParallel[[1]], {}, namedGroupTargetParallel[[3]]] === "E230"];
+requireTrue["named stage groups: mutual group targets expand once and the resulting cycle fails condition 2",
+  With[{opposite = namedGroupTargetStep[17, {9}, {}]},
+    namedGroupTargetVerdict[Join[namedGroupTargetFromChecks[[1]], opposite[[1]]],
+      Tuples[{{3, 4, 15, 16}, {3, 4, 15, 16}}],
+      Join[namedGroupTargetFromChecks[[3]], opposite[[3]]]] === "E231" &&
+    Union[namedGroupTargetFromChecks[[2]], opposite[[2]]] === Union[namedGroupTargetForward, namedGroupTargetReverse]]];
+requireTrue["named stage groups: an order between members of a group after target expansion still fails condition 3",
+  namedGroupTargetVerdict[namedGroupTargetFromChecks[[1]], Append[namedGroupTargetFromChecks[[2]], {3, 4}],
+    namedGroupTargetFromChecks[[3]]] === "E232"];
+requireTrue["named stage groups: a stage after a group starts only after both members finish, in either completion order",
+  And @@ Table[With[{pred = First /@ namedGroupTargetStep[11, {}, {9}][[2]]},
+    Complement[pred, Take[order, 1]] === {Last[order]} && Complement[pred, order] === {}],
+    {order, {{3, 4}, {4, 3}}}]];
+requireTrue["named stage groups, negative control: a group target expanded to its first member only misses both edges out of the other member",
+  !namedGroupTargetComplete[namedGroupTargetMutant] && namedGroupTargetMutant[[2]] === {{3, 15}, {3, 16}} &&
+  Complement[namedGroupTargetForward, namedGroupTargetMutant[[2]]] === {{4, 15}, {4, 16}}];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
