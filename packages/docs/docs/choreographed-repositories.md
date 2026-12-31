@@ -497,7 +497,7 @@ These recovery cases can lead to another publication:
 | `E332` | A key only a control repository can own was used, a package name is declared twice, or participation names no roster member. |
 | `E333` | A cross-repository boundary cannot be proven from the links, or a repository on a settlement route cannot record its hop. |
 | `E334` | Two incomparable revisions need one winner and no unit of this fleet can arbitrate. |
-| `E335` | A publication receipt or a release record could not be written after a publish, or the version is already recorded at a commit this checkout's head does not reach. |
+| `E335` | Two packages in the same repository plan the same release tag with `commit.push` enabled. Give them distinct tags. The same code applies if dispat cannot write a publication receipt or release record after publishing, or if a commit this checkout's head does not reach already records the version. |
 | `E337` | A repository must push what it records and is detached without `commit.branch`. |
 | `E338` | The fleet links do not form a tree: a second route reaches a repository already entered. |
 | `E339` | An identity cannot be trusted: it is missing, reserved, malformed, repeated in a roster, self-naming, or contradicted by the link it was reached through. |

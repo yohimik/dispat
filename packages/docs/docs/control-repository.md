@@ -265,6 +265,10 @@ repository that will record and the entry even when it will record nothing. For 
 `commit.branch`. The earlier head and push-branch checks can refuse before that aggregate report. On refusal,
 dispat attempts to return the acquired release locks. It still checks the exact records when writing them.
 
+With `commit.push` enabled, dispat stops before publication with `E335` if two packages in the same repository
+plan the same release tag. This also applies to tag-only pushes. Set
+[`tagFormat`](./configuration/versions.md#tagformat) so the packages produce distinct tags.
+
 When a source release writes files and commits them, dispat records and pushes that source result before moving the
 control gitlink. A control commit can checkpoint the resulting gitlink transitions only after the source commit and
 tags are reachable from the source remote. This prevents a control branch from pointing at a commit another checkout
