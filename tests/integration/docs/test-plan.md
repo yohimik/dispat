@@ -2732,6 +2732,7 @@ Compiler selection and version-stamped fixtures have separate checks:
 | --- | --- |
 | `TestCompilerSelection` | Explicit TinyGo selection supplies the expected compiler and build flags. |
 | `TestIsTinyGoRequiresExplicitCompiler` | An opaque prebuilt binary path does not establish its compiler. |
+| `TestIntegrationTestsDoNotSkipTinyGo` | The source check rejects TinyGo skip guards and allows independent host and privilege guards. The TinyGo gate still rejects every skipped test it runs. |
 | `TestBuildSelectionRejectsMixedToolchains` | Incompatible prebuilt, compiler, race, and coverage settings fail before the suite builds. |
 | `TestVersionedPrebuiltName` | Version-stamped fixtures select the exact prebuilt filename. |
 | `TestPrebuiltWithSelectedCompilerBuildsVersionedFixtures` | A selected compiler builds stamped fixtures even when the ordinary binary is prebuilt. |
