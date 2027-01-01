@@ -79,7 +79,11 @@ func (f *ChoreographyFrontier) aheadEntry(predecessor string, maxWeight int) (in
 			return frontierShareNoEntry, frontierAheadNoTask
 		}
 	}
-	pool := f.sharePool()
+	// All positions for a task sort together, so compacting keeps its first
+	// ordered position without letting a duplicate count as another task.
+	pool := slices.CompactFunc(f.sharePool(), func(left, right int) bool {
+		return f.ready[left] == f.ready[right]
+	})
 	if len(pool) == frontierSpreadNoShare {
 		return frontierShareNoEntry, frontierAheadNoTask
 	}
