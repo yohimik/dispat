@@ -3451,6 +3451,7 @@ themselves, named groups and keys the implementation reserves for steps that are
 `S_p`. Name user stages with verbs such as `scan`, `lint` or `deploy`; this is naming guidance, not a
 condition for accepting their graph. The login that runs once per space is such a step and is not a stage. In the
 model it waits on no task, so it lies on no cycle. `sign`, `version` and `syncLock` are the *preparing* stages.
+A configured inline script group supplies the script command of its built-in stage, including when it is the only configuration that gives the package `sign`, `test`, `publish` or `announce`. A grouped login remains the once-per-repository-and-space login step, outside the package graph.
 `S_p` and `E_p` below are functions of the resolved configuration and of the publish target fixed at `HEAD`
 (§13.1, §13.10a).
 A stage a plan does
@@ -3461,7 +3462,11 @@ below depends on the plan.
 name, a list of such names or an object with the optional fields `script`, `label`, `before`, `after` and
 `parallel`. The scripts name what the stage runs and the label how it is reported. Its constraints are
 `before`, `after` and `parallel`. Each takes one name or a list of names. An empty list states nothing.
-A named group is an object with a `group` list and optional `before` and `after` constraints.
+
+A non-null `group` under `sign`, `version` or `propagate`, `build`, `test`, `login`, `publish` or `announce` supplies an inline script group under §28.10. On graph stages, `label`, `before`, `after` and `parallel` retain their existing meaning for that stage. Grouped login accepts only `group` and `settle`, keeps the existing login scope and placement, and cannot be overridden per package. A non-null `script` beside a non-null `group` is a configuration error. A non-null `settle` beside `script`, or without `group`, is a configuration error. Null fields in an inline group are absent, including in grouped login. An inline entry replaces the whole inherited entry, including when it replaces or is replaced by a login list. The existing alias conflict still applies within a layer.
+
+Members are scripts and do not add graph vertices. Count the inline group declaration and its member occurrences in `Cg_p`, each once. Its enclosing stage's ordinary placement constraints still count in `C_p`. The stage's identity, hooks, and gates do not change. At settlement fix the group result. Every selected member runs, including an unstarted publish member. Publish and preparing stages drain all members before irreversible bookkeeping and reconcile once, in their shared working directory. The preparation snapshot uses the resulting live directory after drain, including late writes. Local members may keep writing to the live directory after settlement in an asynchronous stage (§28.10).
+A named stage group is an object with a `group` list and optional `before` and `after` constraints. A non-null `group` under an eligible fresh flow key remains a named stage group, even if that name is also a script name. Its members and its expansion continue to follow the named-stage-group rules. For example, `checks: {group: [unit, integration]}` names stages `unit` and `integration`.
 In a stage or group entry, `before` and `after` may name stages and named groups together. A stage's
 `parallel` names stages only.
 `C_p` counts every name read in an ordinary constraint, including group keys and names later dropped,
@@ -3479,6 +3484,14 @@ A stage whose stated `before` and `after` names were all dropped, or name only g
 its default place: a shared `announce {after: publish}` places itself where the package publishes, and under target
 `none` it takes its default edges. After expansion, any name remaining that is no stage of `S_p`, and the carrying
 stage's own name, fail condition 1 (below).
+
+A release stage may invoke a named script group (§28.10) in its existing script position. The stage keeps its identity, hooks, label, placement and gates. Its group members are work within the stage. In an ordered list of script references, the group occupies the position of its reference. The list applies its existing success and failure policy to the group's result. An existing stage, package or signed outcome prerequisite still governs successor readiness. Inside the same task, its next span, hooks and failure handling may become eligible at settlement. A separate stage graph vertex waits for the task to return after every member has ended.
+
+A group in a release stage command or hook is carried as member spans and settlement mode inside the one stage task, including when that task is executed on a worker or miner. The executing node applies settlement in the task's one checkout, and the stage's output declaration is checked once against that checkout. A paid mined stage is one paid task. Its return and named values follow the existing stage rules. An incompatible reader MUST refuse a group-bearing frame explicitly, and the first node MUST NOT dispatch it to a reader that would execute a flattened list. This carries no new miner return fields. A grouped sweep under §28.10 instead assigns one ordinary task per selected member.
+
+A local group runs every selected member in the working directory an ordinary script command in that position uses. Members can observe edits made there as they happen, including an edit made after settlement while eligible subsequent work is running. Settlement fixes the result. Settlement itself does not snapshot, merge or roll back the members' files. As with ordinary parallel scripts, the author is responsible for coordinating writes to a shared path.
+
+For local grouped `publish` and preparing stages (`sign`, `version`/`propagate` and `syncLock`), irreversible stage bookkeeping waits until every member ends and reconciles once. The preparation snapshot is the resulting live directory after the last member ends, including writes made by late members and any later replacement of earlier file contents. A failed publishing group may leave a version that the existing adoption check verifies and records after drain. With adoption disabled or verification failing, apply the existing publication failure handling. A gating announce holds its guard until every writer ends. The existing typed prerequisites still govern when later work is eligible.
 
 *Named groups.* The key of a group has the form of a user stage name, one lower-case ASCII letter followed
 by zero or more ASCII letters. Built-in and reserved names and hook keys are unavailable. A group entry
@@ -9749,7 +9762,7 @@ Diagnostic output order follows the semantic order of §17.2, independently of a
 
 ### 28.10 Command sweeps
 
-An engine that runs one declared command across the packages a plan selects, without releasing them, MAY delegate
+An engine that runs one declared script selection across the packages a plan selects, without releasing them, MAY delegate
 that sweep to choreographers under this profile. A sweep is not a release: it records nothing, discharges nothing,
 and its receipts are execution evidence only (§28.3). It takes no release lock. Its messages are bound to an ownership
 generation drawn from a fresh run identity, one value per sweep, which rejects duplicate and stale coordination
@@ -9763,18 +9776,29 @@ turn an assigned script into nested sweep initiation. A separately invoked node 
 new first-node identity; that does not grant the current assignment first-node authority. A configured or
 environment-based lock bypass refuses a sweep with execution links as it refuses a release with them.
 
-A sweep task carries the package's commands for the swept script alone, with the sweep's computed environment and the
+An implementation MAY let any valid name under `scripts` bind a group object, including a name used by a built-in stage or a hook. The script and flow namespaces retain their own meanings. The object accepts only a `group` list containing at least two distinct ordinary script names under existing script-name matching and an optional `settle` mode. It rejects `before` and `after`. A nested group is ineligible as a member. Resolve member references at their use, in the effective script scope. For a flow entry, hook or `syncLock`, apply the existing reference check to every member in the scope of that use. For `dispat exec`, apply the ordinary missing-script rule to each member. A nearer declaration replaces the whole script binding. A group found at the invocation's lookup location ends fallback. Changing the command's working directory does not change that scope. A configuration writer preserves the group object and member order.
+
+The supported values of `settle` are `all`, `any` and `race`. Omission or a null value selects `all`, including on a replacing group declaration. A supplied `--settle` on `dispat run` or `dispat exec` overrides the group value for that invocation. A valid override leaves an ordinary script unchanged. A configuration writer preserves an explicitly stated mode.
+
+For a sweep, use the ordinary package selection, including its empty-selection behavior. In a nonempty selection, every declared member must resolve in at least one selected package before dispatch. A declaration outside the selection cannot satisfy this check, including when a changed-only window selected the packages. Apply the ordinary unknown-script diagnostic to each missing member the check reports. For each selected package, schedule the members it declares and skip a package that declares none. A group name supplies no command. The selected member pairs in a package are unordered, subject to the existing plan and available capacity. Pass trailing arguments to each member as in its direct invocation. Each member keeps its own fail-fast command sequence.
+
+Under `all`, the first failure decides failure and success requires every member to pass. Under `any`, the first pass decides success. If every member fails, report all failures together in declaration order. An exhausted delegated `any` exports nothing from the group. Under `race`, the first terminal outcome decides even when it fails. For independently delegated sweep members, the deciding order is the order in which the coordinator accepts verified terminal outcomes, using declaration order within one recorded acceptance batch. A process exit or unverified report is not an accepted outcome. Record one coordinator decision for the sweep group, bound to its member attempts and evidence, and reuse it on recovery. Inside one release stage task the executing node settles its own member outcomes.
+
+Wherever a script group is used, including `dispat exec`, a stage command, its hooks, login, `syncLock` and adoption verification, start its members together subject to the available slots. Use an array for scripts that must run in order. With one available slot the members start one at a time in declaration order. A task may overlap members only within its reserved width. In a distributed release, the first-node task keeps its existing signed and reconstructed reservation; this rule adds no reservation width. Every selected member remains scheduled, even when the group has resolved. Each member keeps its own fail-fast command sequence. Group resolution gives neither an eligible same-task successor nor a selected member priority over the other. The invocation waits for selected member work to drain and reports the resolved status. Apply the existing dependent-failure policy once to the authoritative group result. A separate graph successor and any existing signed outcome edge remain subject to §13.11. A late-failure warning does not change the resolved status. Existing exact worker finality and miner settlement stay independent of the group decision.
+
+For independently delegated sweep members, successful `all` considers all members. Failed `all` uses the prefix in acceptance order through the deciding failure, including its admissible partial output. If A fails and B passes in the same recorded batch and A is declared first, only A’s admissible partial output from that batch can appear under `--on-error continue`. Earlier admitted outputs remain eligible. Successful `any` and either outcome of `race` consider only the deciding member. Exhausted `any` considers no member. Apply the roots rule below to the members considered for output and retain existing declaration-order merge and integrity checks. On exhausted `any` the group exposes no exports or artifacts, even under `--on-error continue`.
+
+A sweep task carries the selected ordinary script's commands or one selected member's commands, with the sweep's computed environment and the
 unresolved static environment of §28.3, and runs them in the snapshot of the package's input closure; the hooks that
-bracket a release stage do not bracket it. It consumes no output of another task, because a sweep installs nothing,
-and it returns its exports as a build returns its manifest. Its signed compiled descriptor carries kind `run` on a
+bracket a release stage do not bracket it. A sweep task consumes no build output of another task. It receives only the verified output set backing a provider's typed path export, installed in its own checkout, including an admitted partial set from a provider that failed under continue. It returns its exports as a build returns its manifest. Its signed compiled descriptor carries kind `run` on a
 preinitialized logical-task branch (§28.4). Interpretation peers independently derive the same pinned sweep
 task graph and propose ready work; compilation peers pick up ready tasks from compiled descriptors without
 semantic replanning. Hybrid has no publication segment in a sweep and follows the same compiled nonpush pickup.
 In every mode the first node alone advances canonical task, ledger and native Git state; workers create only
 their own signed pickup refs under §28.4.
 
-A sweep MAY declare, per script and in the entry configuration only, repository-relative roots its tasks write. They
-are captured on the node after the task succeeds under the manifest and validation of §28.5 and installed on the
+A delegated sweep MAY declare, per script and in the entry configuration only, repository-relative roots its tasks write. They
+are captured on the node after the task finishes, where its set is admitted, under the manifest and validation of §28.5 and installed on the
 orchestrator by merging: an admitted file replaces the file of its path and every other file of the root stays,
 because several tasks of one sweep contribute to one root. Two tasks of one sweep MUST NOT write the same path with
 different bytes; such a pair fails the sweep under `io-integrity`, naming the path and both tasks, because the merged
@@ -9783,6 +9807,12 @@ A root the script did not write is admitted as empty, a deliberate difference fr
 fails a prerequisite (§28.5): a sweep's script may legitimately have nothing to say for a package. The roots may
 neither be nor contain a package folder and are disjoint from every build output root; an implementation states these
 as load-time rules of its schema (§28.2).
+
+For independently delegated sweep members, the coordinator snapshots admitted output at the group decision and merges the considered contributions in declaration order. Use roots declared for the group name when stated, including an explicit empty declaration. Otherwise use the union of roots of the members considered at resolution. Isolate each member's writable destination before its first write. A subsequent result or write cannot extend the snapshot installed for consumers. Apply existing declared-root and output integrity checks before visibility. The union describes aggregate coverage only. When the released installer combines sets for the same package and destination, the sets must declare identical root lists. Different lists fail with E227. The union does not combine differently rooted typed receipts for installation.
+
+Local members run in the directory used for an ordinary script at that position. Each file write takes effect there as it happens, including after settlement. Settlement fixes the result, and subsequent work can observe the live directory as its own prerequisites permit. Local group execution does not capture or merge members’ working-directory files or check for conflicting writes to one path.
+
+A direct worker sweep can dispatch each selected member as an ordinary task and aggregate verified outcomes at the coordinator. A mined sweep uses the selected script's effective mining rule for every member, including placement and sharding. Each member is one paid task. Its gross reward defaults to `rewards.perTask`, overridden by the selected rule's `reward` when set. An unsharded member uses one ordinary job. For a sharded member, divide its gross reward exactly into equal whole-wei shares and use one ordinary job with the existing form and offer per shard. The existing shard check refuses more than one shard when the task declares outputs. Members and shards share the run-scoped journal that enforces the existing `maximumPerRun` and `maximumGasPerRun` caps. Each job's own evidence controls settlement. A failure cannot skip another selected job or withhold the reward it otherwise earns. The group's logical outcome is no evidence of payment, refund or lease release.
 
 ### 28.11 External executors (optional profile)
 

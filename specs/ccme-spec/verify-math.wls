@@ -6601,6 +6601,1311 @@ requireTrue["named stage groups, negative control: a group target expanded to it
   !namedGroupTargetComplete[namedGroupTargetMutant] && namedGroupTargetMutant[[2]] === {{3, 15}, {3, 16}} &&
   Complement[namedGroupTargetForward, namedGroupTargetMutant[[2]]] === {{4, 15}, {4, 16}}];
 
+ad2AssemblyResults = {};
+(* AD2 finite checks on the b290e6f7 candidate with proposed R9 F3, F4 and F10.
+   Command, binding, edge and outcome records are symbolic. No shell is run. *)
+
+ad2Fault = "none";
+ad2Checks = 0;
+ad2Failures = 0;
+ad2Require[label_, result_] := AppendTo[ad2AssemblyResults, {label, TrueQ[result]}];
+
+(* Each negative control reevaluates the same predicate against a single
+   altered rule. A surviving mutation fails the invocation. *)
+SetAttributes[ad2Case, HoldAll];
+ad2Case[label_, fault_, predicate_] := (
+  ad2Require[label, predicate];
+  Block[{ad2Fault = fault}, ad2Require["mutant rejected for " <> label, predicate === False]]);
+
+ad2Name[name_String] := ToLowerCase[name];
+ad2SameName[left_String, right_String] := ad2Name[left] === ad2Name[right];
+ad2Find[rows_, name_] := Module[{found},
+  found = Select[rows, ad2SameName[#[[1]], name] &];
+  If[found === {}, None, First[found]]];
+
+ad2Overlay[bindings_, row_] := Module[{previous, value},
+  previous = ad2Find[bindings, row[[1]]];
+  value = row[[2]];
+  If[ad2Fault === "retain-mode" && previous =!= None &&
+      Head[previous[[2]]] === ad2Group && Head[value] === ad2Group && value[[2]] === None,
+    value = ad2Group[value[[1]], previous[[2, 2]]]];
+  Append[Select[bindings, !ad2SameName[#[[1]], row[[1]]] &], {row[[1]], value}]];
+
+ad2Effective[layers_] := Fold[Function[{effective, layer},
+  Fold[ad2Overlay, effective, layer]], {}, layers];
+
+ad2Commands[value_String] := {value};
+ad2Commands[value_List] :=
+  If[ad2Fault === "sort-commands", Sort[value], value];
+
+ad2Canonical[value_String] := value;
+ad2Canonical[value_List] := If[Length[value] === 1, First[value], value];
+ad2Canonical[value_ad2Group] :=
+  If[ad2Fault === "serialize-expansion", value[[1]], value];
+ad2Write[bindings_] := {#[[1]], ad2Canonical[#[[2]]]} & /@ bindings;
+
+ad2RunBinding[scripts_, flow_, name_] :=
+  If[ad2Fault === "flow-first" && ad2Find[flow, name] =!= None,
+    ad2Find[flow, name], ad2Find[scripts, name]];
+
+ad2OrderedBinding[nearestFirst_, name_] := Module[{resolved, found},
+  resolved = ad2Find[#, name] & /@ nearestFirst;
+  found = Select[resolved, # =!= None &];
+  If[ad2Fault === "skip-found-group", found = Select[found, Head[#[[2]]] =!= ad2Group &]];
+  If[found === {}, None, First[found]]];
+
+ad2NameListQ[items_] := ListQ[items] && And @@ (StringQ /@ items);
+
+ad2Settlement[None] := "all";
+ad2Settlement[Null] := If[ad2Fault === "refuse-null-settle", ad2Refusal["settle"], "all"];
+ad2Settlement[mode_] := If[MemberQ[{"all", "any", "race"}, mode], mode, ad2Refusal["settle"]];
+
+(* Null represents an explicitly supplied null; None represents omission.
+   Keep the two separate when checking raw field interpretation. *)
+ad2ScriptGroupFields[fields_] := Module[{options},
+  options = Select[fields, !MemberQ[{"group", "settle"}, First[#]] &];
+  If[StringQ[ad2Fault] && MemberQ[{"allow-before", "allow-after"}, ad2Fault],
+    options = Select[options, "allow-" <> First[#] =!= ad2Fault &]];
+  If[options === {}, "OK", ad2Refusal[First[First[options]]]]];
+
+ad2LoginFields[fields_] := Module[{effective, options},
+  effective = If[ad2Fault === "count-null-login-field", fields, Select[fields, Last[#] =!= Null &]];
+  options = Select[effective, !MemberQ[{"group", "settle"}, First[#]] &];
+  If[options === {}, "OK", ad2Refusal["login field"]]];
+
+ad2Shape[ad2Group[members_, mode_]] := Module[{names, settle},
+  If[StringQ[members] && ad2Fault === "scalar-is-member-list",
+    Return[ad2Refusal["at least two"]]];
+  If[!ad2NameListQ[members], Return[ad2Refusal["member list"]]];
+  If[Length[members] < 2 && ad2Fault =!= "one-member", Return[ad2Refusal["at least two"]]];
+  names = If[ad2Fault === "case-sensitive-duplicates", members, ad2Name /@ members];
+  If[Length[DeleteDuplicates[names]] != Length[names], Return[ad2Refusal["repeated member"]]];
+  settle = ad2Settlement[mode];
+  If[Head[settle] === ad2Refusal, settle, "OK"]];
+
+(* The strict scope is the effective scope of this particular use. Use
+   declared member order for rows, leaving ordinary commands intact. *)
+ad2MemberRows[scripts_, members_] := ad2Find[scripts, #] & /@ members;
+ad2Nested[rows_] := Or @@ ((# =!= None && Head[#[[2]]] === ad2Group) & /@ rows);
+
+ad2Resolve[scripts_, group_ad2Group] := Module[{shape, members, rows, absent},
+  shape = ad2Shape[group];
+  If[shape =!= "OK", Return[shape]];
+  members = group[[1]];
+  rows = ad2MemberRows[scripts, members];
+  absent = Select[members, ad2Find[scripts, #] === None &];
+  If[absent =!= {} && ad2Fault =!= "skip-unknown", Return[ad2UnknownScript[First[absent]]]];
+  If[ad2Nested[rows] && ad2Fault =!= "accept-nesting", Return[ad2Refusal["nested group"]]];
+  ad2Resolved[DeleteCases[rows, None]]];
+
+(* The sweep receives only scopes selected by the ordinary run filter.
+   A package may have zero or one applicable member without changing shape. *)
+ad2Sweep[selected_, group_ad2Group] := Module[{shape, members, rows, absent, bad},
+  shape = ad2Shape[group];
+  If[shape =!= "OK", Return[shape]];
+  If[selected === {}, Return[{}]];
+  members = group[[1]];
+  rows = ad2MemberRows[#[[2]], members] & /@ selected;
+  If[ad2Fault === "require-every-member-per-package" && MemberQ[Flatten[rows, 1], None],
+    Return[ad2Refusal["package missing member"]]];
+  absent = Select[Range[Length[members]], Function[index, And @@ (#[[index]] === None & /@ rows)]];
+  If[absent =!= {} && ad2Fault =!= "drop-unavailable-member",
+    Return[ad2UnknownScript[members[[First[absent]]]]]];
+  bad = Or @@ (ad2Nested /@ rows);
+  If[bad, Return[ad2Refusal["nested group"]]];
+  Select[MapThread[{#1[[1]], DeleteCases[#2, None]} &, {selected, rows}], Last[#] =!= {} &]];
+
+ad2Repository = {
+  {"lint", "lint"}, {"unit", {"unit setup", "unit run"}}, {"ship", "ship"},
+  {"prepare", {"z setup", "a run"}}, {"root-only", "root"},
+  {"checks", ad2Group[{"lint", "unit"}, "all"]}
+};
+ad2SpaceEntry = {{"Checks", ad2Group[{"unit", "lint"}, "any"]}};
+ad2SpaceFolder = {{"checks", ad2Group[{"lint", "unit"}, "race"]}};
+ad2Package = {{"CHECKS", ad2Group[{"unit", "lint"}, None]},
+  {"Unit", {"package setup", "package run"}}};
+ad2Layers = {ad2Repository, ad2SpaceEntry, ad2SpaceFolder, ad2Package};
+ad2Flow = {{"checks", ad2NamedStageGroup[{"build", "publish"}, {}, {}]}};
+
+ad2Case["AD2 01 scalar and array retain their ordinary command order", "sort-commands",
+  ad2Commands["lint"] === {"lint"} && ad2Commands[{"z setup", "a run"}] === {"z setup", "a run"} &&
+  ad2Commands[{}] === {}];
+ad2Case["AD2 02 group requires a list of ordinary script names", "scalar-is-member-list",
+  ad2Resolve[ad2Repository, ad2Group["lint", None]] === ad2Refusal["member list"] &&
+  ad2Resolve[ad2Repository, ad2Group[{"lint", 3}, None]] === ad2Refusal["member list"] &&
+  ad2Resolve[ad2Repository, ad2Group[{"lint", "checks"}, None]] === ad2Refusal["nested group"]];
+ad2Case["AD2 03 empty and singleton groups fail the minimum cardinality", "one-member",
+  ad2Resolve[ad2Repository, ad2Group[{}, None]] === ad2Refusal["at least two"] &&
+  ad2Resolve[ad2Repository, ad2Group[{"lint"}, None]] === ad2Refusal["at least two"]];
+ad2Case["AD2 04 repeated member is checked using resolved script identity", "case-sensitive-duplicates",
+  ad2Resolve[ad2Repository, ad2Group[{"lint", "lint"}, None]] === ad2Refusal["repeated member"] &&
+  ad2Resolve[ad2Repository, ad2Group[{"lint", "LINT"}, None]] === ad2Refusal["repeated member"] &&
+  Head[ad2Resolve[ad2Repository, ad2Group[{"LINT", "UNIT"}, None]]] === ad2Resolved];
+ad2Case["AD2 05 strict use reports a missing member in its effective scope", "skip-unknown",
+  ad2Resolve[ad2Effective[ad2Layers], ad2Group[{"Unit", "ghost"}, None]] ===
+    ad2UnknownScript["ghost"] &&
+  ad2Resolve[ad2Effective[ad2Layers], ad2Group[{"unit", "lint"}, None]][[1, 1]] ===
+    {"Unit", {"package setup", "package run"}}];
+
+ad2ScopedPackages = {
+  {"core", {{"Unit", {"setup", "unit"}}}},
+  {"web", {{"lint", "lint"}}}, {"docs", {{"preview", "preview"}}}
+};
+ad2Case["AD2 05a sweep selects each member across packages independently", "require-every-member-per-package",
+  ad2Sweep[ad2ScopedPackages, ad2Group[{"unit", "lint"}, None]] ===
+    {{"core", {{"Unit", {"setup", "unit"}}}}, {"web", {{"lint", "lint"}}}} &&
+    ad2Sweep[{}, ad2Group[{"unit", "lint"}, None]] === {}];
+ad2Case["AD2 05b sweep refuses a member absent from every selected package", "drop-unavailable-member",
+  Module[{universe, selected},
+    universe = Append[ad2ScopedPackages, {"unselected", {{"ghost", "ghost"}}}];
+    selected = Select[universe, First[#] =!= "unselected" &];
+    ad2Sweep[selected, ad2Group[{"Unit", "ghost"}, None]] === ad2UnknownScript["ghost"] &&
+      ad2Sweep[universe, ad2Group[{"Unit", "ghost"}, None]] ===
+        {{"core", {{"Unit", {"setup", "unit"}}}}, {"unselected", {{"ghost", "ghost"}}}}]];
+
+ad2Case["AD2 06 nearer folded binding replaces members and mode and leaves sibling intact", "retain-mode",
+  Module[{effective, sibling},
+    effective = ad2Effective[ad2Layers];
+    sibling = ad2Effective[Take[ad2Layers, 3]];
+    ad2Find[effective, "checks"] === {"CHECKS", ad2Group[{"unit", "lint"}, None]} &&
+      ad2Find[sibling, "CHECKS"] === {"checks", ad2Group[{"lint", "unit"}, "race"]} &&
+      ad2Settlement[ad2Find[effective, "checks"][[2, 2]]] === "all" &&
+      ad2Find[effective, "root-only"] === {"root-only", "root"} &&
+      ad2Find[sibling, "unit"] === {"unit", {"unit setup", "unit run"}} &&
+      Count[ad2Name[#[[1]]] & /@ effective, "checks"] === 1]];
+
+ad2Require["AD2 07 scalar group array replacement never resurrects the old form",
+  Module[{scalar, group, array},
+    scalar = {{"checks", "old"}};
+    group = {{"CHECKS", ad2Group[{"unit", "lint"}, "any"]}};
+    array = {{"Checks", {"setup", "run"}}};
+    ad2Effective[{scalar, group}] === group &&
+      ad2Effective[{scalar, group, array}] === array &&
+      ad2Effective[{group, scalar}] === scalar]];
+ad2Case["AD2 08 rewrite preserves the group object and authored member order", "serialize-expansion",
+  Module[{group, written},
+    group = {"checks", ad2Group[{"unit", "LINT"}, "race"]};
+    written = ad2Write[{group, {"solo", {"one"}}}];
+    written === {group, {"solo", "one"}} && ad2Write[written] === written]];
+ad2Case["AD2 09 run keeps the script binding separate from same name flow group", "flow-first",
+  ad2RunBinding[ad2Repository, ad2Flow, "CHECKS"] === ad2Find[ad2Repository, "checks"] &&
+  ad2RunBinding[{}, ad2Flow, "checks"] === None];
+ad2Case["AD2 10 ordered fallback stops on a found group", "skip-found-group",
+  ad2OrderedBinding[{ad2Package, {{"checks", "wrong fallback"}}}, "checks"] === First[ad2Package] &&
+  ad2OrderedBinding[{{}, {{"checks", "actual fallback"}}}, "checks"] ===
+    {"checks", "actual fallback"}];
+
+(* Only selected, ordinary script rows contribute vertices and pairs. *)
+ad2Pairs[vertices_] :=
+  If[ad2Fault === "adjacent-pairs" && Length[vertices] > 1, Partition[Sort[vertices], 2, 1],
+    Subsets[Sort[vertices], {2}]];
+
+ad2Project[ad2Resolved[rows_]] := Module[{vertices},
+  vertices = ad2Name[#[[1]]] & /@ rows;
+  ad2Plan[vertices, ad2Pairs[vertices], {}]];
+
+ad2Index[vertices_, target_] := Module[{found = 0, index},
+  Do[If[vertices[[index]] === target, found = index; Break[]], {index, Length[vertices]}];
+  found];
+ad2Cell[width_, from_, to_] := width (from - 1) + to;
+ad2Reach[vertices_, edges_] := Module[{width, reach, edge, from, to, via},
+  width = Length[vertices];
+  reach = ConstantArray[False, width width];
+  Do[
+    from = ad2Index[vertices, edge[[1]]]; to = ad2Index[vertices, edge[[2]]];
+    reach[[ad2Cell[width, from, to]]] = True,
+    {edge, edges}];
+  Do[
+    If[reach[[ad2Cell[width, from, via]]] && reach[[ad2Cell[width, via, to]]],
+      reach[[ad2Cell[width, from, to]]] = True],
+    {via, width}, {from, width}, {to, width}];
+  reach];
+
+ad2Graph[vertices_, pairs_, stated_, existing_] := Module[
+  {edges, bad, width, reach, diagonal, related},
+  edges = Join[stated, existing];
+  If[ad2Fault === "drop-self", edges = Select[edges, #[[1]] =!= #[[2]] &]];
+  bad = Select[Join[edges, pairs],
+    !MemberQ[vertices, #[[1]]] || !MemberQ[vertices, #[[2]]] || #[[1]] === #[[2]] &];
+  If[bad =!= {}, Return["E230"]];
+  width = Length[vertices];
+  reach = ad2Reach[vertices, edges];
+  diagonal = Table[reach[[ad2Cell[width, index, index]]], {index, width}];
+  If[MemberQ[diagonal, True] && ad2Fault =!= "skip-cycle", Return["E231"]];
+  If[ad2Fault === "ignore-indirect", reach = ad2Reach[vertices, {}]];
+  related = Select[pairs,
+    (reach[[ad2Cell[width, ad2Index[vertices, #[[1]]], ad2Index[vertices, #[[2]]]]]] ||
+     reach[[ad2Cell[width, ad2Index[vertices, #[[2]]], ad2Index[vertices, #[[1]]]]]]) &];
+  If[related === {}, "OK", "E232"]];
+
+ad2StageScope[stage_, groupWork_, flowEdges_] :=
+  If[ad2Fault === "replace-stage", ad2StageWork[groupWork[[1]], groupWork, flowEdges],
+    ad2StageWork[stage, groupWork, flowEdges]];
+
+ad2FixtureStage = ad2Stage["build", {"beforeBuild", "postBuild"}, "compiling",
+  {"version"}, {"publish"}];
+ad2FixtureFlowEdges = {{"version", "build"}, {"build", "publish"}};
+ad2FixtureStageGroup = ad2Group[{"lint", "unit"}, None];
+ad2FixtureMembers = {"lint", "unit"};
+
+ad2Case["AD2 11 a group contributes selected member work and every unordered pair", "adjacent-pairs",
+  ad2Project[ad2Resolve[ad2Repository, ad2Group[{"unit", "ship", "lint"}, None]]] ===
+    ad2Plan[{"unit", "ship", "lint"}, {{"lint", "ship"}, {"lint", "unit"}, {"ship", "unit"}}, {}] &&
+  ad2Project[ad2Resolved[{{"unit", "unit"}}]] === ad2Plan[{"unit"}, {}, {}] &&
+  ad2Project[ad2Resolved[{}]] === ad2Plan[{}, {}, {}]];
+ad2Case["AD2 12 scripts group refuses before even for an unselected target", "allow-before",
+  ad2ScriptGroupFields[{{"group", {"lint", "unit"}}, {"before", {"ship", 3}}}] === ad2Refusal["before"] &&
+  ad2ScriptGroupFields[{{"group", {"lint", "unit"}}, {"before", "ship"}}] === ad2Refusal["before"]];
+ad2Case["AD2 12a scripts group refuses after even for an unselected target", "allow-after",
+  ad2ScriptGroupFields[{{"group", {"lint", "unit"}}, {"after", "prepare"}}] === ad2Refusal["after"] &&
+  ad2ScriptGroupFields[{{"group", {"lint", "unit"}}, {"settle", "any"}}] === "OK"];
+
+ad2StageNamedBinding[stage_, scripts_, flow_, name_, flowEdges_] := Module[{entry, work},
+  entry = ad2Find[scripts, name];
+  work = If[ad2Fault === "import-named-flow-members",
+    ad2Project[ad2Resolved[({#, {}} & /@ ad2Find[flow, name][[2, 1]])]],
+    ad2Project[ad2Resolve[scripts, entry[[2]]]]];
+  ad2StageScope[stage, work, flowEdges]];
+
+ad2Case["AD2 13 same-name named flow group does not replace the script members", "import-named-flow-members",
+  ad2StageNamedBinding[ad2FixtureStage, ad2Repository, ad2Flow, "checks", ad2FixtureFlowEdges] ===
+    ad2StageWork[ad2FixtureStage, ad2Plan[ad2FixtureMembers, {{"lint", "unit"}}, {}], ad2FixtureFlowEdges] &&
+  ad2Find[ad2Flow, "checks"][[2, 1]] === {"build", "publish"}];
+ad2Case["AD2 14 stage retains its identity hooks label placement and gates", "replace-stage",
+  Module[{work},
+    work = ad2Project[ad2Resolve[ad2Repository, ad2FixtureStageGroup]];
+    ad2StageScope[ad2FixtureStage, work, ad2FixtureFlowEdges] ===
+      ad2StageWork[ad2FixtureStage, work, {{"version", "build"}, {"build", "publish"}}]]];
+ad2Case["AD2 15 enclosing stage still rejects its own placement target with E230", "drop-self",
+  ad2Graph[{"build", "publish"}, {}, {{"build", "build"}}, {{"build", "publish"}}] === "E230"];
+
+ad2Case["AD2 16 ordinary cycle check precedes the incomparable pair check", "skip-cycle",
+  ad2Graph[{"lint", "unit"}, {{"lint", "unit"}}, {}, {{"lint", "unit"}, {"unit", "lint"}}] === "E231"];
+ad2Case["AD2 17 existing indirect ordering still contradicts an unordered pair", "ignore-indirect",
+  ad2Graph[{"lint", "unit", "prepare"}, {{"lint", "unit"}}, {},
+    {{"lint", "prepare"}, {"prepare", "unit"}}] === "E232"];
+
+(* Text is opaque here. Record which command receives the existing argument
+   operation, using lists of tokens so quoting is outside this finite model. *)
+ad2Arguments[commands_, args_] := Module[{rows, command},
+  rows = {};
+  Do[AppendTo[rows, {command, {}}], {command, commands}];
+  If[rows === {} || args === {}, rows, Append[Most[rows], {Last[commands], args}]]];
+
+ad2GroupArguments[rows_, args_] := Module[{index = 0, forwarded, row, result = {}},
+  Do[
+    index++;
+    forwarded = If[ad2Fault === "last-member-args" && index =!= Length[rows], {}, args];
+    AppendTo[result, {First[row], ad2Arguments[ad2Commands[Last[row]], forwarded]}],
+    {row, rows}];
+  result];
+
+ad2Case["AD2 18 trailing arguments follow each member last command rule", "last-member-args",
+  Module[{resolved, args},
+    resolved = ad2Resolve[Append[ad2Repository, {"noop", {}}],
+      ad2Group[{"unit", "lint", "noop"}, None]];
+    args = {"--watch", "one argument"};
+    ad2GroupArguments[resolved[[1]], args] ===
+      {{"unit", {{"unit setup", {}}, {"unit run", args}}}, {"lint", {{"lint", args}}}, {"noop", {}}} &&
+      ad2GroupArguments[resolved[[1]], {}] ===
+      {{"unit", {{"unit setup", {}}, {"unit run", {}}}}, {"lint", {{"lint", {}}}}, {"noop", {}}}]];
+
+ad2MemberRun[commands_] := Module[{executed = {}, status = 0, command},
+  Do[
+    AppendTo[executed, command[[1]]];
+    If[command[[2]] =!= 0 && status === 0, status = command[[2]];
+      If[ad2Fault =!= "flatten-member-commands", Break[]]],
+    {command, commands}];
+  {executed, status}];
+
+ad2OneSlotRun[members_] := Module[{trace = {}, status = 0, member, result},
+  Do[
+    result = ad2MemberRun[member[[2]]];
+    AppendTo[trace, {member[[1]], result[[1]], result[[2]]}];
+    If[result[[2]] =!= 0 && (status === 0 || ad2Fault === "last-member-failure"),
+      status = result[[2]]];
+    If[status =!= 0 && ad2Fault === "stop-after-failed-member", Break[]],
+    {member, members}];
+  {trace, status}];
+
+ad2GroupMembers = {
+  {"unit", {{"prepare", 0}, {"refuse", 7}, {"unreached", 99}}},
+  {"lint", {{"lint", 9}}},
+  {"ship", {{"ship", 0}}}
+};
+ad2OneSlotExpected = {{{"unit", {"prepare", "refuse"}, 7}, {"lint", {"lint"}, 9},
+  {"ship", {"ship"}, 0}}, 7};
+
+ad2Case["AD2 19 one slot retains queued members after a failure", "stop-after-failed-member",
+  ad2OneSlotRun[ad2GroupMembers] === ad2OneSlotExpected];
+ad2Case["AD2 20 each member stops within its own failing command list", "flatten-member-commands",
+  ad2MemberRun[ad2GroupMembers[[1, 2]]] === {{"prepare", "refuse"}, 7}];
+(* These members may already be running. Use the actual observation order,
+   including a first failure from a member declared later. *)
+ad2AllStatus[trace_] := Module[{failures = Select[trace, Last[#] =!= 0 &]},
+  If[failures === {}, 0, Last[If[ad2Fault === "last-member-failure", Last[failures], First[failures]]]]];
+ad2Case["AD2 21 all uses the first observed nonzero member result", "last-member-failure",
+  ad2AllStatus[ad2OneSlotExpected[[1]]] === 7 &&
+  ad2AllStatus[Reverse[ad2OneSlotExpected[[1]]]] === 9 &&
+  ad2AllStatus[{{"unit", {"unit"}, 0}, {"lint", {"lint"}, 0}}] === 0];
+
+(* Only the completion orders of siblings already running are enumerated.
+   Each completion is an admitted observation, independently of dispatch. *)
+ad2MergeOne[outputs_, row_] := Module[{index, merged = outputs, found = 0},
+  Do[If[outputs[[index, 1]] === row[[1]], found = index; Break[]],
+    {index, Length[outputs]}];
+  If[found === 0, Append[outputs, row], ReplacePart[merged, found -> row]]];
+
+ad2MergeBuffers[declaration_, completions_] := Module[{order, exports},
+  order = If[ad2Fault === "completion-order-exports", First /@ completions, declaration];
+  exports = (ad2Find[completions, #][[3]] &) /@ order;
+  Fold[ad2MergeOne, {}, Flatten[exports, 1]]];
+
+ad2SuccessfulCompletions = {
+  {"unit", "passed", {{"COLOR", "blue", "unit"}, {"UNIT_DETAIL", "ran", "unit"}}},
+  {"lint", "passed", {{"COLOR", "green", "lint"}, {"LINT_DETAIL", "ran", "lint"}}}
+};
+ad2SuccessfulExports = {{"COLOR", "green", "lint"}, {"UNIT_DETAIL", "ran", "unit"},
+  {"LINT_DETAIL", "ran", "lint"}};
+ad2Case["delegated: AD2 23 successful all merges admitted exports in declaration order", "completion-order-exports",
+  (ad2MergeBuffers[{"unit","lint"}, #] & /@ Permutations[ad2SuccessfulCompletions]) ===
+    ConstantArray[ad2SuccessfulExports, 2]];
+
+(* The path rule tests admitted file bytes. Re-exported environment values
+   have their independent, ordered merge rule above. *)
+ad2FileOutcome[files_] := Module[{conflicts, incident},
+  conflicts = Select[Subsets[files, {2}],
+    #[[1, 2]] === #[[2, 2]] && #[[1, 3]] =!= #[[2, 3]] &];
+  If[conflicts === {} || ad2Fault === "last-file-wins", Return["accepted"]];
+  incident = First[conflicts];
+  ad2IOIntegrity[incident[[1, 2]], Sort[{incident[[1, 1]], incident[[2, 1]]}]]];
+
+ad2Case["delegated: AD2 24 file conflict reports differing bytes path and both writer identities", "last-file-wins",
+  Module[{different, equal, separate, expected},
+    different = {{"unit", "coverage/report", {65}}, {"lint", "coverage/report", {66}}};
+    equal = {First[different], {"lint", "coverage/report", {65}}};
+    separate = {First[different], {"lint", "coverage/lint", {66}}};
+    expected = ad2IOIntegrity["coverage/report", {"lint", "unit"}];
+    ad2FileOutcome[different] === expected && ad2FileOutcome[Reverse[different]] === expected &&
+      ad2FileOutcome[equal] === "accepted" && ad2FileOutcome[separate] === "accepted"]];
+
+ad2RootsFor[entry_, name_] := Module[{row},
+  row = ad2Find[entry, name];
+  If[row === None, {}, row[[2]]]];
+
+ad2RunRoots[entry_, group_, members_] := Module[{selected},
+  selected = ad2Find[entry, group];
+  If[selected =!= None && ad2Fault =!= "ignore-group-output-override", Return[selected[[2]]]];
+  Union[Flatten[(ad2RootsFor[entry, #] &) /@ members, 1]]];
+
+ad2Case["AD2 25 declared group roots override member union including explicitly empty", "ignore-group-output-override",
+  Module[{entry, selected, members},
+    entry = {{"unit", {"shared", "unit-results"}}, {"lint", {"shared", "lint-results"}}};
+    selected = ad2Sweep[ad2ScopedPackages, ad2Group[{"unit", "lint"}, None]];
+    members = First /@ selected[[1, 2]];
+    ad2RunRoots[entry, "checks", members] === {"shared", "unit-results"} &&
+    ad2RunRoots[entry, "checks", {"unit", "lint"}] === {"lint-results", "shared", "unit-results"} &&
+      ad2RunRoots[Append[entry, {"CHECKS", {"group-results"}}], "checks", {"unit", "lint"}] ===
+        {"group-results"} &&
+      ad2RunRoots[Append[entry, {"CHECKS", {}}], "checks", {"unit", "lint"}] === {}]];
+
+ad2Case["AD2 26 nested and self-referencing groups use the nested shape refusal", "accept-nesting",
+  Module[{recursive},
+    recursive = ad2Group[{"lint", "checks"}, None];
+    ad2Resolve[ad2Repository, ad2Group[{"unit", "checks"}, None]] === ad2Refusal["nested group"] &&
+      ad2Resolve[{{"checks", recursive}, {"lint", "lint"}}, recursive] === ad2Refusal["nested group"]]];
+
+ad2ResolveOrdered[nearestFirst_, effective_, name_] := Module[{binding, scope},
+  binding = ad2OrderedBinding[nearestFirst, name];
+  If[binding === None, Return[ad2UnknownScript[name]]];
+  scope = If[ad2Fault === "binding-scope-for-leaves", Last[nearestFirst], effective];
+  ad2Resolve[scope, binding[[2]]]];
+
+ad2Case["AD2 27 fallback binding and effective member scope remain separate", "binding-scope-for-leaves",
+  Module[{repo, space, resolved},
+    repo = {{"testBoth", ad2Group[{"unit", "lint"}, None]},
+      {"unit", "root unit"}, {"lint", "root lint"}};
+    space = {{"lint", "space lint"}};
+    resolved = ad2ResolveOrdered[{space, repo}, ad2Effective[{repo, space}], "testBoth"];
+    resolved === ad2Resolved[{{"unit", "root unit"}, {"lint", "space lint"}}]]];
+
+(* Stage script references retain list positions. One group contributes a
+   parallel part whose completion precedes the next ordinary part. *)
+ad2StagePartEdges[ad2SequenceParts[parts___]] := Module[{nodes, neighboring, edgeGroups},
+  nodes = {parts};
+  neighboring = Partition[nodes, 2, 1];
+  edgeGroups = Tuples /@ neighboring;
+  Flatten[edgeGroups, 1]];
+
+ad2StagePartReady[parts_, node_, completed_] := Module[{incoming},
+  incoming = Select[ad2StagePartEdges[parts], #[[2]] === node &];
+  If[ad2Fault === "next-after-first-member" && incoming =!= {},
+    incoming = Take[incoming, 1]];
+  And @@ (MemberQ[completed, #[[1]]] & /@ incoming)];
+
+ad2Case["AD2 28 mixed stage reference list waits for successful default all", "next-after-first-member",
+  Module[{parts},
+    parts = ad2SequenceParts[{"prepare"}, {"lint", "unit"}, {"finish"}];
+    ad2StagePartEdges[parts] ===
+      {{"prepare", "lint"}, {"prepare", "unit"}, {"lint", "finish"}, {"unit", "finish"}} &&
+      !ad2StagePartReady[parts, "lint", {}] && ad2StagePartReady[parts, "lint", {"prepare"}] &&
+      !ad2StagePartReady[parts, "finish", {"prepare", "lint"}] &&
+      !ad2StagePartReady[parts, "finish", {"prepare", "unit"}] &&
+      ad2StagePartReady[parts, "finish", {"prepare", "unit", "lint"}]]];
+ad2Case["AD2 29 null settle behaves as omission and non-null modes keep their meaning", "refuse-null-settle",
+  ad2Settlement[Null] === ad2Settlement[None] && ad2Settlement[None] === "all" &&
+  ad2Settlement["all"] === "all" && ad2Settlement["any"] === "any" &&
+  ad2Settlement["race"] === "race" && ad2Settlement["null"] === ad2Refusal["settle"] &&
+  ad2Settlement[""] === ad2Refusal["settle"]];
+ad2Case["AD2 30 null inline login fields are absent", "count-null-login-field",
+  ad2LoginFields[{{"group", {"unit", "lint"}}, {"settle", Null}, {"label", Null}, {"after", Null}}] === "OK" &&
+  ad2LoginFields[{{"group", {"unit", "lint"}}, {"label", "Login"}}] === ad2Refusal["login field"]];
+
+requireTrue["AD2 01 scalar and array retain their ordinary command order", MemberQ[ad2AssemblyResults, {"AD2 01 scalar and array retain their ordinary command order", True}]];
+requireTrue["mutant rejected for AD2 01 scalar and array retain their ordinary command order", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 01 scalar and array retain their ordinary command order", True}]];
+requireTrue["AD2 02 group requires a list of ordinary script names", MemberQ[ad2AssemblyResults, {"AD2 02 group requires a list of ordinary script names", True}]];
+requireTrue["mutant rejected for AD2 02 group requires a list of ordinary script names", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 02 group requires a list of ordinary script names", True}]];
+requireTrue["AD2 03 empty and singleton groups fail the minimum cardinality", MemberQ[ad2AssemblyResults, {"AD2 03 empty and singleton groups fail the minimum cardinality", True}]];
+requireTrue["mutant rejected for AD2 03 empty and singleton groups fail the minimum cardinality", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 03 empty and singleton groups fail the minimum cardinality", True}]];
+requireTrue["AD2 04 repeated member is checked using resolved script identity", MemberQ[ad2AssemblyResults, {"AD2 04 repeated member is checked using resolved script identity", True}]];
+requireTrue["mutant rejected for AD2 04 repeated member is checked using resolved script identity", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 04 repeated member is checked using resolved script identity", True}]];
+requireTrue["AD2 05 strict use reports a missing member in its effective scope", MemberQ[ad2AssemblyResults, {"AD2 05 strict use reports a missing member in its effective scope", True}]];
+requireTrue["mutant rejected for AD2 05 strict use reports a missing member in its effective scope", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 05 strict use reports a missing member in its effective scope", True}]];
+requireTrue["AD2 05a sweep selects each member across packages independently", MemberQ[ad2AssemblyResults, {"AD2 05a sweep selects each member across packages independently", True}]];
+requireTrue["mutant rejected for AD2 05a sweep selects each member across packages independently", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 05a sweep selects each member across packages independently", True}]];
+requireTrue["AD2 05b sweep refuses a member absent from every selected package", MemberQ[ad2AssemblyResults, {"AD2 05b sweep refuses a member absent from every selected package", True}]];
+requireTrue["mutant rejected for AD2 05b sweep refuses a member absent from every selected package", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 05b sweep refuses a member absent from every selected package", True}]];
+requireTrue["AD2 06 nearer folded binding replaces members and mode and leaves sibling intact", MemberQ[ad2AssemblyResults, {"AD2 06 nearer folded binding replaces members and mode and leaves sibling intact", True}]];
+requireTrue["mutant rejected for AD2 06 nearer folded binding replaces members and mode and leaves sibling intact", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 06 nearer folded binding replaces members and mode and leaves sibling intact", True}]];
+requireTrue["AD2 07 scalar group array replacement never resurrects the old form", MemberQ[ad2AssemblyResults, {"AD2 07 scalar group array replacement never resurrects the old form", True}]];
+requireTrue["AD2 08 rewrite preserves the group object and authored member order", MemberQ[ad2AssemblyResults, {"AD2 08 rewrite preserves the group object and authored member order", True}]];
+requireTrue["mutant rejected for AD2 08 rewrite preserves the group object and authored member order", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 08 rewrite preserves the group object and authored member order", True}]];
+requireTrue["AD2 09 run keeps the script binding separate from same name flow group", MemberQ[ad2AssemblyResults, {"AD2 09 run keeps the script binding separate from same name flow group", True}]];
+requireTrue["mutant rejected for AD2 09 run keeps the script binding separate from same name flow group", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 09 run keeps the script binding separate from same name flow group", True}]];
+requireTrue["AD2 10 ordered fallback stops on a found group", MemberQ[ad2AssemblyResults, {"AD2 10 ordered fallback stops on a found group", True}]];
+requireTrue["mutant rejected for AD2 10 ordered fallback stops on a found group", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 10 ordered fallback stops on a found group", True}]];
+requireTrue["AD2 11 a group contributes selected member work and every unordered pair", MemberQ[ad2AssemblyResults, {"AD2 11 a group contributes selected member work and every unordered pair", True}]];
+requireTrue["mutant rejected for AD2 11 a group contributes selected member work and every unordered pair", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 11 a group contributes selected member work and every unordered pair", True}]];
+requireTrue["AD2 12 scripts group refuses before even for an unselected target", MemberQ[ad2AssemblyResults, {"AD2 12 scripts group refuses before even for an unselected target", True}]];
+requireTrue["mutant rejected for AD2 12 scripts group refuses before even for an unselected target", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 12 scripts group refuses before even for an unselected target", True}]];
+requireTrue["AD2 12a scripts group refuses after even for an unselected target", MemberQ[ad2AssemblyResults, {"AD2 12a scripts group refuses after even for an unselected target", True}]];
+requireTrue["mutant rejected for AD2 12a scripts group refuses after even for an unselected target", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 12a scripts group refuses after even for an unselected target", True}]];
+requireTrue["AD2 13 same-name named flow group does not replace the script members", MemberQ[ad2AssemblyResults, {"AD2 13 same-name named flow group does not replace the script members", True}]];
+requireTrue["mutant rejected for AD2 13 same-name named flow group does not replace the script members", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 13 same-name named flow group does not replace the script members", True}]];
+requireTrue["AD2 14 stage retains its identity hooks label placement and gates", MemberQ[ad2AssemblyResults, {"AD2 14 stage retains its identity hooks label placement and gates", True}]];
+requireTrue["mutant rejected for AD2 14 stage retains its identity hooks label placement and gates", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 14 stage retains its identity hooks label placement and gates", True}]];
+requireTrue["AD2 15 enclosing stage still rejects its own placement target with E230", MemberQ[ad2AssemblyResults, {"AD2 15 enclosing stage still rejects its own placement target with E230", True}]];
+requireTrue["mutant rejected for AD2 15 enclosing stage still rejects its own placement target with E230", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 15 enclosing stage still rejects its own placement target with E230", True}]];
+requireTrue["AD2 16 ordinary cycle check precedes the incomparable pair check", MemberQ[ad2AssemblyResults, {"AD2 16 ordinary cycle check precedes the incomparable pair check", True}]];
+requireTrue["mutant rejected for AD2 16 ordinary cycle check precedes the incomparable pair check", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 16 ordinary cycle check precedes the incomparable pair check", True}]];
+requireTrue["AD2 17 existing indirect ordering still contradicts an unordered pair", MemberQ[ad2AssemblyResults, {"AD2 17 existing indirect ordering still contradicts an unordered pair", True}]];
+requireTrue["mutant rejected for AD2 17 existing indirect ordering still contradicts an unordered pair", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 17 existing indirect ordering still contradicts an unordered pair", True}]];
+requireTrue["AD2 18 trailing arguments follow each member last command rule", MemberQ[ad2AssemblyResults, {"AD2 18 trailing arguments follow each member last command rule", True}]];
+requireTrue["mutant rejected for AD2 18 trailing arguments follow each member last command rule", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 18 trailing arguments follow each member last command rule", True}]];
+requireTrue["AD2 19 one slot retains queued members after a failure", MemberQ[ad2AssemblyResults, {"AD2 19 one slot retains queued members after a failure", True}]];
+requireTrue["mutant rejected for AD2 19 one slot retains queued members after a failure", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 19 one slot retains queued members after a failure", True}]];
+requireTrue["AD2 20 each member stops within its own failing command list", MemberQ[ad2AssemblyResults, {"AD2 20 each member stops within its own failing command list", True}]];
+requireTrue["mutant rejected for AD2 20 each member stops within its own failing command list", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 20 each member stops within its own failing command list", True}]];
+requireTrue["AD2 21 all uses the first observed nonzero member result", MemberQ[ad2AssemblyResults, {"AD2 21 all uses the first observed nonzero member result", True}]];
+requireTrue["mutant rejected for AD2 21 all uses the first observed nonzero member result", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 21 all uses the first observed nonzero member result", True}]];
+requireTrue["delegated: AD2 23 successful all merges admitted exports in declaration order", MemberQ[ad2AssemblyResults, {"delegated: AD2 23 successful all merges admitted exports in declaration order", True}]];
+requireTrue["mutant rejected for delegated: AD2 23 successful all merges admitted exports in declaration order", MemberQ[ad2AssemblyResults, {"mutant rejected for delegated: AD2 23 successful all merges admitted exports in declaration order", True}]];
+requireTrue["delegated: AD2 24 file conflict reports differing bytes path and both writer identities", MemberQ[ad2AssemblyResults, {"delegated: AD2 24 file conflict reports differing bytes path and both writer identities", True}]];
+requireTrue["mutant rejected for delegated: AD2 24 file conflict reports differing bytes path and both writer identities", MemberQ[ad2AssemblyResults, {"mutant rejected for delegated: AD2 24 file conflict reports differing bytes path and both writer identities", True}]];
+requireTrue["AD2 25 declared group roots override member union including explicitly empty", MemberQ[ad2AssemblyResults, {"AD2 25 declared group roots override member union including explicitly empty", True}]];
+requireTrue["mutant rejected for AD2 25 declared group roots override member union including explicitly empty", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 25 declared group roots override member union including explicitly empty", True}]];
+requireTrue["AD2 26 nested and self-referencing groups use the nested shape refusal", MemberQ[ad2AssemblyResults, {"AD2 26 nested and self-referencing groups use the nested shape refusal", True}]];
+requireTrue["mutant rejected for AD2 26 nested and self-referencing groups use the nested shape refusal", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 26 nested and self-referencing groups use the nested shape refusal", True}]];
+requireTrue["AD2 27 fallback binding and effective member scope remain separate", MemberQ[ad2AssemblyResults, {"AD2 27 fallback binding and effective member scope remain separate", True}]];
+requireTrue["mutant rejected for AD2 27 fallback binding and effective member scope remain separate", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 27 fallback binding and effective member scope remain separate", True}]];
+requireTrue["AD2 28 mixed stage reference list waits for successful default all", MemberQ[ad2AssemblyResults, {"AD2 28 mixed stage reference list waits for successful default all", True}]];
+requireTrue["mutant rejected for AD2 28 mixed stage reference list waits for successful default all", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 28 mixed stage reference list waits for successful default all", True}]];
+requireTrue["AD2 29 null settle behaves as omission and non-null modes keep their meaning", MemberQ[ad2AssemblyResults, {"AD2 29 null settle behaves as omission and non-null modes keep their meaning", True}]];
+requireTrue["mutant rejected for AD2 29 null settle behaves as omission and non-null modes keep their meaning", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 29 null settle behaves as omission and non-null modes keep their meaning", True}]];
+requireTrue["AD2 30 null inline login fields are absent", MemberQ[ad2AssemblyResults, {"AD2 30 null inline login fields are absent", True}]];
+requireTrue["mutant rejected for AD2 30 null inline login fields are absent", MemberQ[ad2AssemblyResults, {"mutant rejected for AD2 30 null inline login fields are absent", True}]];
+
+(* Delegated output admission and independent attempt accounting. *)
+ag6AssemblyResults = {};
+(* AG6 finite model on released 5aeae659. The selected observation clock is a proposal. *)
+
+ag6Rank[declared_, member_] := First[FirstPosition[declared, member]];
+ag6Declared[declared_, reports_] := Module[{ordered = {}, report},
+  Do[
+    Do[report = reports[[i]]; If[report[[2]] === member, AppendTo[ordered, report]], {i, Length[reports]}],
+    {member, declared}
+  ];
+  ordered
+];
+ag6Observations[declared_, reports_, variant_] := Module[{members, ordered = {}, instants = {}, report},
+  members = If[variant === "reverse-tie", Reverse[declared], declared];
+  Do[AppendTo[instants, reports[[i]][[1]]], {i, Length[reports]}];
+  instants = Sort[DeleteDuplicates[instants]];
+  Do[
+    Do[
+      Do[
+        report = reports[[i]];
+        If[report[[1]] === instant && report[[2]] === member, AppendTo[ordered, report]],
+        {i, Length[reports]}
+      ],
+      {member, members}
+    ],
+    {instant, instants}
+  ];
+  ordered
+];
+ag6Error[report_] := {report[[2]], report[[3]], report[[4]]};
+ag6Passed[report_] := report[[3]] === 0;
+ag6Snapshot[declared_, reports_, variant_] := Module[{ordered, result = {}, report},
+  ordered = ag6Declared[declared, reports];
+  Do[
+    report = ordered[[i]];
+    If[report[[6]] === True || variant === "unproven-outputs", AppendTo[result, {report[[2]], report[[5]]}]],
+    {i, Length[ordered]}
+  ];
+  result
+];
+ag6At[report_, instant_] := {instant, report[[2]], report[[3]], report[[4]], report[[5]], report[[6]]};
+ag6WithProof[report_, proof_] := {report[[1]], report[[2]], report[[3]], report[[4]], report[[5]], proof};
+ag6WithOutputs[report_, outputs_] := {report[[1]], report[[2]], report[[3]], report[[4]], outputs, report[[6]]};
+
+(* Return {batch,status,winner,errors,snapshot}. A missing outcome is {}.
+   Each input report is verified and uniquely bound to a selected member.
+   Its proof field governs the admissibility of its supplied output set. *)
+ag6Resolve[mode_, declared_, reports_, variant_ : "base"] := Module[
+  {observed, seen = {}, decision = {}, winner = "", status, errors, included, complete},
+  observed = ag6Observations[declared, reports, variant];
+  Do[
+    AppendTo[seen, report];
+    complete = Length[seen] === Length[declared];
+    decision = Switch[mode,
+      "all", If[(!ag6Passed[report] && variant =!= "all-waits") || complete, report, {}],
+      "any", If[ag6Passed[report] || complete || variant === "absence-is-failure", report, {}],
+      "race", report,
+      _, {}
+    ];
+    If[decision =!= {}, Break[]],
+    {report, observed}
+  ];
+  If[decision === {}, Return[{}]];
+  status = If[ag6Passed[decision], "passed", "failed"];
+  errors = If[status === "passed", {}, {ag6Error[decision]}];
+  included = {decision};
+  Switch[mode,
+    "all",
+      If[AnyTrue[seen, !ag6Passed[#] &], status = "failed"];
+      If[status === "failed",
+        decision = First[Select[seen, !ag6Passed[#] &]];
+        errors = {ag6Error[decision]};
+        winner = decision[[2]]
+      ];
+      included = If[variant === "late-outputs", observed, seen],
+    "any", If[status === "failed",
+      errors = Map[ag6Error, ag6Declared[declared, seen]];
+      If[variant === "aggregate-completion-order", errors = Map[ag6Error, seen]];
+      included = If[variant === "aggregate-last-wins", {decision}, {}];
+      If[variant === "aggregate-last-wins", winner = decision[[2]]],
+      winner = decision[[2]];
+      If[variant === "any-merges-losers", included = seen]
+    ],
+    "race",
+      winner = decision[[2]];
+      If[variant === "late-outputs", included = observed]
+  ];
+  {
+    If[mode === "all" && variant === "all-waits", Last[seen][[1]], decision[[1]]],
+    status, winner, errors, ag6Snapshot[declared, included, variant]
+  }
+];
+
+(* Timelines carry only own process-end, verified-report and ordinary finality
+   events. Their presence remains independent of the logical group outcome. *)
+ag6Through[events_, instant_] := Select[events, #[[1]] <= instant &];
+ag6ReportsThrough[events_, instant_, variant_ : "base"] := Map[
+  #[[4]] &,
+  Select[ag6Through[events, instant],
+    #[[3]] === "verified" || (variant === "exit-is-verdict" && #[[3]] === "process-end") &
+  ]
+];
+ag6PhysicalState[member_, events_, instant_, group_, variant_ : "base"] := Module[
+  {phases},
+  phases = Map[#[[3]] &, Select[ag6Through[events, instant], #[[2]] === member &]];
+  {
+    If[MemberQ[phases, "process-end"], "ended", "running"],
+    If[MemberQ[phases, "own-finality"] ||
+        (variant === "exit-releases-charge" && MemberQ[phases, "process-end"]) ||
+        (variant === "group-releases-charge" && group =!= {}), "released", "charged"],
+    If[variant === "settlement-cancels" && group =!= {} && !MemberQ[phases, "process-end"], 1, 0]
+  }
+];
+ag6Dependent[group_, policy_, signed_, variant_ : "base"] := Which[
+  policy === "ignore-order", {"independent", {}},
+  group === {} || (!signed && variant =!= "unsigned-unlocks"), {"waiting", {}},
+  group[[2]] === "failed" && policy === "skip" && variant =!= "skip-continues", {"skip", {}},
+  True, {"ready", group[[5]]}
+];
+ag6MemberDrained[member_, events_, instant_, group_, variant_] := Module[{phases, requiredPhase},
+  phases = Map[#[[3]] &, Select[ag6Through[events, instant], #[[2]] === member &]];
+  requiredPhase = If[variant === "exit-requires-economic-finality", "own-finality", "member-drained"];
+  ag6PhysicalState[member, events, instant, group][[1]] === "ended" && MemberQ[phases, requiredPhase]
+];
+ag6ProcessExit[group_, roles_, events_, instant_, variant_ : "base"] := Which[
+  group === {}, {"waiting", {}},
+  variant =!= "exit-at-resolution" && AnyTrue[roles, !ag6MemberDrained[#, events, instant, group, variant] &],
+    {"draining", {}},
+  True, {"exited", If[group[[2]] === "passed", 0, 1]}
+];
+
+ag6Warnings[mode_, declared_, allReports_, group_, variant_ : "base"] := Module[
+  {observations, winnerRank},
+  If[group === {} || variant === "lose-warnings", Return[{}]];
+  observations = ag6Observations[declared, allReports, "base"];
+  winnerRank = If[group[[3]] === "", Length[declared], ag6Rank[declared, group[[3]]]];
+  Map[ag6Error, Select[observations,
+    !ag6Passed[#] && (
+      (mode === "any" && group[[2]] === "passed") ||
+      #[[1]] > group[[1]] ||
+      (#[[1]] === group[[1]] && ag6Rank[declared, #[[2]]] > winnerRank)
+    ) &
+  ]]
+];
+
+(* The caller supplies the task's reserved width. Admission does not
+   borrow slots from a peer or suppress queued work after settlement. *)
+ag6MemberAdmission[declared_, started_, running_, width_, group_, rule_] := Module[{free},
+  free = Max[0, If[rule === "serial", Min[1, width], width] - running];
+  If[rule === "suppress" && group =!= {}, {}, With[{pending = Select[declared, !MemberQ[started, #] &]}, Take[pending, Min[Length[pending], free]]]]
+];
+
+ag6CheckCount = 0;
+ag6BadCount = 0;
+SetAttributes[ag6Require, HoldRest];
+ag6Require[label_, predicate_, mutant_] := AppendTo[ag6AssemblyResults, {label, predicate === True && mutant === False}];
+
+ag6DeclaredMembers = {"first", "second", "local"};
+ag6WorkerFail = {2, "first", 7, "compile", {{"status", "partial"}, {"file", "worker:old"}}, True};
+ag6WorkerPass = {2, "first", 0, "", {{"status", "first"}, {"file", "worker:old"}}, True};
+ag6MinerFail = {5, "second", 3, "test", {{"status", "late"}, {"file", "miner:new"}}, True};
+ag6MinerPass = {5, "second", 0, "", {{"status", "late"}, {"file", "miner:new"}}, True};
+ag6LocalPass = {1, "local", 0, "", {{"status", "local"}}, True};
+ag6LocalFail = {1, "local", 9, "lint", {{"status", "local"}}, True};
+ag6Two = {"first", "second"};
+ag6FailureCase = {ag6LocalPass, ag6MinerPass, ag6WorkerFail};
+ag6AllFailure = ag6Resolve["all", ag6DeclaredMembers, ag6FailureCase];
+ag6SuccessCase = {ag6MinerPass, ag6WorkerPass, ag6LocalPass};
+ag6AggregateCase = {ag6LocalFail, ag6MinerFail, ag6WorkerFail};
+ag6AnyFailed = ag6Resolve["any", ag6DeclaredMembers, ag6AggregateCase];
+
+ag6AllFirstFailure[variant_] := ag6Resolve["all", ag6DeclaredMembers, ag6FailureCase, variant][[1 ;; 4]] ===
+  {2, "failed", "first", {{"first", 7, "compile"}}};
+ag6Require["AG6-01 all rejects on first failure before outstanding member", ag6AllFirstFailure["base"], ag6AllFirstFailure["all-waits"]];
+
+ag6AllWaitPass[variant_] := ag6Resolve[variant, ag6DeclaredMembers, ag6SuccessCase][[1 ;; 3]] === {5, "passed", ""};
+ag6Require["AG6-02 all passes only after every member passes", ag6AllWaitPass["all"], ag6AllWaitPass["any"]];
+
+ag6AllFailureSnapshot[variant_] := ag6Resolve["all", ag6DeclaredMembers, ag6FailureCase, variant][[5]] ===
+  {{"first", ag6WorkerFail[[5]]}, {"local", ag6LocalPass[[5]]}};
+ag6Require["delegated: AG6-03 failed all freezes only admitted output in declared order", ag6AllFailureSnapshot["base"], ag6AllFailureSnapshot["late-outputs"]];
+
+ag6AnyWinner[variant_] := ag6Resolve["any", ag6Two, {ag6WorkerFail, ag6MinerPass}, variant] ===
+  {5, "passed", "second", {}, {{"second", ag6MinerPass[[5]]}}};
+
+
+ag6AnyPending[variant_] := ag6Resolve["any", ag6Two, {ag6WorkerFail}, variant] === {};
+
+
+ag6AnyAggregate[variant_] := ag6Resolve["any", ag6DeclaredMembers, ag6AggregateCase, variant][[1 ;; 4]] ===
+  {5, "failed", "", {{"first", 7, "compile"}, {"second", 3, "test"}, {"local", 9, "lint"}}};
+
+
+ag6AnyNoWinner[variant_] := ag6Resolve["any", ag6DeclaredMembers, ag6AggregateCase, variant][[5]] === {};
+
+
+ag6RaceFailure[variant_] := ag6Resolve[variant, ag6Two, {ag6MinerPass, ag6WorkerFail}][[1 ;; 4]] ===
+  {2, "failed", "first", {{"first", 7, "compile"}}};
+
+
+ag6RaceSuccess[variant_] := ag6Resolve["race", ag6Two, {ag6MinerFail, ag6WorkerPass}, variant] ===
+  {2, "passed", "first", {}, {{"first", ag6WorkerPass[[5]]}}};
+
+
+ag6Tied = {ag6At[ag6MinerPass, 2], ag6WorkerFail};
+ag6TieRace[variant_] := ag6Resolve["race", ag6Two, ag6Tied, variant][[1 ;; 3]] === {2, "failed", "first"};
+
+ag6TieAny[mode_] := ag6Resolve[mode, ag6Two, ag6Tied][[1 ;; 3]] === {2, "passed", "second"};
+
+
+ag6TieSuccesses = {ag6At[ag6MinerPass, 2], ag6WorkerPass};
+ag6AnySuccessTie[variant_] := ag6Resolve["any", ag6Two, ag6TieSuccesses, variant][[1 ;; 3]] === {2, "passed", "first"};
+
+
+ag6Unproven = ag6WithProof[ag6WorkerFail, False];
+ag6ProofGuard[variant_] := ag6Resolve["race", ag6Two, {ag6Unproven, ag6MinerPass}, variant] ===
+  {2, "failed", "first", {{"first", 7, "compile"}}, {}};
+
+
+ag6Timeline = {
+  {1, "first", "process-end", ag6At[ag6WorkerPass, 1]},
+  {2, "second", "process-end", ag6At[ag6MinerFail, 2]},
+  {3, "second", "verified", ag6At[ag6MinerFail, 3]},
+  {4, "first", "unverified", ag6At[ag6WorkerPass, 4]},
+  {6, "first", "verified", ag6At[ag6WorkerPass, 6]},
+  {7, "first", "member-drained", {}},
+  {8, "first", "own-finality", {}},
+  {8, "second", "member-drained", {}},
+  {9, "second", "own-finality", {}}
+};
+ag6DelayedReportRace[variant_] := ag6Resolve["race", ag6Two, ag6ReportsThrough[ag6Timeline, 6, variant]][[1 ;; 3]] ===
+  {3, "failed", "second"};
+
+ag6NoRawAdvance[variant_] := ag6Resolve["race", ag6Two, ag6ReportsThrough[ag6Timeline, 2, variant]] === {};
+
+
+ag6RaceAt3 = ag6Resolve["race", ag6Two, ag6ReportsThrough[ag6Timeline, 3]];
+(* This neutral trace is projected independently onto worker and miner
+   lifecycles. It is not a placement permitting both together. *)
+ag6NaturalDrain = {
+  {2, "first", "process-end", ag6WorkerPass},
+  {2, "first", "verified", ag6WorkerPass},
+  {5, "second", "process-end", ag6MinerFail},
+  {5, "second", "verified", ag6MinerFail},
+  {7, "first", "member-drained", {}},
+  {7, "first", "own-finality", {}},
+  {8, "second", "member-drained", {}},
+  {9, "second", "own-finality", {}}
+};
+ag6RacePassed = ag6Resolve["race", ag6Two, ag6ReportsThrough[ag6NaturalDrain, 2]];
+ag6NoCancel[variant_] := ag6PhysicalState["second", ag6NaturalDrain, 2, ag6RacePassed, variant] === {"running", "charged", 0};
+ag6Require["AG6-16 group resolution does not cancel a running miner", ag6NoCancel["base"], ag6NoCancel["settlement-cancels"]];
+ag6WorkerCharged[variant_] := ag6PhysicalState["first", ag6NaturalDrain, 2, ag6RacePassed, variant] === {"ended", "charged", 0};
+ag6Require["AG6-17 worker process end does not release worker charge", ag6WorkerCharged["base"], ag6WorkerCharged["exit-releases-charge"]];
+ag6OwnFinality[variant_] := And[
+  ag6PhysicalState["first", ag6NaturalDrain, 7, ag6RacePassed, variant] === {"ended", "released", 0},
+  ag6PhysicalState["second", ag6NaturalDrain, 7, ag6RacePassed, variant] === {"ended", "charged", 0},
+  ag6PhysicalState["second", ag6NaturalDrain, 9, ag6RacePassed, variant] === {"ended", "released", 0}
+];
+ag6Require["AG6-18 worker and miner release at their own finality", ag6OwnFinality["base"], ag6OwnFinality["group-releases-charge"]];
+
+ag6ExitDrains[variant_] := And[
+  ag6ProcessExit[ag6RacePassed, ag6Two, ag6NaturalDrain, 2, variant] === {"draining", {}},
+  ag6ProcessExit[ag6RacePassed, ag6Two, ag6NaturalDrain, 5, variant] === {"draining", {}},
+  ag6ProcessExit[ag6RacePassed, ag6Two, ag6NaturalDrain, 9, variant] === {"exited", 0},
+  ag6ProcessExit[ag6RaceAt3, ag6Two, ag6Timeline, 9, variant] === {"exited", 1}
+];
+ag6Require["AG6-19 invocation drain preserves settled status despite late failure", ag6ExitDrains["base"], ag6ExitDrains["exit-at-resolution"]];
+
+ag6JournalCanSurviveExit[variant_] := And[
+  ag6ProcessExit[ag6RacePassed, ag6Two, ag6NaturalDrain, 8, variant] === {"exited", 0},
+  ag6PhysicalState["second", ag6NaturalDrain, 8, ag6RacePassed][[2]] === "charged"
+];
+ag6Require["AG6-25 miner job journal can outlive invocation without early release",
+  ag6JournalCanSurviveExit["base"], ag6JournalCanSurviveExit["exit-requires-economic-finality"]];
+
+ag6FailGate[variant_] := And[
+  ag6Dependent[ag6AllFailure, "skip", True, variant] === {"skip", {}},
+  ag6Dependent[ag6AllFailure, "continue", True, variant] === {"ready", ag6AllFailure[[5]]},
+  ag6Dependent[ag6AllFailure, "ignore-order", True, variant] === {"independent", {}}
+];
+ag6Require["delegated: AG6-20 skip and continue consume the settled status and frozen exports", ag6FailGate["base"], ag6FailGate["skip-continues"]];
+ag6SignedGate[variant_] := And[
+  ag6Dependent[ag6RacePassed, "continue", False, variant] === {"waiting", {}},
+  ag6Dependent[ag6RacePassed, "continue", True, variant] === {"ready", ag6RacePassed[[5]]},
+  ag6PhysicalState["second", ag6NaturalDrain, 2, ag6RacePassed][[1]] === "running"
+];
+ag6Require["AG6-21 dependency gate can open before drain with settled authority", ag6SignedGate["base"], ag6SignedGate["unsigned-unlocks"]];
+
+ag6WarningsStable[variant_] := And[
+  ag6Warnings["race", ag6Two, {ag6WorkerPass, ag6MinerFail}, ag6RacePassed, variant] === {{"second", 3, "test"}},
+  ag6Warnings["any", ag6Two, {ag6WorkerFail, ag6MinerPass}, ag6Resolve["any", ag6Two, {ag6WorkerFail, ag6MinerPass}], variant] === {{"first", 7, "compile"}},
+  ag6Warnings["any", ag6DeclaredMembers, ag6AggregateCase, ag6AnyFailed, variant] === {}
+];
+
+
+
+
+ag6UseWidth[use_, width_, rule_] :=
+  If[rule === "keep-ordered-calls" && MemberQ[{"exec","hook","login","syncLock","adoption"},use],
+    Min[1,width], width];
+ag6ReservedAdmission[rule_] := And[
+  And @@ Table[ag6MemberAdmission[ag6Two, {}, 0, ag6UseWidth[use,2,rule], {}, rule] === ag6Two,
+    {use, {"stage","run","exec","hook","login","syncLock","adoption"}}],
+  ag6MemberAdmission[ag6Two, {}, 0, 1, {}, rule] === {"first"},
+  ag6MemberAdmission[ag6Two, {"first"}, 1, 1, {}, rule] === {},
+  ag6MemberAdmission[ag6Two, {"first"}, 0, 1, ag6RacePassed, rule] === {"second"},
+  ag6MemberAdmission[ag6Two, ag6Two, 0, 2, ag6RacePassed, rule] === {}
+];
+ag6Require["AG6-24 member admission follows reserved width and keeps queued members alive",
+  ag6ReservedAdmission["base"], ag6ReservedAdmission["serial"] ||
+    ag6ReservedAdmission["suppress"] || ag6ReservedAdmission["keep-ordered-calls"]];
+
+(* Existing file admission is a separate guard on a frozen logical snapshot. *)
+ag6FileInstall[group_, variant_ : "base"] := Module[{files, perPath, conflict},
+  files = Select[Flatten[Map[Last, group[[5]]], 1], StringMatchQ[#[[1]], "file:" ~~ __] &];
+  perPath = GatherBy[files, First];
+  conflict = AnyTrue[perPath, Length[DeleteDuplicates[Map[Last, #]]] > 1 &];
+  If[conflict && variant =!= "last-file-wins", {"io-integrity", {}}, {"installed", Map[Last, perPath]}]
+];
+ag6FilesA = ag6WithOutputs[ag6WorkerPass, {{"file:out/result", "proof-A"}}];
+ag6FilesB = ag6WithOutputs[ag6MinerPass, {{"file:out/result", "proof-B"}}];
+ag6Publish[group_, variant_ : "base"] := Module[{files},
+  files = ag6FileInstall[group, variant];
+  If[files[[1]] === "io-integrity", {"withheld", "io-integrity", {}}, {"published", group[[2]], files[[2]]}]
+];
+ag6ConflictFails[variant_] := ag6Publish[
+  ag6Resolve["all", ag6Two, {ag6FilesB, ag6FilesA}], variant] === {"withheld", "io-integrity", {}};
+ag6Require["delegated: AG6-26 selected sets with conflicting bytes fail before file visibility",
+  ag6ConflictFails["base"], ag6ConflictFails["last-file-wins"]];
+ag6LateConflictHidden[variant_] := ag6FileInstall[
+  ag6Resolve["race", ag6Two, {ag6FilesB, ag6FilesA}, variant]] === {"installed", {{"file:out/result", "proof-A"}}};
+ag6Require["delegated: AG6-27 late nonselected file cannot interfere with frozen file admission",
+  ag6LateConflictHidden["base"], ag6LateConflictHidden["late-outputs"]];
+
+(* AG6 rulings at 13:40, 14:05, and 14:30. This block precedes the retained footer. *)
+
+ag6ReadSetting[pairs_, key_] := Module[{row, value = ""},
+  Do[row = pairs[[i]]; If[row[[1]] === key, value = row[[2]]; Break[]], {i, Length[pairs]}];
+  If[value === Null, "", value]
+];
+ag6Rule[form_, declarations_, caller_, invocation_, variant_ : "base"] := Module[
+  {authored, override, key = If[variant === "renamed-settle", "mode", "settle"]},
+  If[form =!= "group" && variant =!= "override-ordinary-script", Return["ordinary"]];
+  authored = If[variant === "keep-null-settle" && MemberQ[Last[declarations], {key, Null}],
+    Null, ag6ReadSetting[Last[declarations], key]];
+  override = ag6ReadSetting[invocation, "--" <> key];
+  Which[
+    MemberQ[{"run", "exec"}, caller] && override =!= "" && variant =!= "config-wins", override,
+    authored =!= "", authored,
+    True, "all"
+  ]
+];
+ag6FinalFlag[variant_] := And[
+  ag6Rule["group", {{{"settle", "any"}}}, "run", {{"--settle", "race"}}, variant] === "race",
+  ag6Rule["group", {{{"settle", "race"}}}, "exec", {{"--settle", "all"}}, variant] === "all",
+  ag6Rule["group", {{{"settle", "race"}}, {}}, "run", {}, variant] === "all",
+  ag6Rule["group", {{{"settle", "race"}}, {{"settle", Null}}}, "run", {}, variant] === "all",
+  ag6Rule["group", {{{"settle", Null}}}, "run", {{"--settle", "any"}}, variant] === "any",
+  ag6Rule["group", {{{"settle", Null}}}, "exec", {{"--settle", "race"}}, variant] === "race"
+];
+
+
+
+(* Existing order is an input. An otherwise ready successor enters that order at
+   logical resolution. Each admitted member remains live work until dispatched. *)
+ag6OneSlot[declared_, ordinaryOrder_, candidateOutcomes_, variant_ : "base"] := Module[
+  {trace = {}, reports = {}, resolved = {}, ready, chosen, row},
+  Do[
+    ready = {};
+    Do[
+      If[!MemberQ[trace, candidate] &&
+          (MemberQ[declared, candidate] && (resolved === {} || variant =!= "drop-unstarted") ||
+           candidate === "successor" && resolved =!= {} &&
+             (variant =!= "successor-waits-drain" || Length[reports] === Length[declared])),
+        AppendTo[ready, candidate]
+      ],
+      {candidate, ordinaryOrder}
+    ];
+    If[ready === {}, Break[]];
+    chosen = First[ready];
+    If[variant === "successor-priority" && MemberQ[ready, "successor"], chosen = "successor"];
+    If[variant === "member-priority" && AnyTrue[ready, MemberQ[declared, #] &],
+      chosen = First[Select[ready, MemberQ[declared, #] &]]
+    ];
+    AppendTo[trace, chosen];
+    If[MemberQ[declared, chosen],
+      row = First[Select[candidateOutcomes, #[[2]] === chosen &]];
+      AppendTo[reports, ag6At[row, tick]];
+      If[resolved === {}, resolved = ag6Resolve["race", declared, reports]]
+    ],
+    {tick, Length[ordinaryOrder]}
+  ];
+  {trace, resolved}
+];
+ag6OneSlotOutcomes = {ag6WorkerPass, ag6MinerFail};
+ag6OneSlotQueue[variant_] := And[
+  ag6OneSlot[ag6Two, {"first", "second", "successor", "unselected"}, ag6OneSlotOutcomes, variant][[1]] ===
+    {"first", "second", "successor"},
+  ag6OneSlot[ag6Two, {"first", "successor", "second"}, ag6OneSlotOutcomes, variant][[1]] ===
+    {"first", "successor", "second"}
+];
+ag6Require["AG6-R03 one slot retains every selected member after early resolution",
+  ag6OneSlotQueue["base"], ag6OneSlotQueue["drop-unstarted"]];
+ag6Require["AG6-R04 one slot gives no priority to an eligible successor",
+  ag6OneSlotQueue["base"], ag6OneSlotQueue["successor-priority"]];
+ag6Require["AG6-R05 one slot gives no priority to a member over an eligible successor",
+  ag6OneSlotQueue["base"], ag6OneSlotQueue["member-priority"]];
+ag6Require["AG6-R06 successor readiness does not wait for selected queue drain",
+  ag6OneSlotQueue["base"], ag6OneSlotQueue["successor-waits-drain"]];
+
+ag6RulingAll[variant_] := Module[{earlier, tied, outcome, expected},
+  earlier = ag6At[ag6LocalPass, 1];
+  tied = {ag6At[ag6MinerPass, 2], ag6WorkerFail, earlier};
+  outcome = ag6Resolve["all", ag6DeclaredMembers, tied, variant];
+  expected = {{"first", ag6WorkerFail[[5]]}, {"local", earlier[[5]]}};
+  outcome[[1 ;; 3]] === {2, "failed", "first"} &&
+    ag6Dependent[outcome, "continue", True][[2]] === expected
+];
+ag6Require["delegated: AG6-R07 failed all admits earlier batch and deciding partial but excludes later tied member",
+  ag6RulingAll["base"], ag6RulingAll["reverse-tie"]];
+
+
+(* The durable record freezes the accepted batch, selected attempt and snapshot.
+   The restart input supplies a competing decision in the negative control. *)
+ag6DecisionRecord[run_, attempt_, group_] := {run, attempt, group};
+ag6ResumeDecision[record_, recomputed_, variant_: "base"] :=
+  If[variant === "recompute-after-restart", recomputed, record];
+ag6Retained = ag6DecisionRecord["run-42", "second-attempt-1", ag6RaceAt3];
+ag6Alternate = ag6DecisionRecord["run-42", "first-attempt-2", ag6RacePassed];
+ag6Require["AG6-R09 restart reuses the recorded verified coordinator decision",
+  ag6ResumeDecision[ag6Retained, ag6Alternate] === ag6Retained &&
+    ag6Retained[[3]][[1 ;; 3]] === {3, "failed", "second"},
+  ag6ResumeDecision[ag6Retained, ag6Alternate, "recompute-after-restart"] === ag6Retained];
+
+(* All writes use their assigned destination from the first byte. The consumer
+   copy is a distinct immutable value which is installed once by the group. *)
+ag6LatestWrite[writes_, destination_] := Module[{value = "", row},
+  Do[row = writes[[i]]; If[row[[1]] === destination, value = row[[2]]], {i, Length[writes]}];
+  value
+];
+ag6Destination[member_, variant_] := If[variant === "shared-before-merge", "public", "private:" <> member];
+ag6FileTrace[events_, winner_, variant_: "base"] := Module[
+  {writes = {}, reads = {}, phase, member, value, published = False},
+  Do[
+    phase = event[[1]];
+    member = event[[2]];
+    value = event[[3]];
+    Switch[phase,
+      "write", AppendTo[writes, {ag6Destination[member, variant], value}],
+      "publish", If[!published && member === winner,
+        AppendTo[writes, {"public", ag6LatestWrite[writes, ag6Destination[member, variant]]}];
+        published = True
+      ],
+      "read", AppendTo[reads, ag6LatestWrite[writes, "public"]]
+    ],
+    {event, events}
+  ];
+  {reads, ag6LatestWrite[writes, ag6Destination["second", variant]]}
+];
+ag6IsolatedEvents = {
+  {"write", "first", "winning-bytes"},
+  {"write", "second", "second-early"},
+  {"read", "consumer", ""},
+  {"publish", "first", ""},
+  {"read", "consumer", ""},
+  {"write", "second", "second-late"},
+  {"publish", "second", ""},
+  {"read", "consumer", ""}
+};
+ag6IsolatedDestination[variant_] := ag6FileTrace[ag6IsolatedEvents, ag6RacePassed[[3]], variant] ===
+  {{"", "winning-bytes", "winning-bytes"}, "second-late"};
+ag6Require["delegated: AG6-R10 isolate every member before first write and keep late bytes private",
+  ag6IsolatedDestination["base"], ag6IsolatedDestination["shared-before-merge"]];
+
+(* The outcomes below are already-classified independent ordinary settlement
+   evidence. They express no new adjudication or spend rule for failed jobs. *)
+ag6MinedJobs[selected_, perTask_, variant_ : "base"] := Module[{jobs = {}},
+  If[variant === "group-job", Return[{{"job:group", "group", "ordinary-offer", perTask}}]];
+  Do[AppendTo[jobs, {"job:" <> member, member, "ordinary-offer", perTask}], {member, selected}];
+  jobs
+];
+ag6MineSettlements[jobs_, ordinaryEvidence_, group_, variant_ : "base"] := Module[{settled = {}, row},
+  Do[
+    row = Select[ordinaryEvidence, #[[1]] === job[[1]] &];
+    If[row =!= {} &&
+        (variant =!= "group-status-withholds-pay" || group[[2]] === "passed") &&
+        row[[1]][[2]] === "rewarded",
+      AppendTo[settled, {job[[1]], job[[4]]}]
+    ],
+    {job, jobs}
+  ];
+  settled
+];
+ag6MineJobs[variant_] := ag6MinedJobs[ag6Two, 11, variant] ===
+  {{"job:first", "first", "ordinary-offer", 11}, {"job:second", "second", "ordinary-offer", 11}};
+ag6Require["AG6-R11 two mined members use separate ordinary jobs at perTask each",
+  ag6MineJobs["base"], ag6MineJobs["group-job"]];
+ag6TwoJobs = ag6MinedJobs[ag6Two, 11];
+ag6Rewards[variant_] := And[
+  ag6MineSettlements[ag6TwoJobs, {{"job:first", "rewarded"}, {"job:second", "rewarded"}},
+    ag6Resolve["all", ag6Two, {ag6WorkerPass, ag6MinerPass}], variant] === {{"job:first", 11}, {"job:second", 11}},
+  ag6MineSettlements[ag6TwoJobs, {{"job:first", "ordinary-failure"}, {"job:second", "rewarded"}},
+    ag6Resolve["all", ag6Two, {ag6WorkerFail, ag6MinerPass}], variant] === {{"job:second", 11}}
+];
+ag6Require["AG6-R12 member failure leaves another mined member's ordinary reward intact",
+  ag6Rewards["base"], ag6Rewards["group-status-withholds-pay"]];
+requireTrue["AG6-01 all rejects on first failure before outstanding member", MemberQ[ag6AssemblyResults, {"AG6-01 all rejects on first failure before outstanding member", True}]];
+requireTrue["AG6-02 all passes only after every member passes", MemberQ[ag6AssemblyResults, {"AG6-02 all passes only after every member passes", True}]];
+requireTrue["delegated: AG6-03 failed all freezes only admitted output in declared order", MemberQ[ag6AssemblyResults, {"delegated: AG6-03 failed all freezes only admitted output in declared order", True}]];
+requireTrue["AG6-16 group resolution does not cancel a running miner", MemberQ[ag6AssemblyResults, {"AG6-16 group resolution does not cancel a running miner", True}]];
+requireTrue["AG6-17 worker process end does not release worker charge", MemberQ[ag6AssemblyResults, {"AG6-17 worker process end does not release worker charge", True}]];
+requireTrue["AG6-18 worker and miner release at their own finality", MemberQ[ag6AssemblyResults, {"AG6-18 worker and miner release at their own finality", True}]];
+requireTrue["AG6-19 invocation drain preserves settled status despite late failure", MemberQ[ag6AssemblyResults, {"AG6-19 invocation drain preserves settled status despite late failure", True}]];
+requireTrue["AG6-25 miner job journal can outlive invocation without early release", MemberQ[ag6AssemblyResults, {"AG6-25 miner job journal can outlive invocation without early release", True}]];
+requireTrue["delegated: AG6-20 skip and continue consume the settled status and frozen exports", MemberQ[ag6AssemblyResults, {"delegated: AG6-20 skip and continue consume the settled status and frozen exports", True}]];
+requireTrue["AG6-21 dependency gate can open before drain with settled authority", MemberQ[ag6AssemblyResults, {"AG6-21 dependency gate can open before drain with settled authority", True}]];
+requireTrue["AG6-24 member admission follows reserved width and keeps queued members alive", MemberQ[ag6AssemblyResults, {"AG6-24 member admission follows reserved width and keeps queued members alive", True}]];
+requireTrue["delegated: AG6-26 selected sets with conflicting bytes fail before file visibility", MemberQ[ag6AssemblyResults, {"delegated: AG6-26 selected sets with conflicting bytes fail before file visibility", True}]];
+requireTrue["delegated: AG6-27 late nonselected file cannot interfere with frozen file admission", MemberQ[ag6AssemblyResults, {"delegated: AG6-27 late nonselected file cannot interfere with frozen file admission", True}]];
+requireTrue["AG6-R03 one slot retains every selected member after early resolution", MemberQ[ag6AssemblyResults, {"AG6-R03 one slot retains every selected member after early resolution", True}]];
+requireTrue["AG6-R04 one slot gives no priority to an eligible successor", MemberQ[ag6AssemblyResults, {"AG6-R04 one slot gives no priority to an eligible successor", True}]];
+requireTrue["AG6-R05 one slot gives no priority to a member over an eligible successor", MemberQ[ag6AssemblyResults, {"AG6-R05 one slot gives no priority to a member over an eligible successor", True}]];
+requireTrue["AG6-R06 successor readiness does not wait for selected queue drain", MemberQ[ag6AssemblyResults, {"AG6-R06 successor readiness does not wait for selected queue drain", True}]];
+requireTrue["delegated: AG6-R07 failed all admits earlier batch and deciding partial but excludes later tied member", MemberQ[ag6AssemblyResults, {"delegated: AG6-R07 failed all admits earlier batch and deciding partial but excludes later tied member", True}]];
+requireTrue["AG6-R09 restart reuses the recorded verified coordinator decision", MemberQ[ag6AssemblyResults, {"AG6-R09 restart reuses the recorded verified coordinator decision", True}]];
+requireTrue["delegated: AG6-R10 isolate every member before first write and keep late bytes private", MemberQ[ag6AssemblyResults, {"delegated: AG6-R10 isolate every member before first write and keep late bytes private", True}]];
+requireTrue["AG6-R11 two mined members use separate ordinary jobs at perTask each", MemberQ[ag6AssemblyResults, {"AG6-R11 two mined members use separate ordinary jobs at perTask each", True}]];
+requireTrue["AG6-R12 member failure leaves another mined member's ordinary reward intact", MemberQ[ag6AssemblyResults, {"AG6-R12 member failure leaves another mined member's ordinary reward intact", True}]];
+
+ah4TypedFault=0;
+ah4TypedConsume[relation_,kind_,signed_,finished_,ok_,policy_,sameRoots_,f_] := Which[
+ !relation || (kind==="build" && f!=1) || (kind=!="typed" && kind=!="build"),"none",
+ !signed && f!=2,"none", !finished,"none",
+ !ok && (policy=!="continue" || f===3),"none",
+ !sameRoots && f!=4,"E227", True,"installed-in-consumer"];
+ah4TypedAdmit[accepted_,args___] := If[accepted || ah4TypedFault===3,ah4TypedConsume[args],"none"];
+requireTrue["T01 typed-only with provider relation",ah4TypedAdmit[True,True,"build",True,True,True,"continue",True,ah4TypedFault]==="none"&&ah4TypedAdmit[True,False,"typed",True,True,True,"continue",True,ah4TypedFault]==="none"&&ah4TypedAdmit[True,True,"scalar",True,True,True,"continue",True,ah4TypedFault]==="none"];
+requireTrue["T02 signed and finished",ah4TypedAdmit[True,True,"typed",False,True,True,"continue",True,ah4TypedFault]==="none"&&ah4TypedAdmit[True,True,"typed",True,False,True,"continue",True,ah4TypedFault]==="none"&&ah4TypedAdmit[True,True,"typed",True,True,True,"continue",True,ah4TypedFault]==="installed-in-consumer"];
+requireTrue["T03 failed admitted partial",ah4TypedAdmit[True,True,"typed",True,True,False,"continue",True,ah4TypedFault]==="installed-in-consumer"&&ah4TypedAdmit[True,True,"typed",True,True,False,"skip",True,ah4TypedFault]==="none"&&ah4TypedAdmit[False,True,"typed",True,True,False,"continue",True,0]==="none"&&ah4TypedAdmit[False,True,"typed",True,True,True,"continue",True,0]==="none"&&ah4TypedAdmit[True,True,"typed",True,True,False,"skip",True,ah4TypedFault]==="none"&&ah4TypedAdmit[True,True,"typed",False,True,False,"continue",True,ah4TypedFault]==="none"];
+requireTrue["T04 released equal-root installer",ah4TypedAdmit[True,True,"typed",True,True,True,"continue",False,ah4TypedFault]==="E227"&&ah4TypedAdmit[True,True,"typed",True,True,False,"continue",False,ah4TypedFault]==="E227"&&ah4TypedAdmit[True,True,"typed",True,True,True,"continue",True,ah4TypedFault]==="installed-in-consumer"];
+requireTrue["T05 malformed policy label",ah4TypedAdmit[True,True,"typed",True,True,False,"abort",True,ah4TypedFault]==="none"];
+
+ah4MineGet[rows_, key_, fallback_] := Module[{v = fallback, i},
+  Do[If[ToLowerCase[rows[[i, 1]]] === ToLowerCase[key], v = rows[[i, 2]]], {i, Length[rows]}]; v];
+ah4MineRules = {{"checks", {12, 3}}, {"unit", {20, 1}}, {"integration", {9, 1}}};
+ah4MineResolve[selected_] := ah4MineGet[ah4MineRules, selected, {6, 1}];
+ah4MineJobs[selected_, members_] := Module[{policy = ah4MineResolve[selected], reward, shards},
+  reward = policy[[1]]; shards = policy[[2]];
+  If[Mod[reward, shards] != 0, "indivisible",
+    Flatten[Map[Function[name, Table[{name, i, Quotient[reward, shards]}, {i, shards}]], members], 1]]];
+ah4MineBudget[jobRows_, gas_, cap_, gasCap_] := Total[jobRows[[All, 3]]] <= cap && Total[gas] <= gasCap;
+ah4MineGroupjobs = ah4MineJobs["CHECKS", {"unit", "integration"}];
+
+ah4MineRules = Append[ah4MineRules, {"uneven", {7, 3}}];
+requireTrue["S4-selected-name-shards", ah4MineGroupjobs === {{"unit",1,4},{"unit",2,4},{"unit",3,4},{"integration",1,4},{"integration",2,4},{"integration",3,4}}];
+requireTrue["S4-direct-member-policy", ah4MineJobs["unit", {"unit"}] === {{"unit", 1, 20}}];
+requireTrue["S4-project-default", ah4MineJobs["absent", {"unit", "integration"}] === {{"unit", 1, 6}, {"integration", 1, 6}}];
+requireTrue["S4-ah4MineBudget-shared", ah4MineBudget[ah4MineGroupjobs, {1,1,1,1,1,1}, 24, 6] && !ah4MineBudget[ah4MineGroupjobs, {1,1,1,1,1,1}, 23, 6] && !ah4MineBudget[ah4MineGroupjobs, {1,1,1,1,1,1}, 24, 5]];
+requireTrue["S4-indivisible", ah4MineJobs["uneven", {"unit", "integration"}] === "indivisible"];
+
+(* AH18: filesystem events for a local group. Terminal result and visible
+   writes are different observations. This model does not merge exports. *)
+ah18LocalEvents = {
+  {"start","a"}, {"write","a","lock","first"}, {"write","a","prepared","initial"}, {"observe","before-settlement"}, {"settle","failed"},
+  {"end","a"}, {"start","b"}, {"write","b","lock","late"},
+  {"write","b","upload","verified"}, {"observe","consumer"},
+  {"end","b"}, {"trigger","again"}
+};
+ah18ReverseEnds = ReplacePart[ah18LocalEvents, {
+  6 -> {"trigger","while-running"}, 11 -> {"end","b"}, 12 -> {"end","a"}
+}];
+ah18Write[files_, row_] := Append[Select[files, First[#] =!= First[row] &], row];
+ah18SharedStage[stage_, events_, verify_, fault_] := Module[
+  {selected={"a","b"}, started={}, ended={}, files={}, status="", observed={}, reads={}, bookkeeping={}, adopted=False,
+   guarded, event, kind, i},
+  guarded=MemberQ[{"sign","version","propagate","syncLock","publish"},stage] && fault =!= "early-bookkeeping";
+  Do[
+    event=events[[i]]; kind=First[event];
+    Switch[kind,
+      "start", If[status===""||fault=!="skip-late",AppendTo[started,event[[2]]]; AppendTo[reads,If[fault==="hide-predecessor",{},files]]],
+      "write", If[MemberQ[started,event[[2]]] && (fault =!= "private-writes" && (status===""||fault=!="freeze-files")),
+        files=ah18Write[files,Drop[event,2]]],
+      "settle", If[status==="",status=event[[2]]],
+      "end", If[MemberQ[started,event[[2]]],AppendTo[ended,event[[2]]]],
+      "observe", AppendTo[observed,files]];
+    If[status=!="" && (bookkeeping==={}||fault==="repeat-bookkeeping") &&
+       MemberQ[{"settle","end","trigger"},kind] && (!guarded || Sort[ended]===Sort[selected]),
+      AppendTo[bookkeeping,i];
+      adopted=(stage==="publish" && verify && MemberQ[files,{"upload","verified"}])],
+    {i,Length[events]}];
+  {status,bookkeeping,files,observed,started,adopted,reads}
+];
+ah18BeforeFiles={{"lock","first"},{"prepared","initial"}};
+ah18FinalFiles={{"prepared","initial"},{"lock","late"},{"upload","verified"}};
+ah18GuardedSnapshot[stage_,events_,clock_,fault_] := ah18SharedStage[stage,events,True,fault] ===
+  {"failed",{clock},ah18FinalFiles,{ah18BeforeFiles,ah18FinalFiles},{"a","b"},stage==="publish",{{},ah18BeforeFiles}};
+ah18LocalAsyncCheck[fault_] := ah18SharedStage["test",ah18LocalEvents,False,fault] ===
+  {"failed",{5},ah18FinalFiles,{ah18BeforeFiles,ah18FinalFiles},{"a","b"},False,{{},ah18BeforeFiles}};
+requireTrue["AH18 late writes are visible to the successor despite fixed group failure",
+  ah18LocalAsyncCheck["base"] && !ah18LocalAsyncCheck["freeze-files"] && !ah18LocalAsyncCheck["skip-late"] && !ah18LocalAsyncCheck["private-writes"]];
+requireTrue["AH18 preparation snapshots contain every live edit after drain in both end orders",
+  And @@ Map[ah18GuardedSnapshot[#,ah18LocalEvents,11,"base"] &&
+    ah18GuardedSnapshot[#,ah18ReverseEnds,12,"base"] &, {"sign","version","propagate"}] &&
+  ah18GuardedSnapshot["syncLock",ah18LocalEvents,11,"base"] &&
+  !ah18GuardedSnapshot["sign",ah18LocalEvents,11,"early-bookkeeping"] &&
+  !ah18GuardedSnapshot["version",ah18LocalEvents,11,"freeze-files"]];
+requireTrue["AH18 publish adopts a verified late upload after drain exactly once",
+  ah18GuardedSnapshot["publish",ah18LocalEvents,11,"base"] &&
+  ah18GuardedSnapshot["publish",ah18ReverseEnds,12,"base"] &&
+  !ah18SharedStage["publish",ah18LocalEvents,False,"base"][[6]] &&
+  !ah18GuardedSnapshot["publish",ah18LocalEvents,11,"repeat-bookkeeping"] &&
+  !ah18GuardedSnapshot["publish",ah18LocalEvents,11,"early-bookkeeping"]];
+
+requireTrue["AH18 a one-slot member can see previous member edits when it starts",
+  ah18SharedStage["syncLock",ah18LocalEvents,False,"base"][[7]] === {{},ah18BeforeFiles} &&
+  ah18SharedStage["syncLock",ah18LocalEvents,False,"hide-predecessor"][[7]] =!= {{},ah18BeforeFiles}];
+ah18ConcurrentEvents = Join[{{"start","a"},{"start","b"}}, Delete[ah18LocalEvents,{{1},{7}}]];
+requireTrue["R10 concurrent members share files without an earlier-write guarantee at start",
+  ah18SharedStage["syncLock",ah18ConcurrentEvents,False,"base"][[7]] === {{},{}} &&
+  ah18SharedStage["syncLock",ah18ConcurrentEvents,False,"base"][[3]] === ah18FinalFiles &&
+  ah18SharedStage["syncLock",ah18ConcurrentEvents,False,"private-writes"][[3]] =!= ah18FinalFiles];
+
+(* Task counts distinguish a stage's entire frame from a run sweep. The
+   miner's existing stage return format is deliberately outside this model. *)
+r10StageSpans = {{"before",{"setup","probe"},"race"},
+  {"command",{"unit","lint"},"all"},{"after",{"package","report"},"any"}};
+r10Tasks[placement_, use_, work_, variant_] := Which[
+  use === "stage" && variant === "omit-hooks", {{placement, "stage", {work[[2]]}}},
+  use === "stage" && variant =!= "split-stage", {{placement, "stage", work}},
+  use === "run" && variant === "join-run", {{placement, "run", work}},
+  True, ({placement, use, {#}} & /@ work)];
+r10TaskBoundary[variant_] := And @@ Table[
+  r10Tasks[placement, "stage", r10StageSpans, variant] === {{placement, "stage", r10StageSpans}} &&
+  r10Tasks[placement, "run", {"unit", "lint"}, variant] ===
+    {{placement, "run", {"unit"}}, {placement, "run", {"lint"}}},
+  {placement, {"first-node", "worker", "miner"}}];
+requireTrue["R10 stage command and hook spans stay within one task while run has one task per member",
+  r10TaskBoundary["base"] && !r10TaskBoundary["split-stage"] && !r10TaskBoundary["omit-hooks"] &&
+    !r10TaskBoundary["join-run"]];
+
+(* Settlement, task return, and writer drain use distinct observations.
+   Eligibility below assumes every other prerequisite is already satisfied. *)
+r10Boundary[settled_, ended_, total_, taskReturned_, variant_] := {
+  settled && (variant =!= "inside-waits-drain" || ended === total),
+  taskReturned || (variant === "graph-at-settlement" && settled),
+  ended === total || (variant === "guard-at-settlement" && settled)};
+r10StageBoundaries[variant_] :=
+  r10Boundary[False,0,2,False,variant] === {False,False,False} &&
+  r10Boundary[True,1,2,False,variant] === {True,False,False} &&
+  r10Boundary[True,2,2,False,variant] === {True,False,True} &&
+  r10Boundary[True,2,2,True,variant] === {True,True,True};
+requireTrue["R10 settlement releases inside work and graph successors still wait for task return",
+  r10StageBoundaries["base"] && !r10StageBoundaries["inside-waits-drain"] &&
+  !r10StageBoundaries["graph-at-settlement"] && !r10StageBoundaries["guard-at-settlement"]];
+
+ag6AssemblyResults = {};
+ag6Require["AG6-04 any first success admits only deciding output", ag6AnyWinner["base"], ag6AnyWinner["any-merges-losers"]];
+ag6Require["AG6-05 any cannot fail while a member outcome is absent", ag6AnyPending["base"], ag6AnyPending["absence-is-failure"]];
+ag6Require["AG6-06 exhausted any aggregates reasons in declaration order", ag6AnyAggregate["base"], ag6AnyAggregate["aggregate-completion-order"]];
+ag6Require["delegated: AG6-07 exhausted any has no winning output", ag6AnyNoWinner["base"], ag6AnyNoWinner["aggregate-last-wins"]];
+ag6Require["AG6-08 race takes first failure even with a later success", ag6RaceFailure["race"], ag6RaceFailure["any"]];
+ag6Require["AG6-09 race takes first success and freezes its output", ag6RaceSuccess["base"], ag6RaceSuccess["late-outputs"]];
+ag6Require["AG6-10 race ties follow declaration rather than transport order", ag6TieRace["base"], ag6TieRace["reverse-tie"]];
+ag6Require["AG6-11 any ties still require success", ag6TieAny["any"], ag6TieAny["race"]];
+ag6Require["AG6-12 any co-batch successes use declaration order", ag6AnySuccessTie["base"], ag6AnySuccessTie["reverse-tie"]];
+ag6Require["delegated: AG6-13 private output without proof cannot be admitted", ag6ProofGuard["base"], ag6ProofGuard["unproven-outputs"]];
+ag6Require["AG6-14 first process exit and first verified report can disagree", ag6DelayedReportRace["base"], ag6DelayedReportRace["exit-is-verdict"]];
+ag6Require["AG6-15 process ends without verified report do not resolve", ag6NoRawAdvance["base"], ag6NoRawAdvance["exit-is-verdict"]];
+ag6Require["AG6-22 late failures warn while exhausted any reports its aggregate", ag6WarningsStable["base"], ag6WarningsStable["lose-warnings"]];
+ag6Require["AG6-R01 settle is the key and both invocation flags override the group",
+  ag6FinalFlag["base"], ag6FinalFlag["renamed-settle"] || ag6FinalFlag["keep-null-settle"]];
+ag6Require["AG6-R02 ordinary scripts ignore the invocation override",
+  ag6Rule["command", {{}}, "run", {{"--settle", "race"}}] === "ordinary",
+  ag6Rule["command", {{}}, "run", {{"--settle", "race"}}, "override-ordinary-script"] === "ordinary"];
+ag6Require["delegated: AG6-R08 exhausted any supplies aggregate and no file or scalar under continue",
+  ag6Dependent[ag6Resolve["any", ag6DeclaredMembers, ag6AggregateCase], "continue", True] === {"ready", {}},
+  ag6Dependent[ag6Resolve["any", ag6DeclaredMembers, ag6AggregateCase, "aggregate-last-wins"], "continue", True] ===
+    {"ready", {}}];
+requireTrue["AG6-04 any first success admits only deciding output", MemberQ[ag6AssemblyResults, {"AG6-04 any first success admits only deciding output", True}]];
+requireTrue["AG6-05 any cannot fail while a member outcome is absent", MemberQ[ag6AssemblyResults, {"AG6-05 any cannot fail while a member outcome is absent", True}]];
+requireTrue["AG6-06 exhausted any aggregates reasons in declaration order", MemberQ[ag6AssemblyResults, {"AG6-06 exhausted any aggregates reasons in declaration order", True}]];
+requireTrue["delegated: AG6-07 exhausted any has no winning output", MemberQ[ag6AssemblyResults, {"delegated: AG6-07 exhausted any has no winning output", True}]];
+requireTrue["AG6-08 race takes first failure even with a later success", MemberQ[ag6AssemblyResults, {"AG6-08 race takes first failure even with a later success", True}]];
+requireTrue["AG6-09 race takes first success and freezes its output", MemberQ[ag6AssemblyResults, {"AG6-09 race takes first success and freezes its output", True}]];
+requireTrue["AG6-10 race ties follow declaration rather than transport order", MemberQ[ag6AssemblyResults, {"AG6-10 race ties follow declaration rather than transport order", True}]];
+requireTrue["AG6-11 any ties still require success", MemberQ[ag6AssemblyResults, {"AG6-11 any ties still require success", True}]];
+requireTrue["AG6-12 any co-batch successes use declaration order", MemberQ[ag6AssemblyResults, {"AG6-12 any co-batch successes use declaration order", True}]];
+requireTrue["delegated: AG6-13 private output without proof cannot be admitted", MemberQ[ag6AssemblyResults, {"delegated: AG6-13 private output without proof cannot be admitted", True}]];
+requireTrue["AG6-14 first process exit and first verified report can disagree", MemberQ[ag6AssemblyResults, {"AG6-14 first process exit and first verified report can disagree", True}]];
+requireTrue["AG6-15 process ends without verified report do not resolve", MemberQ[ag6AssemblyResults, {"AG6-15 process ends without verified report do not resolve", True}]];
+requireTrue["AG6-22 late failures warn while exhausted any reports its aggregate", MemberQ[ag6AssemblyResults, {"AG6-22 late failures warn while exhausted any reports its aggregate", True}]];
+requireTrue["AG6-R01 settle is the key and both invocation flags override the group", MemberQ[ag6AssemblyResults, {"AG6-R01 settle is the key and both invocation flags override the group", True}]];
+requireTrue["AG6-R02 ordinary scripts ignore the invocation override", MemberQ[ag6AssemblyResults, {"AG6-R02 ordinary scripts ignore the invocation override", True}]];
+requireTrue["delegated: AG6-R08 exhausted any supplies aggregate and no file or scalar under continue", MemberQ[ag6AssemblyResults, {"delegated: AG6-R08 exhausted any supplies aggregate and no file or scalar under continue", True}]];
+
+Begin["AG12Math`"];
+fault = 0;
+slots = {"sign","version","propagate","build","test","login","publish","announce"};
+hooks = {"beforeAll","beforeSign","postSign","beforeVersion","postVersion","beforePropagate","postPropagate","beforeBuild","postBuild","beforeTest","postTest","beforePublish","postPublish","beforeAnnounce","postAnnounce","onFail","onSkip"};
+key[k_] := If[ToLowerCase[k] === "propagate","version",ToLowerCase[k]];
+get[rows_, name_, default_] := Module[{v=default,i}, Do[If[ToLowerCase[rows[[i,1]]]===name,v=rows[[i,2]]],{i,Length[rows]}];v];
+stageFields={"group","settle","label","before","after","parallel"};
+state[k_,fields_]:={k,Map[get[fields,#,Null]&,stageFields]};
+group={{"group",{"unit:one","integration"}},{"settle","race"}};
+ordinary={{"script",{"x"}}};
+read[k_,fields_,scope_,f_] /; Length[fields]>0 && StringQ[First[fields]] := read[k,{{"script",fields}},scope,f];
+read[k_,fields_,scope_,f_] := Module[{n=ToLowerCase[k], members=get[fields,"group",Null], names, effective, mode},
+ effective=If[f==="count-null-inline",fields,Select[fields,Last[#]=!=Null&]];
+ names=ToLowerCase /@ (First /@ effective);
+ mode=get[effective,"settle",Null];
+ Which[MemberQ[{"tests","beforetests","posttests"},n],"renamed",
+ n==="login" && (scope==="package" && (f!=2 || members===Null)),"package-login",
+ members===Null, If[MemberQ[names,"settle"],"unknown-settle",{"ordinary",effective}],
+ MemberQ[ToLowerCase /@ hooks,n] || MemberQ[{"synclock","record"},n] ||
+ StringMatchQ[k,RegularExpression["^(before|post)[A-Z][A-Za-z]*$"]],"reserved",
+ MemberQ[slots,n] && !(f===4 && n==="login"),
+ Which[
+ f==="login-before-script" && n==="login" && Complement[names,{"group","settle"}]=!={},"login-object",
+ MemberQ[names,"script"] && f!=3,"script-or-group",
+ n==="login" && Complement[names,{"group","settle"}]=!={},"login-object",
+ mode=!=Null && !MemberQ[{"all","any","race"},mode],"invalid-settle",
+ True,{"inline",If[n==="login","space-command","stage-object"],state[k,effective]}],
+ True,{"named-stage-group",fields}]];
+merge[base_,near_,f_] := If[near===Null || (f===2 && First[base]==="inline" && First[near]==="ordinary"),base,near];
+present[k_,entry_,f_] := MemberQ[{"version","build"},key[k]] ||
+ (If[f==="raw-login-presence",k,key[k]]=!="login" && If[f===1,False,MemberQ[{"inline","ordinary"},First[entry]]]);
+alias[layer_,f_] := If[f!=8 && Length[DeleteDuplicates[key /@ layer]]!=Length[layer],"alias-conflict",key /@ layer];
+graphTargets[k_,groups_,f_] := If[f===11,{k},get[groups,k,{key[k]}]];
+flowCost[entry_, declarations_, active_, f_] := Module[{ordinary, expanded, groupInputs},
+ ordinary=Join[get[entry,"before",{}],get[entry,"after",{}],get[entry,"parallel",{}]];
+ expanded=Total[Map[Length[Select[Last[#],MemberQ[active,#]&]]&, Select[declarations,MemberQ[ordinary,First[#]]&]]];
+ groupInputs=Total[Map[1+Length[Last[#]]&,declarations]];
+ {If[f===7,Length[get[entry,"group",{}]],1],1+Length[get[entry,"group",{}]]+groupInputs,Length[ordinary]+expanded}
+];
+canonical[k_,entry_,format_,f_] := Module[{fields, allowed, out},
+ fields=Table[{stageFields[[i]],entry[[3,2,i]]},{i,Length[stageFields]}]; allowed=If[key[k]==="login",{"group","settle"},{"group","settle","label","before","after","parallel"}];
+ If[f===6,allowed=DeleteCases[allowed,"settle"]];
+ out=Map[{#,get[fields,#,Null]}&,allowed];
+ {format,If[f==="raw-inline-key",entry[[3,1]],ToLowerCase[entry[[3,1]]]],Select[out,Last[#]=!=Null&]}];
+decode[record_,fmt_,scope_,f_] := If[record[[1]]===fmt,read[record[[2]],record[[3]],scope,f],"wrong-format"];
+relayout[doc_,deps_,f_] := {First[doc],If[f===12,{},doc[[2]]],deps};
+stageGroup[members_,active_,f_] := Module[{m = Select[key /@ members,MemberQ[active,#]&]},
+ If[Length[DeleteDuplicates[key /@ members]]!=Length[members],"duplicate",
+ If[f===9,{{},{}},{m,Subsets[m,{2}]}]]];
+loginLookup[pub_,layer_,f_] := get[If[f===10,layer,Join[layer,pub]],"unit","missing"];
+requireTrue["01-present-and-storage", And@@Map[(present[#,read[#,group,"space",fault],fault]&&read[#,group,"space",fault][[2]]==="stage-object")&,{"sign","test","publish","announce"}]];
+requireTrue["02-login-merge-and-package", merge[read["login",group,"space",fault],read["login",{"x"},"space",fault],fault]=== {"ordinary",ordinary} && read["login",group,"package",fault]==="package-login" && read["login",Append[group,{"label","Login"}],"space",fault]==="login-object" && merge[read["login",{"x"},"space",fault],read["login",group,"space",fault],fault]===read["login",group,"space",fault] && And@@Map[read["login",Append[group,{#,{"test"}}],"space",fault]==="login-object"&,{"before","after","parallel"}]];
+requireTrue["03-exclusive-forms", read["test",Join[group,ordinary],"space",fault]==="script-or-group" && read["test",Append[ordinary,{"settle","all"}],"space",fault]==="unknown-settle"];
+requireTrue["04-explicit-dispatch", read["LOGIN",group,"space",fault]==={"inline","space-command",state["LOGIN",group]} && First[read["checks",{{"group",{"unit","integration"}}},"space",fault]]==="named-stage-group" && And@@Map[read[#,group,"space",fault]==="reserved"&,Join[hooks,{"BEFORETEST","beforeLint","syncLock","record"}]] && read["tests",group,"space",fault]==="renamed" && And@@Map[First[read[#,group,"space",fault]]==="inline"&,slots] && read["beforeX",group,"space",fault]==="reserved" && read["postX",group,"space",fault]==="reserved"];
+requireTrue["05-settlement-and-drain", Global`ah18LocalAsyncCheck[If[fault===5,"freeze-files","base"]] && Global`ah18GuardedSnapshot["publish",Global`ah18LocalEvents,11,"base"] && Global`ah18GuardedSnapshot["sign",Global`ah18ReverseEnds,12,"base"] && !Global`ah18LocalAsyncCheck["freeze-files"]];
+requireTrue["06-canonical-three-formats", And@@Flatten[Table[Module[{e=If[k==="login",group,Join[group,{{"label","Verify"},{"before",{"publish"}},{"after",{"build"}},{"parallel",{"lint"}}}]],w},w=canonical[k,read[k,e,"space",fault],fmt,fault];w==={fmt,k,e} && decode[w,fmt,"space",fault]===read[k,e,"space",fault]],{k,{"login","propagate","test"}},{fmt,{"JSON","YAML","TOML"}}]]];
+requireTrue["07-counts", flowCost[Join[group,{{"before",{"publish","announce"}},{"after",{"build","build"}},{"parallel",{"lint"}}}],{},{"test","lint","build"},fault]==={1,3,5}];
+requireTrue["08-alias-layer", alias[{"version","propagate"},fault]==="alias-conflict" && alias[{"propagate"},fault]==={"version"}];
+requireTrue["09-fresh-group-compatibility", stageGroup[{"propagate","test","lint"},{"version","lint"},fault]==={{"version","lint"},{{"version","lint"}}} && stageGroup[{"version","propagate"},{"version"},fault]==="duplicate" && stageGroup[{"test","announce"},{},fault]==={{},{}} && stageGroup[{"test","announce","lint"},{"test","announce","lint"},fault]==={{"test","announce","lint"},{{"test","announce"},{"test","lint"},{"announce","lint"}}}];
+requireTrue["10-first-publisher-binding", loginLookup[{{"unit","A"}},{{"unit","root"}},fault]==="A" && loginLookup[{{"unit","B"}},{{"unit","root"}},fault]==="B" && !present["login",read["login",group,"space",fault],fault]];
+requireTrue["11-target-projection", graphTargets["checks",{{"checks",{"test","lint"}}},fault]==={"test","lint"} && graphTargets["test",{},fault]==={"test"} && graphTargets["checks",{{"checks",{}}},fault]==={}];
+requireTrue["12-compute-and-whole-entry", relayout[{"repo",{"test",group},"old"},"new",fault]==={"repo",{"test",group},"new"} && merge[read["test",group,"space",fault],read["test",ordinary,"package",fault],fault]==={"ordinary",ordinary}];
+
+(* R9 F10 reader/writer boundary. Null is syntax-level absence; a
+   fresh named-stage group's object is still separate from this branch. *)
+r9NullLogin[f_] := Module[{nulls, plain},
+ plain={{"group",{"unit:one","integration"}}};
+ nulls=Join[plain,{{"settle",Null},{"label",Null},{"before",Null},{"after",Null},{"parallel",Null},{"script",Null}}];
+ read["LOGIN",nulls,"space",f]===read["LOGIN",plain,"space",f] &&
+  read["LOGIN",Append[plain,{"label","Login"}],"space",f]==="login-object" &&
+  read["test",Append[ordinary,{"settle",Null}],"space",f]==={"ordinary",ordinary} &&
+  read["test",Append[plain,{"settle",""}],"space",f]==="invalid-settle" &&
+  read["test",Append[plain,{"settle","null"}],"space",f]==="invalid-settle"];
+r9LoginConflict[f_] := read["LOGIN",Join[group,{{"label","Login"},{"script",{"x"}}}],"space",f]==="script-or-group";
+r9LoginPresence[f_] := !present["LOGIN",read["LOGIN",group,"space",f],f];
+r9CanonicalFold[f_] := And@@Flatten[Table[
+ canonical[k,read[k,group,"space",f],fmt,f]==={fmt,ToLowerCase[k],group},
+ {k,{"LOGIN","BuIlD","PrOpAgAtE"}},{fmt,{"JSON","YAML","TOML"}}]];
+requireTrue["R9-AG12 null fields are absent from inline slots and login", r9NullLogin[fault] && !r9NullLogin["count-null-inline"]];
+requireTrue["R9-AG12 script conflict wins over the login object diagnostic", r9LoginConflict[fault] && !r9LoginConflict["login-before-script"]];
+requireTrue["R9-AG12 uppercase login stays outside the graph", r9LoginPresence[fault] && !r9LoginPresence["raw-login-presence"]];
+requireTrue["R9-AG12 mixed-case built-in keys write canonically", r9CanonicalFold[fault] && !r9CanonicalFold["raw-inline-key"]];
+
+End[];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},
