@@ -19,11 +19,14 @@ import (
 // chain stays on its node; nothing where the pool holds fewer entries than
 // the nodes the share is taken among; and otherwise it names the entry the
 // share gives the last of those nodes, so that a node that finishes before
-// the predecessor still finds its own.
+// the predecessor still finds its own. A peer left out because of an older
+// claim can still finish first, so leave a sole shared ready task available.
 const (
-	frontierAheadNoTask    = false
-	frontierAheadFound     = true
-	frontierAheadLastTaker = 1
+	frontierAheadNoTask           = false
+	frontierAheadFound            = true
+	frontierAheadLastTaker        = 1
+	frontierAheadSingleEntryCount = 1
+	frontierAheadNoOlderPeer      = false
 )
 
 // SelectAhead selects the task this node may claim ahead of its running
@@ -105,7 +108,33 @@ func (f *ChoreographyFrontier) aheadEntry(predecessor string, maxWeight int) (in
 	if candidates[entry].weight > maxWeight {
 		return frontierShareNoEntry, frontierAheadNoTask
 	}
+	if len(pool) == frontierAheadSingleEntryCount && f.isLastReadyForOlderPeer(head, since) {
+		return frontierShareNoEntry, frontierAheadNoTask
+	}
 	return pool[entry], frontierAheadFound
+}
+
+// isLastReadyForOlderPeer checks whether a sole ready task can fit a peer
+// excluded from the share by older charges. Check the unfiltered queue too,
+// since prepared work can hide other ready tasks from the share.
+func (f *ChoreographyFrontier) isLastReadyForOlderPeer(candidate frontierShareCandidate, since uint64) bool {
+	queue := f.ready[f.head:]
+	if len(queue)+len(f.deferred) > frontierSpreadProbeLimit {
+		return frontierAheadNoOlderPeer
+	}
+	hasOtherReady := func(name string) bool {
+		task := f.tasks[name]
+		return name != candidate.task && task != nil && task.state == frontierReady &&
+			task.remaining == frontierNoPredecessors
+	}
+	if slices.ContainsFunc(queue, hasOtherReady) || slices.ContainsFunc(f.deferred, hasOtherReady) {
+		return frontierAheadNoOlderPeer
+	}
+	return slices.ContainsFunc(candidate.eligibleNodes, func(node string) bool {
+		member, known := f.shareMembers[node]
+		return node != f.node && known && !member.isDraining && member.capacity >= candidate.weight &&
+			f.shareClaimedWeight[node]+candidate.weight > member.capacity && f.shareLastClaim[node] <= since
+	})
 }
 
 // isHeldHere is whether the predecessor is this node's: the feed shows its
