@@ -159,7 +159,7 @@ func (view bondedV1View) precommitInclusionWindow(ctx context.Context, cutoff, m
 	if number < view.at.BlockNumber || header.Time < view.at.Timestamp || number == view.at.BlockNumber && header.Hash() != view.at.BlockHash {
 		return fmt.Errorf("%w: head does not agree with the confirmed checkpoint", errBondedDeploymentCanonicalV1)
 	}
-	if margin == 0 || header.Time >= cutoff || cutoff-header.Time <= margin {
+	if header.Time >= cutoff || cutoff-header.Time <= margin {
 		return fmt.Errorf("%w: insufficient time before the exclusive deadline", errBondedV1Precommit)
 	}
 	_, err = a.checkpointHeader(ctx, view.at)

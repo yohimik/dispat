@@ -108,7 +108,7 @@ func (p v1Precommit) withAttempt(ctx context.Context, spec v1ExchangeSpec, step 
 	return p.exchange.withAttempt(ctx, spec, func(state *v1AttemptState, persist func() error) error {
 		command := state.Command
 		if !command.Started || !command.Success || len(command.Ciphertext) == 0 || !command.Activation.Inclusion.isValid() ||
-			!command.Activation.HasReserve || command.Activation.Deadline == 0 || command.Activation.CommitmentSeconds == 0 ||
+			!command.Activation.HasReserve || command.Activation.Deadline == 0 ||
 			command.Digest == ([32]byte{}) || state.Proposal.Key != spec.Attempt {
 			return errV1Unavailable
 		}
