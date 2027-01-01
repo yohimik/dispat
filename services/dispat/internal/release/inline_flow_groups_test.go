@@ -51,8 +51,11 @@ func TestInlineLoginRunsOnceAndBothPublishesWait(t *testing.T) {
 	p := inlineFlowRuntimePlan(t, `{"spaces":{"libs":{"path":"pkgs","flow":{
 		"login":{"group":["prepare","verify"],"settle":"all"},"publish":"push"}}}}`, map[string]string{
 		"prepare": fmt.Sprintf(`printf 'prepare\n' >> %q; echo ready > login-state`, logPath),
-		"verify":  fmt.Sprintf(`test "$(cat login-state)" = ready && printf 'verify\n' >> %q`, logPath),
-		"push":    fmt.Sprintf(`printf 'publish\n' >> %q`, logPath),
+		// Members start together, so verify waits for what prepare writes
+		// rather than assuming it is already there.
+		"verify": fmt.Sprintf(`i=0; until test "$(cat login-state 2>/dev/null)" = ready; do `+
+			`i=$((i+1)); test "$i" -lt 500 || exit 1; sleep 0.01; done; printf 'verify\n' >> %q`, logPath),
+		"push": fmt.Sprintf(`printf 'publish\n' >> %q`, logPath),
 	}, "a", "b")
 	e := newExecutor(execSpec{Build: 2, Publish: 2})
 	e.Runner = &script.ShellRunner{}
