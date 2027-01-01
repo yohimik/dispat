@@ -1,5 +1,18 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.20 (2027-01-01)
+
+### Fixes
+
+- specify script group selection and settlement ([fa58da9](https://github.com/yohimik/dispat/commit/fa58da90322e5db008b5f7545c9f830b4664c1b2)) (by yohimik, GPT-6.2 Sol)
+  Specify named and inline groups, member resolution, result selection, live local writes and the release stage drain boundary. Model the accepted rules and refusal cases.
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+
+
 ## specs/ccme-spec/v3.1.0-rc.19 (2027-01-01)
 
 ### Fixes
