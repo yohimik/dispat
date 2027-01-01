@@ -1,5 +1,23 @@
 # Changelog
 
+## contracts/sonic/v1.0.0-rc.1 (2027-01-01)
+
+### Fixes
+
+- prepare native V1 deployment from an ordinary account ([6e2b865](https://github.com/yohimik/dispat/commit/6e2b86528934e2a7fc5f4623edc3d1a455f4ebde)) (by yohimik, GPT-6.2 Sol)
+  Check the exact sender before recording both creations and verify the three linked libraries, typed terms and component wiring.
+
+- isolate native V1 contracts in their own Foundry project ([376087f](https://github.com/yohimik/dispat/commit/376087f656d41740c3a8d6dfea7a7de8bd722c34)) (by yohimik, GPT-6)
+  Keep the released contracts and deployment artifacts intact. Build the
+  native V1 marketplace, escrow, stake, jury and linked libraries together
+  with their own deployment script, compiler settings and pin checks.
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+
+
 ## contracts/sonic/v1.0.0-rc.0 (2026-12-21)
 
 ### Breaking Changes
