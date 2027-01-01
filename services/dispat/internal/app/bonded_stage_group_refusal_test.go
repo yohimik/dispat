@@ -104,6 +104,13 @@ func TestBondedReleaseGroupRefusesBeforeItsFrameOrOffer(t *testing.T) {
 				mines := policy.Placement != "local" && space.RunOnly.ResolveBuild() != public.RunOnlyOrchestrator
 				return mines, nil, nil
 			}
+			var preparedFrames int
+			if tc.refuse {
+				executor.PrepareMinedStage = func(release.MinedStageRequest) *release.MinedStagePlan {
+					preparedFrames++
+					return nil
+				}
+			}
 			minesGroup := tc.wantMine && tc.groupPhase != ""
 			if minesGroup {
 				a.bindReleaseMining(executor, session, pl)
@@ -139,6 +146,7 @@ func TestBondedReleaseGroupRefusesBeforeItsFrameOrOffer(t *testing.T) {
 				require.ErrorContains(t, result.Err, `a script group cannot be placed on bonded mining in this version (package "core", stage "build"). Use an ordered array or choose a non-bonded placement`)
 				require.Empty(t, calls)
 				require.Zero(t, mineCalls, "the miner opening path must remain untouched")
+				require.Zero(t, preparedFrames, "refusal precedes even preparing the signed frame")
 				return
 			}
 			require.NoError(t, result.Err)

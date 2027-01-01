@@ -23,11 +23,10 @@ func (a *App) bindReleaseMining(executor *release.Executor, session *mining.Sess
 	if session == nil {
 		return
 	}
-	if executor.Remote != nil {
-		// Validate a frame only if placement actually hands it back locally.
-		executor.CheckMineStage = func(rel *plan.Release, stage release.Stage) error {
-			return a.refuseBondedStageGroup(session, rel, stage)
-		}
+	// A locally placed frame must pass the same check whether a worker
+	// hands it back or this run has no coordinator.
+	executor.CheckMineStage = func(rel *plan.Release, stage release.Stage) error {
+		return a.refuseBondedStageGroup(session, rel, stage)
 	}
 	executor.MineStage = func(ctx context.Context, rel *plan.Release, stage release.Stage, commands, workspace []string) (bool, []string, error) {
 		selection := minedStageRuntime(rel.Pkg.Space, stage)

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
 var errObserveUngroupedBondedOpening = errors.New("observed ungrouped bonded job before any chain operation")
@@ -78,11 +79,16 @@ func TestUngroupedBondedReleaseOfferKeepsLegacyBytes(t *testing.T) {
 
 	// Freeze only the values the posting path reasonably changes on each run.
 	// The commands, source, image, policies and selected offer shape are actual output.
+	// Verify the actual posting platform, then compare the amd64 fixture on every host.
+	require.Equal(t, script.MinerPlatform, work.Platform)
+	work.Platform = "linux/amd64"
 	work.ID = "fixture-partition"
 	work.Recipient = [32]byte{1, 2, 3}
 	work.ExpiresAt = 1700600000
 	encoded := f1RequireLegacyBondedBytes(t, work)
 	t.Logf("legacy-bonded-offer-sha256=%x", sha256.Sum256(encoded))
+	require.Equal(t, "51e50a8e6144a54de17b621d272f0df9e27205584ea95cd94c4b2232c76ba027",
+		fmt.Sprintf("%x", sha256.Sum256(encoded)))
 }
 
 func f1RequireLegacyBondedBytes(t *testing.T, work Work) []byte {
