@@ -282,14 +282,6 @@ func TestVersionedSetSelectionQualifiesNetworkAssetAndLifecycle(t *testing.T) {
 		require.ErrorContains(t, err, "token contract disagrees with asset identity")
 	})
 
-	tokenArtifact.verify = func(context.Context, bondedDeploymentReaderV1, versionedSet) (BondedV1Checkpoint, error) {
-		return BondedV1Checkpoint{}, nil
-	}
-	artifacts[token.ArtifactID] = tokenArtifact
-	_, _, err = catalog.verifySet(t.Context(), reader, setSelector{network: row.setNetwork, asset: tokenAddress})
-	require.ErrorContains(t, err, "unverified checkpoint")
-	tokenArtifact.verify = nil
-	artifacts[token.ArtifactID] = tokenArtifact
 	defaultSelection := setSelector{network: row.setNetwork}
 	for _, tc := range []struct {
 		name    string
@@ -320,12 +312,46 @@ func TestVersionedSetSelectionQualifiesNetworkAssetAndLifecycle(t *testing.T) {
 	}
 	_, _, err = catalog.verifySet(t.Context(), reader, setSelector{network: row.setNetwork, asset: tokenAddress})
 	require.ErrorContains(t, err, "unverified or unsupported artifact")
-	tokenArtifact.verify = func(_ context.Context, _ bondedDeploymentReaderV1, _ versionedSet) (BondedV1Checkpoint, error) {
-		return BondedV1Checkpoint{}, errors.New("token peer has different decimals")
+	t.Run("rejects an empty checkpoint from the injected verifier", func(t *testing.T) {
+		tokenArtifact.verify = func(context.Context, bondedDeploymentReaderV1, versionedSet) (BondedV1Checkpoint, error) {
+			return BondedV1Checkpoint{}, nil
+		}
+		catalog, err := loadVersionedSetCatalog(files, map[string]setArtifact{row.ArtifactID: artifact, token.ArtifactID: tokenArtifact}, nil)
+		require.NoError(t, err)
+		_, _, err = catalog.verifySet(t.Context(), reader, setSelector{network: row.setNetwork, asset: tokenAddress})
+		require.ErrorContains(t, err, "unverified checkpoint")
+	})
+	t.Run("propagates an error from the injected token verifier", func(t *testing.T) {
+		stubError := errors.New("injected token verification failed")
+		tokenArtifact.verify = func(context.Context, bondedDeploymentReaderV1, versionedSet) (BondedV1Checkpoint, error) {
+			return BondedV1Checkpoint{}, stubError
+		}
+		catalog, err := loadVersionedSetCatalog(files, map[string]setArtifact{row.ArtifactID: artifact, token.ArtifactID: tokenArtifact}, nil)
+		require.NoError(t, err)
+		_, _, err = catalog.verifySet(t.Context(), reader, setSelector{network: row.setNetwork, asset: tokenAddress})
+		require.ErrorIs(t, err, stubError)
+	})
+}
+
+func TestVersionedSetCatalogSnapshotsArtifactTable(t *testing.T) {
+	row, artifact, reader := manifestSetFixture(t)
+	files := fstest.MapFS{}
+	putManifestSet(t, files, 1, row)
+	artifacts := map[string]setArtifact{row.ArtifactID: artifact}
+	catalog, err := loadVersionedSetCatalog(files, artifacts, nil)
+	require.NoError(t, err)
+
+	replacementError := errors.New("replaced verifier was called")
+	replacement := artifact
+	replacement.verify = func(context.Context, bondedDeploymentReaderV1, versionedSet) (BondedV1Checkpoint, error) {
+		return BondedV1Checkpoint{}, replacementError
 	}
-	catalog.artifacts[token.ArtifactID] = tokenArtifact
-	_, _, err = catalog.verifySet(t.Context(), reader, setSelector{network: row.setNetwork, asset: tokenAddress})
-	require.ErrorContains(t, err, "token peer has different decimals")
+	artifacts[row.ArtifactID] = replacement
+
+	selected, checkpoint, err := catalog.verifySet(t.Context(), reader, setSelector{network: row.setNetwork})
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), selected.version)
+	require.Equal(t, reader.checkpoint, checkpoint.BlockHash)
 }
 
 func TestVersionedSetVerificationPinsChainEvidence(t *testing.T) {

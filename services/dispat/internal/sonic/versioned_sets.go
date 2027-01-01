@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math/big"
 	"reflect"
 	"strconv"
@@ -106,13 +107,18 @@ type versionedSetCatalog struct {
 }
 
 // loadVersionedSetCatalog takes a trusted compiled catalog and artifact table
-// from its caller. There is no released filesystem or configuration entry point.
+// from its caller. The artifact table is copied shallowly. Each entry's roles
+// map, edges slice and any state its verifier captures remain shared.
+// A set should be marked stable only once its deployment is
+// confirmed on chain. Default verification selects the highest stable version
+// and never falls back when verification fails. There is no released filesystem
+// or configuration entry point.
 func loadVersionedSetCatalog(source fs.FS, artifacts map[string]setArtifact, excluded []excludedSetAddress) (*versionedSetCatalog, error) {
 	entries, err := fs.ReadDir(source, setCatalogDir)
 	if err != nil {
 		return nil, fmt.Errorf("read versioned Sonic sets: %w", err)
 	}
-	catalog := &versionedSetCatalog{artifacts: artifacts, excluded: make(map[excludedSetAddress]struct{}, len(excluded))}
+	catalog := &versionedSetCatalog{artifacts: maps.Clone(artifacts), excluded: make(map[excludedSetAddress]struct{}, len(excluded))}
 	for _, address := range excluded {
 		catalog.excluded[address] = struct{}{}
 	}
