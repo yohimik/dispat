@@ -1334,6 +1334,7 @@ type pendingOutcome struct {
 	log            *logger.Logger
 	isReverted     bool
 	isInterrupted  bool
+	isPanic        bool
 	hook           string
 	commands       []string
 	extra          []string
@@ -1792,6 +1793,11 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) error {
 			return err
 		}
 	}
+	if owed.isPanic {
+		// The panic stopped the graph. The restoration still has to acquire
+		// local capacity when the last sibling did not hold it.
+		ctx = context.WithoutCancel(ctx)
+	}
 	needsLocalEffect := owed.isReverted ||
 		(owed.hook != executorNoLocalOutcomeHook && len(owed.commands) != executorNoOutcomeCommands && !owed.isInterrupted)
 	var finishLocal func(context.Context, string) error
@@ -1829,6 +1835,11 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) error {
 		revertCtx := ctx
 		if owed.isInterrupted {
 			revertCtx = context.WithoutCancel(ctx)
+		}
+		if owed.isPanic {
+			var cancel context.CancelFunc
+			revertCtx, cancel = r.clk.WithTimeout(revertCtx, panicRevertTimeout)
+			defer cancel()
 		}
 		r.revert(revertCtx, owed.rel, owed.log)
 	}

@@ -47,15 +47,13 @@ const (
 	panicPublished
 )
 
-// containPanic turns a panic in the task into the task's outcome. It is the
-// first deferred call of execute, so it runs after every other defer of the
-// task has given back what it held.
+// containPanic turns a panic in the task into the task's outcome before
+// finishTask retires it. Stage guards have already unwound.
 //
-// It runs none of the operator's outcome scripts (no onFail, no onSkip): the
-// state a panic leaves is not one a script was written for. It reverts only
-// what the ordinary rules revert, on a bounded context detached from the
-// cancellation it causes, and it stops the rest of the graph.
-func (tc *taskCtx) containPanic(ctx context.Context, res *Result) {
+// The panic owes restoration under the ordinary revert rule, but owes no
+// operator outcome hooks. The last package task restores after all of the
+// package's group writers have ended.
+func (tc *taskCtx) containPanic(_ context.Context, res *Result) {
 	value := recover()
 	if value == nil {
 		return
@@ -84,9 +82,7 @@ func (tc *taskCtx) containPanic(ctx context.Context, res *Result) {
 		ev.Worker = tc.readPlacement(res)
 		tc.notify(ev)
 		if tc.rel.Pkg.Space.RevertOnFail {
-			revertCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), panicRevertTimeout)
-			defer cancel()
-			tc.revert(revertCtx, tc.rel, tc.log)
+			tc.owe(tc.t.pkg, &pendingOutcome{rel: tc.rel, log: tc.log, isReverted: true, isPanic: true})
 		}
 	}
 }
