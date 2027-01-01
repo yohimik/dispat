@@ -23,8 +23,8 @@ import (
 const miningListingsCommand = `test -f "$DISPAT_OUTPUT" && test -w "$DISPAT_OUTPUT" && printf '%s\n' 'PROBE=written' >> "$DISPAT_OUTPUT" && awk 'BEGIN { for (name in ENVIRON) if (name ~ /^DISPAT_/) printf "%s=%s%c", name, ENVIRON[name], 0 }'`
 
 func TestMinerListingsMatchTheLocalFallback(t *testing.T) {
-	if os.Getuid() <= 0 || harness.IsTinyGo() {
-		t.Skip("requires standard Go miner on a non-root POSIX host")
+	if os.Getuid() <= 0 {
+		t.Skip("requires non-root POSIX Docker client")
 	}
 	project, env := runtimeDockerFixture(t)
 	fallbackPath := filepath.Join(t.TempDir(), "fallback.env")
@@ -70,6 +70,15 @@ func TestMinerListingsMatchTheLocalFallback(t *testing.T) {
 	require.Contains(t, fallback.Stdout+fallback.Stderr, "falling back to the configured local runtime")
 	require.NoFileExists(t, minerPath)
 
+	// A TinyGo build refuses to serve as a miner, so there the test holds
+	// the refusal.
+	if harness.IsTinyGo() {
+		refused := miner.StartCommandEnv(minerEnv, "miner").WaitFor(tinyGoMinerRefusalWait)
+		require.NotZero(t, refused.Code)
+		require.Contains(t, refused.Stdout+refused.Stderr, tinyGoMinerWorkspaceRefusal)
+		require.NotContains(t, refused.Stdout+refused.Stderr, minerSeed)
+		return
+	}
 	worker := miner.StartCommandEnv(minerEnv, "miner")
 	defer func() {
 		worker.Signal(os.Interrupt)
