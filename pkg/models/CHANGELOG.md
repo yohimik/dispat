@@ -1,5 +1,35 @@
 # Changelog
 
+## pkg/models/v1.11.0-rc.13 (2027-01-01)
+
+### Features
+
+- add canonical artifact configuration keys ([dd211ec](https://github.com/yohimik/dispat/commit/dd211eccc83b3e00ed5bc6e462069ee6019a9239)) (by yohimik, GPT-6.2 Sol)
+  Expose buildArtifacts and runArtifacts alongside their existing names.
+  Keep explicitly empty lists and maps distinct from omitted values when
+  serializing configuration.
+
+### Fixes
+
+- preserve named stage groups in flow configuration ([87d8684](https://github.com/yohimik/dispat/commit/87d86841fb9cdd79966bb1af023c1d90ddcc60ea)) (by yohimik, GPT-6)
+  A set of stage names could only be placed one stage at a time. Keep
+  group membership and placement in their own typed map and validate
+  the declaration before it can displace an ordinary stage or hook.
+  Write the shorthand back without any generated stage constraints.
+
+- resolve artifact names in typed configuration ([5f0677d](https://github.com/yohimik/dispat/commit/5f0677d261d0d0ce904c3f7bd573d9098abafab3)) (by yohimik, GPT-6)
+  Go callers could set buildArtifacts or runArtifacts and lose the value
+  during discovery. Check both spellings when reading and writing JSON,
+  keep the supplied keys and empty collections, and resolve each level
+  before applying nearer overrides. Use the same roots for sweep lookup
+  and for package and workspace checks.
+
+### Authors
+
+- yohimik
+- GPT-6
+
+
 ## pkg/models/v1.11.0-rc.12 (2026-12-29)
 
 ### Fixes
