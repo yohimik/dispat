@@ -26,39 +26,9 @@ func declaresStageGroup(object map[string]any) bool {
 }
 
 func (f *SpaceFlowConfig) readStageGroup(name string, object map[string]any, at string, readList FlowListReader) error {
-	group := StageGroupConfig{Origin: at}
-	seen := make(map[string]string)
-	for _, key := range sortedMapKeys(object) {
-		fold := strings.ToLower(key)
-		where := at + "." + key
-		if first, duplicate := seen[fold]; duplicate {
-			return fmt.Errorf("%s: keys %q and %q are one name written twice", at, first, key)
-		}
-		seen[fold] = key
-		value := object[key]
-		var err error
-		switch fold {
-		case "group":
-			switch value.(type) {
-			case []any, []string:
-				group.Members, err = readFlowList(value, where)
-			default:
-				return fmt.Errorf("%s: wants an array of stage names", where)
-			}
-		case "before":
-			if value != nil {
-				group.Before, err = readList(value, where)
-			}
-		case "after":
-			if value != nil {
-				group.After, err = readList(value, where)
-			}
-		default:
-			return fmt.Errorf("%s: unknown key %q; a group names group, before and after", where, key)
-		}
-		if err != nil {
-			return err
-		}
+	var group StageGroupConfig
+	if err := group.readFields(object, at, groupReader{kind: "stage", placement: readList}); err != nil {
+		return err
 	}
 	if err := validateStageGroup(name, group); err != nil {
 		return err
@@ -67,6 +37,66 @@ func (f *SpaceFlowConfig) readStageGroup(name string, object map[string]any, at 
 		f.Groups = make(map[string]StageGroupConfig)
 	}
 	f.Groups[name] = group
+	return nil
+}
+
+// The declaration shape is shared, but scripts and stages have different
+// name spaces and resolve their members at different times.
+type groupReader struct {
+	kind      string
+	placement FlowListReader
+	settle    *string // Only script groups accept a settlement rule.
+}
+
+func (group *StageGroupConfig) readFields(object map[string]any, at string, reader groupReader) error {
+	group.Origin = at
+	seen := make(map[string]string)
+	for _, key := range sortedMapKeys(object) {
+		fold := strings.ToLower(key)
+		value := object[key]
+		if fold == SettleKey && reader.settle != nil && value == nil {
+			continue
+		}
+		where := at + "." + key
+		if first, duplicate := seen[fold]; duplicate {
+			return fmt.Errorf("%s: keys %q and %q are one name written twice", at, first, key)
+		}
+		seen[fold] = key
+		if fold == SettleKey && reader.settle != nil {
+			mode, ok := value.(string)
+			if !ok || !IsValidSettle(mode) {
+				return fmt.Errorf(scriptGroupSettleFormat, where)
+			}
+			*reader.settle = mode
+			continue
+		}
+		var err error
+		switch fold {
+		case "group":
+			switch value.(type) {
+			case []any, []string:
+				group.Members, err = readFlowList(value, where)
+			default:
+				return fmt.Errorf("%s: wants an array of %s names", where, reader.kind)
+			}
+		case "before":
+			if value != nil {
+				group.Before, err = reader.placement(value, where)
+			}
+		case "after":
+			if value != nil {
+				group.After, err = reader.placement(value, where)
+			}
+		default:
+			if reader.settle != nil {
+				return fmt.Errorf(scriptGroupUnknownFormat, where, key)
+			}
+			return fmt.Errorf("%s: unknown key %q; a group names group, before and after", where, key)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -128,6 +158,9 @@ func validateStageGroup(name string, group StageGroupConfig) error {
 // ValidateStageGroups checks typed declarations and clashes with effective
 // stage keys without resolving package-dependent member presence.
 func (f SpaceFlowConfig) ValidateStageGroups() error {
+	if err := f.validateInlineFlowGroups(); err != nil {
+		return err
+	}
 	if len(f.Groups) == 0 {
 		return nil
 	}

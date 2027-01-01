@@ -17,9 +17,8 @@
 //
 // `scripts` is one shape at three levels — the file, a space and a package —
 // and a package resolves a name through its own map first, then its space's,
-// then the file's. Every level's values are shell commands, one per entry or a
-// sequence of them (see Script); `flow` entries and `dispat run <name>` both
-// name them.
+// then the file's. A script binds a command, a command sequence or a group
+// of script references resolved after the package's overrides.
 package models
 
 import (
@@ -60,9 +59,10 @@ type File struct {
 	// lives and where it is fetched from. The roster states membership rather
 	// than the links themselves; `dispat compute` derives the minimum set of
 	// submodule links that connects the roster and proposes them.
-	Repositories []RepositoryLinkConfig `json:"repositories,omitempty"`
-	Scripts      map[string]Script      `json:"scripts,omitempty"`
-	Spaces       map[string]SpaceConfig `json:"spaces,omitempty"`
+	Repositories []RepositoryLinkConfig       `json:"repositories,omitempty"`
+	Scripts      map[string]Script            `json:"scripts,omitempty"`
+	ScriptGroups map[string]ScriptGroupConfig `json:"-" yaml:"-" toml:"-"`
+	Spaces       map[string]SpaceConfig       `json:"spaces,omitempty"`
 	// Packages holds per-package configuration, keyed by package name. An
 	// entry without `path` adjusts the configuration of a package discovered
 	// in one of the space folders, matched by folder name (every key must
@@ -988,7 +988,8 @@ type SpaceConfig struct {
 	// `flow` entries name them, and `dispat run <name>` executes the one it
 	// resolves inside each changed package of the space, in topological order,
 	// with the package's full DISPAT_* environment.
-	Scripts map[string]Script `json:"scripts,omitempty"`
+	Scripts      map[string]Script            `json:"scripts,omitempty"`
+	ScriptGroups map[string]ScriptGroupConfig `json:"-" yaml:"-" toml:"-"`
 	// AutoVersion enables native manifest rewriting at the version stage:
 	// dispat itself updates the declared ranges of workspace dependencies
 	// (and the package's own version field) in package.json and go.mod,
@@ -1081,16 +1082,17 @@ type SpaceFile struct {
 	// level; see SpaceConfig.BuildOutputs.
 	BuildOutputs []string `json:"buildOutputs,omitzero"`
 	// BuildArtifacts is the canonical name for BuildOutputs.
-	BuildArtifacts []string           `json:"buildArtifacts,omitzero"`
-	BuildPlatforms []string           `json:"buildPlatforms,omitempty"`
-	RunOnly        *RunOnly           `json:"runOnly,omitempty"`
-	Runtime        *Runtime           `json:"runtime,omitempty"`
-	Runtimes       *Runtimes          `json:"runtimes,omitempty"`
-	Mining         *Mining            `json:"mining,omitempty"`
-	Versioning     string             `json:"versioning,omitempty"`
-	VersionGroup   string             `json:"versionGroup,omitempty"`
-	Scripts        map[string]Script  `json:"scripts,omitempty"`
-	AutoVersion    *AutoVersionConfig `json:"autoVersion,omitempty"`
+	BuildArtifacts []string                     `json:"buildArtifacts,omitzero"`
+	BuildPlatforms []string                     `json:"buildPlatforms,omitempty"`
+	RunOnly        *RunOnly                     `json:"runOnly,omitempty"`
+	Runtime        *Runtime                     `json:"runtime,omitempty"`
+	Runtimes       *Runtimes                    `json:"runtimes,omitempty"`
+	Mining         *Mining                      `json:"mining,omitempty"`
+	Versioning     string                       `json:"versioning,omitempty"`
+	VersionGroup   string                       `json:"versionGroup,omitempty"`
+	Scripts        map[string]Script            `json:"scripts,omitempty"`
+	ScriptGroups   map[string]ScriptGroupConfig `json:"-" yaml:"-" toml:"-"`
+	AutoVersion    *AutoVersionConfig           `json:"autoVersion,omitempty"`
 	// AutoPropagate is AutoVersion under the propagate stage's name; see
 	// File.AutoPropagate.
 	AutoPropagate *AutoVersionConfig `json:"autoPropagate,omitempty"`
@@ -1234,8 +1236,9 @@ type PackageConfig struct {
 	// wins over the space's, which wins over the file's. A name only this
 	// package defines is the package's alone: `dispat run <name>` reaches no
 	// other package with it.
-	Scripts     map[string]Script  `json:"scripts,omitempty"`
-	AutoVersion *AutoVersionConfig `json:"autoVersion,omitempty"`
+	Scripts      map[string]Script            `json:"scripts,omitempty"`
+	ScriptGroups map[string]ScriptGroupConfig `json:"-" yaml:"-" toml:"-"`
+	AutoVersion  *AutoVersionConfig           `json:"autoVersion,omitempty"`
 	// AutoPropagate is AutoVersion under the propagate stage's name; see
 	// File.AutoPropagate.
 	AutoPropagate *AutoVersionConfig `json:"autoPropagate,omitempty"`
@@ -1640,8 +1643,7 @@ func FoldLookup[T any](m map[string]T, name string) (string, T, bool) {
 // named in a config file and again in a command line, and the two spellings
 // are not asked to agree.
 func (c *File) Script(ref string) (Script, bool) {
-	_, s, ok := FoldLookup(c.Scripts, ref)
-	return s, ok
+	return ScriptBindings{Scripts: c.Scripts, Groups: c.ScriptGroups}.Script(ref)
 }
 
 // FindRunOutputs resolves the roots a sweep of one script declares, with the
@@ -1663,8 +1665,7 @@ func (c *File) FindRunOutputs(script string) ([]string, bool) {
 // same reason as File.Script. It looks no further than this level: the
 // fallback to the file's scripts belongs to the layer that knows the package.
 func (s SpaceConfig) Script(name string) (Script, bool) {
-	_, cmd, ok := FoldLookup(s.Scripts, name)
-	return cmd, ok
+	return ScriptBindings{Scripts: s.Scripts, Groups: s.ScriptGroups}.Script(name)
 }
 
 // Package resolves a `packages` entry by package name case-insensitively,

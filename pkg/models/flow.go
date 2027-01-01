@@ -24,11 +24,16 @@ import (
 //
 // For a built-in stage the script half lives in the typed field the key has
 // always had (SpaceFlowConfig.Build and its siblings), so decoding leaves
-// Script empty there and only the label and the constraints are carried
+// Script empty there and carries the inline group, label and constraints
 // here; a Script a Go caller sets there is written as the stage's scripts
 // when the typed field is unset. For a stage the configuration defines,
 // Script is the stage's own commands.
 type StageConfig struct {
+	// Group is the ordered members of an inline built-in command.
+	Group []string `json:"group,omitempty"`
+	// Settle is explicit only for a group.
+	Settle string `json:"settle,omitempty"`
+
 	// Script is the script name or names the stage runs, in order: what the
 	// string form of the entry states on its own.
 	Script []string `json:"script,omitempty"`
@@ -223,6 +228,14 @@ func NormalizeFlow(raw map[string]any, where string, readList FlowListReader) (*
 		}
 		at := where + "." + key
 		if object, ok := stringKeyed(value); ok && declaresStageGroup(object) {
+			if acceptsInlineFlowGroup(fold) {
+				stage, err := readInlineFlowGroup(fold, object, at, readList)
+				if err != nil {
+					return nil, err
+				}
+				out.setStage(fold, stage)
+				continue
+			}
 			if err := out.readStageGroup(key, object, at, readList); err != nil {
 				return nil, err
 			}
@@ -428,6 +441,12 @@ func (f SpaceFlowConfig) canonical() map[string]any {
 	for _, key := range flowEntryOrder {
 		list := *entries[strings.ToLower(key)]
 		stage, hasStage := f.Stages[key]
+		if !hasStage {
+			_, inline, found := FoldLookup(f.Stages, key)
+			if found && inline.Group != nil {
+				stage, hasStage = inline, true
+			}
+		}
 		if list == nil {
 			list = stage.Script
 		}
@@ -462,6 +481,9 @@ func (f SpaceFlowConfig) canonical() map[string]any {
 // canonicalStageEntry is one stage entry's shortest rendering: the list alone
 // when the stage carries nothing else, the object otherwise.
 func canonicalStageEntry(script []string, stage StageConfig) any {
+	if stage.Group != nil {
+		return canonicalInlineFlowGroup(stage)
+	}
 	if stage.Label == "" && stage.Before == nil && stage.After == nil && stage.Parallel == nil {
 		if script == nil {
 			return []string{}

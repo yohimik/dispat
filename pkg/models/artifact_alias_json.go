@@ -44,13 +44,28 @@ func (c File) MarshalJSON() ([]byte, error) {
 	if err := c.checkArtifactNames(); err != nil {
 		return nil, err
 	}
-	return json.Marshal(fileJSON(c))
+	if len(c.ScriptGroups) == 0 {
+		return json.Marshal(fileJSON(c))
+	}
+	entries, err := ScriptBindings{Scripts: c.Scripts, Groups: c.ScriptGroups}.declarations()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		fileJSON
+		Scripts map[string]any `json:"scripts"`
+	}{fileJSON: fileJSON(c), Scripts: entries})
 }
 
 func (c *File) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, (*fileJSON)(c)); err != nil {
+	document := struct {
+		*fileJSON
+		Scripts scriptEntries `json:"scripts"`
+	}{fileJSON: (*fileJSON)(c), Scripts: scriptEntries{Scripts: c.Scripts, Groups: c.ScriptGroups}}
+	if err := json.Unmarshal(data, &document); err != nil {
 		return err
 	}
+	c.Scripts, c.ScriptGroups = document.Scripts.Scripts, document.Scripts.Groups
 	return c.checkArtifactNames()
 }
 
@@ -58,13 +73,28 @@ func (c SpaceConfig) MarshalJSON() ([]byte, error) {
 	if err := checkBuildArtifacts(c.BuildArtifacts, c.BuildOutputs); err != nil {
 		return nil, err
 	}
-	return json.Marshal(spaceConfigJSON(c))
+	if len(c.ScriptGroups) == 0 {
+		return json.Marshal(spaceConfigJSON(c))
+	}
+	entries, err := ScriptBindings{Scripts: c.Scripts, Groups: c.ScriptGroups}.declarations()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		spaceConfigJSON
+		Scripts map[string]any `json:"scripts"`
+	}{spaceConfigJSON: spaceConfigJSON(c), Scripts: entries})
 }
 
 func (c *SpaceConfig) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, (*spaceConfigJSON)(c)); err != nil {
+	document := struct {
+		*spaceConfigJSON
+		Scripts scriptEntries `json:"scripts"`
+	}{spaceConfigJSON: (*spaceConfigJSON)(c), Scripts: scriptEntries{Scripts: c.Scripts, Groups: c.ScriptGroups}}
+	if err := json.Unmarshal(data, &document); err != nil {
 		return err
 	}
+	c.Scripts, c.ScriptGroups = document.Scripts.Scripts, document.Scripts.Groups
 	return checkBuildArtifacts(c.BuildArtifacts, c.BuildOutputs)
 }
 
@@ -72,13 +102,28 @@ func (c SpaceFile) MarshalJSON() ([]byte, error) {
 	if err := checkBuildArtifacts(c.BuildArtifacts, c.BuildOutputs); err != nil {
 		return nil, err
 	}
-	return json.Marshal(spaceFileJSON(c))
+	if len(c.ScriptGroups) == 0 {
+		return json.Marshal(spaceFileJSON(c))
+	}
+	entries, err := ScriptBindings{Scripts: c.Scripts, Groups: c.ScriptGroups}.declarations()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		spaceFileJSON
+		Scripts map[string]any `json:"scripts"`
+	}{spaceFileJSON: spaceFileJSON(c), Scripts: entries})
 }
 
 func (c *SpaceFile) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, (*spaceFileJSON)(c)); err != nil {
+	document := struct {
+		*spaceFileJSON
+		Scripts scriptEntries `json:"scripts"`
+	}{spaceFileJSON: (*spaceFileJSON)(c), Scripts: scriptEntries{Scripts: c.Scripts, Groups: c.ScriptGroups}}
+	if err := json.Unmarshal(data, &document); err != nil {
 		return err
 	}
+	c.Scripts, c.ScriptGroups = document.Scripts.Scripts, document.Scripts.Groups
 	return checkBuildArtifacts(c.BuildArtifacts, c.BuildOutputs)
 }
 
@@ -86,12 +131,27 @@ func (c PackageConfig) MarshalJSON() ([]byte, error) {
 	if err := checkBuildArtifacts(c.BuildArtifacts, c.BuildOutputs); err != nil {
 		return nil, err
 	}
-	return json.Marshal(packageConfigJSON(c))
+	if len(c.ScriptGroups) == 0 {
+		return json.Marshal(packageConfigJSON(c))
+	}
+	entries, err := ScriptBindings{Scripts: c.Scripts, Groups: c.ScriptGroups}.declarations()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		packageConfigJSON
+		Scripts map[string]any `json:"scripts"`
+	}{packageConfigJSON: packageConfigJSON(c), Scripts: entries})
 }
 
 func (c *PackageConfig) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, (*packageConfigJSON)(c)); err != nil {
+	document := struct {
+		*packageConfigJSON
+		Scripts scriptEntries `json:"scripts"`
+	}{packageConfigJSON: (*packageConfigJSON)(c), Scripts: scriptEntries{Scripts: c.Scripts, Groups: c.ScriptGroups}}
+	if err := json.Unmarshal(data, &document); err != nil {
 		return err
 	}
+	c.Scripts, c.ScriptGroups = document.Scripts.Scripts, document.Scripts.Groups
 	return checkBuildArtifacts(c.BuildArtifacts, c.BuildOutputs)
 }

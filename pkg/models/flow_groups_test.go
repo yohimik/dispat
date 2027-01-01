@@ -43,7 +43,7 @@ func TestNamedStageGroupShapeRefusals(t *testing.T) {
 		{"alias duplicate", `{"checks":{"group":["version","propagate"]}}`, "repeated"},
 		{"folded key", `{"checks":{"GROUP":["unit","build"],"group":["unit","build"]}}`, "one name written twice"},
 		{"property", `{"checks":{"group":["unit","build"],"script":null}}`, "unknown key"},
-		{"reserved", `{"build":{"group":["unit","test"]}}`, "reserved"},
+		{"built-in inline", `{"build":{"group":["unit","test"]}}`, ""},
 		{"reserved folded", `{"record":{"GROUP":["unit","test"]}}`, "cannot name"},
 		{"hook collision", `{"checks":{"group":["unit","test"]},"beforeChecks":"work"}`, "clashes"},
 		{"hook member", `{"checks":{"group":["beforeUnit","test"]}}`, "cannot be a group member"},
@@ -52,6 +52,12 @@ func TestNamedStageGroupShapeRefusals(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var flow SpaceFlowConfig
 			err := json.Unmarshal([]byte(test.input), &flow)
+			if test.message == "" {
+				if err != nil || strings.Join(flow.Stages["build"].Group, ",") != "unit,test" || len(flow.Groups) != 0 {
+					t.Fatalf("expected one inline build group, got %#v (%v)", flow, err)
+				}
+				return
+			}
 			if err == nil || !strings.Contains(err.Error(), test.message) {
 				t.Fatalf("expected %q, got %v", test.message, err)
 			}
