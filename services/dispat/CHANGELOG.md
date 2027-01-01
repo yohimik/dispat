@@ -1,5 +1,95 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.24 (2027-01-01)
+
+### Fixes
+
+- pin private set verifiers when loading the catalog ([1ccf9e1](https://github.com/yohimik/dispat/commit/1ccf9e1c61960a0a098802cd5702b14296392db3)) (by yohimik, GPT-6.2 Sol)
+  An artifact replacement could select a new verifier for a record
+  checked against the old table. Copy the table at load and test that
+  the original verifier and checkpoint remain bound to the record.
+
+- load and verify private Sonic contract set manifests ([a991b17](https://github.com/yohimik/dispat/commit/a991b1775a0be4903dae28fedcbb168e8aa3f5b8)) (by yohimik, GPT-6.2 Sol)
+  Resolve the highest stable native set on an exact network and verify
+  the selected deployment against its artifact and canonical checkpoint.
+  Keep explicit pins and historical verification qualified by asset and
+  deployment. Let both verify-deployment commands use the optional
+  verification-only capability only when a factory is injected.
+
+- accept zero native v1 commitment allowance ([26202f8](https://github.com/yohimik/dispat/commit/26202f8949dc7a9c3a7640142182cfe0e62093a6)) (by yohimik, GPT-6.2 Sol)
+  Keep zero as a valid native V1 timing value through the mining
+  journal and Sonic inclusion check. Preserve the active execution
+  and disclosure cutoffs, including refusal at deadline equality.
+
+  The consumer inventory is recorded in ah16-zero-sol.md.
+
+- bound native V1 lock wait and reconciliation separately ([bc7e913](https://github.com/yohimik/dispat/commit/bc7e913e01f72fc38fe7113f665dc4fb8211d366)) (by yohimik, GPT-6.2 Sol)
+  Start the reconciliation timer after acquiring the signer lock.
+  Both phases inherit any earlier caller deadline.
+
+- report explicit native V1 broadcast refusals ([7226666](https://github.com/yohimik/dispat/commit/722666616cd3eea84b1ffd2adaa9b815642076be)) (by yohimik, GPT-6.2 Sol)
+  Distinguish unambiguous endpoint rejection from an unresolved send.
+  Keep the exact signed candidate and its reservation for reconciliation.
+
+- retain verified native V1 command timeout evidence ([58588c2](https://github.com/yohimik/dispat/commit/58588c203e638110a8b9a31ab37297c3f25ed3cb)) (by yohimik, GPT-6.2 Sol)
+  Keep ordinary failure evidence when the local command timer expires,
+  the runner returns a trusted failure, and the original activation
+  still has a live reservation. Preserve rejection after cancellation,
+  loss of authority or an unsettled runner.
+
+- bound native V1 execution by the current chain clock ([43880ef](https://github.com/yohimik/dispat/commit/43880ef3597fa0327af58e8051edac6fe60f8736)) (by yohimik, GPT-6.2 Sol)
+  Keep confirmed assignment evidence distinct from the latest observed
+  header. Include the gap between them in the command budget and refuse
+  before the start marker if the full command and reserve cannot fit.
+
+- warn if a cancelled recording hook has live processes ([9032cea](https://github.com/yohimik/dispat/commit/9032ceaf918d07801e1b64de3007db7ad966cfbf)) (by yohimik, GPT-6.2 Sol)
+  Report unproved process cleanup from beforeCommit and beforePush even when
+  cancellation suppresses individual member warnings. The durable record keeps
+  its released warning-only policy and its separate lifetime.
+
+- isolate the native V1 client behind an injected factory ([eec979f](https://github.com/yohimik/dispat/commit/eec979f69b00294934fdfacbbcf6a78b4053fcd5)) (by yohimik, GPT-6)
+  Bind the adapter to an approved deployment. Keep claim, activation,
+  precommit and restart evidence with that deployment. The configured
+  marketplace factory still exposes only its existing capabilities.
+
+- clarify the process stop observation deadline ([286c5e9](https://github.com/yohimik/dispat/commit/286c5e981de7eed4dfe904ccc0543de082fb2af6)) (by yohimik, GPT-6.2 Sol)
+  The caller synchronously waits for a bounded diagnostic scan. Describe
+  the wait and how a blocked read keeps the single observer slot occupied.
+
+- observe an unsettled group after caller cancellation ([7761dd9](https://github.com/yohimik/dispat/commit/7761dd911887e484f7968508dd07e84883ebb835)) (by yohimik, GPT-6)
+  Give the advisory process sample its own five-second deadline.
+  A cancelled caller can still see the surviving PID and state while
+  the original unsettled verdict and single-observer limit stay in force.
+
+- report unresolved strict process groups ([800eae7](https://github.com/yohimik/dispat/commit/800eae73d13eca0b32c2678e8e13feefdeadc67e)) (by yohimik, GPT-6)
+  Record why a strict process group remains unsettled. Bound the local
+  Linux process sample and report observed IDs and states without shell
+  or environment data. Keep the original stop verdict and add a fixture
+  for an unreaped orphan.
+
+- run script groups with configurable settlement ([3348159](https://github.com/yohimik/dispat/commit/3348159eedecefa9551b771064d82b20b00e0ba6)) (by yohimik, GPT-6.2 Sol)
+  Resolve selected members in package scope and preserve ordered execution where required. Bound concurrent work by the execution capacity. Local members use the live working directory, and the admitted result follows the configured all, any or race rule.
+
+  Wait for selected members to drain before advancing to the next release
+  stage or restoring the workspace. Report when a process stop remains
+  unconfirmed. Carry grouped stages in worker and non-bonded miner offers,
+  and refuse bonded grouped stages before opening or funding a job.
+
+- scope unsettled receipts to their repository ([a80de95](https://github.com/yohimik/dispat/commit/a80de95625db062b7d5100a4318f5a18dbe7f6a8)) (by yohimik, GPT-6.2 Sol)
+  Key the in-memory lookup by repository and release tag so a receipt
+  in another store cannot block a release or replace its recorded
+  commit. Keep the existing tag checks within each repository.
+
+### Dependencies
+
+- [models](https://github.com/yohimik/dispat/releases/tag/pkg/models/v1.11.0-rc.14): 1.11.0-rc.13 -> 1.11.0-rc.14
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+
+
 ## services/dispat/v1.11.0-rc.23 (2027-01-01)
 
 ### Features

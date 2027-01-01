@@ -193,8 +193,8 @@ github.com/yohimik/dispat/pkg/ccme v1.0.0 h1:1W9Jn33m4YY4NvHs5PLQNP6U8vje5nPhIoR
 github.com/yohimik/dispat/pkg/ccme v1.0.0/go.mod h1:8UxO6Pk3eSjs5g99B0At74CfvZpI+6yVCiHMsENuyPE=
 github.com/yohimik/dispat/pkg/manifest v1.2.2-rc.3 h1:dqu8UvJhOM7lmiPupxgJFWBzIlBVTYNC39uadRBfsi8=
 github.com/yohimik/dispat/pkg/manifest v1.2.2-rc.3/go.mod h1:afYpuMo4sG7Vd1/12R75TG5c5zRN9IkO7piv1YH53jI=
-github.com/yohimik/dispat/pkg/models v1.11.0-rc.13 h1:RT68F1/84xDPmJq86dtSg8y7aIrk4zmbz8WTmk1L2ag=
-github.com/yohimik/dispat/pkg/models v1.11.0-rc.13/go.mod h1:zdw39gmvXsjJduAq6vzjLvv4iP1qq74UCeaardvahX8=
+github.com/yohimik/dispat/pkg/models v1.11.0-rc.14 h1:XXvRF5QvUWbpeDKB03Z6s3cHiRhFjASFYApPFk87wBg=
+github.com/yohimik/dispat/pkg/models v1.11.0-rc.14/go.mod h1:zdw39gmvXsjJduAq6vzjLvv4iP1qq74UCeaardvahX8=
 github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.3 h1:N425xASQC0sgtgAChz8Uee9yhacs+3n2NJ8yQSaH09Y=
 github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.3/go.mod h1:H4/SvQ6rbFOnyOZvBKSuFwON7R7jOdHht2zTEho6i8M=
 github.com/yohimik/dispat/pkg/writer v1.2.2-rc.3 h1:/Em56cBc8mtAJoE1jhZ6h7fH63cpuGTJGZult8MCm6I=
