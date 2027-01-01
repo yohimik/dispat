@@ -39,7 +39,7 @@ flow:
   test: test
 ```
 
-`dispat run test` runs the group in selected packages that provide it. With `flow.test: test`, the test stage keeps its label, place and gates and runs its stage hooks once.
+`dispat run test` runs the group in selected packages that provide it. With `flow.test: test`, the test stage keeps its label, place and gates and runs its stage hooks once. [Mined release stages](mining.md#choose-where-work-runs) can run hooks once per partition.
 
 In this version, Dispat refuses a release stage with a grouped command or hook on bonded mining, so use an ordered array or choose a non-bonded placement.
 

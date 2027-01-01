@@ -152,6 +152,13 @@ that write a common output directory. The task budget must divide exactly into w
 of at least 32 wei each; otherwise the run refuses the task. `1 S` divides among 2, 4, 5 or 8 partitions,
 not among 3.
 
+For a non-bonded mined release stage, if the command or a hook using the stage’s Docker image is a script
+group, the stage’s before and post hooks that use that image run with the command in the same miner
+task. For paid work, this is one paid task per partition. The miner’s sandbox has no network. When the
+stage is sharded, these hooks run once per partition.
+Hooks on a different runtime run on the first node. If the command and the hooks using the stage’s image
+contain no group, only the command is mined and the hooks run on the first node.
+
 With `placement: preferMiner` and `scheduling.fallback: local`, an unpaid Git task can fall back to
 the configured local runtime when no miner is approved for it, a quorum task too: the first node runs it
 once on its own machine, which the project trusts more than any miner. Proposals all below `minReputation`
