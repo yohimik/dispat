@@ -114,8 +114,17 @@ packages/docs/.docusaurus
 packages/docs/.cache-loader
 
 # The release announcement's cards, fonts and music: posted by this package's
-# announce stage from the checkout, and nothing the site is built from.
-packages/docs/announce
+# announce stage from the checkout, and nothing the site is built from. The
+# test stage still runs the announce tests, which read the two card templates
+# beside them, so those few text files stay in the context.
+packages/docs/announce/*
+!packages/docs/announce/*.test.mjs
+!packages/docs/announce/rc
+!packages/docs/announce/stable
+packages/docs/announce/rc/*
+packages/docs/announce/stable/*
+!packages/docs/announce/rc/template.html
+!packages/docs/announce/stable/template.html
 
 # The browser demo imports its fixtures and shared illustration components at
 # typecheck and build time. Keep those two source trees, but leave the separate
