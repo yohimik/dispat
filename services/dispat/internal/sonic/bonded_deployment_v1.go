@@ -102,6 +102,10 @@ type bondedComponentV1 struct {
 // V1 runtime and exact links pin both the timeout debit/allocation rule and the
 // admission reserve-floor rule in addition to the constructor terms.
 func verifyBondedDeploymentV1(ctx context.Context, reader bondedDeploymentReaderV1, approved bondedDeploymentRecordV1) (verifiedBondedDeploymentV1, error) {
+	return verifyBondedDeploymentWithEvidenceV1(ctx, reader, approved, nil)
+}
+
+func verifyBondedDeploymentWithEvidenceV1(ctx context.Context, reader bondedDeploymentReaderV1, approved bondedDeploymentRecordV1, extra func(context.Context, bondedClaimCheckpointV1) error) (verifiedBondedDeploymentV1, error) {
 	var verified verifiedBondedDeploymentV1
 	if err := validateBondedDeploymentRecordV1(approved); err != nil {
 		return verified, err
@@ -137,6 +141,11 @@ func verifyBondedDeploymentV1(ctx context.Context, reader bondedDeploymentReader
 	marketCreationBlock, err := verifyBondedCreationsV1(ctx, reader, approved, checkpoint)
 	if err != nil {
 		return verified, err
+	}
+	if extra != nil {
+		if err := extra(ctx, checkpoint); err != nil {
+			return verified, err
+		}
 	}
 	header, err = readBondedHeaderV1(ctx, reader, checkpoint.blockNumber)
 	if err != nil {

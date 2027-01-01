@@ -15,6 +15,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/dispat/services/dispat/internal/marketplace"
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/kit/pkg/logger"
@@ -127,12 +128,23 @@ func bondedUsage(command, group string, words []string) (string, bool) {
 // runBonded refuses a malformed command line and a build that ships bonded mode refused before it reads the
 // configuration or the chain.
 func runBonded(ctx context.Context, inv sonicInvocation, cfg *config.File, project *public.MarketplaceConfig, log zerolog.Logger) error {
+	return runBondedWithVerifier(ctx, inv, cfg, project, log, sonic.MarketplaceFactory{})
+}
+
+// The extra capability is recognized only by the two existing read-only
+// verification commands. All other operations retain their released factories.
+func runBondedWithVerifier(ctx context.Context, inv sonicInvocation, cfg *config.File, project *public.MarketplaceConfig, log zerolog.Logger, factory marketplace.Factoryx) error {
 	command, group, words := inv.args[0], inv.args[sonicActionIndex], inv.args[sonicActionIndex+1:]
 	if usage, ok := bondedUsage(command, group, words); !ok {
 		return errors.New(usage)
 	}
 	if err := mining.CheckBondedMode(); err != nil {
 		return err
+	}
+	if group == bondedVerifyGroup {
+		if verifier, ok := factory.(marketplace.VersionedDeploymentVerifierx); ok {
+			return runVerifyChecks(ctx, verifier.VerifyVersionedDeployment, log)
+		}
 	}
 	if cfg == nil {
 		return errors.New(missingSonicConfig)
@@ -361,7 +373,11 @@ func logRelease(ctx context.Context, desk *mining.Desk, log zerolog.Logger) erro
 
 // runVerify prints each deployment check and exits non-zero when one fails.
 func runVerify(ctx context.Context, desk *mining.Desk, log zerolog.Logger) error {
-	checks, err := desk.VerifyDeployment(ctx)
+	return runVerifyChecks(ctx, desk.VerifyDeployment, log)
+}
+
+func runVerifyChecks(ctx context.Context, verify func(context.Context) ([]marketplace.DeploymentCheck, error), log zerolog.Logger) error {
+	checks, err := verify(ctx)
 	if err != nil {
 		return err
 	}
