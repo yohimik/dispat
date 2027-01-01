@@ -371,10 +371,7 @@ func (view bondedV1View) reconcileIntent(ctx context.Context, replay bondedV1Rep
 	if err := syncJournal(replay.path); err != nil {
 		return err
 	}
-	if err := a.backend.SendTransaction(ctx, tx); err != nil {
-		return fmt.Errorf("%w: broadcast outcome for %s is unknown", errBondedV1Unconfirmed, tx.Hash())
-	}
-	return errBondedV1Unconfirmed
+	return bondedV1BroadcastOutcome(tx.Hash(), a.backend.SendTransaction(ctx, tx))
 }
 
 // A reserve may report failure after its atomic rename. Keep the signed

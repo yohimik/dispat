@@ -475,8 +475,5 @@ func (p *bondedV1NoncePass) reserveAndBroadcast(ctx context.Context, candidate *
 	if err := writeBondedV1Record(p.file, p.state); err != nil {
 		return err
 	}
-	if err := a.backend.SendTransaction(ctx, candidate); err != nil {
-		return fmt.Errorf("%w: broadcast outcome for %s is unknown", errBondedV1Unconfirmed, candidate.Hash().Hex())
-	}
-	return errBondedV1Unconfirmed
+	return bondedV1BroadcastOutcome(candidate.Hash(), a.backend.SendTransaction(ctx, candidate))
 }
