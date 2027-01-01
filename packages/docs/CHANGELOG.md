@@ -1,5 +1,134 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.18 (2027-01-01)
+
+### Features
+
+- show the exact KDE fleet configuration files ([47a0d4c](https://github.com/yohimik/dispat/commit/47a0d4c15083278c2d494ce2b9f809b2b0522a51)) (by yohimik, GPT-6.2 Sol)
+  Generate the six repository files through the fleet writer and check
+  the displayed content against the original bytes in each workload.
+
+### Fixes
+
+- route stable benchmark links to stable docs ([e88bc4e](https://github.com/yohimik/dispat/commit/e88bc4e120efc6363661fa3cc76a428fcc58d979)) (by yohimik, GPT-6.2 Sol)
+  Keep the planning section anchor on the stable installation sheet.
+  Check that the candidate sheet continues to use the Next comparison
+  and that the source page contains the benchmark heading.
+
+- use the documented installer on release cards ([dd066b9](https://github.com/yohimik/dispat/commit/dd066b94f90cb91026ad169d65ac28b43a89d168)) (by yohimik, GPT-6.2 Sol)
+  Pass the announced version through the same shell option as the
+  getting started guide. Check both channels against the example and
+  refresh their installation sheets.
+
+- headline release planning and link installation guides ([aa7f272](https://github.com/yohimik/dispat/commit/aa7f272093d45a59f4e8e557481de0b3612ca070)) (by yohimik, GPT-6)
+  Use the published planning comparison with Changesets and Lerna.
+  The 88–99% figure measures December 2026 planning times for 41
+  packages, one run each. Keep the release version alongside install
+  instructions to distinguish it from the historical benchmark.
+
+  Link the guides for each method and the comparison on the final card.
+  Replace the RC caption's missing Next root with its getting started
+  page and drop one hashtag to keep the caption within platform limits.
+
+- put installation and update choices on release covers ([643cc17](https://github.com/yohimik/dispat/commit/643cc1728598715d267e3b7d58ea0ab7ffeac053)) (by yohimik, GPT-6)
+  Show the exact GitHub release and distinguish an explicit standalone
+  update from the default stable selector and the option to include
+  release candidates. List Docker, npm and the GitHub Action separately
+  because their defaults can resolve to other versions.
+
+  Start both captions with the release link and update choices. Keep
+  the release prose intact and fit the platform limits by referring to
+  the guide links on the last page and shortening the stable tag list.
+
+- keep the first home slide visible through hydration ([dae911f](https://github.com/yohimik/dispat/commit/dae911fa2eccfaee49d088058d51f5c8dc14fa22)) (by yohimik, GPT-6)
+  Reveal the panel only after a slide change. Credit time since first
+  paint and leave at least two seconds after hydration before rotating.
+  Pause rotation in hidden tabs and check the reveal selectors against
+  rendered slides before and after the first change.
+
+- verify the reviewed kde small publication ([f15cd87](https://github.com/yohimik/dispat/commit/f15cd87f1804d45763fa23999391e21e68bd12f7)) (by yohimik, GPT-6.2 Sol)
+  Accept the reviewed small-only record and preserve historical complete records.
+  Require the approved projection at candidate and release checkout boundaries.
+  Check the published and archived readers against a recomputed-digest change.
+
+- pin the verified kde vm filesystem ([6e7ae5d](https://github.com/yohimik/dispat/commit/6e7ae5d99ad1415d08c73479eea8780611f4e649)) (by yohimik, Codex)
+  Authenticate KDE records against the inspected VM disk, imported root filesystem and runtime inventory. Migrate only the shared fixture image.
+
+- preserve scoped public build record fields ([7fb1e1a](https://github.com/yohimik/dispat/commit/7fb1e1a86804ebc24445071a6f5be832940169a2)) (by yohimik, GPT-6)
+  Keep exactly the supported kernel backend keys and publish paths only for
+  the workload profile's artifact outputs. Hash the chosen image definition
+  and ignore file, and bump the input schema to invalidate prior archives.
+
+- compare against adjusted serial kde wall time ([b07e0d1](https://github.com/yohimik/dispat/commit/b07e0d1af484763ca7aa3a0ca4d7bdab5766470f)) (by yohimik, Codex)
+  Measure the serial gap from the recorded millisecond offsets and keep the raw wall beside the adjusted comparison.
+
+- distinguish the KDE VM filesystem from the older container ([0f9f091](https://github.com/yohimik/dispat/commit/0f9f091974fcea1367d23caae6cf493850f5b6bc)) (by yohimik, GPT-6.2 Sol)
+  Explain the Qt private ABI mismatch and the boundary of the imported
+  user space without claiming a successful qualification.
+
+- verify frozen KDE archive channels and explain the build checks ([2fd71f2](https://github.com/yohimik/dispat/commit/2fd71f23a1961ef09f330e19d8dad600d06699de)) (by yohimik, GPT-6.2 Sol)
+  Require the small graph's locked master dependency separately from
+  the KTextEditor source tag. Describe the compiler, linker and loader
+  evidence and distinguish a separate post-test probe.
+
+- show verified KDE experiment measurements ([e5534ef](https://github.com/yohimik/dispat/commit/e5534efad00659e5e9f22395bd4eb0d26fc6d72a)) (by yohimik, GPT-6.2 Sol)
+  Read the measurement and input identities from the experiments release.
+  Show the two graphs, measured schedules, placement and independent warm
+  trials on Next while retaining attribution in archived documentation.
+
+- report missing comparison verdicts in candidate checks ([f44f3f0](https://github.com/yohimik/dispat/commit/f44f3f08451521ad0d8767cfa0b5c39fad12fc8d)) (by yohimik, GPT-6.2 Sol)
+  Record an attempted comparison cell without a verdict as a candidate failure when its identity and transcript are present. Keep the release archive and the campaign inventory checks strict.
+
+- explain syncLock exports and prepared task compatibility ([e280495](https://github.com/yohimik/dispat/commit/e280495edcbdd34b73e9b4d3a2afb583dfb18421)) (by yohimik, GPT-6)
+  Document when syncLock exports expire and why workers and the orchestrator
+  need the same dispat version for prepared tasks with releasing providers.
+
+- compare release workflow lines in the home hero ([a9c4ed8](https://github.com/yohimik/dispat/commit/a9c4ed836f85be0228162e13596a5e2b0351bf7e)) (by yohimik, Claude Opus 5.5)
+  The hero carousel gains a slide before the token count: dispat's
+  release workflow, retry included, is one line against 17 to 41 for the
+  five alternative examples. The slide also gives the totals with project
+  settings, 29 lines for dispat and 27 to 51 for the alternatives, where
+  Lerna's example is two lines shorter, and says shared setup is outside
+  the count.
+
+  The experiments page publishes the per-row line table and its method.
+  The review-tokens inputs now share their row table between the token
+  counter and a dependency-free line counter.
+
+- document checkout builds for flutter and maven examples ([19848b9](https://github.com/yohimik/dispat/commit/19848b91965d911ee0f37abf39fc9cf6b889f83b)) (by yohimik, Claude Opus 5.5)
+  The Flutter and Maven examples described only builds that fetch the
+  provider from its registry. Add the other option to each: path
+  dependencies or a pub workspace for an unpublished Flutter app, and a
+  multi-module Maven build from a parent, both of which build from the
+  checkout without waiting for the provider's upload. The env example now
+  sets a Go flag that also works in workspace mode.
+
+- document go modules with and without a workspace ([186a4ca](https://github.com/yohimik/dispat/commit/186a4ca094dd5a9f734f9a562b6099e6722702c5)) (by yohimik, Claude Opus 5.5)
+  The Go example only showed scripts that turn the workspace off, so a
+  repository that tests through go.work had no documented setup. Describe
+  both ways: what go test builds against in each, why go mod tidy needs
+  the provider's tag either way, what happens to go.sum and go.work.sum,
+  and how to combine a workspace test with a release-time test that has
+  no workspace. The autoVersion page now uses plain go mod tidy, which
+  ignores go.work.
+
+  Point npm users at the npm workspace setup instead of only at pnpm, and
+  show the .NET ProjectReference alternative to restoring from a feed.
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.23): 1.11.0-rc.22 -> 1.11.0-rc.23
+- [cli](https://github.com/yohimik/dispat/releases/tag/packages/cli/v1.11.0-rc.22): 1.11.0-rc.21 -> 1.11.0-rc.22
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.22): 1.11.0-rc.21 -> 1.11.0-rc.22
+- [experiments](https://github.com/yohimik/dispat/releases/tag/tests/experiments/v0.1.0-rc.3): 0.1.0-rc.2 -> 0.1.0-rc.3
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+- Claude Opus 5.5
+
+
 ## packages/docs/v1.11.0-rc.17 (2026-12-30)
 
 ### Fixes
