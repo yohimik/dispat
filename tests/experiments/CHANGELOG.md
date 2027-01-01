@@ -1,5 +1,61 @@
 # Changelog
 
+## tests/experiments/v0.1.0-rc.3 (2027-01-01)
+
+### Features
+
+- measure KDE handoffs through a compilation fleet ([af51942](https://github.com/yohimik/dispat/commit/af51942e7d6179f45c8006752bdb6935fc877381)) (by yohimik, GPT-6.2 Sol)
+  Use disposable Git peers and two pinned workers for the same provider
+  and dependant jobs as the serial and parallel arms. Bind the source
+  lock, measure the received Git packs and require installed input
+  receipts, compile overlap and matching consumer witnesses.
+
+- qualify pinned KDE workload inputs ([548f473](https://github.com/yohimik/dispat/commit/548f47394cac6b48bf4f50b81921cfb0e205b888)) (by yohimik, GPT-6)
+  Acquire and lock KDE sources and archives, run the private mirror and stock CI builder, and verify the provider consumed by each downstream.
+
+### Fixes
+
+- publish the audited KDE small measurement ([a1e9f7a](https://github.com/yohimik/dispat/commit/a1e9f7a449d681f2ec06996694ede3712f3d2992)) (by yohimik, GPT-6)
+  Add the approved small-only record and its verified input lock. Preserve
+  the measured harness and all accepted observations while declaring the
+  large row unmeasured.
+
+- verify the reviewed kde small publication ([f15cd87](https://github.com/yohimik/dispat/commit/f15cd87f1804d45763fa23999391e21e68bd12f7)) (by yohimik, GPT-6.2 Sol)
+  Accept the reviewed small-only record and preserve historical complete records.
+  Require the approved projection at candidate and release checkout boundaries.
+  Check the published and archived readers against a recomputed-digest change.
+
+- promote the audited KDE small record ([ec7134d](https://github.com/yohimik/dispat/commit/ec7134d35234c3d80c38b8cfa4c738f08eee6978)) (by yohimik, GPT-6.2 Sol)
+  Add an explicit offline promotion mode for the accepted small projection, frozen lock and independent audit receipt. Bind the input bytes and recomputed receipt digest to the reviewed measurement before writing the small-only public record.
+
+  Cover the exact output shape and refusal of altered evidence and incompatible options.
+
+- preserve scoped public build record fields ([7fb1e1a](https://github.com/yohimik/dispat/commit/7fb1e1a86804ebc24445071a6f5be832940169a2)) (by yohimik, GPT-6)
+  Keep exactly the supported kernel backend keys and publish paths only for
+  the workload profile's artifact outputs. Hash the chosen image definition
+  and ignore file, and bump the input schema to invalidate prior archives.
+
+- compare against adjusted serial kde wall time ([b07e0d1](https://github.com/yohimik/dispat/commit/b07e0d1af484763ca7aa3a0ca4d7bdab5766470f)) (by yohimik, Codex)
+  Measure the serial gap from the recorded millisecond offsets and keep the raw wall beside the adjusted comparison.
+
+- verify KDE timeout cleanup and mirror metadata ([354eff0](https://github.com/yohimik/dispat/commit/354eff0cb0a8c3c3c38da140a319caff0214bf6b)) (by yohimik, GPT-6)
+  Prove that labelled containers are absent after timeout, preserve interrupted qualification control evidence, and bind mirror project metadata to the pinned archive lock.
+
+- ingest KDE experiment record ([01d72e9](https://github.com/yohimik/dispat/commit/01d72e99f26b49c07a8bb2d31b18775cdf64897c)) (by yohimik, GPT-6.2 Sol)
+  Check each measured schedule and both consumer witnesses against the
+  frozen input locks. Validate the checked record in the candidate lane
+  and seal it into the experiment manifest without fetching KDE inputs.
+
+### Dependencies
+
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.22): 1.11.0-rc.21 -> 1.11.0-rc.22
+
+### Authors
+
+- yohimik
+- GPT-6
+
+
 ## tests/experiments/v0.1.0-rc.2 (2026-12-30)
 
 ### Fixes
