@@ -16,8 +16,8 @@ const (
 	stopDiagnosticAction    = "keep this pickup until exact settlement"
 )
 
-// Allow one proc scan at a time. A blocked kernel read cannot delay the
-// caller or leave this process accumulating additional scanner goroutines.
+// Allow one proc scan at a time. stopObservationLimit bounds the report's
+// wait for the scan. A blocked kernel read holds the slot until the scan exits.
 var stopObservationSlot = make(chan struct{}, stopConcurrentObservers)
 
 type stopMember struct {
