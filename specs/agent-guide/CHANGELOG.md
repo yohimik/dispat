@@ -1,5 +1,21 @@
 # Changelog
 
+## specs/agent-guide/v1.11.0-rc.14 (2027-01-01)
+
+### Fixes
+
+- say that go mod tidy ignores go.work in the agent guide ([996f7ca](https://github.com/yohimik/dispat/commit/996f7ca373f57c3dd022fa8ca94f832bb3d4a86e)) (by yohimik, Claude Opus 5.5)
+  The guide told agents to run go mod tidy with GOWORK=off, which has no
+  effect because tidy ignores go.work. Say so, and state both test
+  options: a workspace builds against the checkout, GOWORK=off against
+  the published versions a module requires.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## specs/agent-guide/v1.11.0-rc.13 (2026-12-29)
 
 ### Fixes
