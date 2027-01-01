@@ -19,6 +19,7 @@ import (
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
@@ -141,17 +142,50 @@ func (s *Session) IsRequired(rule *models.Mining) bool {
 	return s.cfg.Participate != nil && !*s.cfg.Participate || rule != nil && (rule.Placement != "" || rule.Pool != "" || rule.Reward != "" || rule.Shards != nil || rule.Miners != nil || rule.Enabled != nil)
 }
 
+// IsBondedReleaseStage inspects the offer's placement without opening a job.
+// A later admission error does not change a known bonded placement.
+func (s *Session) IsBondedReleaseStage(rule *models.Mining, repository, repoRoot string) bool {
+	if !s.IsRequired(rule) || !s.isRelease || !s.cfg.OpenMarket {
+		return false
+	}
+	if rule == nil {
+		rule = &models.Mining{}
+	}
+	count := 1
+	if rule.Shards != nil {
+		count = rule.Shards.Count
+	}
+	if count < 1 || count > maxShards {
+		return false
+	}
+	pool, ok := s.cfg.Pools[rule.Pool]
+	if rule.Pool != "" && !ok {
+		return false
+	}
+	source, err := s.resolveTaskSource(repository, repoRoot)
+	if err != nil {
+		return false
+	}
+	terms, _ := s.termsFor(source.config, *rule, pool, count)
+	return terms.IsBonded
+}
+
 type Task struct {
-	Listings                             []string
-	Repository, RepoRoot                 string
+	Listings             []string
+	Repository, RepoRoot string
+	// InstallRoot separates a group member's artifact destination from its Git source.
+	InstallRoot                          string
 	Name, Dir                            string
 	Commands, Outputs, RepositoryOutputs []string
 	Runtime                              *models.Runtime
 	Rule                                 models.Mining
+	// Frame is the whole, grouped release stage. Ordinary tasks use Commands.
+	Frame *model.StageFrame
 }
 
 func (s *Session) Execute(ctx context.Context, t Task) error {
-	if t.Runtime == nil || t.Runtime.Type != models.RuntimeDocker || t.Runtime.Build != nil || len(t.Commands) == 0 {
+	if t.Runtime == nil || t.Runtime.Type != models.RuntimeDocker || t.Runtime.Build != nil ||
+		len(t.Commands) == 0 && t.Frame == nil {
 		return errors.New(invalidSourceError)
 	}
 	job, err := s.prepare(ctx, t)
@@ -202,6 +236,9 @@ func (s *Session) Execute(ctx context.Context, t Task) error {
 			destination := s.root
 			if t.Repository != "" {
 				destination = t.RepoRoot
+			}
+			if t.InstallRoot != "" {
+				destination = t.InstallRoot
 			}
 			return winner.install(destination)
 		})
@@ -277,19 +314,11 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		}
 		job.Miners = t.Rule.Miners
 	}
-	root := s.root
-	cfg := s.cfg
-	var requiredURL string
-	if t.Repository != "" {
-		_, approved, ok := models.FoldLookup(cfg.Repositories, t.Repository)
-		if !ok || t.RepoRoot == "" || approved.URL == "" {
-			return job, errors.New(unapprovedLinkedRepositoryError)
-		}
-		root, requiredURL = t.RepoRoot, approved.URL
-		overlay := *cfg
-		overlay.Visibility, overlay.ArtifactsVisibility, overlay.ArtifactsRepository = approved.Visibility, approved.ArtifactsVisibility, approved.ArtifactsRepository
-		cfg = &overlay
+	postingSource, err := s.resolveTaskSource(t.Repository, t.RepoRoot)
+	if err != nil {
+		return job, err
 	}
+	cfg := postingSource.config
 	if cfg.Visibility == publicVisibility && pool.Visibility == privateVisibility {
 		return job, errors.New(privateOfferOnPublicSourceError)
 	}
@@ -306,12 +335,20 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		}
 		job.Listings = slices.Clone(t.Listings)
 	}
+	if t.Frame != nil {
+		if !s.isRelease || len(t.Commands) != 0 {
+			return job, errGroupedStageFrame
+		}
+		if err := job.setGroupedStage(*t.Frame); err != nil {
+			return job, err
+		}
+	}
 	if terms.IsPrivate && len(s.cfg.MinerKeys) == 0 {
 		return job, errors.New(unpinnedMinerKeysError)
 	}
-	source := mailbox{dir: root}
+	source := mailbox{dir: postingSource.root}
 	job.Project, err = source.git(ctx, nil, "config", "--get", "remote.origin.url")
-	if err != nil || ValidateURL(job.Project) != nil || requiredURL != "" && job.Project != requiredURL {
+	if err != nil || ValidateURL(job.Project) != nil || postingSource.requiredURL != "" && job.Project != postingSource.requiredURL {
 		return job, errors.New(badRemote)
 	}
 	job.ArtifactsRepository = cfg.ArtifactsRepository
@@ -339,11 +376,12 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		}
 	}
 	if !terms.IsPrivate {
-		if err := source.checkPublished(ctx, job.Source, append(slices.Clone(t.Commands), t.Runtime.Image)); err != nil {
+		declarations := append(job.declarationCommands(), t.Runtime.Image)
+		if err := source.checkPublished(ctx, job.Source, declarations); err != nil {
 			return job, err
 		}
 	}
-	job.Directory, err = filepath.Rel(root, t.Dir)
+	job.Directory, err = filepath.Rel(postingSource.root, t.Dir)
 	if err != nil || !filepath.IsLocal(job.Directory) {
 		return job, errors.New(unauthorizedInputsError)
 	}
@@ -371,6 +409,27 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	pins, err := s.pinImage(ctx, t.Runtime.Image)
 	job.Image, job.Manifest = pins.image, pins.manifest
 	return job, err
+}
+
+type miningTaskSource struct {
+	config      *models.MarketplaceConfig
+	root        string
+	requiredURL string
+}
+
+func (s *Session) resolveTaskSource(repository, repoRoot string) (miningTaskSource, error) {
+	if repository == "" {
+		return miningTaskSource{config: s.cfg, root: s.root}, nil
+	}
+	_, approved, ok := models.FoldLookup(s.cfg.Repositories, repository)
+	if !ok || repoRoot == "" || approved.URL == "" {
+		return miningTaskSource{}, errors.New(unapprovedLinkedRepositoryError)
+	}
+	overlay := *s.cfg
+	overlay.Visibility = approved.Visibility
+	overlay.ArtifactsVisibility = approved.ArtifactsVisibility
+	overlay.ArtifactsRepository = approved.ArtifactsRepository
+	return miningTaskSource{config: &overlay, root: repoRoot, requiredURL: approved.URL}, nil
 }
 
 func (s *Session) terms(rule models.Mining, pool models.MinerPool, count int) (Offer, error) {

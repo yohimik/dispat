@@ -112,6 +112,8 @@ func (l Location) label() string {
 
 // ExecOptions is one `dispat exec` invocation.
 type ExecOptions struct {
+	// Settle overrides the rule on the resolved group, if any.
+	Settle string
 	// RuntimeLog keeps migration warnings out of captured script output.
 	RuntimeLog *zerolog.Logger
 	Runtime    string
@@ -252,7 +254,7 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 			return 1, err
 		}
 	}
-	commands, err := a.lookupScript(opts.Script, from, opts.Fallback)
+	selected, err := a.lookupScript(opts.Script, from, opts.Fallback)
 	if err != nil {
 		logbridge.FromZerolog(a.log).Error("cannot run the script",
 			logger.Err(err),
@@ -263,12 +265,47 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	runner := opts.Runner
-	if runner == nil {
-		runner, err = a.execRunner(subject, opts.Script, opts.Runtime, opts.RuntimeLog)
+	log := a.log.With().Str("script", opts.Script).Logger()
+	if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("running script",
+			logger.Str("subject", subject.label()),
+			logger.Str("from", from.label()),
+			logger.Str("dir", dir),
+		)
+	}
+	call := shellCall{
+		Dir: dir, Env: env, OnFailure: opts.OnFailure,
+		Stdout: opts.Stdout, Stderr: opts.Stderr, Log: log,
+	}
+	if len(selected.Members) != 0 {
+		slots, err := a.execGroupSlots(subject)
 		if err != nil {
 			return 1, err
 		}
+		group := execScriptGroup{slots: slots, call: call, args: opts.Args, settle: effectiveScriptSettle(opts.Settle, selected.Settle)}
+		group.runner = func(ctx context.Context, name string) (script.Runnerx, error) {
+			member := opts
+			member.Script = name
+			return a.execRunner(ctx, subject, member)
+		}
+		return group.run(ctx, selected.Members)
+	}
+	call.Runner, err = a.execRunner(ctx, subject, opts)
+	if err != nil {
+		return 1, err
+	}
+	call.Scripts = script.AppendArgsToLast(selected.Commands, opts.Args)
+	return call.run(ctx)
+}
+
+func (a *App) execRunner(ctx context.Context, subject Location, opts ExecOptions) (script.Runnerx, error) {
+	runner := opts.Runner
+	if runner == nil {
+		selection, err := a.resolveExecRuntime(subject, opts)
+		if err != nil {
+			return nil, err
+		}
+		runner = a.selectRunner(selection, a.packageRunner())
 	}
 	log := a.log.With().Str("script", opts.Script).Logger()
 	// A Docker client exit during preflight is not a script's exit status.
@@ -277,20 +314,10 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 			logbridge.FromZerolog(log).Error(execRuntimeError,
 				logger.Err(err),
 			)
-			return 1, err
+			return nil, err
 		}
 	}
-	if log := appLogAt(log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
-		log.Debug("running script",
-			logger.Str("subject", subject.label()),
-			logger.Str("from", from.label()),
-			logger.Str("dir", dir),
-		)
-	}
-	return shellCall{
-		Runner: runner, Dir: dir, Scripts: script.AppendArgsToLast(commands, opts.Args), Env: env,
-		OnFailure: opts.OnFailure, Stdout: opts.Stdout, Stderr: opts.Stderr, Log: log,
-	}.run(ctx)
+	return runner, nil
 }
 
 // ResolveSubject turns a location into the level of the configuration it
@@ -442,82 +469,68 @@ func (a *App) locationDir(loc Location, dir string) (string, error) {
 	return plainDir(loc, dir), nil
 }
 
-// lookupScript finds the shell text for a name at the given level: the one
-// command it binds, or the sequence of them.
-//
-// Exact by default: the level named is the only one read, so a script defined
-// at the wrong level fails loudly instead of running text from a level nobody
-// asked about. --fallback is `dispat run`'s own resolution, the package over
-// its space over the top level, and the two report their failure differently
-// because "not in that map" and "nowhere in this chain" are different problems.
-func (a *App) lookupScript(name string, from Location, fallback bool) (public.Script, error) {
-	levels, err := a.scriptLevels(from, fallback)
+// --fallback controls where the requested name may come from. Once found,
+// a group resolves every member in the original lookup scope, including a
+// package override of a member named by an inherited group.
+func (a *App) lookupScript(name string, from Location, fallback bool) (model.ScriptSpan, error) {
+	levels, err := a.scriptLevels(from)
 	if err != nil {
-		return nil, err
+		return model.ScriptSpan{}, err
 	}
-	// A map key holds the case its own file wrote, and the name here came from
-	// a command line, so the two are matched case-insensitively.
-	for _, l := range levels {
-		if _, cmds, ok := public.FoldLookup(l.scripts, name); ok {
-			return cmds, nil
+	search := levels
+	if !fallback {
+		search = levels[:1]
+	}
+	for _, level := range search {
+		if key, group, ok := public.FoldLookup(level.groups, name); ok {
+			return resolveExecGroup(levels, key, group)
+		}
+		if _, commands, ok := public.FoldLookup(level.scripts, name); ok {
+			return model.ScriptSpan{Commands: commands}, nil
 		}
 	}
-	if len(levels) == 1 {
-		return nil, fmt.Errorf("no script %q in %s", name, levels[0].label)
-	}
-	tried := make([]string, 0, len(levels))
-	for _, l := range levels {
-		tried = append(tried, l.label)
-	}
-	return nil, fmt.Errorf("no script %q in %s", name, strings.Join(tried, ", nor in "))
+	return model.ScriptSpan{}, missingExecScript(search, name)
 }
 
-// scriptLevel is one map a lookup may read, with the phrase an error uses for
-// it. Keeping the two together is what stops a resolution site and its message
-// from describing different places, the same reasoning as config.scriptScope.
+func missingExecScript(search []scriptLevel, name string) error {
+	tried := make([]string, 0, len(search))
+	for _, level := range search {
+		tried = append(tried, level.label)
+	}
+	return fmt.Errorf("no script %q in %s", name, strings.Join(tried, ", nor in "))
+}
+
 type scriptLevel struct {
 	scripts map[string]public.Script
+	groups  map[string]public.ScriptGroupConfig
 	label   string
 }
 
-// scriptLevels lists the maps to read, nearest first.
-//
-// Neither a package's map nor a space's comes from the config maps directly.
-// A package declares scripts across four layers, two of which live in files
-// only discovery reads, and the layer fold is the one place that knows all
-// four; --fallback then skips straight to the package's effective map, which
-// is already every layer plus its space's and the top level's, so the layered
-// case reads exactly what `dispat run` would resolve. A space declares them
-// across two — its `spaces` entry and each of its folders' own config files —
-// and spaceConfig settles the pair, so a script written beside the space is
-// reachable by the level that owns it rather than only through a package.
-func (a *App) scriptLevels(from Location, fallback bool) ([]scriptLevel, error) {
-	root := scriptLevel{a.cfg.Scripts, "the top level"}
+// Discovery has already merged a package's four own layers and computed
+// the effective fallback map. A space can come from another repository,
+// so the root it inherits from must be the same owner's.
+func (a *App) scriptLevels(from Location) ([]scriptLevel, error) {
 	switch from.kind {
 	case kindSpace:
 		owner, err := a.resolveSpace(from)
 		if err != nil {
 			return nil, err
 		}
-		levels := []scriptLevel{{owner.space.Scripts, from.label()}}
-		if fallback {
-			levels = append(levels, scriptLevel{owner.file.Scripts, "its repository top level"})
-		}
-		return levels, nil
+		return []scriptLevel{
+			{owner.space.Scripts, owner.space.ScriptGroups, from.label()},
+			{owner.file.Scripts, owner.file.ScriptGroups, "its repository top level"},
+		}, nil
 	case kindPackage:
 		p, err := a.discoverPackage(from.name)
 		if err != nil {
 			return nil, err
 		}
-		if !fallback {
-			return []scriptLevel{{p.OwnScripts, from.label()}}, nil
-		}
 		return []scriptLevel{
-			{p.OwnScripts, from.label()},
-			{p.Space.Scripts, "its space or the top level"},
+			{p.OwnScripts, p.OwnScriptGroups, from.label()},
+			{p.Space.Scripts, p.Space.ScriptGroups, "its space or the top level"},
 		}, nil
 	}
-	return []scriptLevel{root}, nil
+	return []scriptLevel{{a.cfg.Scripts, a.cfg.ScriptGroups, "the top level"}}, nil
 }
 
 // discoverPackage finds one package in the workspace by name,

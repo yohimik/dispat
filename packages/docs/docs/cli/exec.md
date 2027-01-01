@@ -39,6 +39,7 @@ dispat exec <script> [--for pkg:<name> | space:<name> | root | cwd] [--fallback]
                      [--script-from pkg:<name> | space:<name> | root | cwd]
                      [--env static|dispat|both] [--runtime os|docker]
                      [--in <folder> | pkg:<name> | space:<name> | root | cwd]
+                     [--settle all|any|race] [--on-failure <script>] [-- <arguments>...]
 ```
 
 The command needs a configuration file to find the script. It runs once in
@@ -48,7 +49,7 @@ the current folder unless you pass `--in`.
 
 The subject named by `--for` chooses the [runtime](../configuration/runtime.md). `--script-from`
 changes where dispat finds the command and `--in` changes the working directory. Neither changes the
-runtime owner. Pass `--runtime os` or `--runtime docker` to override that choice for one invocation.
+runtime owner. For a group, dispat resolves the runtime for each member in that subject. Pass `--runtime os` or `--runtime docker` to override that choice for one invocation.
 
 ```sh
 dispat exec test --for pkg:core --in pkg:core --runtime docker
@@ -125,6 +126,8 @@ The nearer level still wins. A package that declares its own `build` gets its
 own script. If nothing in the chain has the name, the error lists every level
 it checked.
 
+The first definition wins, including a script group. Suppose the root defines `checks: { group: [unit, lint] }`, the space overrides `unit` and `core` overrides `lint`. Then `dispat exec checks --for pkg:core --fallback` finds the root group and runs the space’s `unit` and the package’s `lint`. A missing member fails lookup. The search stops at the group binding even if a member is missing. If the group name itself is missing, the error lists every level searched.
+
 ### Taking the script from somewhere else
 
 Sometimes the script you want belongs to one package, but you want to run it
@@ -136,7 +139,7 @@ dispat exec verify --for pkg:api --script-from pkg:core
 
 That command runs core's `verify` text with api's environment. It accepts
 everything `--for` does, including `cwd`. It moves the script lookup only,
-because the environment always stays with the subject.
+because the environment always stays with the subject. For a group, `--script-from` moves the lookup of both the group and its members.
 
 ### What the script gets
 
@@ -209,6 +212,8 @@ the target program, wrap it: `sh -c './deploy.sh "$@"' _`. On a
 that end is the *last* command. The setup commands before it run exactly as
 written.
 
+For a local script group, `dispat exec checks -- --watch` passes `--watch` to the last command of each member. The failure handler receives none of these arguments.
+
 `dispat if` forwards nothing. You write its branches in full as shell text.
 There is nothing a forwarded argument would reach that the branch cannot say
 itself.
@@ -250,8 +255,9 @@ A script bound to
 at the first failure. That command's code becomes the script's exit code. The
 commands after it do not run.
 
-Pass `--on-failure` to change that. It runs when the chosen script fails. Its
-own exit code becomes the command's exit code:
+A group can start members together in the live checkout when slots are available. Use a command array when order matters. Each member stops at its first failed command. Under the default `all` rule, the first nonzero member status settles the group, and later members still run. Settlement fixes only the group’s result. All members write directly to the selected working directory, including after settlement. A failure reported after settlement is a warning. Once member work drains, `exec` returns the settled code unless a failure handler overrides it. Under `all`, if exit `3` reaches the group before exit `7`, the group retains status `3`. A group that passes returns `0`.
+
+Pass `--on-failure` to run a shell command once when the chosen script or group fails. The handler’s exit code becomes the command’s exit code:
 
 ```console
 $ dispat exec deploy --on-failure 'notify-slack "deploy failed"; exit 1'
@@ -288,9 +294,13 @@ What the subject adds: `static` (default), `dispat` or `both`.
 
 Run the script in this folder: a path, or any [place name](./locations.md).
 
+### `--settle` {#settle}
+
+The settlement rules follow JavaScript’s `Promise.all`, `Promise.any` and `Promise.race`. A group runs every selected member, even in `publish`, where a later upload can lead to adoption after an earlier failure. Use a sequence (an array of scripts) when a later command must not start after a failure. The flag overrides the configured rule for a script group and has no effect on an ordinary script. For `race`, the first member outcome decides. For `any`, the first successful outcome decides. If every member fails, `any` reports all failures in declaration order and uses the first nonzero member status. `--on-failure` applies once to the settled group failure. [Settlement rules](../configuration/scripts.md#choosing-a-settlement-rule)
+
 ### `--on-failure <script>`
 
-Run this when the script fails, and exit with its code instead.
+Run this once if the script or group fails, and exit with the handler’s code.
 
 The command needs a config file to look up the script name. It uses the
 configured `shell` if you set one.

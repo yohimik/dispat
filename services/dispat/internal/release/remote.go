@@ -25,6 +25,7 @@ import (
 
 	"github.com/yohimik/kit/pkg/logger"
 
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
@@ -154,14 +155,27 @@ type StageRequest struct {
 	Dir string
 }
 
-// StageFrame is one stage's commands in execution order: the hook that
-// precedes it, the stage's own commands, and the hook that follows. It is the
-// gating frame stageFrame runs locally, as data, so that the two paths cannot
-// disagree about what a stage consists of.
-type StageFrame struct {
-	Before   []string
-	Commands []string
-	After    []string
+// StageFrame is the command and hook data shared by stage executors.
+type StageFrame = model.StageFrame
+
+// RenderFrame renders the command frame a stage runs for the given space.
+func (d Stage) RenderFrame(space *model.Space) StageFrame {
+	return d.renderFrame(space, d.frame(space))
+}
+
+func (d Stage) renderFrame(space *model.Space, s stage) StageFrame {
+	frame := StageFrame{Before: s.before, Commands: s.commands, After: s.after}
+	if spans := space.StageScriptGroups["before"+d.Title]; len(spans) != 0 {
+		frame.Before, frame.BeforeSpans = nil, spans
+	}
+	if spans := space.StageScriptGroups[d.Name]; len(spans) != 0 {
+		frame.Commands, frame.CommandSpans = nil, spans
+	}
+	// postPublish belongs to the release tail and is absent from the stage.
+	if spans := space.StageScriptGroups["post"+d.Title]; d.kind != taskPublish && len(spans) != 0 {
+		frame.After, frame.AfterSpans = nil, spans
+	}
+	return frame
 }
 
 // StageOutcome is what a node made of one stage frame.
@@ -293,6 +307,9 @@ func (tc *taskCtx) guardedStage(ctx context.Context, s stage) (string, error) {
 		tc.log.Trace("stage guarded against a concurrent snapshot", logger.Str("stage", stage))
 	}
 	what, frameErr := tc.stageFrame(ctx, s)
+	if tc.stopForUnsettledGroup() {
+		return what, errors.Join(frameErr, script.ErrProcessGroupUnsettled)
+	}
 	if tc.AfterNativeFrame != nil {
 		if invalidationErr := tc.AfterNativeFrame(ctx, NativeFrameCheck{Stage: stage, Writer: tc.t.pkg,
 			IsPublicationStarted: tc.isPublicationStarted, IsSettled: tc.isSettled}); invalidationErr != nil {
@@ -370,7 +387,7 @@ func renderStageRequest(options stageRequestRenderOptions) StageRequest {
 		Release:    rel,
 		Stage:      descriptor.Name,
 		Descriptor: descriptor,
-		Frame:      StageFrame{Before: s.before, Commands: s.commands, After: s.after},
+		Frame:      descriptor.renderFrame(rel.Pkg.Space, s),
 		Env:        computedReleaseEnv(rel, wsVars, updates, descriptor.Name),
 		StaticEnv:  rel.Pkg.Space.Env,
 		Dir:        rel.Pkg.Dir,

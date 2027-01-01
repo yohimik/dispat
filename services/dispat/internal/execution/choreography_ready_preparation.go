@@ -155,7 +155,7 @@ func newChoreographyReadyPreparation(tasks map[string]*indexedChoreographyTask,
 			continue
 		}
 		preparation.order = append(preparation.order, name)
-		if task.spec.ExecutorOwned {
+		if task.spec.ExecutorOwned && task.spec.Kind != KindRun {
 			preparation.writers[name] = true
 		}
 	}

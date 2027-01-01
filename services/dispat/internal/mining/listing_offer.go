@@ -43,6 +43,9 @@ func (offer *listingOffer) UnmarshalJSON(raw []byte) error {
 	if err := validateListings(decoded.Work.Listings); err != nil {
 		return err
 	}
+	if err := decoded.Work.checkGroupedStage(); err != nil {
+		return errors.Join(errInvalidListings, err)
+	}
 	canonical, err := json.Marshal(decoded)
 	if err != nil || !bytes.Equal(canonical, raw) {
 		return errInvalidListings
@@ -91,5 +94,8 @@ func (m *mailbox) readOffer(ctx context.Context, ref, id string) (Work, string, 
 	}
 	var work Work
 	key, err := m.read(ctx, m.source, ref, id, &work)
+	if err == nil && work.hasStageSpans() {
+		return Work{}, "", errGroupedOfferVersion
+	}
 	return work, key, err
 }

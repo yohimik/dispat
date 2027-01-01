@@ -210,7 +210,7 @@ func foldExports(outs []plan.Output) []plan.Output {
 // the outcome scripts what was exported before the failure; a malformed
 // export is returned as parseErr, separate from the sequence's own error.
 func (s Sequence) capture(ctx context.Context, source string) (outs []plan.Output, seqErr, parseErr error) {
-	f, err := os.CreateTemp("", "dispat-output-*")
+	f, err := os.CreateTemp(s.OutputCaptureDir, "dispat-output-*")
 	if err != nil {
 		return nil, fmt.Errorf("creating the %s file: %w", envname.ArtifactFile, err), nil
 	}
@@ -250,6 +250,9 @@ func (s Sequence) RunMergingOutputs(ctx context.Context, rel *plan.Release) erro
 // without one. Exported so that both callers run the same rules rather than
 // two implementations of them.
 func (s Sequence) RunCollectingOutputs(ctx context.Context, source string) ([]plan.Output, error) {
+	if len(s.ScriptGroups) != 0 {
+		return s.runScriptSpans(ctx, source, true, false)
+	}
 	return s.runCollectingOutputs(ctx, source, false)
 }
 
@@ -257,6 +260,10 @@ func (s Sequence) RunCollectingOutputs(ctx context.Context, source string) ([]pl
 // lines. Command failures and errors creating or reading the file still abort
 // a fail-fast sequence.
 func (s Sequence) RunDiscardingOutputs(ctx context.Context, source string) error {
+	if len(s.ScriptGroups) != 0 {
+		_, err := s.runScriptSpans(ctx, source, true, true)
+		return err
+	}
 	_, err := s.runCollectingOutputs(ctx, source, true)
 	return err
 }

@@ -29,11 +29,12 @@ import (
 // hook only warns on failure, because it runs after the work it observes:
 // every command of its sequence runs even when an earlier one failed.
 type runHooks struct {
-	cfg    *config.File
-	runner script.Runnerx
-	root   string
-	env    []string // WorkspaceEnv before the run, RunEnv after it
-	log    zerolog.Logger
+	cfg        *config.File
+	nodeConfig *config.File // the entry's concurrency settings for an imported repository
+	runner     script.Runnerx
+	root       string
+	env        []string // WorkspaceEnv before the run, RunEnv after it
+	log        zerolog.Logger
 }
 
 // run executes one warn-only hook. A hook with no configured scripts is a
@@ -62,8 +63,27 @@ func (h *runHooks) exec(ctx context.Context, name string, refs []string, failFas
 	// only the top-level static env applies: no space or package layer has a
 	// package to belong to here.
 	seq := release.Sequence{Runner: h.runner, Dir: h.root, Stage: name, Commands: commands,
-		Env: release.StaticEnv(config.EnvPairs(h.cfg.Env), computed), Log: log, FailFast: failFast}
-	return seq.Run(ctx)
+		ScriptGroups: config.ScriptSpans(h.cfg, refs),
+		Env:          release.StaticEnv(config.EnvPairs(h.cfg.Env), computed), Log: log, FailFast: failFast}
+	if len(seq.ScriptGroups) > 0 {
+		nodeConfig := h.cfg
+		if h.nodeConfig != nil {
+			nodeConfig = h.nodeConfig
+		}
+		limit := max(1, nodeConfig.BuildConcurrency)
+		if settings := nodeConfig.Execution; settings != nil && settings.Concurrency != nil && !settings.IsDistributed() {
+			limit = min(limit, settings.ResolveConcurrency())
+		}
+		seq.GroupExecution = release.NewGroupExecution(limit)
+		// Root writers must finish before snapshot verification or recording.
+		defer seq.GroupExecution.Wait()
+	}
+	err := seq.Run(ctx)
+	seq.GroupExecution.Wait()
+	if seq.GroupExecution.IsUnsettled() {
+		return errors.Join(err, script.ErrProcessGroupUnsettled)
+	}
+	return err
 }
 
 // finalizer bundles what the finalize phase needs from the surrounding

@@ -29,7 +29,7 @@ func releaseChoreographyPackagePolicies(compiled *release.CompiledTaskGraph) []e
 }
 
 func sweepChoreographyPackagePolicies(pl *plan.Plan, covered []string,
-	onError string) []execution.ChoreographyPackagePolicy {
+	onError string, specs ...execution.ChoreographyTaskSpec) []execution.ChoreographyPackagePolicy {
 	coveredSet := make(map[string]bool, len(covered))
 	for _, name := range covered {
 		coveredSet[name] = choreographyKnownMemberState
@@ -39,6 +39,20 @@ func sweepChoreographyPackagePolicies(pl *plan.Plan, covered []string,
 		policy := execution.ChoreographyPackagePolicy{Package: name,
 			Mode: execution.KindRun, OnError: onError}
 		for _, provider := range pl.Providers[name] {
+			if coveredSet[provider] {
+				policy.Direct = append(policy.Direct, provider)
+			}
+		}
+		policies = append(policies, policy)
+	}
+	for _, spec := range specs {
+		pkg, _, leaf := execution.SweepMember(spec)
+		if !leaf {
+			continue
+		}
+		policy := execution.ChoreographyPackagePolicy{Package: spec.Package,
+			Mode: execution.KindRun, OnError: onError}
+		for _, provider := range pl.Providers[pkg] {
 			if coveredSet[provider] {
 				policy.Direct = append(policy.Direct, provider)
 			}

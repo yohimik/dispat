@@ -11,6 +11,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/chainprofile"
 	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
 
 const (
@@ -70,8 +71,11 @@ type Work struct {
 	Miners                                                           []string
 	Outputs                                                          []string
 	// SourceDateEpoch is the source commit's time, given to a bonded task as SOURCE_DATE_EPOCH.
-	SourceDateEpoch int64    `json:",omitempty"`
-	Listings        []string `json:",omitempty"`
+	SourceDateEpoch int64              `json:",omitempty"`
+	Listings        []string           `json:",omitempty"`
+	BeforeSpans     []model.ScriptSpan `json:"beforeSpans,omitempty"`
+	CommandSpans    []model.ScriptSpan `json:"commandSpans,omitempty"`
+	AfterSpans      []model.ScriptSpan `json:"afterSpans,omitempty"`
 }
 
 // isCanonicalJobID reports whether id is written as the chain writes a job ID. The chain client also reads other

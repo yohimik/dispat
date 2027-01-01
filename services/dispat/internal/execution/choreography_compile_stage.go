@@ -101,5 +101,7 @@ func CompileSweepTemplateWithInputs(options ChoreographySweepTemplateOptions) (C
 	template.Package.OutputRoots = nil
 	template.Frame.Before = nil
 	template.Frame.After = nil
+	template.Frame.BeforeSpans = nil
+	template.Frame.AfterSpans = nil
 	return template, nil
 }

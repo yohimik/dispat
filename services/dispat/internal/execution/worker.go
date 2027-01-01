@@ -1484,6 +1484,13 @@ func (w *Worker) recoverTask(ctx context.Context, task *claimedTask) {
 			logger.Str("code", CodeIntegrity),
 			logger.Str("category", CategoryIntegrity))
 	}
+	if assignment.Frame.hasSpans() {
+		if _, unsettled := task.commandEndState(); unsettled {
+			task.release = nil
+			w.rememberTaskReturnFailure(script.ErrProcessGroupUnsettled)
+			return
+		}
+	}
 	cancel, _, isCommandStarted := task.readProgress()
 	// The checkout goes once the run was told, where nothing of the task
 	// can still run in it: its command never started or its process group
@@ -1681,6 +1688,9 @@ func (w *Worker) checkAssignment(assignment Assignment, tip ChainTip) RejectReas
 	if assignment.Kind == KindPublish || assignment.Permits.Publish || assignment.Permits.NativeRefs ||
 		(assignment.Kind == KindStage && assignment.Stage == StagePublish) {
 		return ReasonPermit
+	}
+	if assignment.Frame.hasSpans() && assignment.Protocol != ChoreographyProtocolVersion {
+		return ReasonUnreadable
 	}
 	if assignment.Kind == KindStage && !isStageName(assignment.Stage) {
 		// A frame whose stage has no name would run its hooks as `before` and

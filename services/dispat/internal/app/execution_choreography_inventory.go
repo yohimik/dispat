@@ -75,6 +75,7 @@ func (a *App) sweepChoreographyInventory(options sweepChoreographyInventoryOptio
 	provisional := []execution.ChoreographyRuntimeNode{{Name: c.Local.Name,
 		Capacity: c.Local.Capacity, First: choreographyFirstNodeState, AuthorityID: c.Local.AuthorityID}}
 	specs, _, err := sweepChoreographySpecs(sweepChoreographySpecOptions{
+		Script:        work.name,
 		Plan:          work.pl,
 		Covered:       covered,
 		Tasks:         tasks,
@@ -102,7 +103,7 @@ func (a *App) sweepChoreographyInventory(options sweepChoreographyInventoryOptio
 	if err != nil {
 		return nil, nil, nil, choreographyAbsentIdentityText, err
 	}
-	policies := sweepChoreographyPackagePolicies(work.pl, covered, onError)
+	policies := sweepChoreographyPackagePolicies(work.pl, covered, onError, specs...)
 	binding := execution.ChoreographyRunBinding{Run: c.Run, Generation: c.Generation,
 		PlanDigest: c.PlanDigest}
 	digest, err := execution.DigestChoreographyLogicalGraph(execution.ChoreographyLogicalGraphInventory{

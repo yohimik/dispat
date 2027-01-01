@@ -201,6 +201,8 @@ project pins in `minerKeys` with `visibility: private` are paid. In bonded mode,
 disputes. Configuration loading refuses a public project with a positive `rewards.perTask` unless `openMarket` is set,
 and the first node refuses a paid task on a public pool outside bonded mode.
 
+In this version, Dispat refuses a bonded release stage with a script group in its command or hooks before opening or funding a job, so use an ordered array or choose a non-bonded placement.
+
 <BondedStatus />
 
 Pinned mode needs no stake because you trust the operators you pinned. Without bonds a matching quorum is paid

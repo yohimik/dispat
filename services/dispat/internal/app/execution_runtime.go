@@ -152,6 +152,14 @@ func (p runtimePins) release(ctx context.Context, compiled *release.CompiledTask
 
 func (p runtimePins) sweep(ctx context.Context, work *scriptWork, covered []string) error {
 	for _, rel := range work.resolveReachedReleases(covered) {
+		if members, _ := rel.Pkg.Space.RunScriptGroup(work.name); len(members) != 0 {
+			for _, member := range members {
+				if err := p.apply(ctx, rel.Pkg, []string{"run:" + member.Name}, member.Name, work.runtime); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err := p.apply(ctx, rel.Pkg, []string{work.stage()}, work.name, work.runtime); err != nil {
 			return err
 		}

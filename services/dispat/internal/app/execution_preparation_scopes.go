@@ -181,7 +181,8 @@ func formatPreparationInclude(include string) (string, bool) {
 
 // ResolveReadFolders is the folders a task's inputs are compared over.
 func (s *preparationScopes) ResolveReadFolders(spec execution.ChoreographyTaskSpec) ([]execution.ChoreographyFolder, bool) {
-	reads, ok := s.reads[spec.Package]
+	pkg, _, _ := execution.SweepMember(spec)
+	reads, ok := s.reads[pkg]
 	return reads, ok
 }
 
@@ -189,6 +190,8 @@ func (s *preparationScopes) ResolveReadFolders(spec execution.ChoreographyTaskSp
 // task writes, which is its package's.
 func (s *preparationScopes) ResolveWriteFolders(spec execution.ChoreographyTaskSpec) ([]execution.ChoreographyFolder, bool) {
 	switch spec.Kind {
+	case execution.KindRun:
+		return nil, spec.ExecutorOwned
 	case models.FlowStageVersion, models.FlowStageSign, choreographyPublishStageName, choreographyRecordStageName:
 		folder, ok := s.folders[spec.Package]
 		return []execution.ChoreographyFolder{folder}, ok

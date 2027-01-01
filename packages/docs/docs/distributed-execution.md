@@ -1044,15 +1044,11 @@ placed on workers when their credentials must exclude publication.
 ## Running scripts on workers
 
 `dispat run` can run a script across the worker pool without releasing packages. Configure workers in
-`execution.choreographers` or pass [`--choreographer`](#naming-a-worker-on-the-command-line). Each selected package becomes one task,
-running its script commands in the package folder.
+`execution.choreographers` or pass [`--choreographer`](#naming-a-worker-on-the-command-line).
 
-The task receives `DISPAT_STAGE=run:<script>`, computed `DISPAT_*` values, unresolved configuration `env` pairs and
-values exported by providers earlier in the same sweep. The worker prepares the package's source input closure and
-returns exported values to its consumers, wherever they run.
+A normal script creates one task per selected package. A script group creates one ordinary task per selected member. A task runs its script or member commands in the package folder. It receives `DISPAT_STAGE=run:<script>`, computed `DISPAT_*` values, unresolved configuration `env` pairs and values exported by providers earlier in a dependency-ordered sweep. The worker prepares the package’s source input closure and returns exported values for its consumers. The worker checks the verified output set backing a provider’s typed path export against the supplying task’s signed manifest and installs admitted files in its own checkout. Under `--on-error continue`, it can also install an admitted partial set from a failed provider. An unverified path into a provider’s private checkout is not portable.
 
-Sweep tasks have no surrounding hooks and receive no build artifacts from other tasks. If a script needs a provider's
-`dist`, configure it as a build instead.
+A sweep task has no stage hooks and does not receive a provider’s build artifacts. Member sets supplied to one consumer for the same package must declare identical root lists. Declare shared roots on the group to deliver paths from members that would otherwise use different root lists, or installation fails with `E227`. With `--ignore-order`, the sweep does not pass scalar exports or files behind typed path exports between packages. [Run outputs and flags](./cli/run.md#running-on-worker-nodes)
 
 ```sh
 dispat run tests --since all
@@ -1065,7 +1061,7 @@ work from the signed compiled frontier. `orchestrator` stays local. `choreograph
 preauthorized compatible late worker before the admission deadline; otherwise the
 sweep fails with `E225` before running scripts.
 
-Without worker links, the sweep runs locally as usual: no fixed plan, release lock, distributed summary or mailbox.
+With local placement and no worker links, the sweep runs without a fixed plan, release lock, distributed summary or mailbox. Local group members share the working directory a single script would use. Their file writes remain live after the group settles.
 
 A distributed sweep also takes no release lock. It records no releases and authorizes no locked publication.
 Messages use a generation derived from the sweep's run identity rather than lock objects. A release of the same
@@ -1086,8 +1082,7 @@ runArtifacts:
   tests: [coverage]
 ```
 
-After a task succeeds, the worker captures those folders using the same manifest, validation and transfer limits as
-build artifacts. The orchestrator verifies the sets and merges them into its checkout after every task has answered:
+After a task finishes, the worker can capture those folders using the same manifest, validation and transfer limits as for build artifacts. The orchestrator verifies the sets and merges only admitted sets into its checkout after every task has answered:
 
 - **The merge preserves other files.** Each file replaces only its own path. For example, ten package tasks can
   contribute ten profiles to one `coverage/` folder.

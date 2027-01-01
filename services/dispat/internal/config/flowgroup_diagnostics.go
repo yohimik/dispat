@@ -66,7 +66,7 @@ func attributeGroupPlacements(flow *SpaceFlowConfig, diagnostics []model.StageDi
 }
 
 func memberConstraintKey(flow *SpaceFlowConfig, d *model.StageDiagnostic) string {
-	entry := flow.Stages[d.Stage]
+	entry := stageObjectValue(flow, d.Stage)
 	if d.Stage == public.FlowStageVersion {
 		entry = versionStageEntry(flow)
 	}

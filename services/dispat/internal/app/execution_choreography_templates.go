@@ -124,22 +124,32 @@ func compileSweepChoreographyTemplatesWithInputs(options sweepChoreographyTempla
 		if spec.Virtual {
 			continue
 		}
-		rel := work.pl.Releases[spec.Package]
+		if spec.ExecutorOwned {
+			template := execution.ChoreographyCompiledTemplate{Task: spec.Task, Kind: spec.Kind, Weight: spec.Weight, Limits: limits}
+			digest, err := execution.DigestChoreographyCompiledTemplate(template)
+			if err != nil {
+				return nil, err
+			}
+			spec.TemplateDigest = digest
+			templates = append(templates, template)
+			continue
+		}
+		rel, member := resolveSweepMember(work.pl, work.name, *spec)
 		if rel == nil || rel.Pkg == nil || rel.Pkg.Space == nil {
 			return nil, fmt.Errorf(choreographyMissingSweepTaskPolicyErrorFormat, spec.Task)
 		}
-		commands, found := rel.Pkg.Space.Script(work.name)
-		if !found {
+		commands := member.Commands
+		if member.Name == "" {
 			return nil, fmt.Errorf(choreographyMissingSweepTaskScriptErrorFormat, spec.Task)
 		}
 		request := release.StageRequest{TaskID: spec.Task, Release: rel,
-			Stage: work.stage(), Dir: rel.Pkg.Dir, StaticEnv: rel.Pkg.Space.Env,
+			Stage: "run:" + member.Name, Dir: rel.Pkg.Dir, StaticEnv: rel.Pkg.Space.Env,
 			Frame: release.StageFrame{Commands: script.AppendArgsToLast(commands, work.args)}}
 		template, err := execution.CompileSweepTemplateWithInputs(execution.ChoreographySweepTemplateOptions{
 			Spec:            *spec,
 			Request:         request,
-			Script:          work.name,
-			Roots:           work.roots,
+			Script:          member.Name,
+			Roots:           work.sweepRoots(member.Name),
 			Sources:         sources,
 			Shell:           shell,
 			DeadlineSeconds: int(taskTimeout.Seconds()),

@@ -99,6 +99,9 @@ type assignment struct {
 
 func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome, failure error) {
 	var empty outcome
+	if err := r.job.checkGroupedStage(); err != nil {
+		return empty, err
+	}
 	if len(r.job.Listings) != 0 && r.job.Terms.IsBonded {
 		return empty, errors.New(bondedListingError)
 	}

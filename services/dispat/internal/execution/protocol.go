@@ -23,6 +23,8 @@ import (
 	"time"
 
 	public "github.com/yohimik/dispat/pkg/models"
+
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
 
 // ProtocolVersion is the version every message states and every reader
@@ -505,12 +507,15 @@ type AssignmentPackage struct {
 // mailbox: giving a space a `flow.login` is what pins its publishes to the
 // machine the release was started on.
 type AssignmentFrame struct {
-	BeforeRuntime *public.Runtime `json:"beforeRuntime,omitempty"`
-	Runtime       *public.Runtime `json:"runtime,omitempty"`
-	AfterRuntime  *public.Runtime `json:"afterRuntime,omitempty"`
-	Before        []string        `json:"before,omitempty"`
-	Commands      []string        `json:"commands,omitempty"`
-	After         []string        `json:"after,omitempty"`
+	BeforeRuntime *public.Runtime    `json:"beforeRuntime,omitempty"`
+	Runtime       *public.Runtime    `json:"runtime,omitempty"`
+	AfterRuntime  *public.Runtime    `json:"afterRuntime,omitempty"`
+	Before        []string           `json:"before,omitempty"`
+	Commands      []string           `json:"commands,omitempty"`
+	After         []string           `json:"after,omitempty"`
+	BeforeSpans   []model.ScriptSpan `json:"beforeSpans,omitempty"`
+	CommandSpans  []model.ScriptSpan `json:"commandSpans,omitempty"`
+	AfterSpans    []model.ScriptSpan `json:"afterSpans,omitempty"`
 }
 
 // AssignmentInput is one provider's admitted output set as the consuming node

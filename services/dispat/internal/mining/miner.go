@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
 	marketapi "github.com/yohimik/dispat/services/dispat/internal/marketplace"
+	"github.com/yohimik/dispat/services/dispat/internal/minerstage"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
@@ -76,11 +77,12 @@ type pickup struct {
 	id, ref string
 }
 type miner struct {
-	factory   marketapi.Factoryx
-	manifests manifestCache
-	cfg       *models.MinerConfig
-	log       zerolog.Logger
-	limits    minerCapacity
+	factory       marketapi.Factoryx
+	manifests     manifestCache
+	cfg           *models.MinerConfig
+	log           zerolog.Logger
+	limits        minerCapacity
+	groupedRunner minerstage.Run
 	// exposure bounds the bonded rewards the miner takes from one client.
 	exposure *exposureLedger
 	// settling holds the jobs whose settlement a live assignment drives, for the duty sweep to leave alone.
@@ -141,7 +143,21 @@ func capacity(cfg *models.MinerConfig) (minerCapacity, int, error) {
 	return limits, count, nil
 }
 
+// Serve runs a miner without grouped stage support.
 func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger, factories ...marketapi.Factoryx) error {
+	return ServeWithOptions(ctx, cfg, ServeOptions{Log: log, Factory: configuredFactory(factories)})
+}
+
+// ServeOptions supplies the backend and the optional grouped stage executor.
+type ServeOptions struct {
+	Log             zerolog.Logger
+	Factory         marketapi.Factoryx
+	RunGroupedStage minerstage.Run
+}
+
+// ServeWithOptions runs a miner with the supplied execution capabilities.
+func ServeWithOptions(ctx context.Context, cfg *models.MinerConfig, options ServeOptions) error {
+	log := options.Log
 	if cfg == nil || cfg.Repositories == nil || len(cfg.Repositories.Include) == 0 || cfg.Name == "" {
 		return errors.New(invalidSourceError)
 	}
@@ -149,7 +165,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger, fac
 	if err != nil {
 		return err
 	}
-	if err := checkMinerJournal(ctx, cfg, log, factories...); err != nil {
+	if err := checkMinerJournal(ctx, cfg, log, options.Factory); err != nil {
 		return err
 	}
 	key, err := signingKey(cfg.IdentityKeyEnv)
@@ -183,7 +199,10 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger, fac
 	if err != nil {
 		return err
 	}
-	m := miner{factory: configuredFactory(factories), cfg: cfg, log: log, limits: limits, exposure: newExposureLedger(caps, log), settling: newSettlingJobs()}
+	m := miner{
+		factory: options.Factory, cfg: cfg, log: log, limits: limits, groupedRunner: options.RunGroupedStage,
+		exposure: newExposureLedger(caps, log), settling: newSettlingJobs(),
+	}
 	workers.Go(func() {
 		if err := resumeReveals(ctx, cfg, log, m.factory); err != nil {
 			log.Warn().Err(err).Msg("journaled Sonic reveals not resumed")
@@ -319,6 +338,9 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if !job.Terms.IsPrivate && !m.cfg.Repositories.AllowPublic {
 		return errors.New(publicMiningDisabledError)
 	}
+	if job.hasStageSpans() && m.groupedRunner == nil {
+		return errGroupedStageRunnerUnavailable
+	}
 	settlement := ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(job.ExpiresAt, 0))
 	defer cancel()
@@ -381,7 +403,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err := checkStorage(); err != nil {
 		return err
 	}
-	task, err := prepareRun(ctx, root, job, m.limits.MinerLimits, m.log)
+	task, err := prepareRun(ctx, root, job, m.limits.MinerLimits, m.log, m.groupedRunner)
 	if err != nil {
 		return err
 	}
@@ -693,11 +715,19 @@ type preparedRun struct {
 	runner        *script.DockerRuntime
 	root, workdir string
 	job           Work
+	stage         []minerstage.Phase
+	groupedRunner minerstage.Run
 	// extraEnv perturbs a reproducibility rerun.
 	extraEnv []string
 }
 
-func prepareRun(ctx context.Context, root string, job Work, limits script.MinerLimits, log zerolog.Logger) (preparedRun, error) {
+func prepareRun(ctx context.Context, root string, job Work, limits script.MinerLimits, log zerolog.Logger, grouped ...minerstage.Run) (preparedRun, error) {
+	if err := job.checkGroupedStage(); err != nil {
+		return preparedRun{}, err
+	}
+	if job.hasStageSpans() && (len(grouped) != 1 || grouped[0] == nil) {
+		return preparedRun{}, errGroupedStageRunnerUnavailable
+	}
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return preparedRun{}, err
@@ -717,6 +747,10 @@ func prepareRun(ctx context.Context, root string, job Work, limits script.MinerL
 	if err != nil {
 		return preparedRun{}, err
 	}
+	if job.hasStageSpans() {
+		stage, err := prepareGroupedMiningStage(ctx, root, job, limits, listings, log)
+		return preparedRun{root: root, workdir: workdir, job: job, stage: stage, groupedRunner: grouped[0]}, err
+	}
 	runner.SetMinerListings(listings)
 	if err := runner.Validate(ctx); err != nil {
 		return preparedRun{}, err
@@ -735,6 +769,10 @@ func (p preparedRun) run(attempt context.Context, assignment string, checkStorag
 		env = append(env, "SOURCE_DATE_EPOCH="+strconv.FormatInt(job.SourceDateEpoch, 10))
 	}
 	env = append(env, p.extraEnv...)
+	if job.hasStageSpans() {
+		env = append(env, "DISPAT_OUTPUTS=", "DISPAT_ARTIFACTS=")
+		return p.runGroupedStage(attempt, env, logs, checkStorage)
+	}
 	if len(job.Listings) != 0 {
 		// Keep the file under the monitored assignment and outside the source
 		// tree so collecting declared artifacts cannot include it.
@@ -803,7 +841,7 @@ func (m *miner) rerun(ctx context.Context, dir string, repo models.MinerReposito
 	if limits.CPUPercent >= 2*minimumRerunCPU {
 		limits.CPUPercent /= 2
 	}
-	task, err := prepareRun(ctx, root, job, limits, m.log)
+	task, err := prepareRun(ctx, root, job, limits, m.log, m.groupedRunner)
 	if err != nil {
 		return err
 	}

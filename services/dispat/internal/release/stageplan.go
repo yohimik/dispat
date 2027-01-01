@@ -63,6 +63,22 @@ func newStagePlans(p *plan.Plan, changed map[string]bool) map[string]*stagePlan 
 	return plans
 }
 
+// PlannedMiningStages lists the selected frame kinds that can reach the local
+// mining callback. It uses the same descriptors as the release executor.
+func PlannedMiningStages(p *plan.Plan) []ReservationStage {
+	var stages []ReservationStage
+	for _, rel := range p.Releasing() {
+		stagesForPackage := newStagePlan(rel)
+		for _, task := range stagesForPackage.tasks {
+			descriptor := stagesForPackage.stage(task)
+			if isMiningStage(descriptor, task.kind) {
+				stages = append(stages, ReservationStage{TaskID: taskGraphID(task), Release: rel, Descriptor: descriptor})
+			}
+		}
+	}
+	return stages
+}
+
 // newStagePlan reads one release's stages off its configuration's graph. A
 // stage the plan does not run, the version stage with nothing to reconcile
 // and the lock-file stage behind it, has no task; its predecessors are joined

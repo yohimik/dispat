@@ -388,7 +388,10 @@ func (c *Coordinator) TaskRecords() []TaskRecord {
 		// run:tests), while the signed task identity remains package:run.
 		// Use that exact kind-bearing identity so a custom release stage with
 		// a similar display name cannot consume a sweep output verdict.
-		if records[index].Task != records[index].Package+summaryPackageTaskSeparator+KindRun || c.sweepOutputs == nil {
+		id := records[index].Task
+		pkg, _, leaf := SweepMember(ChoreographyTaskSpec{Task: id, Package: id, Kind: KindRun})
+		if c.sweepOutputs == nil || id != records[index].Package+summaryPackageTaskSeparator+KindRun &&
+			(!leaf || pkg != records[index].Package) {
 			continue
 		}
 		outcome, manifest := c.sweepOutputs.resolveOutcome(records[index].Task)

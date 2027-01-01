@@ -15,6 +15,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -46,10 +47,40 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPeerSweepGraph(graphDigest, options.SemanticGraphDigest); err != nil {
+	if err := private.checkSweepLayout(options.Binding.PlanDigest, graphDigest, options.SemanticGraphDigest); err != nil {
 		return nil, errors.Join(err, private.close())
 	}
 	return private, nil
+}
+
+// A command line override applies to every grouped package. Derive only
+// those three legal alternatives from the pinned selection, never from
+// worker-provided tasks. The carrier signs the full resulting task graph.
+func (p *peerSweepPlan) checkSweepLayout(planDigest, derived, signed string) error {
+	if derived == signed || p == nil {
+		return checkPeerSweepGraph(derived, signed)
+	}
+	original, err := execution.DigestSweepTasks(planDigest, p.name, p.tasks)
+	if err != nil || original != derived {
+		return checkPeerSweepGraph(derived, signed)
+	}
+	for _, mode := range []string{model.SettleAll, model.SettleAny, model.SettleRace} {
+		candidate := slices.Clone(p.tasks)
+		for index, task := range candidate {
+			pkg, member, leaf := execution.SweepMember(execution.ChoreographyTaskSpec{
+				Kind: task.Kind, Task: task.Task, Package: task.Task,
+			})
+			if leaf {
+				candidate[index].Task = execution.SettledSweepMemberID(pkg, member, mode)
+			}
+		}
+		digest, err := execution.DigestSweepTasks(planDigest, p.name, candidate)
+		if err == nil && digest == signed {
+			p.tasks = candidate
+			return nil
+		}
+	}
+	return checkPeerSweepGraph(derived, signed)
 }
 
 // checkPeerSweepGraph compares the graph a peer derived with the one the
@@ -130,20 +161,14 @@ func derivePeerSweep(ctx context.Context, options peerReleasePlanningOptions) (_
 	}
 	work := &scriptWork{app: private, pl: computed, name: selection.Script, runtime: selection.Runtime,
 		covered: coveredReleases(computed, covered)}
+	if err := work.checkRunScriptGroups(covered); err != nil {
+		return nil, pinnedPlanningAbsentText, err
+	}
 	pins := runtimePins{images: inputs.DockerImages}
 	if err := pins.sweep(ctx, work, covered); err != nil {
 		return nil, pinnedPlanningAbsentText, err
 	}
-	tasks := make([]execution.ReservationTask, pinnedPlanningInitialEntryCount, len(covered))
-	for _, rel := range work.resolveReachedReleases(covered) {
-		space := rel.Pkg.Space
-		tasks = append(tasks, execution.ReservationTask{
-			Task: rel.Pkg.Name + pinnedPlanningTaskSeparatorText + execution.KindRun, Kind: execution.KindRun,
-			Platforms: space.BuildPlatforms,
-			Placement: execution.ResolveStagePlacement(execution.StageBuild,
-				space.RunOnly.ResolveBuild(), len(space.LoginScript) > pinnedPlanningEmptyEntryCount),
-		})
-	}
+	tasks := work.sweepReservations(covered)
 	graphDigest, err := execution.DigestSweepTasks(digest, selection.Script, tasks)
 	if err != nil {
 		return nil, pinnedPlanningAbsentText, err

@@ -84,6 +84,8 @@ type digestPackage struct {
 // the same, which is exactly what a worker executing the plan has to agree
 // about.
 type digestCommands struct {
+	ScriptGroups map[string][]digestScriptSpan `json:"scriptGroups,omitempty"`
+
 	Sign      []string `json:"sign"`
 	Version   []string `json:"version"`
 	Build     []string `json:"build"`
@@ -272,8 +274,37 @@ func canonicalPackage(name string, release *Release, root string) digestPackage 
 	return out
 }
 
+type digestScriptSpan struct {
+	Commands []string             `json:"commands,omitempty"`
+	Members  []model.ScriptMember `json:"members,omitempty"`
+	Settle   string               `json:"settle,omitempty"`
+}
+
+func canonicalScriptGroups(groups map[string][]model.ScriptSpan) map[string][]digestScriptSpan {
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make(map[string][]digestScriptSpan, len(groups))
+	for key, spans := range groups {
+		var canonical []digestScriptSpan
+		if spans != nil {
+			canonical = make([]digestScriptSpan, len(spans))
+		}
+		for i, span := range spans {
+			mode := span.Settle
+			if mode == model.SettleAll {
+				mode = ""
+			}
+			canonical[i] = digestScriptSpan{Commands: span.Commands, Members: span.Members, Settle: mode}
+		}
+		out[key] = canonical
+	}
+	return out
+}
+
 func canonicalCommands(space *model.Space) digestCommands {
 	return digestCommands{
+		ScriptGroups:   canonicalScriptGroups(space.StageScriptGroups),
 		Sign:           append([]string(nil), space.SignScript...),
 		Version:        append([]string(nil), space.VersionScript...),
 		Build:          append([]string(nil), space.BuildScript...),

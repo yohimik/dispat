@@ -46,9 +46,6 @@ func SetProcessGroupForce(cmd *exec.Cmd) { setSysProcAttrForce(cmd) }
 
 // ShellRunner runs commands through a shell, like npm scripts do.
 type ShellRunner struct {
-	// CheckoutRoot is set by the coordinator when this shell belongs to an
-	// isolated checkout. A Docker override must use the same materialization.
-	CheckoutRoot string
 	// Shell is the command prefix the script is appended to, e.g.
 	// ["bash", "-c"] or ["cmd", "/C"]. Defaults to ["/bin/sh", "-c"].
 	Shell []string

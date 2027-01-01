@@ -5,7 +5,10 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/app"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
+
+const settleFlagName = model.SettleKey
 
 // options holds a pointer to every declared flag's value. Grouping them
 // keeps Run about dispatch rather than about forty local variables, and it
@@ -27,8 +30,8 @@ type options struct {
 	showHelp            *bool
 
 	// run
-	onError, since, runtimeType *string
-	consumers, ignoreOrder      *bool
+	onError, since, runtimeType, settle *string
+	consumers, ignoreOrder              *bool
 
 	// selection, shared by every package-selecting command
 	pkgFilter, spaceFilter, groupFilter *[]string
@@ -195,6 +198,7 @@ func (o *options) declareGlobalFlags(fs *pflag.FlagSet) {
 // declareSelectionFlags declares the flags of `dispat run` and the package
 // selection every package-selecting command shares.
 func (o *options) declareSelectionFlags(fs *pflag.FlagSet) {
+	o.settle = fs.String(settleFlagName, "", "override the script group rule (all, any or race)")
 	o.runtimeType = fs.String("runtime", "", "override command runtime for run or exec (os or docker)")
 	o.ignoreOrder = fs.Bool(ignoreOrderFlagName, false, ignoreOrderUsageText)
 	o.onError = fs.String("on-error", app.OnErrorSkip,

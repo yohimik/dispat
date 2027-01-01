@@ -137,8 +137,9 @@ type ChoreographyVerifiedOutput struct {
 }
 
 type ChoreographyVerifiedCarriedExport struct {
-	Signed ExportedValue
-	Output ChoreographyVerifiedOutput
+	Signed        ExportedValue
+	Output        ChoreographyVerifiedOutput
+	IsSweepMember bool
 }
 
 type ChoreographyVerifiedBindingState struct {
@@ -243,6 +244,7 @@ type ChoreographyBindingCache struct {
 	opts            ChoreographyBindingCacheOptions
 	cursor          ChoreographyEventCursor
 	tasks           map[string]ChoreographyTaskSpec
+	sweepMembers    map[string][]string
 	accepted        map[string]choreographyAcceptedBindingResult
 	terminal        map[string]ChoreographyEvent
 	pendingNoClaim  map[string]bool
@@ -265,12 +267,17 @@ func NewChoreographyBindingCache(opts ChoreographyBindingCacheOptions) (*Choreog
 	}
 	tasks := make(map[string]ChoreographyTaskSpec, len(opts.Tasks))
 	stagesByPackage := make(map[string][]string)
+	sweepMembers := make(map[string][]string)
 	for _, task := range opts.Tasks {
 		if task.Task == choreographyBindingMissingTask ||
 			tasks[task.Task].Task != choreographyBindingMissingTask {
 			return nil, fmt.Errorf(choreographyBindingDuplicateTaskError)
 		}
 		tasks[task.Task] = task
+		if pkg, _, leaf := SweepMember(task); leaf {
+			id := formatSweepTaskName(pkg)
+			sweepMembers[id] = append(sweepMembers[id], task.Task)
+		}
 		if task.Package != choreographyBindingMissingPackage {
 			stage := task.Stage
 			if stage == choreographyBindingMissingStage {
@@ -281,7 +288,10 @@ func NewChoreographyBindingCache(opts ChoreographyBindingCacheOptions) (*Choreog
 			}
 		}
 	}
-	return &ChoreographyBindingCache{opts: opts,
+	for _, members := range sweepMembers {
+		slices.Sort(members)
+	}
+	return &ChoreographyBindingCache{opts: opts, sweepMembers: sweepMembers,
 		cursor: ChoreographyEventCursor{OID: opts.LedgerRootOID}, tasks: tasks,
 		accepted:       make(map[string]choreographyAcceptedBindingResult),
 		terminal:       make(map[string]ChoreographyEvent),
@@ -512,6 +522,30 @@ func (c *ChoreographyBindingCache) cumulative(taskID string, memo map[string][]p
 		memo[taskID] = nil
 		return nil, nil
 	}
+	own, err := c.ownExports(taskID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := c.admittedSweepMembers(taskID)
+	if err != nil {
+		return nil, err
+	}
+	for _, member := range members {
+		part, err := c.ownExports(member)
+		if err != nil {
+			return nil, err
+		}
+		own = append(own, part...)
+	}
+	outputs, err := c.opts.Accumulate(taskID, parents, own)
+	if err != nil {
+		return nil, err
+	}
+	memo[taskID] = slices.Clone(outputs)
+	return outputs, nil
+}
+
+func (c *ChoreographyBindingCache) ownExports(taskID string) ([]plan.Output, error) {
 	var own []plan.Output
 	terminal := c.terminal[taskID]
 	if !c.rejectedOutputs[taskID] && (terminal.Succeeded || c.opts.IncludeFailedExports) &&
@@ -534,12 +568,7 @@ func (c *ChoreographyBindingCache) cumulative(taskID string, memo map[string][]p
 		}
 		own = formatOutputs(result.Exports)
 	}
-	outputs, err := c.opts.Accumulate(taskID, parents, own)
-	if err != nil {
-		return nil, err
-	}
-	memo[taskID] = slices.Clone(outputs)
-	return outputs, nil
+	return own, nil
 }
 
 func (c *ChoreographyBindingCache) collectCarriedExports(taskID string,
@@ -559,6 +588,15 @@ func (c *ChoreographyBindingCache) collectCarriedExports(taskID string,
 			return err
 		}
 	}
+	members, err := c.admittedSweepMembers(taskID)
+	if err != nil {
+		return err
+	}
+	for _, member := range members {
+		if err := c.collectCarriedExports(member, carried, visited); err != nil {
+			return err
+		}
+	}
 	terminal := c.terminal[taskID]
 	if c.pendingTask[taskID] {
 		return fmt.Errorf(choreographyBindingMissingFinalityErrorFormat, taskID)
@@ -572,7 +610,8 @@ func (c *ChoreographyBindingCache) collectCarriedExports(taskID string,
 	if !found {
 		return fmt.Errorf(choreographyBindingMissingExportPolicyError)
 	}
-	verified := ChoreographyVerifiedOutput{Task: taskID, Package: task.Package,
+	pkg, _, leaf := SweepMember(task)
+	verified := ChoreographyVerifiedOutput{Task: taskID, Package: pkg,
 		ResultOID: accepted.oid, Manifest: accepted.result.Outputs}
 	for _, signed := range accepted.result.Exports {
 		if signed.DeclaredPath == nil {
@@ -587,7 +626,7 @@ func (c *ChoreographyBindingCache) collectCarriedExports(taskID string,
 			return err
 		}
 		key := formatOutputs(rehomed.Exports)[choreographyBindingFirstExportIndex]
-		carried[key] = ChoreographyVerifiedCarriedExport{Signed: signed, Output: verified}
+		carried[key] = ChoreographyVerifiedCarriedExport{Signed: signed, Output: verified, IsSweepMember: leaf}
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/kit/pkg/logger"
 )
@@ -14,6 +15,7 @@ import (
 const sweepReservationsSkippedMessage = "reservation roots are not written ahead: the sweep's tasks could not be listed"
 
 type sweepChoreographySpecOptions struct {
+	Script        string
 	Plan          *plan.Plan
 	Covered       []string
 	Tasks         []execution.ReservationTask
@@ -53,32 +55,73 @@ func sweepChoreographySpecs(options sweepChoreographySpecOptions) ([]execution.C
 				predecessors = append(predecessors, provider+choreographyTaskPartSeparatorText+execution.KindRun)
 			}
 		}
-		spec := execution.ChoreographyTaskSpec{
+		base := execution.ChoreographyTaskSpec{
 			Task: id, Package: name, Kind: execution.KindRun,
 			Predecessors: predecessors,
 		}
-		task, reached := known[id]
-		if !reached {
-			spec.Virtual = choreographyVirtualTaskState
-			specs = append(specs, spec)
+		rel := pl.Releases[name]
+		if _, reached := known[id]; !reached {
+			base.Virtual = choreographyVirtualTaskState
+			specs = append(specs, base)
 			continue
 		}
-		delete(known, id)
-		spec.Budget = execution.ChoreographyBudgetBuild
-		spec.NeedsPreparedInput = choreographyNeedsPreparedInputState
-		spec.Weight = pl.Releases[name].Pkg.BuildWeight
-		spec.Placement = task.Placement
-		spec.Platforms = slices.Clone(task.Platforms)
-		spec.EligibleNodes = execution.EligibleChoreographyNodes(execution.ChoreographyEligibleNodeOptions{
-			Roster:    roster,
-			Platforms: task.Platforms,
-			Placement: task.Placement,
-			Weight:    spec.Weight,
-		})
-		if spec.Weight <= choreographyNoCapacityCount {
+		if rel.Pkg == nil || rel.Pkg.BuildWeight <= choreographyNoCapacityCount {
 			return nil, nil, fmt.Errorf(choreographyNoCompatibleSweepNodeErrorFormat, id)
 		}
-		specs = append(specs, spec)
+		command := func(spec execution.ChoreographyTaskSpec) execution.ChoreographyTaskSpec {
+			task := known[spec.Task]
+			delete(known, spec.Task)
+			spec.Budget = execution.ChoreographyBudgetBuild
+			spec.NeedsPreparedInput = choreographyNeedsPreparedInputState
+			spec.Weight = rel.Pkg.BuildWeight
+			spec.Placement = task.Placement
+			spec.Platforms = slices.Clone(task.Platforms)
+			spec.EligibleNodes = execution.EligibleChoreographyNodes(execution.ChoreographyEligibleNodeOptions{
+				Roster: roster, Platforms: task.Platforms, Placement: task.Placement, Weight: spec.Weight,
+			})
+			return spec
+		}
+		count := 0
+		if rel.Pkg.Space != nil && options.Script != "" {
+			members, err := rel.Pkg.Space.RunScriptGroup(options.Script)
+			if err != nil {
+				return nil, nil, err
+			}
+			count = len(members)
+		}
+		if count == 0 {
+			specs = append(specs, command(base))
+			continue
+		}
+		mode := model.SettleAll
+		for _, candidate := range []string{model.SettleAny, model.SettleRace} {
+			if _, ok := known[execution.SettledSweepMemberID(name, 0, candidate)]; ok {
+				mode = candidate
+				break
+			}
+		}
+		for index := range count {
+			leaf := base
+			leaf.Task = execution.SettledSweepMemberID(name, index, mode)
+			leaf.Package = leaf.Task
+			if _, exists := known[leaf.Task]; !exists {
+				return nil, nil, fmt.Errorf(choreographyInvalidSweepTaskErrorText)
+			}
+			specs = append(specs, command(leaf))
+		}
+		// Downstream edges depend on one signed executor decision. The
+		// executor, never a worker, observes the deciding terminal prefix.
+		delete(known, id)
+		base.ExecutorOwned = true
+		base.Placement = execution.PlacementOrchestrator
+		base.Weight = 1
+		base.Budget = execution.ChoreographyBudgetBuild
+		for _, node := range roster {
+			if node.First {
+				base.EligibleNodes = []string{node.Name}
+			}
+		}
+		specs = append(specs, base)
 	}
 	if len(known) != choreographyNoEntriesCount {
 		return nil, nil, fmt.Errorf(choreographyUncoveredSweepTaskErrorText)
@@ -101,7 +144,8 @@ func (a *App) sweepReservationDrafts(coordinator *execution.Coordinator, work *s
 		return nil
 	}
 	specs, _, err := sweepChoreographySpecs(sweepChoreographySpecOptions{
-		Plan: work.pl, Covered: covered, Tasks: work.tasks,
+		Script: work.name,
+		Plan:   work.pl, Covered: covered, Tasks: work.tasks,
 		Roster:        []execution.ChoreographyRuntimeNode{{Name: coordinator.Local.Name, First: true}},
 		BuildCapacity: a.cfg.BuildConcurrency,
 	})
@@ -138,6 +182,7 @@ func (p *peerSweepPlan) interpretedSweepSpecs(
 		return nil, fmt.Errorf(choreographyIncompletePeerSweepPlanErrorText)
 	}
 	specs, budgets, err := sweepChoreographySpecs(sweepChoreographySpecOptions{
+		Script:        p.name,
 		Plan:          p.plan,
 		Covered:       p.covered,
 		Tasks:         p.tasks,

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/yohimik/dispat/pkg/models"
 )
 
 var listingEntryKey = regexp.MustCompile(`^DISPAT_(WORKSPACE_[A-Z0-9_]+_(NAME|VERSION|CHANNEL|RELEASING)|UPDATED_[A-Z0-9_]+_(NAME|SPACE|OLD_VERSION|NEW_VERSION|CHANNEL|TAG))$`)
@@ -16,6 +18,39 @@ var listingEntryKey = regexp.MustCompile(`^DISPAT_(WORKSPACE_[A-Z0-9_]+_(NAME|VE
 // MinerListings contains only the data from the four signed listing families.
 type MinerListings struct {
 	entries []dockerVariable
+}
+
+type MinerStagePhase uint8
+
+const (
+	MinerStageBefore MinerStagePhase = iota
+	MinerStageCommand
+	MinerStageAfter
+)
+
+// ForStagePhase derives the hook label from the stage in the signed listing.
+// Each runtime gets its own view and environment pairs cannot replace it.
+func (listings MinerListings) ForStagePhase(phase MinerStagePhase) (MinerListings, string, error) {
+	for i, entry := range listings.entries {
+		if entry.name != "DISPAT_STAGE" || !models.IsFlowStageName(entry.value) {
+			continue
+		}
+		stage := entry.value
+		switch phase {
+		case MinerStageBefore:
+			stage = "before" + models.FlowStageTitle(stage)
+		case MinerStageCommand:
+			return listings, stage, nil
+		case MinerStageAfter:
+			stage = "post" + models.FlowStageTitle(stage)
+		default:
+			return MinerListings{}, "", errors.New("invalid mining stage phase")
+		}
+		phaseListings := MinerListings{entries: slices.Clone(listings.entries)}
+		phaseListings.entries[i].value = stage
+		return phaseListings, stage, nil
+	}
+	return MinerListings{}, "", errors.New("mining stage phase requires a signed stage listing")
 }
 
 // NewMinerListings checks the wire ordering and permits only listing fields.

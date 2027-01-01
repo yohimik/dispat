@@ -209,7 +209,7 @@ func (p *interpretedPlansAhead) take(ctx context.Context, options execution.Inte
 		}
 		return nil, nil
 	}
-	if err := checkPeerSweepGraph(ahead.graphDigest, options.Carrier.SemanticGraphDigest); err != nil {
+	if err := ahead.plan.checkSweepLayout(options.Bootstrap.PlanDigest, ahead.graphDigest, options.Carrier.SemanticGraphDigest); err != nil {
 		return nil, errors.Join(err, ahead.plan.close())
 	}
 	if log := appLogAt(p.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {

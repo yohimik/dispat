@@ -62,6 +62,10 @@ func (c shellCall) run(ctx context.Context) (int, error) {
 			break
 		}
 	}
+	return c.handleExit(ctx, code)
+}
+
+func (c shellCall) handleExit(ctx context.Context, code int) (int, error) {
 	if code == 0 || c.OnFailure == "" {
 		return code, nil
 	}

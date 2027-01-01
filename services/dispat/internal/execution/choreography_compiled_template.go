@@ -188,6 +188,9 @@ func BindChoreographyCompiledTemplate(options ChoreographyTemplateBindingOptions
 		frame.Before = slices.Clone(template.Frame.Before)
 		frame.Commands = slices.Clone(template.Frame.Commands)
 		frame.After = slices.Clone(template.Frame.After)
+		frame.BeforeSpans = cloneScriptSpans(template.Frame.BeforeSpans)
+		frame.CommandSpans = cloneScriptSpans(template.Frame.CommandSpans)
+		frame.AfterSpans = cloneScriptSpans(template.Frame.AfterSpans)
 		assignment.Frame = &frame
 	}
 	return assignment, nil

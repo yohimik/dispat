@@ -3,7 +3,7 @@ import DistributionModesStatus from '../_distribution-modes-status.mdx';
 
 # The run command
 
-Run `dispat run <script>` to execute a declared [script](../configuration/spaces.md#scripts-and-dispat-run) in each
+Run `dispat run <script>` to execute a declared [script or group](../configuration/spaces.md#scripts-and-dispat-run) in each
 changed package that provides it. Packages run in dependency order by default. Pass
 [`--ignore-order`](#ignore-order) to let them run independently. The command does not release packages or create tags.
 
@@ -15,6 +15,12 @@ none of the selected packages has it, the result depends on the selection:
 
 - An explicit selection (`--package`, `--space`, `--group`, or your current package or space folder) exits `1`.
 - A selection based only on changed packages succeeds as a no-op and logs that no covered package has the script.
+
+## Run a script group
+
+Pass the group’s name as the script, for example `dispat run checks`. The usual `--package`, `--space`, `--group` and `--since` selectors apply. `--group` selects packages by versioning group. Use the normal package selection, including when it selects no packages. In a nonempty selection, each declared member must be available in at least one selected package before dispatch. If `core` declares only `unit` and `web` declares only `lint`, selecting both for `checks: { group: [unit, lint] }` runs `unit` in `core` and `lint` in `web`. A package that declares neither member is skipped. If a member is absent from every selected package in a nonempty selection, Dispat reports the ordinary unknown-script error, even if a package outside the selection declares it. This also applies to a changed-only selection. Group members can overlap when slots are available. Every selected member runs and each stops at its own first failed command.
+
+Under the default `all` rule, the group passes after every member passes and fails on the first failure. Subsequent work becomes eligible when the group has settled and its other prerequisites permit. With one slot, an eligible successor and a queued group member each keep their ordinary place in the schedule. The group never stops or skips one of its members. Local members use the working directory an ordinary script would use. Settlement fixes only the result. Late members continue writing there, and subsequent work can see those edits. A path into that directory still points to a live file whose contents can change after settlement. Dispat applies no group file merge or conflict check to local writes. A failure reported after settlement is a warning. The invocation waits for members to finish and exits with the settled sweep result.
 
 ## How the selection works
 
@@ -78,9 +84,7 @@ from, with the item described by `DISPAT_*` variables. Use `dispat run` when eac
 ## Running on choreographers {#running-on-worker-nodes}
 
 With choreographer links, from [`execution.choreographers`](../configuration/execution.md#choreographers) or from
-`--choreographer`, a sweep runs on the pool the way a release runs its builds: each package's task is placed by
-its `runOnly`, with choreographers and the orchestrator both able to execute eligible work, and runs the script with
-`DISPAT_STAGE=run:<script>`. By default, provider exports reach consumers across machines. The sweep
+`--choreographer`, each task is placed by the package’s `runOnly`. A group runs one ordinary task per selected member. Choreographers and the orchestrator both run eligible work with `DISPAT_STAGE=run:<script>`. By default, provider exports reach consumers across machines. The sweep
 takes no release lock, so it neither waits for nor excludes a release of the same repositories, and it ends with one
 `task outcome` line per task naming the node it ran on, its computation, its artifacts and how many values it exported,
 before the usual `run finished` line.
@@ -92,15 +96,26 @@ dispat run tests --since all --choreographer ci-worker-1
 What a delegated task writes stays on its node unless the script declares it.
 [`runArtifacts`](../distributed-execution.md#running-scripts-on-workers) in the root file names the folders a script
 writes, relative to each package's repository root; after every task has answered, dispat merges the files the
-delegated tasks wrote there into this checkout, keeping every file no task wrote. Two tasks writing one path with
-different bytes fail the run with `E227` and neither file is merged. Without choreographer links every
-task runs in this checkout, as it always has.
+delegated tasks wrote there into this checkout, keeping every file no task wrote. A single safe returned file can replace the existing file even if it changed while the task ran. Two tasks writing one path with
+different bytes fail the run with `E227` and neither file is merged. With local placement, an ordinary script and the members of a script group run in their usual working directory. These output installation and merge rules apply to delegated files.
+
+The coordinator counts verified terminal reports in the order it accepts them. If reports are accepted in one batch, declaration order breaks the tie. For a distributed sweep, a remote consumer receives files through the verified output set backing a provider’s typed path export. The consumer verifies the set against the supplying member’s signed manifest and installs the admitted files in its own checkout. A sweep does not install a provider’s build artifacts. With `--on-error continue`, files in an admitted partial set from a failed member can reach a consumer through the same checks. [Running scripts on workers](../distributed-execution.md#running-scripts-on-workers)
+
+For `dispat run checks`, `runArtifacts.checks` declares the group’s roots. When it is absent, members use their own declarations. Sets from the same package that supply typed paths to a remote consumer must declare the same list of roots. For example, suppose `unit` supplies `out/unit.json` from `[out]` and `lint` supplies `reports/lint.json` from `[reports]`. The consumer fails with `E227` when it installs both sets. Declare `runOutputs: { checks: [out, reports] }` for `checks` to give both members one root list, and the consumer can install both admitted paths. The returned files in the sweep's originating checkout and the files installed for a consumer are separate. An explicit empty declaration selects no roots. The alias `runOutputs` works the same way. Different bytes from selected outputs for the same path still fail the merge with `E227`.
+
+In a distributed sweep, a successful `all` group exposes member exports in declaration order. For `group: [unit, lint]`, an export from `lint` wins a duplicate key even when `unit` finishes last. A failed `all` group exposes the admissible outputs accepted through the deciding failure, including any eligible partial output. These rules describe exports and installed files passed between tasks.
 
 `--distribution-mode=compilation` is the default. In `interpretation`, each admitted node independently derives
 the same pinned plan and graph before proposing a ready task, and takes each task's source state from the snapshots the
 run pinned before planning; the first node signs no preparation event, still validates exact claims, and refuses a
 claim whose derived inputs differ from its own (`E227`). In `hybrid`, a sweep has no first-only effect segment, so every task is a compiled command and the sweep runs as it does
 in compilation. A sweep does not acquire a release lock or publish release artifacts.
+
+## Running on miners
+
+For a paid mined sweep, each member is one ordinary paid task using the existing offer. A group used inside a release stage instead belongs to the stage’s one task. By default the task is unsharded and runs as one job. Free Git-only sweeps can also run grouped scripts on pinned miners, with no monetary reward for their jobs. When you select `checks`, the effective mining rule for `checks` applies to all its members. In a paid sweep, the project’s `rewards.perTask` sets the default gross reward for each member. The selected script’s mining rule can override that amount with `reward`, for example `mining.scripts.checks.reward`. Running `lint` directly uses its own effective rule, which can set a different `reward`.
+
+If the group’s rule sets `shards.count` to N, each member runs as N ordinary jobs. Those jobs share that member’s gross reward, which must divide exactly into equal whole-wei shares. A task may declare outputs with `count: 1`. Dispat refuses declared outputs when `count > 1`. All paid members and shards draw from the same invocation-wide `maximumPerRun` reward budget and `maximumGasPerRun` gas budget. A member failure leaves other selected jobs eligible to run and earn their ordinary rewards. [Placement and sharding](../configuration/mining.md#choose-where-work-runs) · [Project reward limits](../configuration/mining.md#estimate-a-sonic-job)
 
 ## Choosing the packages
 
@@ -141,7 +156,7 @@ packages a term picks out never changes.
 
 ## Passing arguments to the script
 
-Pass arguments after `--` to send them to the script instead of to dispat:
+For local scripts, pass arguments after `--` to send them to the script instead of to dispat:
 
 ```sh
 dispat run test -- --watch
@@ -186,6 +201,8 @@ them.** Earlier commands run as written:
 
 If the command that should receive the arguments is not the last one, reorder the script or split it in two.
 
+When `checks` runs locally, `dispat run checks -- --watch` leaves `make fixtures` unchanged and passes `--watch` to both `./test.sh` and `./lint.sh`. A mined task cannot carry unpublished arguments supplied after `--`. [Script groups](../configuration/scripts.md#script-groups)
+
 You must include the `--`. A bare word after the script name is an error, because you choose packages with flags:
 
 ```sh
@@ -197,6 +214,14 @@ dispat run test -- core     # and this passes "core" to the script
 dispat quotes arguments carrying spaces or shell characters for you, so `dispat run test -- --filter 'my suite'`
 arrives as one argument. Only `run` and `exec` forward arguments. Every other command refuses a `--` rather than
 ignoring it.
+
+## Group output examples
+
+These examples concern exports and verified file sets passed between tasks in distributed sweeps. Local members write directly to the shared working directory, including after settlement.
+
+**Exhausted `any`.** Suppose `test:integration` fails with exit 3 and `test:unit` later fails with exit 7. The group reports both failures in declaration order: `test:unit` (7), then `test:integration` (3). Neither member contributes exports or artifacts, even if a member wrote a partial report. A step allowed to continue receives no outputs from this group.
+
+**Failed `all` with a tie.** Suppose `test:unit` is listed before `test:integration`. The coordinator accepts a failure from `test:unit` and a success from `test:integration` in the same batch. The group fails at `test:unit`. With `--on-error continue`, a downstream step can receive `test:unit`’s admissible partial report. It does not receive `test:integration`’s files. If a third member finished in an earlier batch, its admitted outputs remain available. The file and export rules still apply.
 
 ## Flags
 
@@ -251,12 +276,11 @@ dispat run lint --since all --ignore-order
 ```
 
 All selected packages can start without waiting for providers. The build concurrency limit, package weights and
-available slots still apply. Selection works as usual, including `--consumers`. Commands in a script array still
-run in order and stop at the first failure.
+available slots still apply. Selection works as usual, including `--consumers`. Commands in a script array still run in order and stop at the first failure. Group settlement and member scheduling follow the usual group rules.
 
 A failing package still makes the run exit `1`. With either `--on-error` setting, other packages keep running and
 queued packages remain eligible. No package inherits exports from another package in this sweep, even if its provider
-finishes first. Local scripts share the checkout, so use the default order if a script needs files a provider creates.
+finishes first. Local scripts and local group members still share their ordinary working directory. Use the default order if a script depends on provider exports. When continuing after a local group fails, some member writes can still occur after a dependent starts.
 
 The same rule applies on choreographers in compilation, interpretation and hybrid modes. A sweep task never receives
 a provider's build artifacts, in either order. With `--ignore-order`, a remote consumer also receives no value its
@@ -265,11 +289,13 @@ providers export and no file an exported path points at. Keep the default order 
 Live logs can interleave. The distributed summary still lists tasks in plan order, and dispat still merges
 declared `runArtifacts` at the end.
 
+### `--settle` {#settle}
+
+Use `--settle all|any|race` to choose a group rule for this invocation. These follow JavaScript’s `Promise.all`, `Promise.any` and `Promise.race`. The flag overrides the `settle` key on a script group. It has no effect on an ordinary command or command list. For outputs passed between tasks in a distributed sweep, a successful `any` or a `race` admits only the deciding member’s eligible outputs. Exhausted `any` admits none. Groups never stop or skip members. Local members keep writing to their shared working directory after settlement. The same holds for a group used in `publish`: a later upload can start after an earlier failure, and a verified upload can lead to adoption. Use a sequence (an array of scripts) when later commands must not start after failure. The invocation still waits for selected member work to finish before exiting. [Settlement rules](../configuration/scripts.md#choosing-a-settlement-rule)
+
 ### `--on-error`
 
-The default is `skip`. Use with every sweeping command (`run`, `autowriter`, `autoreplacer`, `changelog`,
-`autoversion`, `commit`, `github`) to control what a failed package does to its dependents. Choose `skip` (transitive)
-or `continue`. Either way, the command exits `1` on any failure.
+For `run`, `autowriter`, `autoreplacer`, `changelog`, `autoversion`, `commit` and `github`, `--on-error` chooses what happens to dependents of a failed package. The default `skip` skips them transitively. With `continue`, dependents remain eligible. In a distributed script sweep they may receive the group’s admitted outputs. In a local sweep they may see further changes in the provider’s directory while its late members finish. A failed package makes the sweep exit `1`.
 
 ### `--choreographer`
 

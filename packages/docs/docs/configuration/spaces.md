@@ -32,7 +32,7 @@ every package.
 | `tagFormat`             | string                   | no         | Overrides the repository-wide [`tagFormat`](./versions.md#tagformat) for this space.                                                                                                                                                                                                                                                                                                    |
 | `versioning`            | string                   | no         | How much of the version the space's packages hold in common. Valid values are `independent` (default), `fixed`, `fixedSparse`, `fixedMajorMinor`, `fixedMajorMinorSparse`, `fixedMajor`, `fixedMajorSparse` or `none`. See [`versioning`](#versioning). This is mutually exclusive with `versionGroup`.                                                                                                                  |
 | `versionGroup`          | string                   | no         | Joins the space's packages to a shared-versioning group by name. This names a top-level [`versionGroups`](#versioning-groups) entry, or another space whose own versioning is shared. The group's versioning mode is authoritative, so a space naming one must not set `versioning` itself.                                                                                                        |
-| `scripts`               | map name → command or `[command, ...]` | no         | Named commands for this space's packages, sitting on top of the file's own [`scripts`](./README.md#top-level-options). A name binds one command or an array of them run in order. `flow` entries name them, and so does `dispat run <name>`. See [`scripts` and `dispat run`](#scripts-and-dispat-run).                                                                                                                                             |
+| `scripts` | map name → command, command list or script group | no | Named scripts and groups for this space’s packages. They override file definitions by name. See [Scripts and dispat run](#scripts-and-dispat-run). |
 | `autoVersion`           | object                   | no         | Native manifest rewriting at the version stage. dispat itself reconciles declared workspace ranges and the package's own version, in every [manifest format it reads](../editing/manifests.md#supported-formats), before any `flow.version` script. Absent means off. See [`autoVersion`](./autoversion.md).                                                                                 |
 | `autoPropagate`         | object                   | no         | `autoVersion` under the propagate stage's name, with the same options. A space states one of the two, and a level stating either replaces both. See [Two names for one block](./autoversion.md#two-names-for-one-block). |
 | `autoSign`              | object                   | no         | The sign stage's native write of each package's own version into its own manifests, before the version stage and the build. With it on, `autoVersion` writes dependency ranges and replace rules alone. Absent means off. See [`autoSign`](./autosign.md). |
@@ -98,18 +98,18 @@ are present where configured. A group never enables an absent stage.
 | - | *(your stages)* | stage | [Stages the flow defines](#stages-of-your-own) sit here by default, where the test sits, unordered with the test and with each other, each inside its `before<Name>` and `post<Name>` hooks. A constraint moves one anywhere between the preparing stages and the announce. |
 | 17 | `login` | stage | Authentication command(s). Runs once **per space**, before that space's first publish. Every other publish of the space waits on it. See [`flow.login`](#flowlogin). |
 | 18 | `beforePublish` | hook | Before the publish stage, after the login. The last **hook** that can still stop a release. Fails the release. |
-| 19 | `publish` | stage | Publish stage command(s). Still gating. A publish script that exits non-zero has not released the package, so it fails exactly like a failed build and nothing below runs. Runs for a package whose flow sets `publish`, `beforePublish` or `postPublish`, or places `publish` with `before` or `after`; a package without them is recorded right after its last stage instead (see [the order of the stages](#the-order-of-the-stages)). |
+| 19 | `publish` | stage | Publish stage command(s). Still gating. A failed publish can still leave the package published through [verified adoption](#publish). Runs for a package whose flow sets `publish`, `beforePublish` or `postPublish`, or places `publish` with `before` or `after`; a package without them is recorded right after its last stage instead (see [the order of the stages](#the-order-of-the-stages)). |
 | 20 | *(records and tag)* | - | Not a script. Writes the changelog entry, the GitHub release and the annotated tag. Reached only once the publish **succeeded**, which is the point of no return. From here nothing can fail the package. |
 | 21 | `postPublish` | hook | After a successful publish. Only **warns**. |
 | 22 | `beforeAnnounce` | hook | Before the announce stage. Only **warns**, and does not stop the announce. |
 | 23 | `announce` | stage | Pushing the release out to update channels, with the release-notes variables. Only **warns**. Runs for a package whose flow sets any of `announce`, `beforeAnnounce` and `postAnnounce`. |
 | 24 | `postAnnounce` | hook | After the announce stage. Only **warns**. |
-| - | `onFail` | outcome | Instead of the rest. Runs once when the package **fails** at any stage above, in the folder's final state (after `revertOnFail`). Warn-only. See below. |
+| - | `onFail` | outcome | Instead of the rest. Runs once when the package **fails** at a gating stage or hook, after any `revertOnFail` rollback. Late group members in build, test or user stages can still write in the folder. Warn-only. See below. |
 | - | `onSkip` | outcome | Instead of the rest. Runs once when the package is **skipped** because a provider failed. Warn-only. See below. |
 
-Steps 1 to 19 are the **gating** half. A failure anywhere in them fails the package. Nothing is tagged or recorded,
-`revertOnFail` applies, and `onFail` runs instead of the rest. The publish stage itself is part of that half. A publish
-script that exits non-zero has *not* released the package, so the run treats it exactly like a failed build.
+Steps 1 to 19 are the **gating** half. If the package fails there, nothing is tagged or recorded, `revertOnFail`
+applies, and `onFail` runs instead of the rest. A failed publish can still lead to a tag and record if
+[adoption](#publish) verifies the published artifact.
 
 After step 19 succeeds, the artifact has been published and the package stays `published`. Failures in steps 21–24
 only warn, and later hooks still run. A tag or record failure at step 20 is
@@ -140,6 +140,99 @@ Use `test`, `beforeTest` and `postTest` in the flow. The prerelease names `tests
 are refused there. A stage constraint that names `tests` must use `test` too.
 `dispat run tests` still runs the script named `tests`.
 
+### Inline script groups
+
+Put `group` under a built-in stage key to run several named scripts inside that one stage.
+Use this form with `sign`, `version` (or its alias `propagate`), `build`, `test`, `publish`
+and `announce`. [Login](#flowlogin) also accepts an inline group.
+
+The members are ordinary scripts resolved in the package’s effective script configuration.
+List at least two distinct scripts. A script group cannot be a member. Use either `script` or
+`group` to supply the stage’s commands. The stage keeps its identity and hooks, which run
+once for the stage. `label`, `before`, `after` and `parallel` describe the stage as a whole,
+so a placement constraint names a stage or stage group under the usual rules.
+
+Set `settle` on the inline entry. The default `all` fails on the first failure and passes
+when every member passes. `any` passes on the first success and fails if every member fails.
+`race` takes the first member outcome. Every selected member still runs, including members
+that start after the result is fixed. [Settlement rules](./scripts.md#choosing-a-settlement-rule)
+
+Local members use the working directory a single script in that stage would use. Their
+file writes are visible as they happen, including writes after settlement. Coordinate any
+writes to the same path in your scripts. Values returned through `DISPAT_OUTPUT` or
+`DISPAT_ARTIFACT` follow the settlement rule. A late return does not replace a value already
+passed to a successor. A path value can still point to a file whose contents change.
+
+**One test stage.** In this example, `unit` and `integration` are script names. The `test`
+stage follows `build` and precedes `publish`. Its `parallel` constraint names the separate
+`scan` stage. `beforeTest` and `postTest` each belong to the one test stage.
+
+```yaml
+scripts:
+  build-demo: "echo build"
+  before-checks: "echo before test"
+  unit: "echo unit > unit.txt"
+  integration: "echo integration > integration.txt"
+  after-checks: "echo after test"
+  scan: "echo scan"
+  publish-demo: "echo publish"
+spaces:
+  demo:
+    path: packages
+    flow:
+      build: build-demo
+      beforeTest: before-checks
+      test:
+        group: [unit, integration]
+        settle: all
+        label: Package checks
+        after: build
+        before: publish
+        parallel: scan
+      postTest: after-checks
+      scan: { script: scan, after: build, before: publish }
+      publish: publish-demo
+```
+
+**One login for the space.** Put a login group in the file or a space, where an ordinary
+login can be set. A login group accepts `group` and `settle`. It keeps the existing login
+gate, runs once for the repository and space in a run, and uses the space’s primary folder.
+The initiating package supplies the effective script lookup. A nearer login declaration
+replaces the whole binding, whether it uses a group or a list.
+
+```yaml
+scripts:
+  check-session: "echo session checked"
+  check-registry: "echo registry checked"
+  publish-demo: "echo publish"
+spaces:
+  demo:
+    path: packages
+    flow:
+      login: { group: [check-session, check-registry], settle: any }
+      publish: publish-demo
+```
+
+**A fresh name still groups stages.** Here `flow.checks` groups the `unit` and `lint`
+stages before `build`. Each stage has its own script and stage lifecycle. The script named
+`checks` is available to `dispat run checks`. The two flow stages use `unit` and `lint`.
+
+```yaml
+scripts:
+  unit: "echo unit"
+  lint: "echo lint"
+  checks: "echo standalone checks"
+  compile: "echo build"
+spaces:
+  demo:
+    path: packages
+    flow:
+      unit: unit
+      lint: lint
+      checks: { group: [unit, lint], before: build }
+      build: compile
+```
+
 ### The order of the stages
 
 #### Named stage groups
@@ -165,6 +258,8 @@ Here `unit` and `integration` are [stage names](#stages-of-your-own). The names 
 The two commands print `unit` and `integration`, in either order. Each has its own hooks, log lines, events
 and failure reporting. `checks` names the configuration entry only. No stage or command runs under that
 name. If you also define a script called `checks`, `dispat run checks` runs that script.
+
+A fresh name under `flow` still names a group of stages, even if a script has the same name.
 
 A group says that no member waits for another. Available slots, eligible machines, provider readiness
 and other dependencies decide whether they actually overlap. You can say the same thing with ordinary
@@ -368,7 +463,8 @@ publish failed, because there is nothing to announce.
 
 These two outcome scripts are the failure-side counterparts of the announce stage. `flow.onFail` runs once when a
 package of the space fails at a gating stage or hook. A record or tag failure after publishing does not run it.
-It runs after the package status has settled and after `revertOnFail`'s rollback, so it sees the folder's final state.
+It runs after the package status settles and after any `revertOnFail` rollback. In build, test and user stages, late
+group members can still be writing in the same working directory when `onFail` runs.
 `flow.onSkip` runs once when the package is skipped because a provider failed or was skipped. Both observe an outcome
 that has already happened, so an error in either only warns. Both receive the full package environment (`DISPAT_STAGE`
 is `onFail` / `onSkip`) plus the specifics:
@@ -443,6 +539,26 @@ whether what it holds is the artefact this run would have published:
 
 A level states `adoptPublished` whole, so a package can turn adoption off for itself with `publish: {adoptPublished:
 false}`.
+
+### Publishing with a script group
+
+A script group used for `publish` follows JavaScript’s `Promise.all` by default. It settles on the first failure, but never stops or skips a selected member. With `concurrency: 1`, a queued upload can start after an earlier member fails. If a later command must not start after a failure, use a sequence (an array of scripts). Both forms below use these scripts:
+
+```yaml
+scripts:
+  preflight: npm run check-release
+  upload: npm publish
+```
+
+| Configuration | Group | Sequence |
+| --- | --- | --- |
+| Add to `scripts` | `publish-tasks: { group: [preflight, upload] }` | Use the two scripts directly. |
+| Set under `flow` | `publish: publish-tasks` | `publish: [preflight, upload]` |
+| If `preflight` fails with one slot | The group fails. The selected `upload` still starts when its slot is available. If it uploads the planned artifact and adoption verifies the match, the package is recorded as published and tagged. | The sequence fails at `preflight` and does not start `upload`. |
+
+Settlement fixes the group’s result. Local members continue writing in the same working directory. Dispat keeps the publication window open until every member has ended. It then closes the window, retakes the lane for writes and reconciles the stage once. The existing adoption check, tag and record, or failure handling such as revert and `onFail`, run only after that point. A group failure can therefore yield a published package through verified adoption. With adoption off or no verified match, the existing publication failure and recovery rules apply. [Recovery](../reference/releasing/recovery.md#when-the-destination-already-holds-the-version)
+
+The publish group follows the same JavaScript rules as elsewhere: `Promise.all`, `Promise.any` or `Promise.race`, selected by `settle` on the script group. No rule stops or skips a member. A `race` lost to a failure can still be adopted after another member’s verified upload. When `any` or `race` settles successfully, the tag still waits for late members to finish and a late failure is a warning. A sequence remains the form that blocks a later command when an earlier command fails. [Settlement rules](./scripts.md#choosing-a-settlement-rule)
 
 ### The verify script
 
@@ -744,8 +860,7 @@ repository of a polyrepository workspace `group:<name> of repository <repository
 
 ## `scripts` and `dispat run`
 
-A script is a name bound to a shell command, or to several commands run in order. You can write that binding at three
-levels. All three use the same `scripts` key. These levels are the config file itself, a space, and a single package.
+A script name can bind one command, a list of commands, or a [script group](./scripts.md#script-groups). Use the same `scripts` key at the file, space and package levels.
 
 ```yaml
 scripts:
@@ -778,16 +893,23 @@ order:
 2. its space's `scripts`,
 3. the file's `scripts`.
 
-The first hit wins. The lookup happens one name at a time. Redefining `lint` for `core` leaves `audit` and `preview`
-exactly as they were. A name is replaced whole. Restating `verify` somewhere creates a new sequence rather than adding
-to the existing one. This is the only resolution rule in dispat. Everything that names a script uses it, including
-`flow` stages and hooks, `autoVersion.syncLock`, and `dispat run`. See
-[One name, several commands](./scripts.md#one-name-several-commands) to understand what an array binding means when it
-runs.
+The first hit wins for each name. Redefining `lint` for `core` replaces its whole definition and leaves `audit` and `preview` alone. An inherited group containing `lint` uses that override in `core`. This lookup applies to package stages and hooks, `autoVersion.syncLock` and `dispat run`. [How exec finds a script](../cli/exec.md#finding-the-script)
+
+A script group `scripts.checks` and a stage group `flow.checks` can coexist. With `flow: { build: checks }`, the group members run as scripts inside one build. The build keeps its label, place and gates and runs its hooks once. By default the group follows JavaScript’s `Promise.all`. The first member failure settles its result immediately. A group never stops or skips a selected member, even in `publish`, where an upload can start after another member fails and the package can still be adopted as published. Use an array of scripts when a later command must not start after an earlier one failed. [Publish example](#publish)
+
+A named script group can also use `settle: any` or `settle: race`, following JavaScript’s `Promise.any` and `Promise.race`. [Settlement rules](./scripts.md#choosing-a-settlement-rule)
+
+Put `before` and `after` on the flow stage or named stage group. A group under `scripts` accepts only `group` and `settle`.
+
+Local members use the stage’s ordinary working directory. Settlement fixes the group’s result, and members keep writing to that directory. In `build`, `test` and user stages, revert and `onFail` may run while late members are still working. Those commands can affect the same files or the same external services. If only one slot is available, a queued member and `onFail` cannot overlap, and their relative order is unspecified.
+
+For `publish` and the preparing work in `sign`, `version`/`propagate` and `autoVersion.syncLock`, settlement fixes the result immediately. The stage starts irreversible bookkeeping after every member ends and reconciles once. The preparation snapshot uses the live directory after the last member ends and includes late edits. A gating `announce` keeps its guard until every writer ends.
+
+A group's members can start together within the stage task's reserved slots. Hooks and failure handling inside the stage can become eligible at settlement. A separate stage waits until the current task returns after its late members have ended. See [group execution order](./scripts.md#execution-order-and-failures).
 
 ### Running one of them: `dispat run`
 
-Run `dispat run <name>` to compute the plan. dispat then runs that script inside every changed package that has one, in
+Run `dispat run <name>` to compute the plan. dispat then runs that script or group inside every changed package that provides it, in
 dependency order. `dispat <name>` is the same thing whenever `<name>` is not a command name. Nothing is released or
 tagged. A covered package without the name does nothing. A name no level defines is an error, and what a selection that
 resolves the name nowhere does depends on whether you named it; read the rule in [The run command](../cli/run.md).

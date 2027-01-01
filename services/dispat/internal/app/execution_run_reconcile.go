@@ -205,6 +205,7 @@ func (a *App) reconcilePriorSweep(ctx context.Context,
 		err = errors.Join(err, private.close())
 	}()
 	recomputedSpecs, budgets, err := sweepChoreographySpecs(sweepChoreographySpecOptions{
+		Script:        private.name,
 		Plan:          private.plan,
 		Covered:       private.covered,
 		Tasks:         private.tasks,
@@ -233,7 +234,7 @@ func (a *App) reconcilePriorSweep(ctx context.Context,
 	if err := verifyRetainedChoreographyPolicy(retainedChoreographyPolicyOptions{
 		RecomputedTasks:    recomputedSpecs,
 		SignedTasks:        specs,
-		RecomputedPackages: sweepChoreographyPackagePolicies(private.plan, private.covered, selection.OnError),
+		RecomputedPackages: sweepChoreographyPackagePolicies(private.plan, private.covered, selection.OnError, recomputedSpecs...),
 		SignedPackages:     retained.Carrier.PackagePolicies,
 	}); err != nil {
 		return err
@@ -282,7 +283,7 @@ func (a *App) reconcilePriorSweep(ctx context.Context,
 	for _, budget := range budgets {
 		capacities[budget.Name] = budget.Capacity
 	}
-	policy, err := newSweepOutcomeEvaluator(private.plan, private.covered, selection.OnError)
+	policy, err := newSweepOutcomeEvaluator(private.plan, private.covered, selection.OnError, specs...)
 	if err != nil {
 		return err
 	}

@@ -47,9 +47,7 @@ func (c *CompiledTaskGraph) CompileFrameTemplate(taskID string) (StageRequest, e
 	if planned == nil || planned.Pkg == nil || planned.Pkg.Space == nil {
 		return StageRequest{}, fmt.Errorf(invalidCompiledFrameTemplateErrorFormat, taskID, compiledTemplateMissingPolicyReason)
 	}
-	frame := descriptor.frame(planned.Pkg.Space)
 	return StageRequest{TaskID: taskID, Release: planned, Stage: descriptor.Name,
-		Descriptor: descriptor, Frame: StageFrame{
-			Before: frame.before, Commands: frame.commands, After: frame.after},
+		Descriptor: descriptor, Frame: descriptor.RenderFrame(planned.Pkg.Space),
 		StaticEnv: planned.Pkg.Space.Env, Dir: planned.Pkg.Dir}, nil
 }

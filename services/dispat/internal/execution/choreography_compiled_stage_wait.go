@@ -75,6 +75,16 @@ func (c *Coordinator) waitCompiledSweep(ctx context.Context, taskID string,
 	request := sweep.Request
 	request.TaskID = taskID
 	return c.waitCompiledTask(ctx, compiledTaskWaitOptions{TaskID: taskID, Request: request, Admit: func(ctx context.Context, event ChoreographyEvent, result Result) (release.StageOutcome, error) {
+		if sweep.Order != nil {
+			if err := sweep.Order.wait(ctx, c.choreographyPersist, taskID); err != nil {
+				return release.StageOutcome{}, err
+			}
+			if sweep.Order.IsDecided() || sweep.Order.IsUnresolved() {
+				outcome, err := c.readReportedOutcome(taskID, event.Attempt, release.StageOutcome{Node: event.Node}, result)
+				outcome.Exports = nil
+				return outcome, err
+			}
+		}
 		return c.readSweepOutcome(ctx, taskID, event.Attempt,
 			release.StageOutcome{Node: event.Node},
 			taskReply{result: result, commit: event.OutputOID}, sweep)

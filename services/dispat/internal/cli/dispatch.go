@@ -28,6 +28,8 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/install"
 	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
+	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
@@ -284,6 +286,10 @@ func (r *runner) validateFlags() (int, bool) {
 		r.bootLog.Error(invalidReturnChannelAddressErrorText,
 			logger.Err(err),
 		)
+		return invalidInvocationExitCode, invocationValidationCompleteState
+	}
+	if r.fs.Changed(settleFlagName) && ((cmd != cmdRun && cmd != cmdExec) || !model.IsValidSettle(*r.o.settle)) {
+		r.bootLog.Error("--" + settleFlagName + " accepts all, any or race for run and exec only")
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
 	if r.fs.Changed("runtime") && ((cmd != cmdRun && cmd != cmdExec) || (*r.o.runtimeType != public.RuntimeOS && *r.o.runtimeType != public.RuntimeDocker)) {
@@ -719,8 +725,10 @@ func (r *runner) prepareExec() (int, bool) {
 	if !checkExecEnv(r.o, subj, r.usage, r.bootSink) {
 		return 2, true
 	}
+	// The configured loggers and child processes may write concurrently.
+	r.stdout, r.stderr = app.ExecStreams(r.stdout, r.stderr)
 	r.execOpts = app.ExecOptions{
-		Script: r.inv.script, Subject: subj, ScriptFrom: from, In: in,
+		Script: r.inv.script, Subject: subj, ScriptFrom: from, In: in, Settle: *r.o.settle,
 		Fallback: *r.o.execFallback, Env: *r.o.execEnv, OnFailure: *r.o.onFailure,
 		Args: r.inv.args, Dir: r.resolveHelperDir(), Stdout: r.stdout, Stderr: r.stderr,
 	}
@@ -1123,7 +1131,9 @@ func (r *runner) runConfigured() int {
 		ctx, stop := r.interrupts.interruptibleContext()
 		defer stop()
 		if r.inv.cmd == cmdMiner && len(r.inv.args) == 1 {
-			err = mining.Serve(ctx, cfg.Miner, log, sonic.MarketplaceFactory{})
+			err = mining.ServeWithOptions(ctx, cfg.Miner, mining.ServeOptions{
+				Log: log, Factory: sonic.MarketplaceFactory{}, RunGroupedStage: release.RunMinedStage,
+			})
 		} else {
 			err = runSonicCommand(ctx, sonicInvocation{args: r.inv.args, reward: *r.o.sonicReward}, cfg, log)
 		}
@@ -1436,7 +1446,7 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 			return 1
 		}
 	case cmdRun:
-		if a.RunScript(ctx, r.inv.script, app.RunOptions{Runtime: *o.runtimeType, OnError: *o.onError, Window: window, Args: r.inv.args,
+		if a.RunScript(ctx, r.inv.script, app.RunOptions{Runtime: *o.runtimeType, Settle: *o.settle, OnError: *o.onError, Window: window, Args: r.inv.args,
 			IgnoreOrder:      *o.ignoreOrder,
 			DistributionMode: public.DistributionMode(*o.distributionMode), ReturnEndpoint: *o.returnEndpoint,
 			ReturnListen: *o.returnListen}) != nil {

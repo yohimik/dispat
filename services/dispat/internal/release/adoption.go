@@ -29,6 +29,7 @@ import (
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
 // IntegrityOutput is the script output naming a package's artefact identity
@@ -80,7 +81,7 @@ func (e *adoptionRefused) DiagnosticCode() string { return plan.CodeAdoptionRefu
 // adopts a verified match. Other verdicts retain exclusion while the exact
 // request may still complete, including an E198 identity mismatch.
 func (tc *taskCtx) reconcilePublication(ctx context.Context, what string, publishErr error) (string, error) {
-	if ctx.Err() != nil || tc.rel.Pkg.Space.AdoptPublished.IsDisabled || isOutcomeUnknown(publishErr) {
+	if ctx.Err() != nil || tc.rel.Pkg.Space.AdoptPublished.IsDisabled || tc.groupExecution.IsUnsettled() || isOutcomeUnknown(publishErr) {
 		return what, tc.unsettledPublication(publishErr)
 	}
 	verdict, evidence := tc.verifyPublished(ctx)
@@ -119,7 +120,13 @@ func (tc *taskCtx) verifyPublished(ctx context.Context) (adoptionVerdict, string
 // runVerifyScripts runs the space's verify scripts with the environment the
 // publish had, and reads their exit status.
 func (tc *taskCtx) runVerifyScripts(ctx context.Context, scripts []string) (adoptionVerdict, string) {
-	err := tc.sequence(ctx, adoptStage, scripts, true).Run(ctx)
+	seq := tc.sequenceFor(ctx, adoptStage, "publish.adoptPublished.verify", scripts, true)
+	err := seq.Run(ctx)
+	// Keep the owner's exclusive hold until the verifier stops writing.
+	drainErr := seq.GroupExecution.drainError()
+	if errors.Is(err, script.ErrProcessGroupUnsettled) || drainErr != nil {
+		return verdictUnasked, ""
+	}
 	if err == nil {
 		return verdictMatch, "the verify script matched it"
 	}

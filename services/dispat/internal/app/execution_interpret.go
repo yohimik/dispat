@@ -261,10 +261,12 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 			}
 			trace.Finish(execution.ReadyFrameStepStageRequest, started)
 			started = time.Now()
+			// A sweep leaf has its own policy key, but reads the actual package closure.
+			pkg, _, _ := execution.SweepMember(selected.Spec)
 			bindings, err := execution.ResolveInterpretedChoreographyBindings(ctx, execution.ChoreographyInterpretedBindingOptions{
 				Request: request, PreparedOID: state.PreparedInputOID, State: state,
-				Sources:        private.App.resolveInputSources(private.Plan)(selected.Spec.Package),
-				InputProviders: private.App.resolveOutputProviders(private.Plan)(selected.Spec.Package),
+				Sources:        private.App.resolveInputSources(private.Plan)(pkg),
+				InputProviders: private.App.resolveOutputProviders(private.Plan)(pkg),
 				Mailbox:        mailbox, Store: store, Binding: binding, GraphRootOID: run.GraphRootOID,
 				TemplateDigest: selected.Spec.TemplateDigest, MaxBytes: limits.MaxManifestBytes, Sweep: private.Sweep,
 				Trace: trace, IsPinned: selected.Spec.IsInputIdentityPinned(),

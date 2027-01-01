@@ -113,6 +113,7 @@ type sweep struct {
 	covered            map[string]*plan.Release
 	results            map[string]*outcome
 	mu                 sync.Mutex
+	groups             *localScriptGroups
 	localSlots         *execution.NodeSlotAuthority
 	localRun           string
 	slotWait           time.Duration
@@ -208,6 +209,12 @@ func (a *App) runSweep(ctx context.Context, pl *plan.Plan, covered []string,
 			)
 		}
 	}
+	// Keep the scheduler's package admission order.
+	// Within this window the actual command budget also counts siblings
+	// that still run after their package has discharged its edges.
+	if scripts, ok := work.(*scriptWork); ok && scripts.coordinator == nil && !opts.SignedObservers && scripts.hasLocalGroups() {
+		s.groups = newLocalScriptGroups(scripts, budget)
+	}
 	// One class, one budget: a sweep reuses the executor's pump, build weights
 	// included, so a heavyweight package occupies the slots it is worth here
 	// too.
@@ -217,6 +224,9 @@ func (a *App) runSweep(ctx context.Context, pl *plan.Plan, covered []string,
 		weight,
 		func(pkg string) { s.execute(ctx, pkg) })
 
+	if s.groups != nil {
+		s.groups.drain.Wait()
+	}
 	if s.settlementErr != nil {
 		return s.report(), s.settlementErr
 	}
@@ -321,7 +331,13 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 	}
 	// What this package would do is asked before the cascade runs, so a package
 	// skipped for a failed provider still counts as one the sweep reached.
-	t, err := s.work.resolve(ctx, s.covered[pkg])
+	var t task
+	var err error
+	if s.groups != nil {
+		t, err = s.resolveLocalScript(ctx, pkg)
+	} else {
+		t, err = s.work.resolve(ctx, s.covered[pkg])
+	}
 	if err != nil {
 		res.failed = true
 		logAppError(log, "package failed", err)
@@ -357,31 +373,17 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 	if t == nil {
 		return // the work said its piece while resolving
 	}
-	var slot execution.NodeSlotLease
-	if s.localSlots != nil {
-		var slotErr error
-		slot, slotErr = waitLocalSweepSlot(ctx, s.localSlots, execution.NodeSlotIntent{
-			Run: s.localRun, Task: pkg + choreographyTaskPartSeparatorText + s.work.stage(), Attempt: choreographyInitialAttemptCount,
-			Weight: s.pl.Releases[pkg].Pkg.BuildWeight,
-		}, s.slotWait)
+	var runErr error
+	if s.groups != nil {
+		runErr = t(ctx)
+	} else {
+		leased, slotErr := s.withLocalSlot(ctx, pkg, s.work.stage(), t)
 		if slotErr != nil {
 			res.failed = sweepTaskFailedState
 			logAppError(log, sweepCapacityUnavailableLogText, slotErr)
 			return
 		}
-	}
-	runErr := t(ctx)
-	if s.localSlots != nil {
-		status := choreographySucceededOutcomeName
-		if runErr != nil {
-			status = choreographyFailedOutcomeName
-		}
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), compiledSweepSettlementTimeoutSeconds*time.Second)
-		settleErr := s.localSlots.ReleaseLocalSettled(settleCtx, slot.ID,
-			execution.NodeSlotLocalCompletion{Run: s.localRun,
-				Task: pkg + choreographyTaskPartSeparatorText + s.work.stage(), Attempt: choreographyInitialAttemptCount, Status: status})
-		cancel()
-		runErr = errors.Join(runErr, settleErr)
+		runErr = leased(ctx)
 	}
 	if s.taskOutcomeSettled != nil {
 		status := release.PackageOutcome(choreographyAbsentIdentityText)
@@ -405,6 +407,35 @@ func (s *sweep) execute(ctx context.Context, pkg string) {
 		return
 	}
 	res.ran = true
+}
+
+// withLocalSlot acquires before launch. The returned task owns the lease
+// through the command and its terminal journal write.
+func (s *sweep) withLocalSlot(ctx context.Context, pkg, stage string, t task) (task, error) {
+	if s.localSlots == nil {
+		return t, nil
+	}
+	key := pkg + choreographyTaskPartSeparatorText + stage
+	slot, err := waitLocalSweepSlot(ctx, s.localSlots, execution.NodeSlotIntent{
+		Run: s.localRun, Task: key, Attempt: choreographyInitialAttemptCount,
+		Weight: s.pl.Releases[pkg].Pkg.BuildWeight,
+	}, s.slotWait)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) error {
+		runErr := t(ctx)
+		status := choreographySucceededOutcomeName
+		if runErr != nil {
+			status = choreographyFailedOutcomeName
+		}
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), compiledSweepSettlementTimeoutSeconds*time.Second)
+		defer cancel()
+		settleErr := s.localSlots.ReleaseLocalSettled(settleCtx, slot.ID,
+			execution.NodeSlotLocalCompletion{Run: s.localRun,
+				Task: key, Attempt: choreographyInitialAttemptCount, Status: status})
+		return errors.Join(runErr, settleErr)
+	}, nil
 }
 
 func (s *sweep) recordSettlementError(pkg string, err error) {

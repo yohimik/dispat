@@ -102,7 +102,7 @@ func buildInterpretedSweepPlan(private *peerSweepPlan,
 	if err != nil {
 		return nil, err
 	}
-	policies := sweepChoreographyPackagePolicies(private.plan, private.covered, private.onError)
+	policies := sweepChoreographyPackagePolicies(private.plan, private.covered, private.onError, specs...)
 	outcomes, err := execution.NewChoreographyPackageOutcomeEvaluator(policies)
 	if err != nil {
 		return nil, err
@@ -124,13 +124,10 @@ func buildInterpretedSweepPlan(private *peerSweepPlan,
 	byTask := make(map[string]execution.ChoreographyTaskSpec, len(specs))
 	for _, spec := range specs {
 		byTask[spec.Task] = spec
-		rel := frozen.Releases[spec.Package]
-		if rel == nil || rel.Pkg == nil {
-			return nil, fmt.Errorf(missingSweepPinnedPackageErrorFormat, spec.Task)
+		result.Contexts[spec.Task], err = work.sweepBindingContext(frozen, spec)
+		if err != nil {
+			return nil, err
 		}
-		result.Contexts[spec.Task] = execution.ChoreographyBindingOutputContext{
-			Repository: rel.Pkg.Repository, Package: rel.Pkg.Name,
-			SourceRoot: rel.Pkg.Dir, Roots: slices.Clone(work.roots)}
 	}
 	result.Accumulate = func(taskID string, predecessors map[string][]plan.Output,
 		own []plan.Output) ([]plan.Output, error) {
@@ -144,7 +141,7 @@ func buildInterpretedSweepPlan(private *peerSweepPlan,
 	result.PrepareRequest = func(taskID string,
 		state execution.ChoreographyVerifiedBindingState) (release.StageRequest, error) {
 		spec := byTask[taskID]
-		rel := frozen.Releases[spec.Package]
+		rel, member := resolveSweepMember(frozen, work.name, spec)
 		if rel == nil || rel.Pkg == nil || rel.Pkg.Space == nil {
 			return release.StageRequest{}, fmt.Errorf(missingSweepPinnedPackageErrorFormat, taskID)
 		}
@@ -153,15 +150,15 @@ func buildInterpretedSweepPlan(private *peerSweepPlan,
 		if err != nil {
 			return release.StageRequest{}, err
 		}
-		commands, found := rel.Pkg.Space.Script(work.name)
+		commands, found := member.Commands, member.Name != ""
 		if !found {
 			return release.StageRequest{}, fmt.Errorf(choreographyMissingSweepTaskScriptErrorFormat, taskID)
 		}
 		return release.StageRequest{TaskID: taskID, Release: visible,
-			Stage: work.stage(), Dir: rel.Pkg.Dir, StaticEnv: rel.Pkg.Space.Env,
-			Env: release.ComputedSweepFrameEnv(release.ComputedSweepFrameEnvOptions{
-				Plan: frozen, Visible: visible, Package: spec.Package,
-				Stage: work.stage(), WorkspaceVars: work.wsVars}),
+			Stage: "run:" + member.Name, Dir: rel.Pkg.Dir, StaticEnv: rel.Pkg.Space.Env,
+			Env: sweepFrameEnv(release.ComputedSweepFrameEnvOptions{
+				Plan: frozen, Visible: visible, Package: rel.Pkg.Name,
+				Stage: "run:" + member.Name, WorkspaceVars: work.wsVars}, state),
 			Frame: release.StageFrame{Commands: script.AppendArgsToLast(commands, work.args)}}, nil
 	}
 	return result, nil
@@ -175,12 +172,12 @@ func (p *peerSweepPlan) interpretedSweepArgs(templates []execution.ChoreographyC
 	}
 	for _, template := range templates {
 		spec := byTask[template.Task]
-		rel := p.plan.Releases[spec.Package]
+		rel, member := resolveSweepMember(p.plan, p.name, spec)
 		if rel == nil || rel.Pkg == nil || rel.Pkg.Space == nil ||
 			template.Frame == nil || len(template.Frame.Commands) == interpretedSweepNoCommands {
 			continue
 		}
-		commands, found := rel.Pkg.Space.Script(p.name)
+		commands, found := member.Commands, member.Name != ""
 		if !found || len(commands) != len(template.Frame.Commands) ||
 			len(commands) == interpretedSweepNoCommands ||
 			!slices.Equal(commands[:len(commands)-interpretedSweepPriorCommand],

@@ -76,7 +76,7 @@ func hasStageEntry(script, before, after []string) bool {
 func userStageNames(flow *SpaceFlowConfig) []string {
 	seen := make(map[string]bool)
 	for name := range flow.Stages {
-		if !public.IsBuiltInFlowStage(name) {
+		if !strings.EqualFold(name, public.FlowStageLogin) && !public.IsBuiltInFlowStage(name) {
 			seen[name] = true
 		}
 	}
@@ -124,15 +124,41 @@ func resolveStageLabels(sc SpaceConfig) map[string]string {
 		if stage.Label == "" {
 			continue
 		}
-		if name == public.FlowStageVersion || name == public.FlowStagePropagate {
-			name = resolveVersionStage(sc).String()
-		}
+		name = flowStageRuntimeName(sc, name)
 		labels[name] = stage.Label
 	}
 	if len(labels) == 0 {
 		return nil
 	}
 	return labels
+}
+
+// flowStageRuntimeName preserves user stage names and folds built-in names.
+func flowStageRuntimeName(sc SpaceConfig, name string) string {
+	switch fold := strings.ToLower(name); fold {
+	case public.FlowStageVersion, public.FlowStagePropagate:
+		return resolveVersionStage(sc).String()
+	default:
+		if fold == public.FlowStageLogin || public.IsBuiltInFlowStage(fold) {
+			return fold
+		}
+		return name
+	}
+}
+
+// stageObject reads built-in stages case-insensitively and keeps user keys exact.
+func stageObject(flow *SpaceFlowConfig, name string) (public.StageConfig, bool) {
+	if strings.EqualFold(name, public.FlowStageLogin) || public.IsBuiltInFlowStage(name) {
+		_, entry, stated := public.FoldLookup(flow.Stages, name)
+		return entry, stated
+	}
+	entry, stated := flow.Stages[name]
+	return entry, stated
+}
+
+func stageObjectValue(flow *SpaceFlowConfig, name string) public.StageConfig {
+	entry, _ := stageObject(flow, name)
+	return entry
 }
 
 // resolveStageGraph resolves the package graph of every stage the package
@@ -153,12 +179,12 @@ func resolveStageGraph(sc SpaceConfig) (model.StageGraph, []model.StageDiagnosti
 	}
 	add(public.FlowStageVersion, versionStageEntry(flow))
 	if hasSignEntry(sc) {
-		add(public.FlowStageSign, flow.Stages[public.FlowStageSign])
+		add(public.FlowStageSign, stageObjectValue(flow, public.FlowStageSign))
 	}
 	if av, _ := resolveAutoVersionSetting(sc); av != nil && len(av.SyncLock) > 0 {
 		add(public.FlowStageSyncLock, public.StageConfig{})
 	}
-	add(public.FlowStageBuild, flow.Stages[public.FlowStageBuild])
+	add(public.FlowStageBuild, stageObjectValue(flow, public.FlowStageBuild))
 	for _, builtIn := range []struct {
 		name                  string
 		script, before, after []string
@@ -167,9 +193,9 @@ func resolveStageGraph(sc SpaceConfig) (model.StageGraph, []model.StageDiagnosti
 		{public.FlowStagePublish, flow.Publish, flow.BeforePublish, flow.PostPublish},
 		{public.FlowStageAnnounce, flow.Announce, flow.BeforeAnnounce, flow.PostAnnounce},
 	} {
-		if hasStageEntry(builtIn.script, builtIn.before, builtIn.after) ||
-			flow.Stages[builtIn.name].IsPlaced() {
-			add(builtIn.name, flow.Stages[builtIn.name])
+		entry := stageObjectValue(flow, builtIn.name)
+		if hasStageEntry(builtIn.script, builtIn.before, builtIn.after) || entry.IsPlaced() || entry.Group != nil {
+			add(builtIn.name, entry)
 		}
 	}
 	for _, name := range userStageNames(flow) {
@@ -186,17 +212,18 @@ func resolveStageGraph(sc SpaceConfig) (model.StageGraph, []model.StageDiagnosti
 // versionStageEntry is the version stage's object half under whichever of
 // its two spellings the ladder left it.
 func versionStageEntry(flow *SpaceFlowConfig) public.StageConfig {
-	if entry, isStated := flow.Stages[public.FlowStagePropagate]; isStated {
+	if entry, isStated := stageObject(flow, public.FlowStagePropagate); isStated {
 		return entry
 	}
-	return flow.Stages[public.FlowStageVersion]
+	return stageObjectValue(flow, public.FlowStageVersion)
 }
 
 // hasSignEntry reports whether a space's packages run a sign stage: autoSign
 // or any of the sign stage's three sequences.
 func hasSignEntry(sc SpaceConfig) bool {
 	flow := sc.Flow
-	return sc.AutoSign.IsEnabled() || hasStageEntry(flow.Sign, flow.BeforeSign, flow.PostSign)
+	return sc.AutoSign.IsEnabled() || hasStageEntry(flow.Sign, flow.BeforeSign, flow.PostSign) ||
+		stageObjectValue(flow, public.FlowStageSign).Group != nil
 }
 
 // StageGraphError is the refusal of a workspace whose configuration no order
@@ -265,7 +292,7 @@ func replaceStages(base, over map[string]public.StageConfig, restated map[string
 	}
 	out := make(map[string]public.StageConfig, len(base)+len(over))
 	for name, stage := range base {
-		if !restated[name] {
+		if !restated[strings.ToLower(name)] {
 			out[name] = stage
 		}
 	}

@@ -377,7 +377,7 @@ func validateSpacePackages(label string, entries map[string]PackageConfig) error
 // validatePackageLayer checks what can be wrong with one override layer on
 // its own, before it is merged.
 func validatePackageLayer(label string, po PackageConfig) error {
-	if po.Flow != nil && po.Flow.Login != nil {
+	if po.Flow != nil && (po.Flow.Login != nil || hasStageObject(po.Flow, public.FlowStageLogin)) {
 		return fmt.Errorf("%s: flow.login cannot be overridden per package: login runs once per space, in the space's own folder, gating every publish of the space", label)
 	}
 	if err := refuseContradictoryKeys(label, po); err != nil {
@@ -445,7 +445,7 @@ func refuseSynonymKeys(prefix string, autoVersion, autoPropagate *AutoVersionCon
 // hasStageObject reports whether a flow wrote a stage entry in its object
 // form, which states the stage as surely as its script list does.
 func hasStageObject(flow *SpaceFlowConfig, name string) bool {
-	_, isStated := flow.Stages[name]
+	_, isStated := stageObject(flow, name)
 	return isStated
 }
 
@@ -460,6 +460,8 @@ func fieldOf(flow *SpaceFlowConfig, name string) *[]string {
 		return &flow.Publish
 	case public.FlowStageSign:
 		return &flow.Sign
+	case public.FlowStageLogin:
+		return &flow.Login
 	default:
 		return &flow.Announce
 	}
@@ -561,8 +563,11 @@ func mergePackageOverride(sc SpaceConfig, po PackageConfig) SpaceConfig {
 	if po.Flow != nil {
 		sc.Flow = mergeFlow(sc.Flow, po.Flow)
 	}
-	if len(po.Scripts) > 0 {
-		sc.Scripts = overlayScripts(sc.Scripts, po.Scripts)
+	if len(po.Scripts)+len(po.ScriptGroups) > 0 {
+		bindings := overlayScriptBindings(
+			public.ScriptBindings{Scripts: sc.Scripts, Groups: sc.ScriptGroups},
+			public.ScriptBindings{Scripts: po.Scripts, Groups: po.ScriptGroups})
+		sc.Scripts, sc.ScriptGroups = bindings.Scripts, bindings.Groups
 	}
 	sc.Env = MergeEnv(sc.Env, po.Env)
 	// autoVersion and autoPropagate are one setting under two names, so a
@@ -688,6 +693,7 @@ func spaceAsOverride(sc SpaceConfig) PackageConfig {
 		Versioning:    sc.Versioning,
 		VersionGroup:  sc.VersionGroup,
 		Scripts:       sc.Scripts,
+		ScriptGroups:  sc.ScriptGroups,
 		AutoVersion:   sc.AutoVersion,
 		AutoPropagate: sc.AutoPropagate,
 		AutoSign:      sc.AutoSign,
@@ -740,6 +746,7 @@ func spaceOverride(f SpaceFile) PackageConfig {
 		Versioning:    f.Versioning,
 		VersionGroup:  f.VersionGroup,
 		Scripts:       f.Scripts,
+		ScriptGroups:  f.ScriptGroups,
 		AutoVersion:   f.AutoVersion,
 		AutoPropagate: f.AutoPropagate,
 		AutoSign:      f.AutoSign,
@@ -836,7 +843,7 @@ func mergeFlow(base, over *SpaceFlowConfig) *SpaceFlowConfig {
 	}{
 		{public.FlowStageBuild, over.Build}, {public.FlowStageTest, over.Test},
 		{public.FlowStagePublish, over.Publish}, {public.FlowStageSign, over.Sign},
-		{public.FlowStageAnnounce, over.Announce},
+		{public.FlowStageAnnounce, over.Announce}, {public.FlowStageLogin, over.Login},
 	} {
 		if stage.list != nil || hasStageObject(over, stage.name) {
 			restated[stage.name] = true
@@ -861,7 +868,6 @@ func mergeFlow(base, over *SpaceFlowConfig) *SpaceFlowConfig {
 			out.Groups[key] = group
 		}
 	}
-	pick(&out.Login, over.Login)
 	pick(&out.BeforeAll, over.BeforeAll)
 	pick(&out.BeforeSign, over.BeforeSign)
 	pick(&out.PostSign, over.PostSign)
@@ -892,7 +898,7 @@ func applyMerged(pkg *model.Package, merged SpaceConfig, ex *packageExtras) {
 	pkg.GitHub = githubSpec(merged.GitHub)
 	pkg.Webhooks = merged.Webhooks
 	pkg.ManifestNames = ex.manifestNames
-	pkg.OwnScripts = ex.ownScripts
+	pkg.OwnScripts, pkg.OwnScriptGroups = ex.own.Scripts, ex.own.Groups
 }
 
 // packageExtras carries the package-only override knobs — the keys that are
@@ -904,19 +910,19 @@ type packageExtras struct {
 	// layer adds to what it inherited and re-includes with "!" what it wants
 	// back.
 	ignore []string
-	// ownScripts accumulates what the package itself declares, layer by layer
+	// own accumulates what the package itself declares, layer by layer
 	// and without its space's or the top level's. mergePackageOverride folds
 	// the same names into the layered map a resolution reads; this keeps the
 	// narrower answer, which only the fold is in a position to know.
-	ownScripts map[string]Script
+	own public.ScriptBindings
 }
 
 // apply folds one layer's package-only keys in.
 func (ex *packageExtras) apply(po PackageConfig) {
-	if len(po.Scripts) > 0 {
+	if len(po.Scripts)+len(po.ScriptGroups) > 0 {
 		// Nearer layers come later, so overlaying is the same precedence
 		// mergePackageOverride gives the layered map.
-		ex.ownScripts = overlayScripts(ex.ownScripts, po.Scripts)
+		ex.own = overlayScriptBindings(ex.own, public.ScriptBindings{Scripts: po.Scripts, Groups: po.ScriptGroups})
 	}
 	ex.ignore = append(ex.ignore, po.Ignore...)
 	if len(po.ManifestNames) > 0 {

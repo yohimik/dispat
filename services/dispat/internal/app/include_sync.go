@@ -133,9 +133,10 @@ func (a *App) rerunSyncLocks(ctx context.Context, closing closingRecord) error {
 		}
 		rel := closing.plan.Releases[name]
 		log := a.log.With().Str("package", name).Str("stage", "syncLock").Logger()
-		seq := release.Sequence{Runner: runner, Dir: rel.Pkg.Dir, Stage: "syncLock",
-			Commands: rel.Pkg.Space.AutoVersion.SyncLock, Env: settled.Render(name, "syncLock"), Log: log, FailFast: true}
-		if err := seq.RunDiscardingOutputs(ctx, name+":syncLock"); err != nil {
+		seq := a.syncLockSequence(rel.Pkg, runner, false)
+		seq.Env = settled.Render(name, seq.Stage)
+		seq.Log = log
+		if err := runSyncLockSequence(ctx, seq, name+":syncLock"); err != nil {
 			return fmt.Errorf("re-running the syncLock scripts of %s: %w", name, err)
 		}
 		logbridge.FromZerolog(log).Info("syncLock re-run for the shared include paths")

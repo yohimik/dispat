@@ -32,6 +32,7 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
@@ -157,7 +158,8 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	dir := w.resolveTaskFolder(assignment)
 	var checkout *Checkout
 	defer func() {
-		if outcome.unsettledEffects {
+		_, unsettled := task.commandEndState()
+		if outcome.unsettledEffects || unsettled {
 			return
 		}
 		// The checkout and its folder are removed once the caller has sent
@@ -252,14 +254,14 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	}
 	outcome = w.runFrame(ctx, taskFrameOptions{Task: task, Assignment: assignment,
 		CheckoutRoot: checkout.root, Dir: checkout.Dir(owner, assignment.Package.Dir), Log: log})
-	if !outcome.unsettledEffects {
-		// The command returned and its process group is stopped: a panic
-		// from here on, in the capture or the checks after it, leaves
-		// nothing of the task running in the checkout, so recoverTask
-		// removes it too. A claim held ahead of the task may start now.
-		task.markProcessGroupEnded()
-		w.signalCommandEnd(task)
+	if outcome.unsettledEffects {
+		return outcome
 	}
+	// The command returned and its process group is stopped: a panic from
+	// here on leaves nothing running in the checkout. A claim held ahead of
+	// the task may now start.
+	task.markProcessGroupEnded()
+	w.signalCommandEnd(task)
 	outcome.strayWrites = checkout.CountStrayWrites(ctx, owner, formatDeclaredPaths(assignment))
 	if outcome.status != StatusSucceeded {
 		if assignment.Protocol == ChoreographyProtocolVersion && assignment.Kind == KindRun &&
@@ -425,7 +427,7 @@ type taskFrameOptions struct {
 // that exported a value before the stage's own script ran is a hook whose
 // value that script reads, so the environment is rebuilt for each sequence
 // from what the ones before it produced.
-func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcome {
+func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) (outcome taskOutcome) {
 	task, assignment, dir, log := opts.Task, opts.Assignment, opts.Dir, opts.Log
 	task.markBetweenCommandSequences(true)
 	if err := assignment.Frame.checkRuntimes(); err != nil {
@@ -434,6 +436,26 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 				logger.Err(err))
 		}
 		return taskOutcome{status: StatusFailed, failedPart: release.PartInputs}
+	}
+	var group *release.GroupExecution
+	lastPart := release.PartInputs
+	if assignment.Frame.hasSpans() {
+		// The frame owns one worker execution slot across every part, including
+		// plain hook commands and members that outlive a settlement decision.
+		group = release.NewGroupExecution(1)
+		defer func() {
+			group.Wait()
+			if group.IsUnsettled() {
+				if task != nil {
+					w.closeCommandEnd(task, true)
+				}
+				outcome.status = StatusFailed
+				outcome.unsettledEffects = true
+				if outcome.failedPart == "" {
+					outcome.failedPart = lastPart
+				}
+			}
+		}()
 	}
 	mappings := workerOutputPathMappings(assignment, dir)
 	// carried is everything the run had exported before this frame plus
@@ -446,15 +468,20 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 		name     string
 		stage    string
 		commands []string
+		spans    []model.ScriptSpan
 	}{
-		{release.PartBefore, "before" + formatStageTitle(stage), assignment.Frame.Before},
-		{release.PartCommands, stage, assignment.Frame.Commands},
-		{release.PartAfter, "post" + formatStageTitle(stage), assignment.Frame.After},
+		{release.PartBefore, "before" + formatStageTitle(stage), assignment.Frame.Before, assignment.Frame.BeforeSpans},
+		{release.PartCommands, stage, assignment.Frame.Commands, assignment.Frame.CommandSpans},
+		{release.PartAfter, "post" + formatStageTitle(stage), assignment.Frame.After, assignment.Frame.AfterSpans},
 	} {
+		if group.IsUnsettled() {
+			return taskOutcome{status: StatusFailed, failedPart: lastPart, unsettledEffects: true, exports: produced.Outputs}
+		}
 		task.reportPhase(part.name, false)
-		if len(part.commands) == 0 {
+		if len(part.commands) == 0 && len(part.spans) == 0 {
 			continue
 		}
+		lastPart = part.name
 		// Cancellation reports whether commands actually started, so the
 		// phase is recorded before the first process begins.
 		task.reportPhase(part.name, part.name == release.PartCommands)
@@ -472,13 +499,15 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 			runner = docker
 		}
 		sequence := release.Sequence{
-			Runner:   runner,
-			Dir:      dir,
-			Stage:    part.stage,
-			Commands: part.commands,
-			Env:      w.formatTaskEnv(assignment, part.stage, carried, mappings...),
-			Log:      log.With().Str("package", assignment.Package.Name).Str("stage", part.stage).Logger(),
-			FailFast: true,
+			Runner:         runner,
+			Dir:            dir,
+			Stage:          part.stage,
+			Commands:       part.commands,
+			ScriptGroups:   part.spans,
+			GroupExecution: group,
+			Env:            w.formatTaskEnv(assignment, part.stage, carried, mappings...),
+			Log:            log.With().Str("package", assignment.Package.Name).Str("stage", part.stage).Logger(),
+			FailFast:       true,
 		}
 		if outputLog := executionLogger(log, logger.LevelInfo); outputLog.IsEnabled(logger.LevelInfo) {
 			outputLog.Info("stage started",
@@ -491,6 +520,9 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 		release.RemapCapturedOutputs(exported, mappings)
 		release.MergeOutputs(carried, exported)
 		release.MergeOutputs(produced, exported)
+		if group.IsUnsettled() && err == nil {
+			err = script.ErrProcessGroupUnsettled
+		}
 		if err == nil {
 			continue
 		}

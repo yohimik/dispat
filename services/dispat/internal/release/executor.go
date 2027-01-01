@@ -260,6 +260,23 @@ type Reverterx interface {
 	RevertDir(ctx context.Context, dir string) error
 }
 
+// MinedStageRequest supplies the stage frame and the inputs available to
+// the mining placement. Planning must leave the running checkout untouched.
+type MinedStageRequest struct {
+	Release       *plan.Release
+	Stage         Stage
+	Frame         StageFrame
+	WorkspaceVars []string
+}
+
+// MinedStagePlan identifies the hooks that run in the miner's checkout and
+// executes the grouped frame at the stage's usual command boundary.
+type MinedStagePlan struct {
+	IsBeforeMined bool
+	IsAfterMined  bool
+	Run           func(context.Context) error
+}
+
 // Executor runs the stages of every changed package: the preparing ones
 // (sign, version, syncLock), then the stages its flow configures in the order
 // the flow gives them, the records, and the stages that observe the release.
@@ -302,11 +319,16 @@ type Reverterx interface {
 // Build and publish stages have independent parallelism budgets: at most
 // BuildConcurrency sign/version/build/test/user-stage scripts and
 // PublishConcurrency publish, record and announce scripts run at any moment.
+//
 // A package runs two of its tasks at once only where its graph leaves two
 // stages unordered.
 type Executor struct {
-	MineStage   func(context.Context, *plan.Release, Stage, []string, []string) (bool, []string, error)
-	StageRunner func(*model.Space, string, script.Runnerx) script.Runnerx
+	MineStage func(context.Context, *plan.Release, Stage, []string, []string) (bool, []string, error)
+	// CheckMineStage may refuse a stage this node could mine before its local hooks run.
+	CheckMineStage func(*plan.Release, Stage) error
+	// PrepareMinedStage returns nil when the ordinary stage path applies.
+	PrepareMinedStage func(MinedStageRequest) *MinedStagePlan
+	StageRunner       func(*model.Space, string, script.Runnerx) script.Runnerx
 	// OnPublicationUnsettled retains the caller's durable release exclusion
 	// when a failed command has no verified destination settlement.
 	OnPublicationUnsettled func(error)
@@ -595,18 +617,25 @@ type spaceLoginKey struct {
 // warned about — the mode of hooks that run after the thing they observe has
 // already happened, where stopping the sequence could not un-happen it.
 type Sequence struct {
-	Runner   script.Runnerx
-	Dir      string   // working directory (the package folder, or the repo root)
-	Stage    string   // what DISPAT_STAGE carries; also the log label
-	Commands []string // the commands, run in order
-	Env      []string // the full environment the commands receive
-	Log      zerolog.Logger
+	Runner       script.Runnerx
+	Dir          string   // working directory (the package folder, or the repo root)
+	Stage        string   // what DISPAT_STAGE carries; also the log label
+	Commands     []string // the commands, run in order
+	ScriptGroups []model.ScriptSpan
+	// GroupExecution is optional. Its caller joins remaining group members.
+	GroupExecution          *GroupExecution
+	isGroupDrainSynchronous bool
+	Env                     []string // the full environment the commands receive
+	Log                     zerolog.Logger
 	// log is the logger this package's own sequences carry, which Log is
 	// converted to when they do not.
 	log      *logger.Logger
 	FailFast bool
 	// OutputPaths translates declared output paths for an isolated local frame.
 	OutputPaths []OutputPathMapping
+	// OutputCaptureDir is the directory authorized to hold a temporary
+	// output file. Empty uses the process temporary directory.
+	OutputCaptureDir string
 	// Warned is told of each command a warn-only sequence went on past, so a
 	// caller that only warns can still answer whether everything succeeded.
 	Warned func()
@@ -619,8 +648,23 @@ type Sequence struct {
 // launching every remaining hook command, each one dying at once and each one
 // reporting a failure the operator did not cause.
 func (s Sequence) Run(ctx context.Context) error {
+	if len(s.ScriptGroups) != 0 {
+		_, err := s.runScriptSpans(ctx, s.Stage, false, true)
+		return err
+	}
+	if s.GroupExecution != nil {
+		select {
+		case s.GroupExecution.slots <- struct{}{}:
+			defer func() { <-s.GroupExecution.slots }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	log := s.resolveLogger()
 	for index, command := range s.Commands {
+		if s.GroupExecution.IsUnsettled() {
+			return script.ErrProcessGroupUnsettled
+		}
 		if err := ctx.Err(); err != nil {
 			if log.IsEnabled(logger.LevelDebug) {
 				log.Debug("run cancelled; remaining commands not started",
@@ -645,6 +689,10 @@ func (s Sequence) Run(ctx context.Context) error {
 		}()
 		if err == nil {
 			continue
+		}
+		if s.GroupExecution != nil && errors.Is(err, script.ErrProcessGroupUnsettled) {
+			s.GroupExecution.unsettled.Store(true)
+			return err
 		}
 		if s.FailFast {
 			return err
@@ -923,6 +971,7 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 	// observes its signed task ref. Bound observers by the finite graph size.
 	budgets[BudgetPendingExternal] = sched.Len()
 	budgets[BudgetFirstNode] = r.FirstNodeConcurrency
+	r.stageBudgets = budgets
 	firstNodeWaits := newFirstNodeWaits(r.clk)
 	r.firstNodeTurns = newFirstNodeTurns(r.clk)
 	stageBudget := func(t task) StageBudget {
@@ -956,8 +1005,8 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 		stageBudget,
 		func(b StageBudget) int { return budgets[b] },
 		// A package's configured weight is how many stage slots its tasks
-		// occupy. syncLock keeps the ordinary cost: its budget exists to
-		// serialise lock-file writers, not to price packages.
+		// occupy. Each local group member costs the stage's ordinary weight.
+		// syncLock costs one slot per writer under its separate budget.
 		func(t task) int {
 			if stageBudget(t) == BudgetPendingExternal {
 				return executorPendingExternalTaskWeight
@@ -966,14 +1015,13 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 				return r.prepared[t].Weight
 			}
 			pkg := r.plan.Releases[t.pkg].Pkg
-			switch r.plans[t.pkg].stage(t).Budget {
-			case BudgetPublish:
-				return pkg.PublishWeight
-			case BudgetSyncLock:
-				return 1
-			default:
-				return pkg.BuildWeight
+			stage := r.plans[t.pkg].stage(t)
+			weight := stageScriptWeight(pkg, stage)
+			parallel := r.groupParallelism(pkg, stage)
+			if parallel <= 1 {
+				return weight
 			}
+			return max(1, weight) * parallel
 		},
 		func(t task) {
 			if waited, isWaited := firstNodeWaits.start(t); isWaited {
@@ -1246,12 +1294,17 @@ type run struct {
 	// package owes once its last running task has ended, so a folder is never
 	// restored under a stage that is still writing it.
 	inFlight map[string]int
+	// groupWriters (guarded by mu) retains the group execution of each
+	// retired task. Logical settlement can precede its last filesystem write.
+	// Restoration reads this history after the package's last task retires.
+	groupWriters map[string][]*GroupExecution
 	// activePhysical counts leases already held on this first node. A package
 	// outcome tail reuses one instead of waiting for its own capacity-1 slot.
 	activePhysical map[string]int
 	// firstNodeTurns orders the first node's publications behind its frames
 	// that became ready earlier; set before the drain starts any task.
 	firstNodeTurns *firstNodeTurns
+	stageBudgets   map[StageBudget]int
 	outcomes       map[string]*pendingOutcome
 	// touched (guarded by mu) records the packages a hook, a command or a
 	// native step ran for, which is what a skip restores the folder of: a
@@ -1277,13 +1330,14 @@ func (r *run) touch(pkg string) {
 // pendingOutcome is what a package that failed or was skipped still owes once
 // nothing of it is running: restoring its folder, and its outcome hook.
 type pendingOutcome struct {
-	rel           *plan.Release
-	log           *logger.Logger
-	isReverted    bool
-	isInterrupted bool
-	hook          string
-	commands      []string
-	extra         []string
+	rel            *plan.Release
+	log            *logger.Logger
+	isReverted     bool
+	isInterrupted  bool
+	hook           string
+	commands       []string
+	extra          []string
+	groupExecution *GroupExecution
 }
 
 // enter counts one task of a package as running. The maps are made on first
@@ -1320,19 +1374,24 @@ func (r *run) recordSettlement(t task) {
 // exported, and, as the package's last running task, settles the outcome the
 // package owes.
 func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
-	if tc.unresolvedEffect {
+	unresolved := tc.stopForUnsettledGroup() || tc.unresolvedEffect
+	tc.mu.Lock()
+	if tc.groupExecution != nil {
+		if tc.groupWriters == nil {
+			tc.groupWriters = make(map[string][]*GroupExecution)
+		}
+		tc.groupWriters[tc.t.pkg] = append(tc.groupWriters[tc.t.pkg], tc.groupExecution)
+	}
+	tc.inFlight[tc.t.pkg]--
+	if unresolved {
 		// A signed offer may still own a running command, or a native ticket's
 		// Claim outcome may be unknown. Neither package cleanup nor task finality
 		// can be inferred from the local call returning. Retain its capacity and
 		// let the first node reconcile exact signed history before another run.
-		tc.mu.Lock()
-		tc.inFlight[tc.t.pkg]--
 		tc.mu.Unlock()
 		return
 	}
-	tc.mu.Lock()
 	tc.exports[tc.t] = tc.rel.Outputs
-	tc.inFlight[tc.t.pkg]--
 	owed := tc.outcomes[tc.t.pkg]
 	status := resultPackageOutcome(res)
 	cause := tc.settledAt[tc.t.pkg]
@@ -1404,7 +1463,15 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		}
 	}()
 	if settleOwed {
-		tc.run.settleOutcome(ctx, owed)
+		owed.groupExecution = tc.groupExecution
+		if err := tc.run.settleOutcome(ctx, owed); err != nil {
+			tc.unresolvedEffect = executorUnresolvedEffect
+			tc.run.failLocalLifecycle(err)
+			return
+		}
+		if tc.stopForUnsettledGroup() {
+			return
+		}
 	}
 	if emit != executorNoPackageOutcome && tc.PackageOutcomeSettled != nil {
 		// Revert and the outcome hook finish before a remote peer can observe
@@ -1710,14 +1777,21 @@ func (r *run) owe(pkg string, outcome *pendingOutcome) {
 	owed := r.outcomes[pkg]
 	delete(r.outcomes, pkg)
 	r.mu.Unlock()
-	r.settleOutcome(context.Background(), owed)
+	if err := r.settleOutcome(context.Background(), owed); err != nil {
+		r.failLocalLifecycle(err)
+	}
 	r.mu.Lock()
 }
 
 // settleOutcome restores the folder and runs the outcome hook of a package
 // nothing is running for any more. The hook observes an outcome that has
 // already settled, so it only warns.
-func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) {
+func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) error {
+	if owed.isReverted {
+		if err := r.waitForRestorationWriters(owed.rel.Pkg.Name); err != nil {
+			return err
+		}
+	}
 	needsLocalEffect := owed.isReverted ||
 		(owed.hook != executorNoLocalOutcomeHook && len(owed.commands) != executorNoOutcomeCommands && !owed.isInterrupted)
 	var finishLocal func(context.Context, string) error
@@ -1735,13 +1809,13 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) {
 				}
 				r.failLocalLifecycle(fmt.Errorf(executorOutcomeReserveErrorFormat,
 					owed.rel.Pkg.Name, err))
-				return
+				return nil
 			}
 		}
 	}
 	completion := executorLocalSuccessStatus
 	defer func() {
-		if finishLocal == nil {
+		if finishLocal == nil || owed.groupExecution.IsUnsettled() {
 			return
 		}
 		settleCtx, cancel := r.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
@@ -1759,9 +1833,13 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) {
 		r.revert(revertCtx, owed.rel, owed.log)
 	}
 	if owed.hook == executorNoLocalOutcomeHook || len(owed.commands) == executorNoOutcomeCommands || owed.isInterrupted {
-		return
+		return nil
 	}
-	tc := &taskCtx{run: r, t: task{owed.rel.Pkg.Name, taskBuild, ""}, rel: owed.rel, log: owed.log}
+	if owed.groupExecution == nil && len(owed.rel.Pkg.Space.StageScriptGroups[owed.hook]) > 0 {
+		owed.groupExecution = NewGroupExecution(1)
+	}
+	defer owed.groupExecution.Wait()
+	tc := &taskCtx{run: r, t: task{owed.rel.Pkg.Name, taskBuild, ""}, rel: owed.rel, log: owed.log, groupExecution: owed.groupExecution}
 	// Other packages' tasks settle their results under mu meanwhile.
 	r.mu.Lock()
 	tc.updates = liveProviderUpdates(owed.rel.Pkg.Name, r.plan, r.results)
@@ -1769,6 +1847,31 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) {
 	if err := tc.hook(ctx, owed.hook, owed.commands, executorOutcomeHookIsPrelude, owed.extra...); err != nil {
 		completion = executorLocalFailureStatus
 	}
+	owed.groupExecution.Wait()
+	if finishLocal != nil {
+		tc.stopForUnsettledGroup()
+	}
+	return nil
+}
+
+const executorRestorationUnsettledGroupFormat = "restoring package %q requires all group writers to stop: %w"
+
+// waitForRestorationWriters joins groups from every retired task of this
+// package. No active task can add another sequence once restoration is owed.
+// A process that could not be proved stopped still owns its writes.
+func (r *run) waitForRestorationWriters(pkg string) error {
+	r.mu.Lock()
+	writers := slices.Clone(r.groupWriters[pkg])
+	r.mu.Unlock()
+	var unresolved bool
+	for _, group := range writers {
+		group.Wait()
+		unresolved = unresolved || group.IsUnsettled()
+	}
+	if unresolved {
+		return fmt.Errorf(executorRestorationUnsettledGroupFormat, pkg, script.ErrProcessGroupUnsettled)
+	}
+	return nil
 }
 
 func beginOutcomeHook(ctx context.Context,
@@ -1863,6 +1966,7 @@ func executionBudgetCapacities(policy executionBudgetPolicy) map[StageBudget]int
 // environment of the task shares.
 type taskCtx struct {
 	*run
+	groupExecution         *GroupExecution
 	t                      task
 	rel                    *plan.Release
 	stageReservation       StageReservationx
@@ -1975,16 +2079,26 @@ func (tc *taskCtx) env(stage string) []string {
 
 // sequence assembles the task's command sequence in its package folder.
 func (tc *taskCtx) sequence(ctx context.Context, stage string, commands []string, failFast bool) Sequence {
-	return tc.sequenceWithEnv(ctx, stage, commands, failFast, tc.env(stage))
+	return tc.sequenceFor(ctx, stage, stage, commands, failFast)
+}
+
+func (tc *taskCtx) sequenceFor(ctx context.Context, stage, configKey string, commands []string, failFast bool) Sequence {
+	return tc.sequenceWithPolicy(ctx, stage, configKey, commands, failFast, tc.env(stage))
 }
 
 func (tc *taskCtx) sequenceWithEnv(ctx context.Context, stage string, commands []string, failFast bool, env []string) Sequence {
+	return tc.sequenceWithPolicy(ctx, stage, stage, commands, failFast, env)
+}
+
+func (tc *taskCtx) sequenceWithPolicy(ctx context.Context, stage, configKey string, commands []string, failFast bool, env []string) Sequence {
 	dir, runner, env, mappings := ResolveLocalStageExecution(ctx, tc.rel.Pkg.Dir, tc.Runner, env)
 	if tc.StageRunner != nil {
 		runner = tc.StageRunner(tc.rel.Pkg.Space, stage, runner)
 	}
-	return Sequence{Runner: runner, Dir: dir, Stage: stage,
-		Commands: commands, Env: env, log: tc.log, FailFast: failFast, OutputPaths: mappings}
+	return Sequence{Runner: runner, Dir: dir, Stage: stage, Commands: commands, Env: env, log: tc.log,
+		FailFast: failFast, OutputPaths: mappings, GroupExecution: tc.groupExecution,
+		isGroupDrainSynchronous: tc.isGroupFrameReserved(),
+		ScriptGroups:            tc.rel.Pkg.Space.StageScriptGroups[configKey]}
 }
 
 // critical records a failure that happened after this package published: it
@@ -2015,7 +2129,7 @@ func (tc *taskCtx) runHook(ctx context.Context, name string, commands []string, 
 	if tc.log.IsEnabled(logger.LevelDebug) {
 		tc.log.Debug("hook started", logger.Str("hook", name))
 	}
-	seq := tc.sequence(ctx, name, commands, failFast)
+	seq := tc.sequenceFor(ctx, name, name, commands, failFast)
 	seq.Env = append(seq.Env, extra...)
 	seq.Warned = warned
 	return seq.RunMergingOutputs(ctx, tc.rel)
@@ -2373,8 +2487,13 @@ func (tc *taskCtx) reconcileToPublished(ctx context.Context) error {
 	// stage with nothing left to sync: there a script that would write nothing
 	// is not worth a subprocess, while here it is the only thing that can
 	// unwrite what the first pass wrote.
-	if err := tc.sequence(ctx, space.VersionStage.String(), space.VersionScript, true).
-		RunMergingOutputs(ctx, tc.rel); err != nil {
+	seq := tc.sequence(ctx, space.VersionStage.String(), space.VersionScript, true)
+	defer seq.GroupExecution.Wait()
+	err := seq.RunMergingOutputs(ctx, tc.rel)
+	if finalErr := seq.GroupExecution.drainError(); finalErr != nil {
+		err = errors.Join(err, finalErr)
+	}
+	if err != nil {
 		return fmt.Errorf("re-running %s version scripts against its published providers: %w", tc.t.pkg, err)
 	}
 	return nil
@@ -2541,7 +2660,7 @@ func (r *run) execute(ctx context.Context, t task) {
 	// same slot before this task can begin.
 	r.enter(t.pkg)
 	tc = &taskCtx{run: r, t: t, rel: r.visibleRelease(t, rel), stage: descriptor,
-		stageReservation: reserved, log: log}
+		stageReservation: reserved, log: log, groupExecution: r.taskGroupExecution(rel.Pkg, descriptor)}
 	// This first defer runs after finishTask and panic containment. The lease
 	// also covers onSkip/onFail hooks, which can launch commands even when the
 	// main stage was denied or failed.
@@ -2572,6 +2691,10 @@ func (r *run) execute(ctx context.Context, t task) {
 	}()
 	// This runs after panic containment and before the local lease releases:
 	// the package's last task settles what it owes while it still owns capacity.
+	defer func() {
+		tc.groupExecution.Wait()
+		tc.stopForUnsettledGroup()
+	}()
 	defer tc.finishTask(ctx, res)
 	// After it, so it runs before it: after the publish guard and the
 	// snapshot guard have been given back by their own defers, which a
@@ -2650,7 +2773,9 @@ func (r *run) execute(ctx context.Context, t task) {
 		// entered.
 		r.touch(t.pkg)
 		if err := tc.hook(ctx, "beforeAll", rel.Pkg.Space.BeforeAllScript, true); err != nil {
-			tc.failTask(ctx, res, err, "beforeAll hook failed")
+			if !tc.stopForUnsettledGroup() {
+				tc.failTask(ctx, res, err, "beforeAll hook failed")
+			}
 		}
 		return
 	case taskRecord:
@@ -2718,14 +2843,18 @@ func (r *run) execute(ctx context.Context, t task) {
 		// run delegates: the reconciliation writes the checkout a placed frame
 		// is snapshotted from, exactly as the version stage does.
 		if err := tc.reconcileToPublished(ctx); err != nil {
-			tc.failTask(ctx, res, err, "reconciling to the providers that published failed")
+			if !tc.stopForUnsettledGroup() {
+				tc.failTask(ctx, res, err, "reconciling to the providers that published failed")
+			}
 			return
 		}
 	}
 
 	if t.kind == taskPublish {
 		if err := tc.loginGate(ctx); err != nil {
-			tc.failTask(ctx, res, err, "login failed")
+			if !tc.stopForUnsettledGroup() {
+				tc.failTask(ctx, res, err, "login failed")
+			}
 			return
 		}
 		if err := tc.guardPublish(ctx); err != nil {
@@ -2736,6 +2865,12 @@ func (r *run) execute(ctx context.Context, t task) {
 	}
 
 	what, err := tc.runStage(ctx, frame)
+	if err == nil {
+		tc.groupExecution.Wait()
+	}
+	if tc.stopForUnsettledGroup() {
+		return
+	}
 	if t.kind == taskPublish {
 		// Whatever the frame reached, what follows (the record, a revert,
 		// the failure hooks) writes the checkout.
@@ -2819,6 +2954,24 @@ func (r *run) failLocalLifecycle(err error) {
 	r.stop(err)
 }
 
+// stopForUnsettledGroup retains the task and its physical reservation when a
+// member could still write. An attempted publication also retains exclusion.
+func (tc *taskCtx) stopForUnsettledGroup() bool {
+	if !tc.groupExecution.IsUnsettled() {
+		return false
+	}
+	if tc.unresolvedEffect {
+		return true
+	}
+	err := script.ErrProcessGroupUnsettled
+	if tc.isPublicationAttempted && !tc.isPublished {
+		err = tc.unsettledPublication(err)
+	}
+	tc.unresolvedEffect = executorUnresolvedEffect
+	tc.run.failLocalLifecycle(err)
+	return true
+}
+
 // guardPublish takes the repository guard the publish and the records run
 // under, when the run has one.
 func (tc *taskCtx) guardPublish(ctx context.Context) error {
@@ -2839,7 +2992,9 @@ func (tc *taskCtx) guardPublish(ctx context.Context) error {
 func (tc *taskCtx) recordWithoutPublish(ctx context.Context, res *Result) {
 	if len(tc.deadPickups) > 0 {
 		if err := tc.reconcileToPublished(ctx); err != nil {
-			tc.failTask(ctx, res, err, "reconciling to the providers that published failed")
+			if !tc.stopForUnsettledGroup() {
+				tc.failTask(ctx, res, err, "reconciling to the providers that published failed")
+			}
 			return
 		}
 	}
@@ -3002,10 +3157,13 @@ func (tc *taskCtx) loginGate(ctx context.Context) error {
 		seq := Sequence{Runner: tc.Runner, Dir: space.Dir, Stage: "login",
 			Commands: space.LoginScript, Env: loginEnv(space.Name, space.Env, tc.wsVars),
 			log: lg, FailFast: true}
-		outs, seqErr, parseErr := seq.capture(ctx, space.Name+":login")
-		sl.outputs = outs
-		if sl.err = seqErr; sl.err == nil {
-			sl.err = parseErr
+		seq.ScriptGroups = space.StageScriptGroups["login"]
+		seq.GroupExecution = tc.groupExecution
+		// The gate retains exclusive preparation until the login writers end.
+		defer seq.GroupExecution.Wait()
+		sl.outputs, sl.err = seq.RunCollectingOutputs(ctx, space.Name+":login")
+		if drainErr := seq.GroupExecution.drainError(); drainErr != nil {
+			sl.err = errors.Join(sl.err, drainErr)
 		}
 	})
 	sl.isDone.Store(true)
@@ -3035,6 +3193,21 @@ type stage struct {
 // ("beforeBuild hook failed", "build script failed").
 func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err error) {
 	kind, label := tc.t.kind, tc.stage
+	if tc.CheckMineStage != nil && isMiningStage(label, kind) {
+		if err := tc.CheckMineStage(tc.rel, label); err != nil {
+			return label.Name + " mining placement refused", err
+		}
+	}
+	var mined *MinedStagePlan
+	if tc.PrepareMinedStage != nil && isMiningStage(label, kind) {
+		mined = tc.PrepareMinedStage(MinedStageRequest{
+			Release: tc.rel, Stage: label,
+			Frame: label.renderFrame(tc.rel.Pkg.Space, s), WorkspaceVars: tc.wsVars,
+		})
+	}
+	if label.IsPreparing || label.IsAuthorized {
+		defer tc.groupExecution.Wait()
+	}
 	// One line naming what the frame consists of, before any of it runs: a
 	// stage that hangs has to leave a record of what it was about to do.
 	if tc.log.IsEnabled(logger.LevelTrace) {
@@ -3042,15 +3215,27 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 			logger.Int("before", len(s.before)), logger.Int("commands", len(s.commands)),
 			logger.Int("after", len(s.after)), logger.Bool("native", s.native != nil))
 	}
-	if err := tc.hook(ctx, "before"+label.Title, s.before, true); err != nil {
-		return "before" + label.Title + " hook failed", err
+	if mined == nil || !mined.IsBeforeMined {
+		if err := tc.hook(ctx, "before"+label.Title, s.before, true); err != nil {
+			return "before" + label.Title + " hook failed", err
+		}
 	}
-	if label.IsAuthorized && tc.BeforePublish != nil {
-		if err := tc.BeforePublish(ctx, tc.rel, tc.lane.beginCheck()); err != nil {
-			return "pre-publish repository validation failed", err
+	if label.IsAuthorized {
+		// Keep the preparation hold until every before-publish writer has
+		// ended, before checking and authorizing the publication.
+		if err := tc.groupExecution.drainError(); err != nil {
+			return "before-publish command group did not stop", err
+		}
+		if tc.BeforePublish != nil {
+			if err := tc.BeforePublish(ctx, tc.rel, tc.lane.beginCheck()); err != nil {
+				return "pre-publish repository validation failed", err
+			}
 		}
 	}
 	if s.native != nil {
+		if err := tc.groupExecution.drainError(); err != nil {
+			return "preparing command group did not stop", err
+		}
 		endNativeStep := tc.beginNativeStep(ctx)
 		err := s.native(ctx)
 		endNativeStep(ctx)
@@ -3061,7 +3246,7 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 			tc.log.Debug(label.Name + ": native version edit applied")
 		}
 	}
-	if len(s.commands) == 0 {
+	if len(s.commands) == 0 && mined == nil {
 		// No script configured: the stage completes without running anything.
 		if tc.log.IsEnabled(logger.LevelDebug) {
 			tc.log.Debug(label.Name + ": no script configured, nothing to execute")
@@ -3082,7 +3267,18 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 				return executorLaneWaitFailure, err
 			}
 		}
-		commandErr := tc.runStageCommands(ctx, label, kind, s.commands)
+		var commandErr error
+		if mined != nil {
+			if tc.groupExecution.IsUnsettled() {
+				return "before" + label.Title + " command group did not stop", script.ErrProcessGroupUnsettled
+			}
+			commandErr = mined.Run(ctx)
+		} else {
+			commandErr = tc.runStageCommands(ctx, label, kind, s.commands)
+		}
+		if tc.groupExecution.IsUnsettled() {
+			return label.Name + " command group did not stop", script.ErrProcessGroupUnsettled
+		}
 		if label.IsAuthorized {
 			tc.retakeLaneAfterCommand(ctx, commandErr == nil)
 		}
@@ -3090,10 +3286,17 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 			return label.Name + " script failed", commandErr
 		}
 	}
-	if err := tc.hook(ctx, "post"+label.Title, s.after, true); err != nil {
-		return "post" + label.Title + " hook failed", err
+	if mined == nil || !mined.IsAfterMined {
+		if err := tc.hook(ctx, "post"+label.Title, s.after, true); err != nil {
+			return "post" + label.Title + " hook failed", err
+		}
 	}
 	return "", nil
+}
+
+func isMiningStage(label Stage, kind taskKind) bool {
+	return label.Placement == PlacementByBuild && !label.IsAuthorized &&
+		(kind == taskBuild || kind == taskTest || kind == taskUser)
 }
 
 // runStageCommands runs a stage's commands: on a choreographer where the
@@ -3103,8 +3306,14 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 func (tc *taskCtx) runStageCommands(ctx context.Context, label Stage, kind taskKind, commands []string) error {
 	tc.notePublicationCommandStarted(label)
 	defer tc.notePublicationCommandEnded(ctx, label)
-	if tc.MineStage != nil && label.Placement == PlacementByBuild && !label.IsAuthorized &&
-		(kind == taskBuild || kind == taskTest || kind == taskUser) {
+	if label.IsAuthorized {
+		defer tc.groupExecution.Wait()
+	}
+	// A grouped main reaches mining only through its signed frame.
+	if tc.MineStage != nil && isMiningStage(label, kind) && len(tc.rel.Pkg.Space.StageScriptGroups[label.Name]) == 0 {
+		if tc.groupExecution.IsUnsettled() {
+			return script.ErrProcessGroupUnsettled
+		}
 		handled, fallback, err := tc.MineStage(ctx, tc.rel, label, commands, tc.wsVars)
 		if handled {
 			return err

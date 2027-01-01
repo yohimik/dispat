@@ -174,6 +174,11 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	if err != nil {
 		return nil, err
 	}
+	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true, sonic.MarketplaceFactory{})
+	defer session.Close()
+	if err := a.checkReleaseMiningPlan(session, pl); err != nil {
+		return nil, a.reportPreflightFailure(err)
+	}
 	if fleet != nil {
 		cleanupPins, err := a.prepareFleetRelease(ctx, pl, fleet)
 		if err != nil {
@@ -347,14 +352,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	}
 
 	executor := a.newReleaseExecutor(pl, fleet, gh, runner, obs, coordinator)
-	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true, sonic.MarketplaceFactory{})
-	defer session.Close()
-	if session != nil {
-		executor.MineStage = func(ctx context.Context, rel *plan.Release, stage release.Stage, commands, workspace []string) (bool, []string, error) {
-			space := rel.Pkg.Space
-			return a.mine(ctx, session, pl, rel, runtimeSelection{runtime: space.Runtime, overrides: space.Runtimes, stage: stage.Name, producesOutputs: stage.IsProducingOutputs}, commands, workspace)
-		}
-	}
+	a.bindReleaseMining(executor, session, pl)
 	executor.OnPublicationUnsettled = func(err error) {
 		a.publicationExclusionOnce.Do(func() { a.publicationExclusionErr = err })
 	}

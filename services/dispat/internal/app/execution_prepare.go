@@ -51,13 +51,9 @@ func (a *App) resolvePreparedProviders(pl *plan.Plan) func(string) (*execution.P
 		}
 		space := rel.Pkg.Space
 		request := release.StageRequest{
-			Release: rel,
-			Stage:   execution.StageBuild,
-			Frame: release.StageFrame{
-				Before:   space.BeforeBuildScript,
-				Commands: space.BuildScript,
-				After:    space.PostBuildScript,
-			},
+			Release:   rel,
+			Stage:     execution.StageBuild,
+			Frame:     release.BuildStage().RenderFrame(space),
 			Env:       release.ComputedCommandEnv(pl, packageName, execution.StageBuild, wsVars),
 			StaticEnv: space.Env,
 			Dir:       rel.Pkg.Dir,

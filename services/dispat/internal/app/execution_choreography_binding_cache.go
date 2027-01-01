@@ -51,10 +51,11 @@ type sweepSignedVisibleReleaseOptions struct {
 
 func sweepSignedVisibleRelease(options sweepSignedVisibleReleaseOptions) (*plan.Release, error) {
 	pl, spec, predecessors, own := options.Plan, options.Task, options.Predecessors, options.OwnOutputs
-	if pl == nil || pl.Releases[spec.Package] == nil {
+	pkg, _, _ := execution.SweepMember(spec)
+	if pl == nil || pl.Releases[pkg] == nil {
 		return nil, fmt.Errorf(missingSweepPinnedReleaseErrorFormat, spec.Task)
 	}
-	visible := *pl.Releases[spec.Package]
+	visible := *pl.Releases[pkg]
 	visible.Outputs = slices.Clone(visible.Outputs)
 	parents := slices.Clone(spec.Predecessors)
 	slices.Sort(parents)
@@ -239,13 +240,9 @@ func (a *App) newSweepChoreographyBindingCache(options sweepChoreographyBindingC
 	byTask := make(map[string]execution.ChoreographyTaskSpec, len(specs))
 	for _, spec := range specs {
 		byTask[spec.Task] = spec
-		rel := frozenPlan.Releases[spec.Package]
-		if rel == nil || rel.Pkg == nil {
-			return nil, fmt.Errorf(missingSweepPinnedPackageErrorFormat, spec.Task)
-		}
-		contexts[spec.Task] = execution.ChoreographyBindingOutputContext{
-			Repository: rel.Pkg.Repository, Package: rel.Pkg.Name,
-			SourceRoot: rel.Pkg.Dir, Roots: slices.Clone(work.roots),
+		contexts[spec.Task], err = work.sweepBindingContext(frozenPlan, spec)
+		if err != nil {
+			return nil, err
 		}
 	}
 	cache, err := execution.NewChoreographyBindingCache(execution.ChoreographyBindingCacheOptions{
@@ -275,7 +272,10 @@ func (a *App) newSweepChoreographyBindingCache(options sweepChoreographyBindingC
 		}
 		execution.NewClaimBindingStepTrace(c.Log, c.Run, taskID).Finish(execution.ClaimBindingStepFeedState, started)
 		spec := byTask[taskID]
-		rel := frozenPlan.Releases[spec.Package]
+		if spec.ExecutorOwned {
+			return execution.ChoreographyTaskBindings{PredecessorResultOIDs: slices.Clone(state.PredecessorTaskOIDs)}, nil
+		}
+		rel, member := resolveSweepMember(frozenPlan, work.name, spec)
 		if rel == nil || rel.Pkg == nil || rel.Pkg.Space == nil {
 			return execution.ChoreographyTaskBindings{}, fmt.Errorf(missingSweepPinnedPackageErrorFormat, taskID)
 		}
@@ -285,10 +285,10 @@ func (a *App) newSweepChoreographyBindingCache(options sweepChoreographyBindingC
 			return execution.ChoreographyTaskBindings{}, err
 		}
 		request := release.StageRequest{TaskID: taskID, Release: visible,
-			Stage: work.stage(), Dir: rel.Pkg.Dir, StaticEnv: rel.Pkg.Space.Env,
-			Env: release.ComputedSweepFrameEnv(release.ComputedSweepFrameEnvOptions{
-				Plan: frozenPlan, Visible: visible, Package: spec.Package,
-				Stage: work.stage(), WorkspaceVars: work.wsVars})}
+			Stage: "run:" + member.Name, Dir: rel.Pkg.Dir, StaticEnv: rel.Pkg.Space.Env,
+			Env: sweepFrameEnv(release.ComputedSweepFrameEnvOptions{
+				Plan: frozenPlan, Visible: visible, Package: rel.Pkg.Name,
+				Stage: "run:" + member.Name, WorkspaceVars: work.wsVars}, state)}
 		return c.ResolveChoreographySweepBindings(ctx, execution.ChoreographyBindingResolution{
 			Node: node, Request: request, State: state,
 			TemplateDigest: spec.TemplateDigest, IsPinned: spec.IsInputIdentityPinned()})

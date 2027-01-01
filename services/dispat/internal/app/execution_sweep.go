@@ -24,6 +24,7 @@ import (
 	"sort"
 	"time"
 
+	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
@@ -67,8 +68,15 @@ func (w *scriptWork) resolveReachedReleases(covered []string) []*plan.Release {
 		if rel == nil {
 			continue
 		}
-		if _, isDefined := rel.Pkg.Space.Script(w.name); !isDefined {
+		space := rel.Pkg.Space
+		members, err := space.RunScriptGroup(w.name)
+		if err != nil || (members != nil && len(members) == 0) {
 			continue
+		}
+		if members == nil {
+			if _, _, found := public.FoldLookup(space.Scripts, w.name); !found {
+				continue
+			}
 		}
 		reached = append(reached, rel)
 	}
@@ -107,16 +115,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 	work.roots, _ = a.cfg.FindRunOutputs(work.name)
 	// The probe and the reserved task refs name the same fixed sweep. Build the
 	// task list once, before preflight, and reuse it for initialization.
-	var tasks []execution.ReservationTask
-	for _, rel := range work.resolveReachedReleases(covered) {
-		space := rel.Pkg.Space
-		tasks = append(tasks, execution.ReservationTask{
-			Task: rel.Pkg.Name + choreographyTaskPartSeparatorText + execution.KindRun, Kind: execution.KindRun,
-			Platforms: space.BuildPlatforms,
-			Placement: execution.ResolveStagePlacement(execution.StageBuild,
-				space.RunOnly.ResolveBuild(), len(space.LoginScript) > choreographyNoEntriesCount),
-		})
-	}
+	tasks := work.sweepReservations(covered)
 	if len(tasks) == choreographyNoEntriesCount {
 		return nil, nil
 	}
@@ -170,6 +169,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 	}
 	if len(covered) > choreographyNoEntriesCount {
 		specs, budgets, err := sweepChoreographySpecs(sweepChoreographySpecOptions{
+			Script:        work.name,
 			Plan:          work.pl,
 			Covered:       covered,
 			Tasks:         tasks,
@@ -193,7 +193,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 		if onError == choreographyAbsentIdentityText {
 			onError = OnErrorSkip
 		}
-		policies := sweepChoreographyPackagePolicies(work.pl, covered, onError)
+		policies := sweepChoreographyPackagePolicies(work.pl, covered, onError, specs...)
 		binding := execution.ChoreographyRunBinding{Run: coordinator.Run,
 			Generation: coordinator.Generation, PlanDigest: coordinator.PlanDigest}
 		digest, err := execution.DigestChoreographyLogicalGraph(execution.ChoreographyLogicalGraphInventory{
@@ -208,7 +208,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 				execution.CodeIntegrity, execution.CategoryIntegrity,
 				sweepDescriptorMismatchErrorText))
 		}
-		policy, err := newSweepOutcomeEvaluator(work.pl, covered, onError)
+		policy, err := newSweepOutcomeEvaluator(work.pl, covered, onError, specs...)
 		if err != nil {
 			return coordinator, a.reportSweepRefusal(err)
 		}

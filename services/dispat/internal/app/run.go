@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	public "github.com/yohimik/dispat/pkg/models"
@@ -44,6 +45,8 @@ const SinceAll = "all"
 // RunOptions selects what RunScript runs over, beyond the script name.
 type RunOptions struct {
 	Runtime string
+	// Settle overrides the configured rule for selected script groups only.
+	Settle string
 	// DistributionMode selects compiled templates or independent interpretation.
 	// Empty preserves compilation for direct App callers.
 	DistributionMode public.DistributionMode
@@ -95,15 +98,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		return err
 	}
 	if !a.scriptDefinedAnywhere(name) {
-		msg := fmt.Sprintf("no script %q is defined at the top level, in a space or in a package", name)
-		if note, ok := lookupNote(name); ok {
-			msg = note
-		}
-		err := errors.New(msg)
-		logbridge.FromZerolog(a.log).Error("unknown run script",
-			logger.Err(err),
-		)
-		return err
+		return a.unknownRunScript(name)
 	}
 	if err := a.reconcilePriorFirstRun(ctx); err != nil {
 		return a.reportSweepRefusal(err)
@@ -211,7 +206,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false, sonic.MarketplaceFactory{})
 	defer session.Close()
-	work := &scriptWork{session: session,
+	work := &scriptWork{session: session, settle: opts.Settle,
 		app: a, pl: scriptSweepPlan(pl, opts.IgnoreOrder), name: name, args: opts.Args, onError: opts.OnError,
 		miningPlan: scriptMiningPlan(pl, opts.IgnoreOrder, a.workspace != nil),
 		// The workspace listing depends only on the plan, so it is built once
@@ -219,6 +214,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		wsVars: release.WorkspaceEnv(pl, a.log),
 		runner: a.packageRunner(), runtime: opts.Runtime,
 		covered: coveredReleases(pl, covered),
+	}
+	if err := work.checkRunScriptGroups(covered); err != nil {
+		return err
 	}
 	if err := a.checkSweepPlacements(work, covered); err != nil {
 		return err
@@ -319,30 +317,20 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	}
 	started := time.Now()
 	if coordinator != nil && a.choreographyBound {
-		sweepPolicy.TaskOutcomeSettled = func(settleCtx context.Context, pkg string,
-			status release.PackageOutcome) error {
-			return coordinator.SettleChoreographyTask(settleCtx, pkg+choreographyTaskPartSeparatorText+execution.KindRun, status)
-		}
-		sweepPolicy.TaskBlocked = func(settleCtx context.Context, pkg, blocker string) error {
-			if work.broker == nil {
-				return fmt.Errorf(sweepMissingBlockedAuthorityErrorText)
-			}
-			return work.broker.AcceptBlocked(settleCtx, execution.ChoreographyBlockedOutcome{
-				ChoreographyRunBinding: execution.ChoreographyRunBinding{
-					Run: coordinator.Run, Generation: coordinator.Generation,
-					PlanDigest: coordinator.PlanDigest, GraphDigest: coordinator.GraphDigest,
-				},
-				Task: pkg + choreographyTaskPartSeparatorText + execution.KindRun, Package: pkg,
-				BlockedBy: blocker, PackageOutcome: string(release.OutcomeSkipped),
-			})
-		}
+		sweepPolicy.TaskOutcomeSettled = work.settleSweepTask
+		sweepPolicy.TaskBlocked = work.blockSweepTask
 	}
 	if !a.cfg.Execution.IsDistributed() && a.localNodeSlots != nil {
 		sweepPolicy.LocalSlots = a.localNodeSlots
 		sweepPolicy.LocalRun = a.localSlotRunID
 		sweepPolicy.SlotWait = config.ResolveExecutionDurations(a.cfg.Execution).Task
 	}
+	work.signedGroupState = &signedGroupState{signedGroupCtx: ctx}
 	rep, drainErr := a.runSweep(ctx, work.pl, covered, work, sweepPolicy)
+	work.signedGroupDrain.Wait()
+	if work.signedGroupErr != nil {
+		drainErr = errors.Join(drainErr, work.signedGroupErr)
+	}
 	if stopCompiledPicker != nil {
 		drainErr = errors.Join(drainErr, stopCompiledPicker())
 		stopCompiledPicker = nil
@@ -403,6 +391,18 @@ func (a *App) reportNothingResolved(name string, sel filter.Result, covered []st
 	return nil
 }
 
+func (a *App) unknownRunScript(name string) error {
+	msg := fmt.Sprintf("no script %q is defined at the top level, in a space or in a package", name)
+	if note, ok := lookupNote(name); ok {
+		msg = note
+	}
+	err := errors.New(msg)
+	logbridge.FromZerolog(a.log).Error("unknown run script",
+		logger.Err(err),
+	)
+	return err
+}
+
 // scriptDefinedAnywhere reports whether any level of the configuration binds
 // the name to a command. It is the typo guard, and it runs before the plan so
 // a misspelling costs nothing: a name that exists somewhere may still turn out
@@ -430,6 +430,9 @@ func (a *App) scriptDefinedAnywhere(name string) bool {
 			}
 		}
 		for _, po := range cfg.Packages {
+			if _, _, ok := public.FoldLookup(po.ScriptGroups, name); ok {
+				return true
+			}
 			if _, _, ok := public.FoldLookup(po.Scripts, name); ok {
 				return true
 			}
@@ -504,6 +507,7 @@ func scriptMiningPlan(pl *plan.Plan, ignoreOrder, workspace bool) *plan.Plan {
 // package, in the package's folder, with the release environment the pipeline's
 // own stages see.
 type scriptWork struct {
+	settle  string
 	session *mining.Session
 	runtime string
 	app     *App
@@ -525,15 +529,23 @@ type scriptWork struct {
 	roots []string
 	// tasks are the sweep's fixed reservation tasks once a pool is opened.
 	tasks []execution.ReservationTask
+	*signedGroupState
+}
+
+// The dispatch owns one drain for all signed siblings. Planning copies of
+// scriptWork carry no locks and are made before this state is installed.
+type signedGroupState struct {
+	signedGroupDrain      sync.WaitGroup
+	signedGroupCtx        context.Context
+	signedGroupMu         sync.Mutex
+	signedGroupErr        error
+	signedGroupUnresolved map[string]error
 }
 
 func (w *scriptWork) stage() string { return "run:" + w.name }
 
-// resolve carries the changed providers' exports in and looks the script up.
-// A package that resolves nothing is a no-op, said out loud at debug level:
-// the run as a whole decides whether a selection that resolved nothing at all
-// is a mistake.
-func (w *scriptWork) resolve(_ context.Context, rel *plan.Release) (task, error) {
+// mergeProviderOutputs carries exports even through a package with no task.
+func (w *scriptWork) mergeProviderOutputs(rel *plan.Release) {
 	pkg := rel.Pkg.Name
 	// Before anything of this package runs: the run-command counterpart of
 	// the pipeline's per-package accumulation, transitive by construction
@@ -548,11 +560,25 @@ func (w *scriptWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 			release.MergeOutputs(rel, pr.Outputs)
 		}
 	}
+}
 
-	// The one resolution: the package's own scripts over its space's over the
-	// top level's, already merged into the effective map when the package's
-	// space was built.
-	cmds, ok := rel.Pkg.Space.Script(w.name)
+func (w *scriptWork) resolve(_ context.Context, rel *plan.Release) (task, error) {
+	w.mergeProviderOutputs(rel)
+	pkg := rel.Pkg.Name
+	// Local groups bind their own admission and drain in resolveLocalScript.
+	// A signed group runs only its individual member frames.
+	if w.broker != nil {
+		members, err := rel.Pkg.Space.RunScriptGroup(w.name)
+		if err != nil {
+			return nil, err
+		}
+		if len(members) != 0 {
+			return func(ctx context.Context) error {
+				return w.runSignedScriptGroup(ctx, rel, members)
+			}, nil
+		}
+	}
+	_, cmds, ok := public.FoldLookup(rel.Pkg.Space.Scripts, w.name)
 	if !ok {
 		if log := appLogAt(w.app.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
 			log.Debug(fmt.Sprintf("package does not define script %q, skipping", w.name),

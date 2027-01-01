@@ -77,7 +77,7 @@ var ifFlags = []string{"then", "elif", "else", "changed", "file", "dir"}
 // flags nothing else reads.
 var forFlags = []string{"do", "keep-going", "unchanged", "require-items", "changed"}
 
-var execFlags = []string{"runtime", "for", "fallback", "script-from", "env"}
+var execFlags = []string{"runtime", settleFlagName, "for", "fallback", "script-from", "env"}
 
 // helperFlags are what the two shell helpers share.
 var helperFlags = []string{"on-failure", "in"}
@@ -183,7 +183,7 @@ carried back and merged into this checkout once every task has answered.
 A link with no endpoint reaches the repository being released.
 
 "dispat <script>" is a shorthand when <script> is not a command name.`,
-		flags: append(append([]string{"runtime", ignoreOrderFlagName}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName, config.NetworkFlag),
+		flags: append(append([]string{"runtime", settleFlagName, ignoreOrderFlagName}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName, config.NetworkFlag),
 	},
 	{
 		name:  cmdInit,

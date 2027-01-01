@@ -48,6 +48,7 @@ const (
 // SweepTask is one package's task of a command sweep, as the run hands it to
 // its coordinator.
 type SweepTask struct {
+	Order *SweepGroupOrder
 	// Request is the task as a node receives it: the release it belongs to,
 	// the swept script's commands as the frame's commands and nothing before
 	// or after them, the computed environment, the unresolved static pairs
@@ -68,7 +69,19 @@ type SweepTask struct {
 // admitted node claims it, this one included, and its result is waited for.
 func (c *Coordinator) Sweep(ctx context.Context, sweep SweepTask) (release.StageOutcome, error) {
 	task := formatSweepTaskName(sweep.Request.Release.Pkg.Name)
-	return c.waitCompiledSweep(ctx, task, sweep)
+	if sweep.Order == nil {
+		return c.waitCompiledSweep(ctx, task, sweep)
+	}
+	task = sweep.Request.TaskID
+	if sweep.Order.done[task] == nil {
+		return release.StageOutcome{}, fmt.Errorf(compiledStageWaitIdentityErrorFormat, task)
+	}
+	outcome, err := c.waitCompiledSweep(ctx, task, sweep)
+	// Expiries and cancellations have no Result to pass through Admit.
+	if waitErr := sweep.Order.wait(ctx, c.choreographyPersist, task); waitErr != nil {
+		return outcome, errors.Join(err, waitErr)
+	}
+	return outcome, err
 }
 
 // formatSweepTaskName names one package's sweep task: the package under the
@@ -179,7 +192,7 @@ func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attemp
 	}
 	set := &sweepSet{
 		task: task, packageName: sweep.Request.Release.Pkg.Name, node: result.Node,
-		repository: owner, manifest: result.Outputs,
+		repository: owner, manifest: result.Outputs, group: sweep.Order,
 	}
 	conflict, isConflicting := c.sweepOutputs.admit(set)
 	if isConflicting {
@@ -300,6 +313,7 @@ func (c *Coordinator) reportSweepMerge(ctx context.Context, set *sweepSet, err e
 // sweepSet is one task's admitted set, as the merge at the end of the sweep
 // reads it.
 type sweepSet struct {
+	group       *SweepGroupOrder
 	task        string
 	packageName string
 	node        string
@@ -406,7 +420,7 @@ func (r *sweepOutputs) collectMergeable() []*sweepSet {
 	defer r.mu.Unlock()
 	mergeable := make([]*sweepSet, 0, len(r.sets))
 	for _, set := range r.sets {
-		if r.isNamingConflictedPath(set) {
+		if (set.group != nil && set.group.IsUnresolved()) || r.isNamingConflictedPath(set) {
 			r.outcomes[set.task] = OutputsRejected
 			continue
 		}

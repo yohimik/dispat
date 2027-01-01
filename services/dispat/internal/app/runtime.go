@@ -67,11 +67,7 @@ func (a *App) selectRunner(s runtimeSelection, host script.Runnerx) script.Runne
 				logger.Str("stage", s.stage),
 			)
 		}
-		root, shell := a.root, a.cfg.Shell
-		if isolated, ok := host.(*script.ShellRunner); ok && isolated.CheckoutRoot != "" {
-			root, shell = isolated.CheckoutRoot, isolated.Shell
-		}
-		return script.NewDockerRuntime(root, *chosen, shell, log)
+		return script.NewDockerRuntime(a.root, *chosen, a.cfg.Shell, log)
 	}
 	if os.Getenv(script.DockerImageEnv) != "" {
 		return runtimeError{errors.New(nestedOSRuntimeError)}
@@ -84,31 +80,31 @@ func (a *App) selectRunner(s runtimeSelection, host script.Runnerx) script.Runne
 	return host
 }
 
-func (a *App) execRunner(subject Location, name, override string, log *zerolog.Logger) (script.Runnerx, error) {
-	selection := runtimeSelection{log: log, runtime: a.cfg.Runtime, overrides: a.cfg.Runtimes, script: name, override: override}
+func (a *App) resolveExecRuntime(subject Location, opts ExecOptions) (runtimeSelection, error) {
+	selection := runtimeSelection{log: opts.RuntimeLog, runtime: a.cfg.Runtime, overrides: a.cfg.Runtimes, script: opts.Script, override: opts.Runtime}
 	switch subject.kind {
 	case kindPackage:
 		pkg, err := a.discoverPackage(subject.name)
 		if err != nil {
-			return nil, err
+			return runtimeSelection{}, err
 		}
 		selection.runtime, selection.overrides = pkg.Space.Runtime, pkg.Space.Runtimes
 	case kindSpace:
 		owner, err := a.resolveSpace(subject)
 		if err != nil {
-			return nil, err
+			return runtimeSelection{}, err
 		}
 		selection.runtime, selection.overrides = owner.file.Runtime, owner.file.Runtimes
 		if owner.space.Runtime != nil {
 			selection.runtime = owner.space.Runtime
 		}
 		if overrides := owner.space.Runtimes; overrides != nil {
-			if _, r, ok := public.FoldLookup(overrides.Scripts, name); ok {
+			if _, r, ok := public.FoldLookup(overrides.Scripts, opts.Script); ok {
 				selection.runtime, selection.overrides = &r, nil
 			}
 		}
 	}
-	return a.selectRunner(selection, a.packageRunner()), nil
+	return selection, nil
 }
 
 func (a *App) stageRunner(space *model.Space, stage string, host script.Runnerx) script.Runnerx {

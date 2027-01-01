@@ -86,7 +86,7 @@ func decodeAnnouncedOffer(location string, job marketapi.JobView, timing chainpr
 			return Work{}, errors.New(invalidOfferError)
 		}
 		work = offer.Work
-	} else if json.Unmarshal(data, &work) != nil || len(work.Listings) != 0 {
+	} else if json.Unmarshal(data, &work) != nil || len(work.Listings) != 0 || work.hasStageSpans() {
 		return Work{}, errors.New(invalidOfferError)
 	}
 	if work.JobID != "" {

@@ -226,8 +226,8 @@ var validLevels = map[string]bool{
 // Keeping the two together is what stops a resolution site and its error
 // message from describing different sets of names.
 type scriptScope struct {
-	scripts map[string]Script
-	hint    string
+	public.ScriptBindings
+	hint string
 }
 
 // packageScope is the scope a package's references resolve in: the file's
@@ -235,14 +235,21 @@ type scriptScope struct {
 // merged, so its own map carries both of the lower two levels and this only
 // has to add the top one underneath.
 func packageScope(c *File, sc SpaceConfig) scriptScope {
-	return scriptScope{overlayScripts(c.Scripts, sc.Scripts),
-		"no scripts entry in the package, its space or the top level"}
+	return scriptScope{
+		ScriptBindings: overlayScriptBindings(
+			public.ScriptBindings{Scripts: c.Scripts, Groups: c.ScriptGroups},
+			public.ScriptBindings{Scripts: sc.Scripts, Groups: sc.ScriptGroups}),
+		hint: "no scripts entry in the package, its space or the top level",
+	}
 }
 
 // rootScope is the scope of the run hooks: they execute once at the
 // repository root, with no package in view, so only the file's scripts are.
 func rootScope(c *File) scriptScope {
-	return scriptScope{c.Scripts, "no top-level scripts entry"}
+	return scriptScope{
+		ScriptBindings: public.ScriptBindings{Scripts: c.Scripts, Groups: c.ScriptGroups},
+		hint:           "no top-level scripts entry",
+	}
 }
 
 // commands resolves a sequence of script references into the shell commands
@@ -258,7 +265,7 @@ func (s scriptScope) commands(refs []string) []string {
 	}
 	out := make([]string, 0, len(refs))
 	for _, ref := range refs {
-		if _, cmds, ok := public.FoldLookup(s.scripts, ref); ok {
+		if cmds, ok := s.Script(ref); ok {
 			out = append(out, cmds...)
 		}
 	}
@@ -281,7 +288,13 @@ func (s scriptScope) check(refs map[string][]string, prefix string) error {
 			if ref == "" {
 				return fmt.Errorf("%s%s contains an empty script reference", prefix, field)
 			}
-			if _, _, ok := public.FoldLookup(s.scripts, ref); !ok {
+			if key, group, grouped := public.FoldLookup(s.Groups, ref); grouped {
+				if err := s.checkGroup(key, group, prefix); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, _, ok := public.FoldLookup(s.Scripts, ref); !ok {
 				return fmt.Errorf("%s%s references unknown script %q (%s)", prefix, field, ref, s.hint)
 			}
 		}
@@ -295,6 +308,19 @@ func (s scriptScope) check(refs map[string][]string, prefix string) error {
 // runs per package, not per space, because a package may be the level that
 // defines the script its space's flow names.
 func (s scriptScope) checkSpaceRefs(label string, sc SpaceConfig) error {
+	if err := s.ValidateGroups(); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	// Only a use in this package requires a complete group. A run may
+	// select different members of the same declaration in each package.
+	for _, name := range sortedKeys(sc.Flow.Stages) {
+		entry := sc.Flow.Stages[name]
+		if entry.Group != nil {
+			if err := s.checkGroupAt(scriptFlowPrefix+name, inlineFlowScriptGroup(entry), label+": "); err != nil {
+				return err
+			}
+		}
+	}
 	if err := s.check(scriptRefs(&sc), label+": "); err != nil {
 		return err
 	}
@@ -1201,6 +1227,9 @@ func validateSpaces(c *File) error {
 // the root dependencies and the shell.
 func validateRootScripts(c *File) error {
 	if err := checkScriptValues("config", c.Scripts); err != nil {
+		return err
+	}
+	if err := rootScope(c).ValidateGroups(); err != nil {
 		return err
 	}
 	if err := rootScope(c).check(runHookRefs(c), ""); err != nil {
@@ -2464,7 +2493,7 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 	}
 	// A typed caller may bypass the file parser, so the resolved package still
 	// has to refuse a worker publication placement before any release starts.
-	login := scope.commands(sc.Flow.Login)
+	login := scope.flowCommands(sc.Flow, public.FlowStageLogin, sc.Flow.Login)
 	if err := checkRunOnlyPublishPlacement(label, sc.RunOnly); err != nil {
 		return nil, err
 	}
@@ -2506,18 +2535,20 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 		VersionGroup:            versioning.group,
 		CounterSharing:          versioning.counter,
 		ChannelSharing:          versioning.channels,
-		Scripts:                 scope.scripts,
-		BuildScript:             scope.commands(sc.Flow.Build),
-		PublishScript:           scope.commands(sc.Flow.Publish),
-		VersionScript:           scope.commands(resolveFlowEntry(sc.Flow.Version, sc.Flow.Propagate)),
+		Scripts:                 scope.Scripts,
+		ScriptGroups:            scope.Groups,
+		StageScriptGroups:       scope.stageScriptGroups(sc),
+		BuildScript:             scope.flowCommands(sc.Flow, public.FlowStageBuild, sc.Flow.Build),
+		PublishScript:           scope.flowCommands(sc.Flow, public.FlowStagePublish, sc.Flow.Publish),
+		VersionScript:           scope.flowCommands(sc.Flow, resolveVersionStage(sc).String(), resolveFlowEntry(sc.Flow.Version, sc.Flow.Propagate)),
 		LoginScript:             login,
-		AnnounceScript:          scope.commands(sc.Flow.Announce),
+		AnnounceScript:          scope.flowCommands(sc.Flow, public.FlowStageAnnounce, sc.Flow.Announce),
 		BeforeAllScript:         scope.commands(sc.Flow.BeforeAll),
 		BeforeVersionScript:     scope.commands(resolveFlowEntry(sc.Flow.BeforeVersion, sc.Flow.BeforePropagate)),
 		PostVersionScript:       scope.commands(resolveFlowEntry(sc.Flow.PostVersion, sc.Flow.PostPropagate)),
 		BeforeBuildScript:       scope.commands(sc.Flow.BeforeBuild),
 		PostBuildScript:         scope.commands(sc.Flow.PostBuild),
-		TestScript:              scope.commands(sc.Flow.Test),
+		TestScript:              scope.flowCommands(sc.Flow, public.FlowStageTest, sc.Flow.Test),
 		BeforeTestScript:        scope.commands(sc.Flow.BeforeTest),
 		PostTestScript:          scope.commands(sc.Flow.PostTest),
 		BeforePublishScript:     scope.commands(sc.Flow.BeforePublish),
@@ -2533,7 +2564,7 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 		RunOnly:                 sc.RunOnly,
 		Runtime:                 sc.Runtime, Runtimes: sc.Runtimes, Mining: sc.Mining,
 		AutoVersion:      autoVersion,
-		SignScript:       scope.commands(sc.Flow.Sign),
+		SignScript:       scope.flowCommands(sc.Flow, public.FlowStageSign, sc.Flow.Sign),
 		BeforeSignScript: scope.commands(sc.Flow.BeforeSign),
 		PostSignScript:   scope.commands(sc.Flow.PostSign),
 		AutoSign:         resolveAutoSign(sc.AutoSign),

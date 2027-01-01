@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 
+	"github.com/yohimik/dispat/services/dispat/internal/execution"
+
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -28,7 +30,7 @@ type sweepOutcomeEvaluator struct {
 	blocked map[string]sweepPolicyBlocker
 }
 
-func newSweepOutcomeEvaluator(pl *plan.Plan, covered []string, onError string) (*sweepOutcomeEvaluator, error) {
+func newSweepOutcomeEvaluator(pl *plan.Plan, covered []string, onError string, specs ...execution.ChoreographyTaskSpec) (*sweepOutcomeEvaluator, error) {
 	if pl == nil || onError != OnErrorSkip && onError != OnErrorContinue {
 		return nil, fmt.Errorf(choreographyIncompleteSweepOutcomePolicyErrorText)
 	}
@@ -45,6 +47,21 @@ func newSweepOutcomeEvaluator(pl *plan.Plan, covered []string, onError string) (
 		for rank, provider := range pl.Providers[consumer] {
 			if e.covered[provider] {
 				e.from[provider] = append(e.from[provider], sweepPolicyEdge{consumer: consumer, rank: rank})
+			}
+		}
+	}
+	for _, spec := range specs {
+		pkg, _, leaf := execution.SweepMember(spec)
+		if !leaf {
+			continue
+		}
+		if e.covered[spec.Package] || !e.covered[pkg] {
+			return nil, fmt.Errorf(choreographyInvalidSweepOutcomePackageErrorText)
+		}
+		e.covered[spec.Package] = true
+		for rank, provider := range pl.Providers[pkg] {
+			if e.covered[provider] {
+				e.from[provider] = append(e.from[provider], sweepPolicyEdge{consumer: spec.Package, rank: rank})
 			}
 		}
 	}

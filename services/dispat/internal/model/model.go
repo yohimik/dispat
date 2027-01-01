@@ -268,7 +268,9 @@ type Space struct {
 	// were resolved from it, and `dispat run <name>` looks the name up here,
 	// executing its commands inside each changed package that has one, in
 	// topological order, with the package's full DISPAT_* environment.
-	Scripts map[string]public.Script
+	Scripts           map[string]public.Script
+	ScriptGroups      map[string]public.ScriptGroupConfig
+	StageScriptGroups map[string][]ScriptSpan
 	// Env is the static environment of this package's scripts: the
 	// configuration's env layers (top level, space, space folder file, package
 	// overrides) merged key by key and flattened to sorted KEY=value pairs,
@@ -492,8 +494,7 @@ type AutoSign struct {
 // entry, another file's autoVersion.syncLock — so the two are never asked to
 // agree on capitals.
 func (s *Space) Script(name string) (public.Script, bool) {
-	_, cmds, ok := public.FoldLookup(s.Scripts, name)
-	return cmds, ok
+	return public.ScriptBindings{Scripts: s.Scripts, Groups: s.ScriptGroups}.Script(name)
 }
 
 // ManifestScope is how much of a package the parsing strategy covers.
@@ -610,8 +611,9 @@ type Package struct {
 	// what `dispat exec --for pkg:<name>` answers without --fallback. Kept here
 	// because the layer fold already computes it and nothing else can: two of
 	// the four layers live in files only discovery reads.
-	OwnScripts    map[string]public.Script
-	ManifestNames []string
+	OwnScripts      map[string]public.Script
+	OwnScriptGroups map[string]public.ScriptGroupConfig
+	ManifestNames   []string
 	// Ignore keeps some of the package's own files from counting as changes
 	// to it: the compiled patterns of every level that declared any, weakest
 	// first. Empty for a package nobody wrote a pattern for, which is most of

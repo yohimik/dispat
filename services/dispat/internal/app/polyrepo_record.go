@@ -92,7 +92,7 @@ func (a *App) newWorkspaceRecorder() *workspaceRecorder {
 			g.Name, g.Email = repo.Commit.Name, repo.Commit.Email
 		}
 		r := &repositoryRecord{repo: repo, git: g, publishGate: make(chan struct{}, 1),
-			hooks: &runHooks{cfg: repo.Config, root: repo.Root, log: log,
+			hooks: &runHooks{cfg: repo.Config, nodeConfig: a.cfg, root: repo.Root, log: log,
 				runner: w.pins.runner(a.packageRunner())}}
 		r.fleet = a.linkCheckoutOf(repo)
 		w.byName[repo.Name] = r

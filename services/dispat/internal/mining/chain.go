@@ -162,6 +162,9 @@ func jobSpec(work Work) (marketapi.JobCommitment, error) {
 }
 
 func jobSpecFor(work Work, timing chainprofile.JobTiming) (marketapi.JobCommitment, error) {
+	if err := work.checkGroupedStage(); err != nil {
+		return marketapi.JobCommitment{}, err
+	}
 	terms := work.Terms
 	if time.Duration(terms.TimeoutSeconds)*time.Second > timing.MaximumTimeout {
 		return marketapi.JobCommitment{}, errors.New(jobBoundsError)

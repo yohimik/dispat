@@ -7,9 +7,12 @@ import (
 	"maps"
 	"slices"
 
+	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"github.com/yohimik/kit/pkg/logger"
 )
 
@@ -108,11 +111,26 @@ func (a *App) forgiveRecordFailures(err error, isIgnoringErrors bool, headline s
 	return nil
 }
 
-// syncLock runs the named packages' syncLock scripts, serially and in the
-// order given. The serial loop is the syncLock budget of 1 by construction:
-// shared lock files corrupt under parallel writers, which is why the release
-// schedules them on a budget of one too. The caller decides which packages
-// need it; a package whose space has no such scripts is stepped over.
+// Only the standalone step selects a stage runtime. Replay uses the original
+// host runner. Every member sees the same lock file as an ordinary command.
+func (a *App) syncLockSequence(pkg *model.Package, host script.Runnerx, isStandalone bool) release.Sequence {
+	if isStandalone {
+		host = a.stageRunner(pkg.Space, public.FlowStageSyncLock, host)
+	}
+	seq := release.Sequence{
+		Runner: host, Dir: pkg.Dir, Stage: public.FlowStageSyncLock, FailFast: true,
+		Commands:     pkg.Space.AutoVersion.SyncLock,
+		ScriptGroups: pkg.Space.StageScriptGroups[public.FlowStageSyncLock],
+	}
+	if len(seq.ScriptGroups) > 0 {
+		seq.GroupExecution = release.NewGroupExecution(pkg.Space.AutoVersion.SyncLockConcurrency)
+	}
+	return seq
+}
+
+// syncLock runs the named packages in order. A package's group members use
+// its syncLock capacity and finish before the next package starts. The caller
+// decides which packages need it; a space without these scripts is skipped.
 func (a *App) syncLock(ctx context.Context, pl *plan.Plan, pkgs []string) error {
 	if len(pkgs) == 0 {
 		if log := appLogAt(a.log, logger.LevelDebug); log.IsEnabled(logger.LevelDebug) {
@@ -132,10 +150,10 @@ func (a *App) syncLock(ctx context.Context, pl *plan.Plan, pkgs []string) error 
 			continue
 		}
 		log := a.log.With().Str("package", name).Str("stage", "syncLock").Logger()
-		seq := release.Sequence{Runner: a.stageRunner(rel.Pkg.Space, "syncLock", runner), Dir: rel.Pkg.Dir, Stage: "syncLock",
-			Commands: av.SyncLock, Env: release.CommandEnv(pl, name, "syncLock", wsVars),
-			Log: log, FailFast: true}
-		if err := seq.RunDiscardingOutputs(ctx, name+":syncLock"); err != nil {
+		seq := a.syncLockSequence(rel.Pkg, runner, true)
+		seq.Env = release.CommandEnv(pl, name, public.FlowStageSyncLock, wsVars)
+		seq.Log = log
+		if err := runSyncLockSequence(ctx, seq, name+":syncLock"); err != nil {
 			logbridge.FromZerolog(log).Error("syncLock failed",
 				logger.Err(err),
 			)
@@ -144,6 +162,16 @@ func (a *App) syncLock(ctx context.Context, pl *plan.Plan, pkgs []string) error 
 		logbridge.FromZerolog(log).Info("syncLock succeeded")
 	}
 	return nil
+}
+
+func runSyncLockSequence(ctx context.Context, seq release.Sequence, source string) error {
+	defer seq.GroupExecution.Wait()
+	err := seq.RunDiscardingOutputs(ctx, source)
+	seq.GroupExecution.Wait()
+	if seq.GroupExecution.IsUnsettled() {
+		return errors.Join(err, script.ErrProcessGroupUnsettled)
+	}
+	return err
 }
 
 // releasing reports whether the plan is releasing this package, saying so when

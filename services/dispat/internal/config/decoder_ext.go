@@ -74,37 +74,23 @@ func objMap[T any](dst *map[string]T, table func(*T) fields) setter {
 // with exactly one webhook should not have to write an array around it.
 func objList[T any](dst *[]T, table func(*T) fields) setter { return lib.ObjectList(dst, table) }
 
-// script fills one `scripts` entry. The scalar form is taken here rather than
-// through the generic list shorthand, and that is the whole point: shell text
-// holds commas, and `docker buildx build --output type=local,dest=out` is one
-// command however many of them it contains. Every other shape goes to the
-// public normaliser, so this and a config file read through encoding/json
-// cannot come to disagree about what a script is.
-func script(dst *Script) setter {
-	return func(val any, at string) error {
-		if s, ok := val.(string); ok {
-			*dst = Script{s}
-			return nil
-		}
-		out, err := public.NormalizeScript(val, at)
-		if err != nil {
+// scriptMap leaves shell text (including commas) intact.
+func scriptMap(commands *map[string]Script, groups *map[string]public.ScriptGroupConfig) setter {
+	return func(value any, at string) error {
+		var entries map[string]public.ScriptEntry
+		read := lib.MapOf(&entries, func(value any, path string) (public.ScriptEntry, error) {
+			return public.NormalizeScriptEntry(value, path, readFlowList)
+		})
+		if err := read(value, at); err != nil {
 			return err
 		}
-		*dst = out
+		bindings := public.ScriptBindings{Scripts: make(map[string]Script, len(entries))}
+		for name, entry := range entries {
+			bindings.Bind(name, entry)
+		}
+		*commands, *groups = bindings.Scripts, bindings.Groups
 		return nil
 	}
-}
-
-// scriptMap fills a whole `scripts` object, at any of the four levels that
-// carry one. The names keep the case the level's own file wrote; the overlay
-// that merges the levels is what decides which spelling survives a name two of
-// them declare.
-func scriptMap(dst *map[string]Script) setter {
-	return lib.MapOf(dst, func(val any, at string) (Script, error) {
-		var entry Script
-		err := script(&entry)(val, at)
-		return entry, err
-	})
 }
 
 // pathList fills a space's `path`: one folder or several. The scalar form
