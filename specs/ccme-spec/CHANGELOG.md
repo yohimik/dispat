@@ -1,5 +1,166 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.19 (2027-01-01)
+
+### Fixes
+
+- define named stage groups ([f39def2](https://github.com/yohimik/dispat/commit/f39def25b285eeac21cbefec13bfdfca66967c52)) (by yohimik, Claude Opus 5.5)
+  A flow can now name a group of stages that may run at once, with one
+  placement for all of them, as in checks: {group: [unit, integration],
+  before: build}. Section 13.11 states the entry's shape, the key rules
+  and when a declaration is refused: fewer than two distinct members, an
+  unknown member, a hook, the record or another group as member, a field
+  other than group, before and after, or a key that collides with a
+  built-in, reserved, hook or stage name. The group defines no stage and
+  its key names no vertex, so a parallel constraint naming it fails
+  condition 1.
+
+  A before or after of a stage or of a group can name a group, and the
+  name then stands for every remaining member: ship: {after: checks}
+  places ship after unit and after integration. After the ordinary
+  entries resolve, absent built-ins drop from the members and targets,
+  each group key in a before or after is replaced by the group's
+  remaining members, the group's expanded before and after are copied to
+  each remaining member, and one parallel assertion is added for each
+  pair of remaining members. A group with no member left states nothing,
+  like an absent built-in, and a name that is neither a stage nor a group
+  fails condition 1. A group naming itself or a member naming its own
+  group goes to the existing check of condition 1. A member that keeps its
+  own placement, a stage in two groups and a preparing stage as member are
+  accepted; the existing cycle and incomparability checks decide the
+  resulting graph. C_p counts the names read and generated, the new Cg_p
+  counts the declarations read, and MATH.md adds the expansion's time and
+  storage rows. No requirement keyword is added.
+
+  verify-math.wls checks the expansion count, absent built-ins, sole
+  members, whole-declaration replacement, the shape rules and the graph
+  verdicts for own placements, overlapping groups and preparing members.
+  A negative control asserting only adjacent pairs misses a pair and
+  breaks the count. Further checks cover groups as targets: a group
+  before another and the other after it give the same four edges, empty
+  and unknown targets, self-reference, cycles and ordered pairs. A
+  negative control expanding a target to its first member only misses
+  two of the four edges.
+
+- narrow the owner-lane results to what their proofs show ([72e33fc](https://github.com/yohimik/dispat/commit/72e33fca414437036e606f6b9323c85b71868a3c)) (by yohimik, Claude Opus 5.5)
+  FINDINGS.md now separates a request for recording capacity from its
+  grant. A record requests a token when its predecessors finish and holds it
+  from grant through completion; grants are immediate when every antichain of
+  records fits, and otherwise a free schedule may defer admission. The
+  existence of the optimum, Lemma 0 and the serial comparison are argued
+  under that model, and the serial result no longer claims that every grant
+  order is harmless.
+
+  I1 now claims only that the duration-based Bcap equals k while the free
+  optimum is k squared, instead of every term of clause 1, and no longer says
+  that k - 1 tokens would make execution wait: for every capacity up to k the
+  optimum stays k squared and the ratio equals the capacity. I3 states that a
+  run that never finishes costs infinity, gives the clairvoyant optimum as
+  exactly 2k - 1, and builds the randomised rank argument from supported
+  histories only. I4 states that its exact times assume every permitted
+  record starts without delay. Remark B2(iii) puts the control's time
+  strictly between 2 Bcap and the upper bound, with equality only between
+  the two upper bounds.
+
+  RELATED-WORK.md cites the layered construction of Kumar, Marathe,
+  Parthasarathy and Srinivasan, Theorems 4.1 and 4.2 of Azar and Epstein,
+  and Jaffe's bound for typed task systems.
+
+  verify-inapproximability.wls gains 27 finite checks, each paired with a
+  control that must fail: request and grant timing, deferred and blocking
+  grants, serial execution without delay, token accounting and grant offsets
+  on the I1 layers, the offline optimum, infinite cost and uniform ranks of
+  I3, the prompt-start assumption of I4, the strict comparison of Remark
+  B2(iii) and arithmetic boundaries of the cited results.
+
+- define a fenced external attempt ([b00b9ad](https://github.com/yohimik/dispat/commit/b00b9adf6342e8a4f65f1841eb733420437ff874)) (by yohimik, Claude Opus 5.5)
+  The specification required prior external attempts to be settled or
+  fenced without saying what fences one. The terminology table now
+  defines it from §28.4: an earlier attempt of an external effect is
+  fenced once it is confirmed that it cannot commit at the destination,
+  for example because it was verified never sent or because the
+  destination itself rejects it, as a create-only immutable key holding
+  a different object does. A missing response, a momentary absence,
+  process death, a changed generation or a revoked unclaimed task is not
+  such confirmation, as §§19.4, 28.4 and 28.6 already say; without it
+  only settlement or destination deduplication applies. Fences on CCME's
+  own coordination and execution remain a separate sense. No requirement
+  is added; §19.4 and the related-work entry on fencing point to the
+  definition.
+
+  verify-math.wls models the definition: a stale attempt already sent
+  and arriving after its successor's write is refused by a create-only
+  key holding a different object and by a destination token check; a
+  create-only key that is still absent accepts it, and an attempt never
+  sent is safe; a negative control shows that a destination that checks
+  nothing accepts it.
+
+- cite the distributed-systems results behind recovery ([7df235c](https://github.com/yohimik/dispat/commit/7df235c6278b01ddc259712fec1caeadefff032e)) (by yohimik, Claude Opus 5.5)
+  RELATED-WORK.md gains a section relating the observer, clock and
+  recovery statements to established results: state machine replication
+  for observer-history replay, the shifting technique of Lundelius and
+  Lynch for the physical-clock limitation, failure detectors and
+  consensus impossibility for timeouts, the uncertain-outcome problem
+  with idempotence and deduplication for recovery, and leases and
+  fencing tokens for non-expiring release locks. Primary sources not read
+  are marked bibliography only; quoted passages from Kleppmann's lecture
+  notes, blog post, book chapter and CACM article, and the cited page of
+  Lynch's 2025 retrospective, were read.
+
+  MATH.md §§9, 10 and 12 and the physical-clock limitation in THEORIES.md
+  each gain one sentence naming the standard argument and what is
+  specific to dispat.
+
+- move the remaining mathematics into MATH.md ([40921e6](https://github.com/yohimik/dispat/commit/40921e6b7dddb39d5caa66a7c9133e1e1cd501ff)) (by yohimik, Claude Opus 5.5)
+  PROOFS.md becomes MATH.md, with numbered paragraphs that the
+  specification and its companions cite as MATH.md §N. The potential
+  argument and counterexample behind G6, the phase cost table, window
+  storage, the marker pass proofs, the storage ledger and lower bounds,
+  the configured stage graph lemma and its sufficiency proof, the
+  polyrepository traversal bounds, the linked peer topology theorems and
+  the readiness cost move there. SPEC.md keeps every rule, definition,
+  condition, guarantee and vector, with a pointer where a rule relies on
+  a moved result; requirement lines change only in their pointers.
+
+  verify.sh now requires MATH.md, FINDINGS.md, THEORIES.md and
+  RELATED-WORK.md as regular files linked from SPEC.md, and test.sh
+  covers a missing, symlinked or unlinked companion and checks that each
+  refused file fails for that reason.
+
+- state where the dispat theorem's guarantees stop ([1d604ef](https://github.com/yohimik/dispat/commit/1d604efb807b0df5dfd077d0585ecdab6d69b1d5)) (by yohimik, Claude Opus 5.5)
+  FINDINGS.md gains the owner-lane inapproximability theorem, stated
+  alongside the positive clauses of the dispat theorem: no constant factor
+  against Bcap, none in polynomial time unless P = NP, none online with
+  hidden durations, and an unbounded factor for the named lane disciplines,
+  each with unboundedly many owners and records of different owners run
+  concurrently. Without concurrent records the serial order is exact. It
+  adds Lemma 0, the chain-of-bottlenecks bound, a sharper clause 3, the
+  boundary table and open questions.
+
+  RELATED-WORK.md maps the clauses to known results with verified
+  references; PROOFS.md points to where the guarantees stop. The new
+  verify-inapproximability.wls checks small cases, and README.md names it.
+
+- split the mathematics of §13.11 into four companion documents ([bf89dbb](https://github.com/yohimik/dispat/commit/bf89dbb923cb679825b75f74b02ec3cee884c735)) (by yohimik, Claude Opus 5.5)
+  SPEC.md keeps the program specification. In §13.11 it keeps the cost
+  and representation rules through "Planning bounds, inputs and
+  outputs", the configured-stage model through "Records and capacity",
+  and the closing obligations, with a pointer to the new documents.
+
+  PROOFS.md holds dispat theory, the cyclic and undirected extensions,
+  the dispat theorem, the recovery results, the dispat algorithm and the
+  discovery and completion-time results. FINDINGS.md holds the further
+  results with proofs, THEORIES.md the related theory models and
+  RELATED-WORK.md the related established work. The text moved verbatim;
+  only cross-references between the documents changed. No section
+  number, rule or diagnostic changes.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## specs/ccme-spec/v3.1.0-rc.18 (2026-12-29)
 
 ### Fixes
