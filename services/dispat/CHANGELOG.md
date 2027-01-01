@@ -1,5 +1,143 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.23 (2027-01-01)
+
+### Features
+
+- support artifact names alongside output names ([2668f6f](https://github.com/yohimik/dispat/commit/2668f6fa10fe63a1d70c8ba5cf3f6f4966618680)) (by yohimik, GPT-6.2 Sol)
+  Resolve configuration aliases together at each level and reject unequal
+  declarations. Give script capture and downstream variables both names,
+  keeping the same values, provenance, and inherited configuration.
+
+### Fixes
+
+- keep the juror's last claim poll after a late duty tick ([bb1cd50](https://github.com/yohimik/dispat/commit/bb1cd502b610dfc3fc7e6bac9bfac01b9f3ff5dd)) (by yohimik, Claude Opus 5.5)
+  Duty ticks are an interval plus the sweep's work apart, so a tick
+  skipped by the claim back-off just before the final interval could be
+  followed by one after claim close. Always poll within two intervals of
+  claim close, so a ticket that became claimable late is still claimed.
+
+- load an empty space whose group names a package stage ([6249f79](https://github.com/yohimik/dispat/commit/6249f795d73f3da41b740e7942790e29897a632a)) (by yohimik, Claude Opus 5.5)
+  A space with no package folders refused a group member that only a
+  package layer would supply, while the plain flow form loads there.
+  Drop that refusal. The space's own settings are still checked up
+  front, and a package with no override still fails on the member.
+
+- let run ignore package order for independent scripts ([1283cac](https://github.com/yohimik/dispat/commit/1283caca5b2d77f35a1b8dad34f6de63dab8a4fa)) (by yohimik, GPT-6)
+  A script that needed no provider still had to wait for its providers and
+  could be skipped on their failure. With --ignore-order, keep the full
+  selection and source closure but give the sweep independent tasks. Pin
+  the choice so interpretation and recovery derive the same graph.
+
+- report a group placement at its declared key ([965c0d0](https://github.com/yohimik/dispat/commit/965c0d0220e65400d2f9a6a5ad4e519c82aeac5b)) (by yohimik, GPT-6)
+  Trace rejected stage pairs back to their group entries. Show each
+  declaration once per package while retaining the ordered pairs and
+  any independent constraints written on the member stages.
+
+- validate spaces that declare named stage groups ([fd78cf7](https://github.com/yohimik/dispat/commit/fd78cf71fdbeda6fb55ed9eba6c203447023a45f)) (by yohimik, GPT-6)
+  Build the space before applying package overrides so an invalid publish
+  policy surfaces even when every package overrides it. Only a missing
+  group member waits for the package that can supply it. Report that
+  member on the space itself when the space contains no packages.
+
+- resolve stage group names in before and after ([cf1835c](https://github.com/yohimik/dispat/commit/cf1835cb60c2b5a547d0c0bb8ea3c13a17b0839d)) (by yohimik, GPT-6)
+  A stage or group targeting another group used to fail with E230.
+  Index surviving members before expanding either side of a placement.
+  Keep the original declarations for other packages and config writes.
+  The stage graph still checks self references, cycles and parallel pairs.
+
+- expand named groups on each resolved package flow ([b984a8f](https://github.com/yohimik/dispat/commit/b984a8f50a300d00620088753dad4b7f5a943562)) (by yohimik, GPT-6)
+  Group members can come from a package override. Resolve their presence
+  after merging the flow, then add placements and unordered pairs to
+  private stage specifications. Keep the ordinary graph diagnostics
+  and check that both forms compile to the same commands and inputs.
+
+- poll Git mining proposals within the admission window ([8fb6fd0](https://github.com/yohimik/dispat/commit/8fb6fd0bf5922434e7ea249bf6e4a46c4435bb86)) (by yohimik, GPT-6)
+  Shorten Git-only polling waits near the deadline so the coordinator has another chance to fetch and weigh a timely proposal. Keep the original deadline and chain-backed cadence.
+
+- call interrupted sweep products artifacts ([dc2c649](https://github.com/yohimik/dispat/commit/dc2c649dfe4a6ae2a3eefc8a4c4ac92c06ad118b)) (by yohimik, GPT-6.2 Sol)
+  Use the canonical artifact term in the interrupted sweep admission
+  diagnostic and its matching assertion.
+
+- resolve artifact names in typed configuration ([5f0677d](https://github.com/yohimik/dispat/commit/5f0677d261d0d0ce904c3f7bd573d9098abafab3)) (by yohimik, GPT-6)
+  Go callers could set buildArtifacts or runArtifacts and lose the value
+  during discovery. Check both spellings when reading and writing JSON,
+  keep the supplied keys and empty collections, and resolve each level
+  before applying nearer overrides. Use the same roots for sweep lookup
+  and for package and workspace checks.
+
+- carry planned listings to free and pinned miners ([b2861e8](https://github.com/yohimik/dispat/commit/b2861e832c002ca867b6abd35c365b059f8726db)) (by yohimik, GPT-6.2 Sol)
+  Capture package, workspace, notes and planned provider data once.
+  Sign those entries in a separate offer family and use the same values
+  for replicas, replay and local fallback. Keep bonded jobs on their
+  current contract until the compatible jury path is enabled.
+
+- refuse colliding fleet release tags before publication ([4178434](https://github.com/yohimik/dispat/commit/4178434bef9207b90adf6f9c95f778b5d5eb189c)) (by yohimik, GPT-6)
+  Reject two selected packages that render the same release tag in one
+  pushing repository. Each publication must have its own receipt before
+  its record and dependents can proceed.
+
+- balance local lifecycle capacity on cancellation ([ca7e325](https://github.com/yohimik/dispat/commit/ca7e325ecef911779e49085cb775b69dc9eb0b0c)) (by yohimik, GPT-6.2 Sol)
+  Guard both physical capacity decrements on signed pre-effect
+  cancellation with the condition used for the increment.
+
+- reject invalid bonded seat locks ([17a4c82](https://github.com/yohimik/dispat/commit/17a4c82a29377486289eaf8497c770c060ba4a45)) (by yohimik, GPT-6.2 Sol)
+  Return an explicit error when the seat lock is nil or non-positive
+  before using it to claim a ticket.
+
+- abort conflicting prepared release merges ([994e871](https://github.com/yohimik/dispat/commit/994e871a1d380b26728147cc3ac4f3cfaeee6b2a)) (by yohimik, GPT-6.2 Sol)
+  Abort a conflicting merge on a detached cleanup context and return
+  the original error. Keep the prepared release evidence available
+  for another attempt from the same checkout.
+
+- identify the cause of task finality errors ([b64850e](https://github.com/yohimik/dispat/commit/b64850ec220f9e54d52023acb9ee6167c0c5bb47)) (by yohimik, GPT-6.2 Sol)
+  Log proof, recorder and causal sibling failures at their respective branches. Keep the persistence message for a failed write and preserve the original error and task identity.
+
+- return choreography lifecycle failures ([1295368](https://github.com/yohimik/dispat/commit/129536869a4b8db412df26802ceac25e290d2201)) (by yohimik, GPT-6.2 Sol)
+  Return the task lifecycle error from the compiled release executor
+  so the app takes the unsettled closing path, skips postAll and
+  exits nonzero.
+
+- back off unresolved juror ticket polls ([5032911](https://github.com/yohimik/dispat/commit/50329117ea4442505070db3a533903a6ffa44bef)) (by yohimik, GPT-6.2 Sol)
+  Preserve the first retry and poll repeatedly unresolved claim windows at a bounded interval. Keep the final claim interval available and continue serving existing seats and case progression.
+
+- retry unresolved juror seat claims ([e004bfd](https://github.com/yohimik/dispat/commit/e004bfd279c3b54996d99e5ec1b93aadd95d19a4)) (by yohimik, GPT-6.2 Sol)
+  Keep the round eligible for another tick when no ticket was seated
+  and a claim outcome remains unresolved. Classify definite contract
+  reverts separately from transport and preparation failures.
+
+- warn on malformed exports discarded by syncLock ([c8d7a92](https://github.com/yohimik/dispat/commit/c8d7a928e3550c19e80a49d3dcab015e9ece7837)) (by yohimik, GPT-6.2 Sol)
+  Standalone and closing syncLock discard the captured exports. Warn when
+  an export line is malformed and continue to the next package. Keep script
+  failures and output file errors fatal, and keep regular export validation.
+
+- give standalone and closing syncLock output files ([df161a6](https://github.com/yohimik/dispat/commit/df161a6061dba2d18befceabf1b6627a3f3008f1)) (by yohimik, GPT-6)
+
+- list releasing providers in prepared frames ([d8096bf](https://github.com/yohimik/dispat/commit/d8096bfd3f938c87204f1bcaa02270c231935509)) (by yohimik, GPT-6)
+
+- preserve boot logger values in generic fields ([151b4a0](https://github.com/yohimik/dispat/commit/151b4a0c0119b0e7d954a5474db410e06476d81f)) (by yohimik, GPT-6.2 Sol)
+  Keep the released zerolog interface encoding for generic config
+  fields. Distinguish those fields at the bridge so ordinary kit fields
+  retain their typed encoding. Check the exact JSON for bytes, a
+  duration, a stringer and an error.
+
+- move to the kit release candidates of 2026-12-29 ([8e2a040](https://github.com/yohimik/dispat/commit/8e2a040cfe711a80a1f9d8f40cd856648bdd87b3)) (by yohimik, GPT-6.2 Sol)
+  Use the logger candidate with lower disabled-call allocation and
+  the config candidate that formats key, file and reference errors
+  without a cause. Keep the Go workspace and other module versions.
+
+### Dependencies
+
+- [models](https://github.com/yohimik/dispat/releases/tag/pkg/models/v1.11.0-rc.13): 1.11.0-rc.12 -> 1.11.0-rc.13
+- [agent-guide](https://github.com/yohimik/dispat/releases/tag/specs/agent-guide/v1.11.0-rc.14): 1.11.0-rc.13 -> 1.11.0-rc.14
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+- GPT-6
+
+
 ## services/dispat/v1.11.0-rc.22 (2026-12-29)
 
 ### Fixes
