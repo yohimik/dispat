@@ -21,6 +21,12 @@ import (
 	"github.com/yohimik/kit/pkg/logger"
 )
 
+const (
+	beforeCommitRecordingHook     = "beforeCommit"
+	beforePushRecordingHook       = "beforePush"
+	unsettledRecordingHookWarning = "recording hook left a process group unsettled"
+)
+
 // runHooks executes the run-level hook sequences (beforeAll, postAll, the
 // commit and push hooks) in the monorepo root with a shared environment: the
 // workspace listing before the run, the run outcome (release.RunEnv) once the
@@ -40,7 +46,14 @@ type runHooks struct {
 // run executes one warn-only hook. A hook with no configured scripts is a
 // no-op.
 func (h *runHooks) run(ctx context.Context, name string, refs []string) {
-	_ = h.exec(ctx, name, refs, false)
+	err := h.exec(ctx, name, refs, false)
+	// The member warning can be suppressed by cancellation. Preserve this
+	// result separately while the record continues on its own lifetime.
+	if (name == beforeCommitRecordingHook || name == beforePushRecordingHook) &&
+		ctx.Err() != nil && errors.Is(err, script.ErrProcessGroupUnsettled) {
+		log := h.log.With().Str("stage", name).Logger()
+		logbridge.FromZerolog(log).Warn(unsettledRecordingHookWarning, logger.Err(err))
+	}
 }
 
 // runGating executes one gating hook fail-fast; the first error is returned
@@ -220,7 +233,7 @@ func newReleaseCommit(pl *plan.Plan, results map[string]*release.Result) release
 // afterCommit, then tags every published package and runs postCommit.
 func (a *App) commitAndTag(ctx context.Context, fin finalizer, rc releaseCommit) bool {
 	msg := renderCommitMessage(a.cfg.Commit.MessageFormat, rc.pkgs, rc.tags)
-	fin.run("beforeCommit", a.cfg.Run.BeforeCommit)
+	fin.run(beforeCommitRecordingHook, a.cfg.Run.BeforeCommit)
 	committed, err := a.git.CommitDirs(ctx, rc.dirs, msg)
 	switch {
 	case err != nil:
@@ -410,7 +423,7 @@ func (a *App) verifyPreparedForPush(ctx context.Context, rels []*plan.Release) e
 // and afterPush, and returns the commit the records name when a rejected push
 // had to be recovered by a merge (empty otherwise).
 func (a *App) pushRelease(ctx context.Context, fin finalizer, rc releaseCommit) (released string) {
-	fin.run("beforePush", a.cfg.Run.BeforePush)
+	fin.run(beforePushRecordingHook, a.cfg.Run.BeforePush)
 	report, err := a.pushFinalized(ctx, fin.remote, rc.rels, rc.pushTags)
 	if errors.Is(err, gitx.ErrRejected) {
 		// Somebody pushed to the branch while this run was working. The
