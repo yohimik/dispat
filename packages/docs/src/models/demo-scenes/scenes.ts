@@ -80,12 +80,14 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
   {
     id: 'order',
     name: 'Releases the graph',
-    title: 'Build and publish in dependency order',
+    title: 'Release the graph, then finish what is left',
     description:
-      'The Go module core and npm package utils build and publish independently. The API Docker build imports core’s published Go module. Its derived web image uses FROM acme/api and waits for that image to publish. The providers core and api set isBuildWaitingPublish: true. The npm SDK builds against its local workspace as soon as utils finishes building, while utils is still publishing. The web image also bundles the built SDK assets, so it waits for the SDK build and the published API image. Five packages publish; docs and mobile remain unchanged.',
-    commands: 'dispat',
+      'Run dispat release. The YAML shows shared build and publish scripts used by one package and a space containing multiple packages. Core and utils build independently, and SDK can build against utils in its local workspace. API waits for core’s published Go module. Its build fails, so web is skipped with W194. The core, utils and SDK tags remain published. Commit the API fix and run the same dispat release command. API and web are picked up as catch-up releases with W193. API publishes before web builds, and the three already published packages are not rebuilt or republished.',
+    commands: 'dispat release\ngit commit -am "chore(api): repair failing test"\ndispat release',
     ...exportCanvas,
-    load: () => import('../../../demo/illustration/src/Order').then((m) => ({component: m.Order, duration: m.ORDER_DURATION})),
+    load: () => import('../../../demo/illustration/src/Order').then((m) => ({
+      component: m.Order, duration: m.ORDER_DURATION, stillFrame: m.ORDER_STILL_FRAME,
+    })),
   },
   {
     id: 'blast',

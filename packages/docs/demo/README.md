@@ -18,19 +18,20 @@ packages/docs/demo/render.sh
 [`imgs/`](../../../imgs). The landing page plays the React scenes directly with Remotion Player; it does not download
 video exports. The source scenes are shared with the export tooling.
 
-Every composition runs at twenty frames per second (`Root.tsx`). Terminal commands share a rate of 14 characters per second, with separate reading holds. Command length determines typing time. The
-`Master` composition is the whole release story, forty-five seconds in five scenes; `Heal` is a cut of its timeline
-(`SCENES` in [`src/Master.tsx`](./illustration/src/Master.tsx)), and the rest are their own storyboards. `Order` in
-particular is not a cut: the master fails api on purpose, and the graph-not-a-list slide wants the run that
-completes. The landing page's carousel pairs each CLI README key-feature bullet with its live scene (`FEATURE_MEDIA` in
-[`DemoCarousel`](../src/components/DemoCarousel/index.tsx)), in the README's order, and follows them with the
-`EXTRA_SLIDES` defined there. The asset column is a stable scene key; only the two GIF rows produce committed media:
+Every composition runs at twenty frames per second (`Root.tsx`). Terminal commands type at 14 characters per second,
+with separate reading holds. The forty-five-second `Master` composition spans five scenes, and `Heal` is a cut of
+its timeline (`SCENES` in [`src/Master.tsx`](./illustration/src/Master.tsx)). The rest are independent storyboards.
+`Order` starts with `dispat release`, shows a shared build and publish configuration, then follows a failed API build
+and successful catch-up across two invocations. The landing page's carousel pairs each CLI README key-feature bullet
+with its live scene (`FEATURE_SCENES` in [`DemoCarousel`](../src/components/DemoCarousel/index.tsx)), in README order,
+then plays the `EXTRA_SLIDES` defined there. The asset column is a stable scene key. Only the two GIF rows produce
+committed media:
 
 | Composition | Asset | Story | Embedded in |
 |---|---|---|---|
 | `Master` | `demo-release.gif` | All five scenes in one take. | the repository [README](../../../README.md), and [concepts](../docs/concepts.md) (`release`) |
 | `Infra` | live scene | A versioned Terraform package rebuilds temporary state from known resources, saves a plan, and applies it while backend and frontend build independently. Both deployments wait for the apply. Git tags record completion without a separate progress database or persistent state bucket in this setup. | the carousel: "Terraform", and [Terraform example](../docs/examples/terraform.md) (`terraform`) |
-| `Order` | `demo-order` | The run that completes: builds and publishes in dependency order, in parallel, the API Docker build waiting for core’s published Go module and the derived web image waiting for both the published API image and the built npm SDK assets, while that SDK builds from its local workspace during utils’ publish, and all five selected packages finishing. | the carousel: "Build and publish in dependency order", and [spaces: the provider relation](../docs/configuration/spaces.md#the-provider-relation) (`order`) |
+| `Order` | `demo-order` | Shared build and publish scripts configure a package and a space. The first release stops with API failed and web skipped, leaving the core, utils and SDK tags intact. Commit the API fix and run the same command. Only API and web build and publish on catch-up. | the carousel: "Releases the graph", and [spaces: the provider relation](../docs/configuration/spaces.md#the-provider-relation) (`order`) |
 | `Blast` | `demo-blast`, `demo-blast.gif` | The same commit planned twice. As `feat(core)` only core releases; amended to `feat(core)^^` the whole consumer closure joins the plan, and utils, a provider, stays unchanged either way. | the carousel: "Blast radius written in the commit", [commit messages: inline directives](../docs/reference/commits.md#inline-directives) (`blast`), and the GIF on the released copies of that page |
 | `Heal` | `demo-heal` | api fails and web is skipped (`W194`) while independent core, utils, and sdk still ship. Repair the failing test, commit it, and rerun the same command: the plan names api and web as catch-up releases (`W193`) and finishes them. | the carousel: "Fix and rerun", and [recovery](../docs/reference/releasing/recovery.md#continue-after-a-dependent-build-fails) (`heal`) |
 | `Control` | `demo-control` | One package card answers a series of commits: a feat bumps it, `%beta` starts a prerelease train, a breaking change mid-train moves the whole train to the next major, `%beta>stable` graduates it there, `Release-As: none` holds it, `Release-As: auto` resumes it. | the carousel: "Release control from commits", and [commit messages: channels and prereleases](../docs/reference/commits.md#channels-and-prereleases) (`control`) |

@@ -1,6 +1,6 @@
 import React from 'react';
 import {interpolate} from 'remotion';
-import {alpha, colors, font, NodeState, stateColor} from './theme';
+import {alpha, colors, font, mix, NodeState, stateColor} from './theme';
 import {NODE_W, NODE_H, Pkg} from './graph';
 import {useDemoLayout} from './layout';
 
@@ -46,7 +46,7 @@ export type NodeView = {
   opacity?: number;
 };
 
-export const PkgNode: React.FC<{pkg: Pkg; view: NodeView}> = ({pkg, view}) => {
+export const PkgNode: React.FC<{pkg: Pkg; view: NodeView; arrival?: number}> = ({pkg, view, arrival = 0}) => {
   const mobile = useDemoLayout();
   const c = stateColor[view.state];
   const active = view.state !== 'idle';
@@ -56,6 +56,13 @@ export const PkgNode: React.FC<{pkg: Pkg; view: NodeView}> = ({pkg, view}) => {
   const manifestLine = pkg.manifest;
   const width = mobile ? MOBILE_NODE_W : NODE_W;
   const height = mobile ? MOBILE_NODE_H : NODE_H;
+  const reveal = view.opacity ?? 1;
+  const settled = view.state === 'failed' || view.state === 'published';
+  const panel = settled ? mix(colors.panel, c, view.state === 'failed' ? 0.15 : 0.1) : colors.panel;
+  // One incoming dependency may land while the card still waits for another.
+  // Keep the status in its own color and carry only the incoming light into the panel.
+  const fill = arrival ? mix(panel, colors.green, 0.18 * arrival) : panel;
+  const progress = view.progress === undefined ? undefined : Math.min(1, Math.max(0, view.progress)) * 100;
   return (
     <div
       style={{
@@ -65,14 +72,17 @@ export const PkgNode: React.FC<{pkg: Pkg; view: NodeView}> = ({pkg, view}) => {
         width,
         height,
         borderRadius: 14,
-        background: colors.panel,
+        background: progress === undefined || settled
+          ? fill
+          : `linear-gradient(90deg, ${mix(fill, c, 0.09)} ${progress}%, ${fill} ${progress}%)`,
         border: `2px solid ${active ? c : colors.panelEdge}`,
-        boxShadow: active ? `0 0 34px ${alpha(c, 0.2)}` : 'none',
+        boxShadow: active ? `0 0 34px ${alpha(c, 0.2)}, inset 0 0 0 ${settled ? 2 : 0}px ${c}` : 'none',
         fontFamily: font,
         color: colors.fg,
         padding: mobile ? '13px 16px' : '12px 20px',
         boxSizing: 'border-box',
-        opacity: view.opacity ?? 1,
+        opacity: reveal,
+        transform: reveal < 1 ? `scale(${1 - 0.06 * (1 - reveal) ** 2})` : undefined,
       }}
     >
       <div style={{display: 'flex', flexWrap: stackedHeader ? 'wrap' : 'nowrap', alignItems: 'center', gap: stackedHeader ? '4px 10px' : 10, minWidth: 0}}>
@@ -118,7 +128,7 @@ export const PkgNode: React.FC<{pkg: Pkg; view: NodeView}> = ({pkg, view}) => {
       {view.note ? (
         <div style={{fontSize: mobile ? 20 : view.note.length > 48 ? 12 : 14, lineHeight: mobile ? '20px' : view.note.length > 48 ? '15px' : '18px', color: colors.dim, marginTop: mobile ? 4 : 2, textAlign: 'right', overflowWrap: 'anywhere'}}>{view.note}</div>
       ) : null}
-      {view.progress !== undefined ? (
+      {progress !== undefined ? (
         <div
           style={{
             position: 'absolute',
@@ -132,7 +142,7 @@ export const PkgNode: React.FC<{pkg: Pkg; view: NodeView}> = ({pkg, view}) => {
         >
           <div
             style={{
-              width: `${Math.min(1, view.progress) * 100}%`,
+              width: `${progress}%`,
               height: '100%',
               borderRadius: 3,
               background: c,

@@ -1,6 +1,6 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
-import {colors, mix} from './theme';
+import {colors} from './theme';
 import {edges, edgeAnchors, edgePath, pkgs, type Edge, type Pkg} from './graph';
 import {MOBILE_NODE_H, NodeView, PkgNode, Wordmark} from './components';
 import {MOBILE_HEIGHT, MOBILE_WIDTH, useDemoLayout} from './layout';
@@ -54,14 +54,9 @@ const portraitPkgs = (graphPkgs: Pkg[], graphEdges: Edge[]): Pkg[] => {
   );
 };
 
-/**
- * An edge highlight: from `start` the whole edge turns the plan's green and
- * stays that way, so the lit edges accumulate into the release's path
- * through the graph. `off` drops it again, which is how the planning glow
- * makes way for the run to light the same edges as their prerequisites land. No
- * token travels the curve; the edge itself carries the state.
- */
+/** One pass from provider to consumer. The trail holds until an optional planning reset. */
 export type Pulse = {edge: number; start: number; off?: number};
+const TRAVEL_FRAMES = 8;
 
 /**
  * The shared stage: background, wordmark, the edge layer, and the package
@@ -87,6 +82,20 @@ export const Stage: React.FC<{
   const nodeLookup = Object.fromEntries(displayedPkgs.map((pkg) => [pkg.id, pkg]));
   const canvasWidth = mobile ? MOBILE_WIDTH : 1920;
   const canvasHeight = mobile ? MOBILE_HEIGHT : 1080;
+  const signals = new Map<number, {travel: number; strength: number}>();
+  const arrivals = new Map<string, number>();
+  for (const {edge, start, off} of pulses) {
+    if (frame < start || (off !== undefined && frame >= off + 6)) continue;
+    const travel = Math.min(1, (frame - start) / TRAVEL_FRAMES);
+    const strength = off === undefined ? 1 : Math.min(1, (off + 6 - frame) / 6);
+    signals.set(edge, {travel, strength});
+    const to = graphEdges[edge].to;
+    const response = interpolate(frame - start - TRAVEL_FRAMES, [-1, 1, 10], [0, 1, 0], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    arrivals.set(to, Math.max(arrivals.get(to) ?? 0, response * strength));
+  }
   return (
     <AbsoluteFill style={{background: colors.bg}}>
       <div style={{opacity: graphOpacity}}>
@@ -98,23 +107,9 @@ export const Stage: React.FC<{
         >
           {graphEdges.map((e, i) => {
             const draw = edgeDraw ? edgeDraw(i) : 1;
-            // Ramp to green when the configured prerequisite is ready and hold,
-            // dropping only at an explicit `off`: the lit edges accumulate
-            // into the release's path.
-            const hot = pulses.filter((p) => p.edge === i).reduce((strongest, p) => {
-              const on = interpolate(frame, [p.start, p.start + 8], [0, 1], {
-                extrapolateLeft: 'clamp',
-                extrapolateRight: 'clamp',
-              });
-              const kept =
-                p.off === undefined
-                  ? 1
-                  : interpolate(frame, [p.off, p.off + 6], [1, 0], {
-                      extrapolateLeft: 'clamp',
-                      extrapolateRight: 'clamp',
-                    });
-              return Math.max(strongest, on * kept);
-            }, 0);
+            const signal = signals.get(i);
+            const travel = Math.min(draw, signal?.travel ?? 0);
+            const moving = travel > 0 && travel < 1;
             const anchors = mobile
               ? {
                   x1: nodeLookup[e.from].x,
@@ -139,12 +134,24 @@ export const Stage: React.FC<{
                 <path
                   d={path}
                   fill="none"
-                  stroke={mix(colors.faint, colors.green, hot)}
-                  strokeWidth={3 + hot * 2}
+                  stroke={colors.faint}
+                  strokeWidth={3}
                   pathLength={1}
                   strokeDasharray={1}
                   strokeDashoffset={1 - draw}
                 />
+                {signal && (
+                  <g opacity={signal.strength} fill="none" stroke={colors.green}>
+                    <path d={path} pathLength={1} strokeWidth={5} strokeDasharray={1} strokeDashoffset={1 - travel} />
+                    {moving && (
+                      // A single round dash follows the same path length as the trail, even on bends.
+                      <g strokeLinecap="round" strokeDasharray="0.001 2" strokeDashoffset={-travel}>
+                        <path d={path} pathLength={1} strokeWidth={18} />
+                        <path d={path} pathLength={1} strokeWidth={8} stroke={colors.bg} />
+                      </g>
+                    )}
+                  </g>
+                )}
                 {edgeLabels && e.label && draw > 0.8 && (
                   <g data-demo-edge-label>
                     <rect
@@ -159,7 +166,7 @@ export const Stage: React.FC<{
                       x={labelX}
                       y={labelY + (mobile ? 7 : -12)}
                       textAnchor="middle"
-                      fill={colors.dim}
+                      fill={moving ? colors.green : colors.dim}
                       fontFamily="'JetBrains Mono', monospace"
                       fontSize={mobile ? 20 : 17}
                     >
@@ -172,7 +179,7 @@ export const Stage: React.FC<{
           })}
         </svg>
         {displayedPkgs.map((p) => (
-          <PkgNode key={p.id} pkg={p} view={views[p.id] ?? {state: 'idle'}} />
+          <PkgNode key={p.id} pkg={p} view={views[p.id] ?? {state: 'idle'}} arrival={arrivals.get(p.id)} />
         ))}
         {terminal}
         <Wordmark />
