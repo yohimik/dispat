@@ -56,8 +56,8 @@ type bondedV1NoncePass struct {
 }
 
 // advanceBondedV1Nonce is an injection-only entry point. The ordinary V1
-// writer reads this history under the same signer lock. The active guard
-// remains visible to legacy sends.
+// writer reads this history under the same signer lock. Legacy sends do not
+// call refuseBondedV1Pending and do not consult the V1 active guard.
 func (a *BondedV1Adapter) advanceBondedV1Nonce(ctx context.Context, send bondedV1Send,
 	inputs bondedV1NonceInputs) (bondedV1NonceOutcome, error) {
 	ctx, cancel := context.WithTimeout(ctx, bondedV1NoncePassTimeout)
