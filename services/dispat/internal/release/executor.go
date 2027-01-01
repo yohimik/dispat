@@ -1294,6 +1294,9 @@ type run struct {
 	// package owes once its last running task has ended, so a folder is never
 	// restored under a stage that is still writing it.
 	inFlight map[string]int
+	// panicRestorations (guarded by mu) records cancellation that affects a
+	// package's restore independently of which task set its outcome.
+	panicRestorations map[string]bool
 	// groupWriters (guarded by mu) retains the group execution of each
 	// retired task. Logical settlement can precede its last filesystem write.
 	// Restoration reads this history after the package's last task retires.
@@ -1334,7 +1337,6 @@ type pendingOutcome struct {
 	log            *logger.Logger
 	isReverted     bool
 	isInterrupted  bool
-	isPanic        bool
 	hook           string
 	commands       []string
 	extra          []string
@@ -1788,15 +1790,21 @@ func (r *run) owe(pkg string, outcome *pendingOutcome) {
 // nothing is running for any more. The hook observes an outcome that has
 // already settled, so it only warns.
 func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) error {
+	var panicRestore bool
+	reservationCtx := ctx
 	if owed.isReverted {
-		if err := r.waitForRestorationWriters(owed.rel.Pkg.Name); err != nil {
+		pkg := owed.rel.Pkg.Name
+		if err := r.waitForRestorationWriters(pkg); err != nil {
 			return err
 		}
-	}
-	if owed.isPanic {
-		// The panic stopped the graph. The restoration still has to acquire
-		// local capacity when the last sibling did not hold it.
-		ctx = context.WithoutCancel(ctx)
+		r.mu.Lock()
+		panicRestore = r.panicRestorations[pkg]
+		delete(r.panicRestorations, pkg)
+		r.mu.Unlock()
+		if panicRestore {
+			// The graph stopped, but restoring its folder may need capacity.
+			reservationCtx = context.WithoutCancel(ctx)
+		}
 	}
 	needsLocalEffect := owed.isReverted ||
 		(owed.hook != executorNoLocalOutcomeHook && len(owed.commands) != executorNoOutcomeCommands && !owed.isInterrupted)
@@ -1807,7 +1815,7 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) error {
 		r.mu.Unlock()
 		if !held {
 			var err error
-			finishLocal, err = beginOutcomeHook(ctx, r.LocalOutcomeHookLifecycle,
+			finishLocal, err = beginOutcomeHook(reservationCtx, r.LocalOutcomeHookLifecycle,
 				owed.rel.Pkg.Name, owed.hook)
 			if err != nil || finishLocal == nil {
 				if err == nil {
@@ -1832,11 +1840,11 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) error {
 		}
 	}()
 	if owed.isReverted {
-		revertCtx := ctx
-		if owed.isInterrupted {
+		revertCtx := reservationCtx
+		if owed.isInterrupted && !panicRestore {
 			revertCtx = context.WithoutCancel(ctx)
 		}
-		if owed.isPanic {
+		if panicRestore {
 			var cancel context.CancelFunc
 			revertCtx, cancel = r.clk.WithTimeout(revertCtx, panicRevertTimeout)
 			defer cancel()

@@ -82,7 +82,7 @@ func (tc *taskCtx) containPanic(_ context.Context, res *Result) {
 		ev.Worker = tc.readPlacement(res)
 		tc.notify(ev)
 		if tc.rel.Pkg.Space.RevertOnFail {
-			tc.owe(tc.t.pkg, &pendingOutcome{rel: tc.rel, log: tc.log, isReverted: true, isPanic: true})
+			tc.owe(tc.t.pkg, &pendingOutcome{rel: tc.rel, log: tc.log, isReverted: true})
 		}
 	}
 }
@@ -107,6 +107,15 @@ func (tc *taskCtx) settlePanic(res *Result, err error) panicOutcome {
 		}
 		res.Status = StatusPublished
 		return panicPublished
+	}
+	// Track the panic apart from the first outcome. A sibling may have
+	// settled a failure or responded to the graph stop without calling owe yet.
+	canOweRestore := res.Status == StatusPending || res.Status == StatusFailed || res.Status == StatusCancelled
+	if canOweRestore && tc.rel.Pkg.Space.RevertOnFail {
+		if tc.panicRestorations == nil {
+			tc.panicRestorations = make(map[string]bool)
+		}
+		tc.panicRestorations[tc.t.pkg] = true
 	}
 	if res.Status != StatusPending {
 		res.Critical = append(res.Critical, fmt.Errorf("%s stopped by an internal error: %w", tc.stage.Name, err))
