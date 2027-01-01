@@ -13,6 +13,7 @@ import (
 var (
 	errV1DeliveryExpired = errors.New("Sonic V1 result delivery window expired")
 	errV1ResultStore     = errors.New("Sonic V1 result was not durably stored")
+	errV1CommandTimeout  = errors.New("Sonic V1 command reached its local execution timeout")
 )
 
 func (e v1Exchange) activateAndRun(ctx context.Context, spec v1ExchangeSpec, inputs v1InputCheck, run v1RunCommand) error {
@@ -92,8 +93,7 @@ func (e v1Exchange) activateAndRun(ctx context.Context, spec v1ExchangeSpec, inp
 }
 
 func (a v1Activation) commandBudget(ctx context.Context, work Work, latest v1Checkpoint, elapsed time.Duration) (time.Duration, error) {
-	if latest.Hash == ([32]byte{}) || latest.Number < a.Head.Number || latest.Time < a.Head.Time ||
-		latest.Number == a.Head.Number && latest != a.Head || elapsed < 0 {
+	if !a.isConsistentHead(latest) || elapsed < 0 {
 		return 0, errV1ExecutionWindow
 	}
 	lagSeconds := latest.Time - a.Head.Time
@@ -108,6 +108,11 @@ func (a v1Activation) commandBudget(ctx context.Context, work Work, latest v1Che
 		return 0, errV1ExecutionWindow
 	}
 	return limit, ctx.Err()
+}
+
+func (a v1Activation) isConsistentHead(latest v1Checkpoint) bool {
+	return latest.Hash != ([32]byte{}) && latest.Time >= a.Head.Time &&
+		(latest.Number > a.Head.Number || latest == a.Head)
 }
 
 func (a v1Activation) executionBudget(work Work, elapsed time.Duration) (time.Duration, error) {
@@ -131,30 +136,37 @@ func (a v1Activation) executionBudget(work Work, elapsed time.Duration) (time.Du
 }
 
 func (e v1Exchange) runWhileActive(ctx context.Context, limit time.Duration, ready v1Ready, expected v1Inclusion, work Work, run v1RunCommand) (outcome, error) {
-	timed, end := context.WithTimeout(ctx, limit)
+	timed, end := context.WithTimeoutCause(ctx, limit, errV1CommandTimeout)
 	defer end()
 	attempt, stop := context.WithCancelCause(timed)
 	defer stop(nil)
+	if err := attempt.Err(); err != nil {
+		return outcome{}, err
+	}
 	checked := make(chan struct{})
+	hasLostActivation := false
 	go func() {
 		defer close(checked)
 		for e.journal.scheduler.Sleep(attempt, pollInterval) == nil {
 			proof, err := e.chain.verifyActivation(attempt, ready, expected.Tx)
+			// The final read uses the live caller context after the command ends.
+			if err != nil && errors.Is(err, attempt.Err()) {
+				return
+			}
 			if err != nil || proof.Inclusion != expected || !proof.HasReserve {
+				hasLostActivation = true
 				stop(errV1Unavailable)
 				return
 			}
 		}
 	}()
-	if err := attempt.Err(); err != nil {
-		return outcome{}, err
-	}
 	e.log.Info().Str("job", work.JobID).Int("partition", work.Index).Msg("miner started task")
 	result, err := run(attempt, work)
 	cause := context.Cause(attempt)
 	stop(nil)
 	<-checked
-	if errors.Is(context.Cause(attempt), errV1Unavailable) || cause != nil {
+	isLocalTimeout := errors.Is(cause, errV1CommandTimeout)
+	if hasLostActivation || ctx.Err() != nil || cause != nil && (!isLocalTimeout || result.Success || err != nil) {
 		return outcome{}, errV1Unavailable
 	}
 	if err != nil {
@@ -163,6 +175,12 @@ func (e v1Exchange) runWhileActive(ctx context.Context, limit time.Duration, rea
 	proof, err := e.chain.verifyActivation(ctx, ready, expected.Tx)
 	if err != nil || proof.Inclusion != expected || !proof.HasReserve {
 		return outcome{}, errV1Unavailable
+	}
+	if isLocalTimeout {
+		latest, err := e.chain.latestActivationHead(ctx, proof)
+		if err != nil || !proof.isConsistentHead(latest) || latest.Time >= proof.Deadline || ctx.Err() != nil {
+			return outcome{}, errV1Unavailable
+		}
 	}
 	return result, nil
 }
