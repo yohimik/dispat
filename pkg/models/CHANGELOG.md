@@ -1,5 +1,20 @@
 # Changelog
 
+## pkg/models/v1.11.0-rc.14 (2027-01-01)
+
+### Fixes
+
+- represent named and inline script groups ([083db19](https://github.com/yohimik/dispat/commit/083db19806213fdeb8c9a6b4754a7ed2949f37e2)) (by yohimik, GPT-6.2 Sol)
+  Keep ordinary script options and represent each group with its declared
+  members and settlement rule. Read and write group-capable built-in flow
+  slots with the same shape checks, including explicit null handling.
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+
+
 ## pkg/models/v1.11.0-rc.13 (2027-01-01)
 
 ### Features
