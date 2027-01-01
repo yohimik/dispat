@@ -129,7 +129,7 @@ func (r *ShellRunner) Run(ctx context.Context, dir, command string, env []string
 	if r.RequireStoppedGroup {
 		err = settleOwnedProcessGroup(cmd, err)
 		if errors.Is(err, ErrProcessGroupUnsettled) {
-			reportUnsettledStop(ctx, log, cmd)
+			reportUnsettledStop(log, cmd)
 		}
 	} else if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil

@@ -30,7 +30,7 @@ type stopObservation struct {
 	coverage string
 }
 
-func reportUnsettledStop(ctx context.Context, log *logger.Logger, cmd *exec.Cmd) {
+func reportUnsettledStop(log *logger.Logger, cmd *exec.Cmd) {
 	if !log.IsEnabled(logger.LevelError) {
 		return
 	}
@@ -56,7 +56,9 @@ func reportUnsettledStop(ctx context.Context, log *logger.Logger, cmd *exec.Cmd)
 	observation := stopObservation{coverage: "unavailable"}
 	label := "unknown"
 	if runtime.GOOS == "linux" && pgid > 0 {
-		bounded, cancel := context.WithDeadline(ctx, started.Add(stopObservationLimit))
+		// Cancellation may be the reason strict stop proof failed. The
+		// advisory scan has its own cap and cannot change that verdict.
+		bounded, cancel := context.WithDeadline(context.Background(), started.Add(stopObservationLimit))
 		defer cancel()
 		scan := stopProcScan{root: "/proc", group: pgid, read: readStopProcState}
 		observation = boundedStopObservation(bounded, scan.observe)
