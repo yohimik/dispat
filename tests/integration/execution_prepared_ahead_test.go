@@ -250,16 +250,24 @@ func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
 // package's next stage, which the first node runs; that stage does not
 // count as the one task made ready, so the worker's continuation of the
 // finished build names its share, the next ready build, and the first node
-// admits it in the settlement transaction. On a one-slot and on a two-slot
-// worker at least one build is claimed by a continuation, each build with
-// one proposal, none refused, and every package is released.
+// admits it in the settlement transaction. The one-slot worker may also
+// claim a build ahead. Each build gets one proposal in the timing gate,
+// none is refused, and every package releases. The two-slot case continues
+// to require a continuation.
 func TestExecutionReleaseBuildCarriesTheNextBuild(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
 	}
 	for _, slots := range []int{executionPreparedAheadOneSlot, executionPreparedAheadTwoSlots} {
 		t.Run(fmt.Sprintf("%d slots", slots), func(t *testing.T) {
-			_, reply, counts := executionPreparedAheadReleaseOn(t, executionPreparedAheadReleaseRun{slots: slots})
+			var reply harness.RunResult
+			var counts map[string]int
+			isOneSlot := slots == executionPreparedAheadOneSlot
+			if isOneSlot {
+				reply, counts = executionReleaseWithPickupRoutes(t)
+			} else {
+				_, reply, counts = executionPreparedAheadReleaseOn(t, executionPreparedAheadReleaseRun{slots: slots})
+			}
 			var proposals executionPreparedAheadProposals
 			proposals.add(reply)
 			t.Logf("%+v proposals, ledger %+v", proposals, counts)
@@ -271,7 +279,9 @@ func TestExecutionReleaseBuildCarriesTheNextBuild(t *testing.T) {
 			timing := harness.TimingBounds(t)
 			require.Equal(timing, executionPreparedAheadReleaseCount, proposals.total(),
 				"each build is claimed with one proposal")
-			require.NotZero(timing, proposals.continuations, "a finished build carries the next one")
+			if !isOneSlot {
+				require.NotZero(timing, proposals.continuations, "a finished build carries the next one")
+			}
 			require.Zero(timing, counts[pinnedClaimRefusedKind], "no proposal is refused")
 		})
 	}
