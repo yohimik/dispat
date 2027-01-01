@@ -58,10 +58,10 @@ type bondedV1NoncePass struct {
 // advanceBondedV1Nonce is an injection-only entry point. The ordinary V1
 // writer reads this history under the same signer lock. Legacy sends do not
 // call refuseBondedV1Pending and do not consult the V1 active guard.
+// Lock acquisition and reconciliation each allow two seconds, for up to
+// four seconds in total subject to the caller's earlier deadline.
 func (a *BondedV1Adapter) advanceBondedV1Nonce(ctx context.Context, send bondedV1Send,
 	inputs bondedV1NonceInputs) (bondedV1NonceOutcome, error) {
-	ctx, cancel := context.WithTimeout(ctx, bondedV1NoncePassTimeout)
-	defer cancel()
 	if err := a.validJob(send.key.Job); err != nil {
 		return bondedV1NonceOutcome{}, err
 	}
@@ -72,11 +72,25 @@ func (a *BondedV1Adapter) advanceBondedV1Nonce(ctx context.Context, send bondedV
 	if crypto.PubkeyToAddress(key.PublicKey) != send.key.Miner || inputs.nonceAt == nil || send.check == nil {
 		return bondedV1NonceOutcome{}, errBondedV1Transaction
 	}
-	path, unlock, err := a.lockSigner(ctx, send.key.Miner)
+	wait, stopWaiting := context.WithTimeout(ctx, bondedV1NoncePassTimeout)
+	path, unlock, err := a.lockSigner(wait, send.key.Miner)
+	if err == nil {
+		defer unlock()
+		err = wait.Err()
+		deadline, _ := wait.Deadline()
+		if err == nil && !time.Now().Before(deadline) {
+			err = context.DeadlineExceeded
+		}
+	}
+	stopWaiting()
 	if err != nil {
 		return bondedV1NonceOutcome{}, err
 	}
-	defer unlock()
+	ctx, cancel := context.WithTimeout(ctx, bondedV1NoncePassTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return bondedV1NonceOutcome{}, err
+	}
 	if err := a.bindSignerLocked(path); err != nil {
 		return bondedV1NonceOutcome{}, err
 	}
