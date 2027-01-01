@@ -65,7 +65,11 @@ func (e v1Exchange) activateAndRun(ctx context.Context, spec v1ExchangeSpec, inp
 		if proof.Inclusion.Tx != previous || !proof.Inclusion.isValid() {
 			return errV1ExchangeMismatch
 		}
-		if _, err := proof.commandBudget(ctx, spec.Offer.Work, time.Since(observedAt)); err != nil {
+		latest, err := e.chain.latestActivationHead(ctx, proof)
+		if err != nil {
+			return err
+		}
+		if _, err := proof.commandBudget(ctx, spec.Offer.Work, latest, time.Since(observedAt)); err != nil {
 			return err
 		}
 		state.Command.Started = true
@@ -73,7 +77,7 @@ func (e v1Exchange) activateAndRun(ctx context.Context, spec v1ExchangeSpec, inp
 		if err := persist(); err != nil {
 			return err
 		}
-		limit, err := proof.commandBudget(ctx, spec.Offer.Work, time.Since(observedAt))
+		limit, err := proof.commandBudget(ctx, spec.Offer.Work, latest, time.Since(observedAt))
 		if err != nil {
 			return err
 		}
@@ -87,8 +91,16 @@ func (e v1Exchange) activateAndRun(ctx context.Context, spec v1ExchangeSpec, inp
 	})
 }
 
-func (a v1Activation) commandBudget(ctx context.Context, work Work, elapsed time.Duration) (time.Duration, error) {
-	limit, err := a.executionBudget(work, elapsed)
+func (a v1Activation) commandBudget(ctx context.Context, work Work, latest v1Checkpoint, elapsed time.Duration) (time.Duration, error) {
+	if latest.Hash == ([32]byte{}) || latest.Number < a.Head.Number || latest.Time < a.Head.Time ||
+		latest.Number == a.Head.Number && latest != a.Head || elapsed < 0 {
+		return 0, errV1ExecutionWindow
+	}
+	lagSeconds := latest.Time - a.Head.Time
+	if lagSeconds > uint64((math.MaxInt64-elapsed)/time.Second) {
+		return 0, errV1ExecutionWindow
+	}
+	limit, err := a.executionBudget(work, elapsed+time.Duration(lagSeconds)*time.Second)
 	if err != nil {
 		return 0, err
 	}

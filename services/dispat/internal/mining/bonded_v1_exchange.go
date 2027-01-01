@@ -97,6 +97,7 @@ type v1Chain interface {
 	signReadiness(context.Context, v1Ready) ([]byte, error)
 	activate(context.Context, v1Ready, [32]byte) (v1Activation, error)
 	verifyActivation(context.Context, v1Ready, [32]byte) (v1Activation, error)
+	latestActivationHead(context.Context, v1Activation) (v1Checkpoint, error)
 	payment(context.Context, v1AttemptKey) (v1Payment, error)
 }
 
