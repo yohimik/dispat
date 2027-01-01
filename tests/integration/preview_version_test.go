@@ -6,6 +6,7 @@ package integration
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,7 +97,8 @@ func TestPreviewVersionRendersWhatAPastReleaseWrote(t *testing.T) {
 
 			changelog := r.Command("preview", "-p", "core", "--version", "0.1.0", "--changelog")
 			require.Equal(t, 0, changelog.Code, "stdout:\n%s\nstderr:\n%s", changelog.Stdout, changelog.Stderr)
-			assert.Equal(t, firstEntry, entryIn(t, changelog.Stdout, "core@0.1.0"), "the header carries the tag's date")
+			assert.Equal(t, entryWithTagDate(t, r, "core@0.1.0", firstEntry),
+				entryIn(t, changelog.Stdout, "core@0.1.0"), "the header carries the tag's date")
 			assert.NotContains(t, changelog.Stdout, "second fix")
 
 			gh := r.Command("preview", "--version", "core@0.1.0", "--github")
@@ -169,6 +171,18 @@ func entryIn(t *testing.T, text, tag string) string {
 	return strings.TrimRight(entry, "\n") + "\n"
 }
 
+// entryWithTagDate preserves the written entry below the heading. A past
+// preview dates the heading from the tag, which can be a later UTC day.
+func entryWithTagDate(t *testing.T, r *harness.Repo, tag, written string) string {
+	t.Helper()
+	stamp := r.Git("tag", "--list", "--format=%(creatordate:iso-strict)", tag)
+	date, err := time.Parse(time.RFC3339, stamp)
+	require.NoError(t, err, "tag date for %s", tag)
+	_, rest, found := strings.Cut(written, "\n")
+	require.True(t, found, "the recorded entry has a heading for %s", tag)
+	return "## " + tag + " (" + date.UTC().Format(time.DateOnly) + ")\n" + rest
+}
+
 // ownCommitsRepo is release-commit mode where every package commits for
 // itself: each package's beforePublish writes its changelog entry and its
 // release commit and tag with the nested step commands, so one run lays its
@@ -234,11 +248,12 @@ func TestPreviewVersionRendersTheRunsOtherReleaseCommits(t *testing.T) {
 	require.Contains(t, written, "utils: 0.0.0 -> 0.0.1")
 
 	entry, res := previewedEntry(t, r, "core", "0.1.0")
-	assert.Equal(t, written, entry)
+	assert.Equal(t, entryWithTagDate(t, r, "core@0.1.0", written), entry)
 	assert.ElementsMatch(t, []string{"core@0.1.0", "utils@0.0.1"}, maskedTags(t, res))
 
 	entry, _ = previewedEntry(t, r, "utils", "0.0.1")
-	assert.Equal(t, entryIn(t, changelogOf(t, r, "utils"), "utils@0.0.1"), entry,
+	assert.Equal(t, entryWithTagDate(t, r, "utils@0.0.1",
+		entryIn(t, changelogOf(t, r, "utils"), "utils@0.0.1")), entry,
 		"the provider's release commit is the run's first")
 }
 
@@ -260,6 +275,7 @@ func TestPreviewVersionKeepsAnEarlierRunsReleases(t *testing.T) {
 	require.True(t, r.IsTagged("core@0.1.1"), "tags: %v", r.TagList())
 
 	entry, res := previewedEntry(t, r, "core", "0.1.1")
-	assert.Equal(t, entryIn(t, changelogOf(t, r, "core"), "core@0.1.1"), entry)
+	assert.Equal(t, entryWithTagDate(t, r, "core@0.1.1",
+		entryIn(t, changelogOf(t, r, "core"), "core@0.1.1")), entry)
 	assert.Equal(t, []string{"core@0.1.1"}, maskedTags(t, res))
 }

@@ -695,7 +695,9 @@ func TestOverridesPackageReplacesEveryInheritedRecordField(t *testing.T) {
 	r.SeedPackage("packages", "core")
 	r.SeedPackage("packages", "plain")
 	r.Commit("feat(core,plain): bootstrap both packages")
+	before := time.Now().UTC()
 	r.ReleaseOK()
+	after := time.Now().UTC()
 	require.True(t, r.IsTagged("core@0.1.0"), "tags: %v", r.TagList())
 	require.True(t, r.IsTagged("plain@0.1.0"), "tags: %v", r.TagList())
 
@@ -706,7 +708,9 @@ func TestOverridesPackageReplacesEveryInheritedRecordField(t *testing.T) {
 		assert.Contains(t, notes, "core footer line")
 		assert.Contains(t, notes, "Core Features")
 		assert.NotContains(t, notes, "Root Features", "an overridden title is replaced, not joined")
-		assert.Contains(t, notes, time.Now().UTC().Format("02.01.2006"),
+		headingBefore := "## core@0.1.0 (" + before.Format(coreFormat.DateFormat) + ")"
+		headingAfter := "## core@0.1.0 (" + after.Format(coreFormat.DateFormat) + ")"
+		assert.True(t, strings.Contains(notes, headingBefore) || strings.Contains(notes, headingAfter),
 			"the entry heading carries the package's date format:\n%s", notes)
 		assert.Contains(t, notes, "Core Authors", "an authors section placement is the package's")
 		assert.Equal(t, "", changelogOf(t, r, "core"),
