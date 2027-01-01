@@ -21,10 +21,12 @@ render:
   # in how it looks. The accents vary with the run's seed, and one run renders
   # once, so every destination receives the same design.
   template: template.html
-  # The only thing the card and the caption take from the release is dispat's
-  # version: the announce stage in packages/docs/dispat.yaml sets
+  # The only thing the card and the caption take from the release is version
+  # numbers: the announce stage in packages/docs/dispat.yaml sets
   # ANNOUNCE_NEW_VERSION from the dispat version the docs release picks up, and
-  # this prefix turns it into {{ .new_version }}. ANNOUNCE_NOCOVER becomes
+  # this prefix turns it into {{ .new_version }}. The cover's npm and Docker
+  # lines take ANNOUNCE_NPM_VERSION and ANNOUNCE_IMAGE_VERSION the same way, as
+  # {{ .npm_version }} and {{ .image_version }}. ANNOUNCE_NOCOVER becomes
   # {{ .nocover }}, which the Instagram passes set to lay the card out without
   # its cover. Nothing generated is posted, on either channel.
   data: "env:ANNOUNCE_"

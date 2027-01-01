@@ -28,8 +28,10 @@ The step outputs the release workflow reads, `cli-released` and `cli-version`, a
 ## RC and stable announcements
 
 Each channel has a hand-written caption in `notes.yaml` and matching card text in `template.html`. Its `crier.yaml`
-loads the caption through `$ref`. Only the version is filled in at release time: the stage sets `ANNOUNCE_NEW_VERSION`,
-and `render.data: env:ANNOUNCE_` exposes it as `{{ .new_version }}` in both configurations.
+loads the caption through `$ref`. Only version numbers are filled in at release time: the stage sets `ANNOUNCE_NEW_VERSION`,
+and `render.data: env:ANNOUNCE_` exposes it as `{{ .new_version }}` in both configurations. The cover's npm and Docker
+lines name the npm package and image versions the docs release picks up with that dispat, passed the same way as
+`ANNOUNCE_NPM_VERSION` and `ANNOUNCE_IMAGE_VERSION`. A line whose package did not ship with this dispat is left off.
 
 | File | Purpose |
 |---|---|
@@ -50,7 +52,8 @@ outside the site, CLI and Go test image build contexts.
 ## Writing an announcement
 
 Edit the channel's `notes.yaml` and the text in `template.html` together, keeping their wording in sync. The first line
-is the cover introduction. Put links above the install commands so readers can copy their addresses from the card;
+is the cover introduction, printed under the cover's picture. The cover then lists the install lines for this version:
+the GitHub release, npm, Docker and the GitHub Action. Self-update commands stay in the caption and on the install page;
 the remaining paragraphs go on the notes page. The channel configuration does not need to change for each release.
 
 A release candidate's links name that exact candidate: its GitHub release under
@@ -117,7 +120,8 @@ destination needs a URL.
 Render either card from `packages/docs`:
 
 ```sh
-ANNOUNCE_NEW_VERSION=1.11.0-rc.4 ANNOUNCE_NOCOVER= crier render --config announce/rc/crier.yaml
+ANNOUNCE_NEW_VERSION=1.11.0-rc.4 ANNOUNCE_NPM_VERSION=1.11.0-rc.4 ANNOUNCE_IMAGE_VERSION=1.11.0-rc.4 ANNOUNCE_NOCOVER= \
+  crier render --config announce/rc/crier.yaml
 
 ANNOUNCE_NEW_VERSION=1.11.0 ANNOUNCE_NOCOVER=true crier render --config announce/stable/crier.yaml
 ```

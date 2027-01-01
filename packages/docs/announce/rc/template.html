@@ -156,20 +156,23 @@
   .turbo { left: 86% }
   .solo { left: 48%; top: 680px }
   /* Keep the original illustration's coordinate system, including the space
-     for the masthead. The scaled art and the release title share one row. */
+     for the masthead. The scaled art is centred under the masthead and the
+     release claim sits under it, the figure on the left and its terms on the
+     right. */
   .scene {
-    position: absolute; left: 48px; top: 66px; width: 1080px; padding-top: 116px;
-    transform-origin: 0 0; transform: scale(.45);
+    position: absolute; left: 189px; top: 45px; width: 1080px; padding-top: 116px;
+    transform-origin: 0 0; transform: scale(.65);
   }
   .intro {
-    position: absolute; top: 114px; left: 566px; right: 38px;
+    position: absolute; top: 539px; left: 48px; right: 48px; height: 146px;
     font-weight: 700;
   }
+  .terms { position: absolute; top: 4px; left: 520px; right: 0 }
   .stat { display: block; font-size: 85px; line-height: 1.15; letter-spacing: -3px }
   .headline { margin: 0; font-size: 35px; line-height: 1.25; letter-spacing: -1px }
   .rc .stat, .rc .how, .rc .label { color: #ffcd42 }
   .stable .stat, .stable .how, .stable .label { color: #8eebbb }
-  .scope { margin-top: 11px; font-size: 26px; line-height: 1.34 }
+  .scope { font-size: 26px; line-height: 1.34 }
   .caveat { font-weight: 400; color: #cadfd4 }
   .domain { margin-top: 9px; font: 700 22px/1.2 "Space Mono", monospace; color: #b7cfc1 }
   .version {
@@ -177,24 +180,21 @@
     {{ if gt (len (printf "%s" .new_version)) 15 }}font-size: 22px;{{ end }}
   }
 
-  /* Only the first card uses this guide. Shell commands wrap at spaces. */
+  /* Only the first card uses this guide. Shell commands wrap at spaces. Every
+     row installs this release: the npm package and the image carry their own
+     version numbers, which the announce stage passes in. */
   .guide {
-    position: absolute; top: 418px; left: 48px; right: 48px;
-    font: 400 28px/1.22 "Space Mono", monospace;
+    position: absolute; top: 690px; left: 48px; right: 48px;
+    font: 400 25px/1.2 "Space Mono", monospace;
   }
   .how {
     border-top: 2px solid #476755; padding-top: 9px; margin-bottom: 4px;
     font: 700 29px/1.3 "Poppins", sans-serif;
   }
-  .hint { margin-left: 18px; font-size: 24px; font-weight: 400; color: #cadfd4 }
-  .guide .row { position: relative; padding-left: 217px; margin-bottom: 7px }
-  .label { position: absolute; left: 0; font: 700 25px/36px "Poppins", sans-serif }
-  .guide .download { margin-bottom: 11px }
-  .guide .exact {
-    {{ if gt (len (printf "%s" .new_version)) 15 }}font-size: 23px;{{ end }}
-  }
+  .guide .row { position: relative; padding-left: 217px; margin-bottom: 3px }
+  .label { position: absolute; left: 0; font: 700 24px/30px "Poppins", sans-serif }
   .guide .flag { white-space: nowrap }
-  .options { margin-top: 13px }
+  .guide .with { white-space: pre }
   .notes h2 {
     font-size: 22px; font-weight: 700; margin: 0 0 12px 0;
     letter-spacing: 4px; color: {{ $accent }};
@@ -267,22 +267,19 @@
       </div>
       <div class="intro">
         <h1 class="headline"><span class="stat">88–99%</span>less time to plan releases</h1>
-        <div class="scope">vs Changesets and Lerna<br>41 packages · one run each<br>
-          <span class="caveat">Plan commands differ.</span>
+        <div class="terms">
+          <div class="scope">vs Changesets and Lerna<br>41 packages · one run each<br>
+            <span class="caveat">Plan commands differ.</span>
+          </div>
+          <div class="domain">Dec 2026 benchmark · dispat.dev</div>
         </div>
-        <div class="domain">Dec 2026 benchmark · dispat.dev</div>
       </div>
       <div class="guide">
-        <div class="how">Install this version<span class="version">v{{ .new_version }}</span><span class="hint">GitHub Releases</span></div>
-        <div class="download">https://github.com/yohimik/dispat/releases/tag/<br>services/dispat/v{{ .new_version }}</div>
-        <div class="how">Update a standalone binary</div>
-        <div class="row exact"><span class="label">This version</span>dispat self-update --release {{ .new_version }}</div>
-        <div class="row"><span class="label">Latest stable</span>dispat self-update</div>
-        <div class="row"><span class="label">Include RCs</span>dispat self-update --prerelease</div>
-        <div class="how options">Other options<span class="hint">Versions may differ · one line each</span></div>
-        <div class="row"><span class="label">npm</span>npm install --global @dispat/bin <span class="flag">--allow-scripts=@dispat/bin</span></div>
-        <div class="row"><span class="label">Docker</span>docker run --rm -v "$PWD:/workspace" yohimik/dispat-alpine:1 dispat status</div>
-        <div class="row"><span class="label">GitHub Actions</span>- uses: yohimik/dispat@v1</div>
+        <div class="how">Install this version<span class="version">v{{ .new_version }}</span></div>
+        <div class="row"><span class="label">GitHub release</span>https://github.com/yohimik/dispat/releases/tag/<br>services/dispat/v{{ .new_version }}</div>
+        {{ if .npm_version }}<div class="row"><span class="label">npm</span>npm install --global @dispat/bin@{{ .npm_version }} <span class="flag">--allow-scripts=@dispat/bin</span></div>{{ end }}
+        {{ if .image_version }}<div class="row"><span class="label">Docker</span>docker run --rm -v "$PWD:/workspace" <span class="flag">yohimik/dispat-alpine:{{ .image_version }} dispat status</span></div>{{ end }}
+        <div class="row"><span class="label">GitHub Actions</span>- uses: yohimik/dispat@v{{ .new_version }}<br><span class="with">  with: { version: {{ .new_version }} }</span></div>
       </div>
     </div>
   </div>{{ end }}

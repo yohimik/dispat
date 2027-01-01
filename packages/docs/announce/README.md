@@ -33,9 +33,9 @@ Both configurations take their `publish` section from `publish.yaml`, so a relea
 Edit two places before a release ships, and keep them the same. Neither is the configuration: each `crier.yaml` pulls its caption in with a `$ref` and never changes between releases.
 
 1. The channel's `notes.yaml`, the caption: the headline, the links, the notes.
-2. The words on the channel's `template.html`: the first line of the notes is the cover's lede, the links are printed on the cover above the install commands, and the remaining paragraphs fill the notes page.
+2. The words on the channel's `template.html`: the benchmark claim sits under the cover's picture, the install lines for this version are printed under it, and the remaining paragraphs fill the notes page.
 
-The only value either takes from the release is `{{ .new_version }}`. A candidate's links point at this exact candidate: its GitHub release under `releases/tag/services/dispat/v<version>` and its documentation under `https://dispat.dev/next/`. A stable release links the site's current version. `stable/notes.yaml` was drafted for 1.11.0 from the candidate's notes; read it again before the stable release ships.
+The only values either takes from the release are version numbers: `{{ .new_version }}` everywhere, and on the cover `{{ .npm_version }}` and `{{ .image_version }}`, the npm package and image versions this docs release picks up with that dispat. The cover leaves out the npm or Docker line when its package did not ship with this dispat, and it carries no self-update commands; those stay in the caption and on the install page. A candidate's links point at this exact candidate: its GitHub release under `releases/tag/services/dispat/v<version>` and its documentation under `https://dispat.dev/next/`. A stable release links the site's current version. `stable/notes.yaml` was drafted for 1.11.0 from the candidate's notes; read it again before the stable release ships.
 
 Crier posts a caption whole, and the platforms refuse a long one: Discord at 2000 characters, Instagram at 2200. Every platform gets the whole text, and Discord gets it without the hashtags.
 
@@ -44,8 +44,8 @@ Nothing checks the two copies by machine. After a rewrite, read the card's previ
 The previews beside each configuration are local renders, not publication records. From `packages/docs`:
 
 ```sh
-ANNOUNCE_NEW_VERSION=1.11.0-rc.4 ANNOUNCE_NOCOVER= crier render --config announce/rc/crier.yaml
-ANNOUNCE_NEW_VERSION=1.11.0 ANNOUNCE_NOCOVER= crier render --config announce/stable/crier.yaml
+ANNOUNCE_NEW_VERSION=1.11.0-rc.4 ANNOUNCE_NPM_VERSION=1.11.0-rc.4 ANNOUNCE_IMAGE_VERSION=1.11.0-rc.4 ANNOUNCE_NOCOVER= crier render --config announce/rc/crier.yaml
+ANNOUNCE_NEW_VERSION=1.11.0 ANNOUNCE_NPM_VERSION=1.11.0 ANNOUNCE_IMAGE_VERSION=1.11.0 ANNOUNCE_NOCOVER= crier render --config announce/stable/crier.yaml
 ```
 
 Set `ANNOUNCE_NOCOVER=true` to see the pages the Instagram passes post.

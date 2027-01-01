@@ -168,6 +168,11 @@ scripts:
   # written in that channel's notes.yaml and template.html; crier reads the
   # version as ANNOUNCE_NEW_VERSION (render.data: env:ANNOUNCE_).
   #
+  # The cover's npm and Docker lines install this release, so they name the
+  # npm package and image versions this docs release picks up with it, read
+  # from the same listing (ANNOUNCE_NPM_VERSION, ANNOUNCE_IMAGE_VERSION). A
+  # line whose package did not ship with this dispat is left off the cover.
+  #
   # Discord and LinkedIn are the current destinations and get the whole card,
   # cover first. If announce/publish.yaml enables Instagram, the stage also
   # posts a cover clip with the channel's music, as the feed's lead video and
@@ -194,7 +199,9 @@ scripts:
       echo "announce: the $DISPAT_UPDATED_DISPAT_CHANNEL channel has no announcement ($config)"; exit 0
     fi
     ANNOUNCE_NEW_VERSION=$DISPAT_UPDATED_DISPAT_NEW_VERSION ANNOUNCE_NOCOVER=
-    export ANNOUNCE_NEW_VERSION ANNOUNCE_NOCOVER
+    ANNOUNCE_NPM_VERSION=${DISPAT_UPDATED_CLI_NEW_VERSION:-}
+    ANNOUNCE_IMAGE_VERSION=${DISPAT_UPDATED_DISPAT_ALPINE_NEW_VERSION:-}
+    export ANNOUNCE_NEW_VERSION ANNOUNCE_NOCOVER ANNOUNCE_NPM_VERSION ANNOUNCE_IMAGE_VERSION
     seed=$(printf '%s' "$ANNOUNCE_NEW_VERSION" | cksum | cut -d' ' -f1)
     work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
     run() { verb=$1; shift; crier "$verb" --config "$config" --render-seed "$seed" "$@" </dev/null; }

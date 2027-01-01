@@ -19,7 +19,7 @@
   Stable · `dispat self-update`
   Include RCs · `dispat self-update --prerelease`
 
-  The cover shows npm, Docker and GitHub Actions. Versions may differ.
+  The cover shows the npm, Docker and GitHub Actions lines for this version.
   Docs · https://dispat.dev/next/getting-started/
 
   Faster releases, measured against Nx, Lerna and Changesets.
