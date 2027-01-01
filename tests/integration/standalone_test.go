@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -233,13 +234,20 @@ func TestStandaloneChangelogOverrideFlags(t *testing.T) {
 	// for the invocation.
 	r := singlePackageRepo(t, echoBuild)
 	r.Commit("feat(core): flagged feature")
+	// The heading is dated by the invocation; a fixed year fails every January.
+	before := time.Now().UTC()
 	res := r.Command("changelog", "--package", "core", "--file", "HISTORY.md",
 		"--file-title", "# History", "--date-format", "2006", "--release-name", "${DISPAT_TAG} shipped")
+	after := time.Now().UTC()
 	require.Equal(t, 0, res.Code, "stderr:\n%s", res.Stderr)
 	data, err := os.ReadFile(r.Path("packages", "core", "HISTORY.md"))
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(string(data), "# History\n"))
-	assert.Contains(t, string(data), "## core@0.1.0 (2026)", "the overridden date layout applies")
+	s := string(data)
+	headingBefore := "## core@0.1.0 (" + before.Format("2006") + ")"
+	headingAfter := "## core@0.1.0 (" + after.Format("2006") + ")"
+	assert.True(t, strings.Contains(s, headingBefore) || strings.Contains(s, headingAfter),
+		"the overridden date layout applies:\n%s", s)
 	assert.Contains(t, string(data), "### core@0.1.0 shipped", "the flagged release name is interpolated")
 	assert.NoFileExists(t, r.Path("packages", "core", "CHANGELOG.md"))
 }
