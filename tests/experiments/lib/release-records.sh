@@ -12,6 +12,14 @@ export EXPERIMENTS_BUILD_JOBS=${EXPERIMENTS_BUILD_JOBS-2}
 export EXPERIMENTS_BUILD_CPUS=${EXPERIMENTS_BUILD_CPUS-4}
 export EXPERIMENTS_BUILD_REPETITIONS=${EXPERIMENTS_BUILD_REPETITIONS-1}
 export EXPERIMENTS_MODES_REPETITIONS=${EXPERIMENTS_MODES_REPETITIONS-3}
+# EXPERIMENTS_DISPAT_VERSION names the Alpine package tag. The service
+# package has its own version and publishes the executable's digest.
+case "$operation" in
+  prepare|release|modes|builds|seal)
+    service_version=${DISPAT_WORKSPACE_DISPAT_VERSION:?DISPAT_WORKSPACE_DISPAT_VERSION is required}
+    service_sha256=${DISPAT_OUTPUT_EXPERIMENTS_SERVICE_SHA256:-}
+    ;;
+esac
 case "$operation" in
   prepare|release|modes|builds)
     export EXPERIMENTS_DISPAT_VERSION=${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:?DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION is required}
@@ -46,18 +54,36 @@ package_exec() {
 records() {
   command=$1
   shift
+  case "$command" in
+    prepare) set -- "$@" "$service_version" "$service_sha256" ;;
+    ready|stage|seal)
+      set -- "$@" "$service_version" "$service_sha256"
+      if [ -z "$service_sha256" ]; then set -- "$@" --resolve-published; fi
+      ;;
+  esac
   node "$experiment_cli" "$command" "$version" "$@"
 }
 inspection() {
   docker image inspect --format "$1" "$2"
 }
 
+binary_from() {
+  checksum=$(docker run --rm --entrypoint sha256sum "$1" /usr/local/bin/dispat) || return 1
+  printf '%s\n' "${checksum%% *}"
+}
+
 case "$operation" in
   prepare)
+    service_sha256=$(node "$(dirname "$0")/service-digest.mjs" "$service_version")
     alpine="yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
     docker pull --platform linux/amd64 "$alpine"
     image=$(inspection '{{.Id}}' "$alpine")
-    platform=$(inspection '{{.Os}}/{{.Architecture}}' "$alpine")
+    platform=$(inspection '{{.Os}}/{{.Architecture}}' "$image")
+    [ "$platform" = linux/amd64 ] ||
+      { echo "expected a linux/amd64 Alpine image, got $platform" >&2; exit 1; }
+    shipped=$(binary_from "$image")
+    [ -n "$service_sha256" ] && [ "$shipped" = "$service_sha256" ] ||
+      { echo "Alpine $EXPERIMENTS_DISPAT_VERSION executable SHA-256 $shipped differs from dispat-linux-amd64 for service $service_version (SHA-256 $service_sha256)" >&2; exit 1; }
     harness_commit=${GITHUB_SHA:-$(git rev-parse HEAD)}
     decisions=$(records prepare "$ROOT" "$directory" "${DISPAT_OLD_VERSION:?the previous experiments version is required}" \
       "$EXPERIMENTS_DISPAT_VERSION" "$image" "$platform" "${EXPERIMENTS_RUNNER_LABEL:-github-hosted-ubuntu-latest}" "$harness_commit")
@@ -66,13 +92,13 @@ case "$operation" in
       package_exec build
       current=$(inspection '{{.Id}}' "$alpine")
       [ "$current" = "$image" ] || { echo "Alpine image changed while preparing experiment campaigns" >&2; exit 1; }
-      binary_from() { docker run --rm --entrypoint sha256sum "$1" /usr/local/bin/dispat | cut -d ' ' -f 1; }
-      shipped=$(binary_from "$alpine")
-      measured=$(binary_from dispat-experiments)
-      [ -n "$shipped" ] && [ "$shipped" = "$measured" ] ||
-        { echo "the experiments image does not contain the measured Alpine binary" >&2; exit 1; }
-      printf 'EXPERIMENTS_COMMON_IMAGE_ID=%s\n' "$(inspection '{{.Id}}' dispat-experiments)" >> "$DISPAT_OUTPUT"
+      prepared=$(inspection '{{.Id}}' dispat-experiments)
+      measured=$(binary_from "$prepared")
+      [ "$measured" = "$service_sha256" ] ||
+        { echo "the experiments image built on Alpine $EXPERIMENTS_DISPAT_VERSION has executable SHA-256 $measured, expected dispat-linux-amd64 for service $service_version (SHA-256 $service_sha256)" >&2; exit 1; }
+      printf 'EXPERIMENTS_COMMON_IMAGE_ID=%s\n' "$prepared" >> "$DISPAT_OUTPUT"
     fi
+    printf 'EXPERIMENTS_SERVICE_SHA256=%s\n' "$service_sha256" >> "$DISPAT_OUTPUT"
     ;;
   release|modes|builds)
     status=0

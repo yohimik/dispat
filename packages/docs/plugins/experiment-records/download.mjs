@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   archiveName, campaigns, manifestName, maximumArchiveBytes, maximumManifestBytes,
-  releaseTag, unpackArchive, validateManifest,
+  releaseTag, serviceTag, unpackArchive, validateManifest,
 } from './records.mjs';
 
 export const productionAPI = 'https://api.github.com/repos/yohimik/dispat';
@@ -58,8 +58,7 @@ export function releaseClient(base = productionAPI) {
     throw new Error('too many release asset redirects');
   }
 
-  async function assets(version) {
-    const tag = releaseTag(version);
+  async function releaseMetadata(tag) {
     const response = await request(`releases/tags/${encodeURIComponent(tag)}`, 'application/vnd.github+json');
     if (response.status === 404) throw new MissingRelease(`missing published GitHub release ${tag}`);
     if (!response.ok) throw new Error(`release lookup returned HTTP ${response.status}`);
@@ -67,6 +66,11 @@ export function releaseClient(base = productionAPI) {
     if (value.tag_name !== tag || value.draft !== false || !Array.isArray(value.assets)) {
       throw new Error('release metadata does not name the exact published tag and assets');
     }
+    return value;
+  }
+
+  async function assets(version) {
+    const value = await releaseMetadata(releaseTag(version));
     const result = new Map();
     for (const asset of value.assets) {
       const limit = asset?.name === manifestName ? maximumManifestBytes : maximumArchiveBytes;
@@ -88,7 +92,20 @@ export function releaseClient(base = productionAPI) {
     return data;
   }
 
-  return {assets, download};
+  return {assets, download, releaseMetadata};
+}
+
+export async function publishedServiceDigest(client, version) {
+  const tag = serviceTag(version);
+  const assetName = 'dispat-linux-amd64';
+  const release = await client.releaseMetadata(tag);
+  const matches = release.assets.filter((asset) => asset?.name === assetName);
+  const [asset] = matches;
+  if (matches.length !== 1 || asset.state !== 'uploaded' || !Number.isSafeInteger(asset.size) || asset.size < 1 ||
+      typeof asset.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(asset.digest)) {
+    throw new Error(`${tag} must have one uploaded ${assetName} asset with a SHA-256 digest`);
+  }
+  return asset.digest.slice('sha256:'.length);
 }
 
 export async function fetchRelease(client, version, alpineVersion) {

@@ -36,6 +36,7 @@ export const ExperimentRecordSource = () => {
     {release.kde
       ? <p>Experiments release <code>{release.version}</code>. Its release, mode and build campaigns used <code>yohimik/dispat-alpine:{release.alpineVersion}</code> (<code>{release.imageId}</code>).</p>
       : <p>Experiments release <code>{release.version}</code>, measured on <code>yohimik/dispat-alpine:{release.alpineVersion}</code> (<code>{release.imageId}</code>).</p>}
+    <p>The <code>alpineVersion</code> field identifies the Alpine image tag, which can differ from the version of the dispat CLI installed in that image.</p>
     {release.newerDocumentedAlpineVersion && <p>{release.kde ? 'The release, mode and build campaign results' : 'These results'} were measured on Alpine <code>{release.alpineVersion}</code> and have not been re-measured for <code>{release.newerDocumentedAlpineVersion}</code>.</p>}
     {carried.length > 0 && <ul>
       {carried.map(([campaign, version]) => <li key={campaign}>{labels[campaign]} carried forward from <code>{version}</code>.</li>)}

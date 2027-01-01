@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {archiveName, campaigns, digest, manifestName, newManifest, packArchive,
-  releaseTag, unpackArchive, validateKdeAttachment, validateManifest} from './records.mjs';
+  releaseTag, serviceIdentity, unpackArchive, validateKdeAttachment, validateManifest} from './records.mjs';
 import {fetchRelease, MissingRelease} from './download.mjs';
 import {readKdeCheckout, readKdeRecord} from './kde.mjs';
 import {publicLastObservation, publicVerdict} from './public-record.mjs';
@@ -91,10 +91,49 @@ export async function planInputs(root, facts, environment = process.env) {
 const readJSON = async (file) => JSON.parse(await fs.readFile(file, 'utf8'));
 const writeJSON = (file, value) => fs.writeFile(file, JSON.stringify(value, null, 2) + '\n');
 
-async function loadPlan(directory, version) {
+function executableComparison(alpineVersion, actual, expected) {
+  return `Alpine ${alpineVersion ?? '(missing)'} executable SHA-256 ${actual ?? '(missing)'}, ` +
+    `planned service digest for dispat ${expected.serviceVersion} is ${expected.serviceSha256}`;
+}
+
+async function loadPlan(directory, version, expected) {
   const plan = await readJSON(path.join(directory, planName));
   if (plan.version !== version) throw new Error('local campaign plan belongs to a different experiment release');
+  if (expected && (plan.service?.serviceVersion !== expected.serviceVersion ||
+      plan.service?.serviceSha256 !== expected.serviceSha256)) {
+    const alpine = plan.facts?.alpineVersion ?? plan.retained?.release?.alpineVersion;
+    const observed = executableComparison(alpine, plan.service?.serviceSha256, expected);
+    throw new Error(`local campaign plan belongs to a different service executable (dispat ${plan.service?.serviceVersion ?? '(missing)'}). ${observed}`);
+  }
   return plan;
+}
+
+function checkService(campaign, records, service, alpineVersion) {
+  if (!service) return;
+  const reported = `dispat ${service.serviceVersion} (linux_amd64)`;
+  for (const {name, verdict} of records) {
+    let details = verdict;
+    if (campaign === 'modes') details = verdict.modes;
+    if (campaign === 'builds') {
+      if (verdict.llvm != null && verdict.linuxKernel != null) {
+        throw new Error(`${campaign}/${name}: ambiguous build executable identity`);
+      }
+      details = name.startsWith('linux-kernel-') ? verdict.linuxKernel : verdict.llvm;
+    }
+    const nested = details?.toolVersions?.dispat;
+    if (verdict.dispat !== reported || nested !== undefined && nested !== reported) {
+      const observed = executableComparison(alpineVersion, details?.binarySha256, service);
+      throw new Error(`${campaign}/${name}: expected service version ${reported}. ${observed}`);
+    }
+    if (details?.binarySha256 !== service.serviceSha256) {
+      throw new Error(`${campaign}/${name}: ${executableComparison(alpineVersion, details?.binarySha256, service)}`);
+    }
+  }
+}
+
+async function checkLocalArchive(assets, campaign, record, service) {
+  const data = await fs.readFile(path.join(assets, archiveName(campaign)));
+  checkService(campaign, unpackArchive(campaign, record, data), service, record.alpineVersion);
 }
 
 async function readSealed(directory, version) {
@@ -133,16 +172,19 @@ function sameInputs(manifest, hashes) {
   }
 }
 
-export async function prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit, requireKde = false, requireReviewedKde = false}) {
+export async function prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner,
+  harnessCommit, serviceVersion, serviceSha256, requireKde = false, requireReviewedKde = false}) {
   releaseTag(version);
   const facts = {alpineVersion, imageId, platform, runner};
   const kde = await readKde(root, requireKde || requireReviewedKde, requireReviewedKde);
-  const hashes = await planInputs(root, facts);
+  const service = requireReviewedKde || serviceVersion !== undefined || serviceSha256 !== undefined
+    ? serviceIdentity(serviceVersion, serviceSha256) : undefined;
+  const hashes = await planInputs(root, {...facts, ...service});
   const assets = path.join(directory, assetsDirectory);
   await fs.mkdir(directory, {recursive: true});
   let priorPlan;
   try {
-    priorPlan = await loadPlan(directory, version);
+    priorPlan = await loadPlan(directory, version, service);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
@@ -156,8 +198,7 @@ export async function prepare(client, {root, directory, version, previous, alpin
     sameInputs(sealed, hashes);
     sameKde(sealed.kde, kde);
     for (const campaign of campaigns) {
-      const record = sealed.campaigns[campaign];
-      unpackArchive(campaign, record, await fs.readFile(path.join(assets, record.archive)));
+      await checkLocalArchive(assets, campaign, sealed.campaigns[campaign], service);
     }
     return Object.fromEntries(campaigns.map((campaign) => [campaign, 'sealed']));
   }
@@ -168,9 +209,11 @@ export async function prepare(client, {root, directory, version, previous, alpin
     sameKde(current.manifest.kde, kde);
     await fs.mkdir(assets, {recursive: true});
     for (const campaign of campaigns) {
-      await fs.writeFile(path.join(assets, archiveName(campaign)), current.archives.get(campaign).data);
+      const {data, records} = current.archives.get(campaign);
+      checkService(campaign, records, service, current.manifest.campaigns[campaign].alpineVersion);
+      await fs.writeFile(path.join(assets, archiveName(campaign)), data);
     }
-    await writeJSON(path.join(directory, planName), {version, facts, hashes, kde, retained: current.manifest.campaigns});
+    await writeJSON(path.join(directory, planName), {version, facts, service, hashes, kde, retained: current.manifest.campaigns});
     await fs.writeFile(path.join(assets, manifestName), current.manifestBytes);
     return Object.fromEntries(campaigns.map((campaign) => [campaign, 'sealed']));
   } catch (error) {
@@ -183,17 +226,25 @@ export async function prepare(client, {root, directory, version, previous, alpin
   for (const campaign of campaigns) {
     const prior = previousRelease?.manifest.campaigns[campaign];
     if (prior?.inputSha256 !== hashes[campaign]) continue;
-    await fs.writeFile(path.join(assets, prior.archive), previousRelease.archives.get(campaign).data);
+    const {data, records} = previousRelease.archives.get(campaign);
+    checkService(campaign, records, service, prior.alpineVersion);
+    await fs.writeFile(path.join(assets, prior.archive), data);
     retained[campaign] = prior;
   }
   const tools = (await readJSON(path.join(root, harnessPath, 'tools/package.json'))).dependencies;
-  await writeJSON(path.join(directory, planName), {version, facts, hashes, kde, retained, harnessCommit, tools});
+  await writeJSON(path.join(directory, planName), {version, facts, service, hashes, kde, retained, harnessCommit, tools});
   return Object.fromEntries(campaigns.map((campaign) => [campaign, retained[campaign] ? 'reuse' : 'measure']));
 }
 
-export async function ready(directory, version, campaign) {
-  const plan = await loadPlan(directory, version);
-  return Boolean(plan.retained[campaign] || await readSealed(directory, version));
+export async function ready(directory, version, campaign, service) {
+  if (!campaigns.includes(campaign)) throw new Error('unknown experiment campaign');
+  const plan = await loadPlan(directory, version, service);
+  const sealed = await readSealed(directory, version);
+  const record = sealed?.campaigns[campaign] ?? plan.retained[campaign];
+  if (!record) return false;
+  if (record.inputSha256 !== plan.hashes[campaign]) throw new Error(`${campaign}: retained campaign input differs`);
+  await checkLocalArchive(path.join(directory, assetsDirectory), campaign, record, plan.service);
+  return true;
 }
 
 function candidateCellIdentities(campaign, cellList, repetitions) {
@@ -259,7 +310,7 @@ async function missingCandidateVerdict({campaign, directory, name, expected}) {
   };
 }
 
-async function projectCampaign({campaign, source, expectedCells, isCandidate = false}) {
+async function projectCampaign({campaign, source, expectedCells, service, alpineVersion, isCandidate = false}) {
   const cells = (await fs.readdir(source, {withFileTypes: true})).filter((entry) => entry.isDirectory() &&
     entry.name !== 'execution-measurements').map((entry) => entry.name).sort();
   const expected = [...expectedCells].sort();
@@ -321,7 +372,7 @@ async function projectCampaign({campaign, source, expectedCells, isCandidate = f
   }
   const data = packArchive(campaign, records);
   const record = {archive: archiveName(campaign), bytes: data.length, sha256: digest(data), cells};
-  unpackArchive(campaign, record, data);
+  checkService(campaign, unpackArchive(campaign, record, data), service, alpineVersion);
   return {data, record, failures};
 }
 
@@ -331,9 +382,11 @@ export async function checkCandidateCampaign({campaign, source, cellList, repeti
   return failures.length ? {...record, failures} : record;
 }
 
-export async function stageCampaign({directory, version, campaign, source, image, startedAt, endedAt, expectedCells}) {
-  const plan = await loadPlan(directory, version);
-  const {data, record: {archive, bytes, sha256, cells}} = await projectCampaign({campaign, source, expectedCells});
+export async function stageCampaign({directory, version, campaign, source, image, startedAt, endedAt, expectedCells, service}) {
+  const plan = await loadPlan(directory, version, service);
+  const {data, record: {archive, bytes, sha256, cells}} = await projectCampaign({
+    campaign, source, expectedCells, service: plan.service, alpineVersion: plan.facts.alpineVersion,
+  });
   const record = {...plan.facts, archive, bytes, sha256,
     inputSha256: plan.hashes[campaign], experimentsImageId: image, harnessCommit: plan.harnessCommit,
     tools: plan.tools, cells, startedAt, endedAt, measuredIn: version};
@@ -342,8 +395,8 @@ export async function stageCampaign({directory, version, campaign, source, image
   await writeJSON(path.join(directory, measuredDirectory, `${campaign}.json`), record);
 }
 
-export async function seal(directory, version, requiredKde) {
-  const plan = await loadPlan(directory, version);
+export async function seal(directory, version, requiredKde, service) {
+  const plan = await loadPlan(directory, version, service);
   const assets = path.join(directory, assetsDirectory);
   const sealed = await readSealed(directory, version);
   let manifest = sealed;
@@ -360,8 +413,7 @@ export async function seal(directory, version, requiredKde) {
   if (requiredKde !== undefined) sameKde(manifest.kde, requiredKde);
   sameInputs(manifest, plan.hashes);
   for (const campaign of campaigns) {
-    const record = manifest.campaigns[campaign];
-    unpackArchive(campaign, record, await fs.readFile(path.join(assets, record.archive)));
+    await checkLocalArchive(assets, campaign, manifest.campaigns[campaign], plan.service);
   }
   if (!sealed) {
     const temporary = path.join(assets, `.${manifestName}.${process.pid}`);

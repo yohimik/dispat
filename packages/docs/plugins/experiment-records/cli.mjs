@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {compareRelease, fetchRelease, installRecords, MissingRelease, releaseClient} from './download.mjs';
+import {compareRelease, fetchRelease, installRecords, MissingRelease, publishedServiceDigest, releaseClient} from './download.mjs';
 import {checkCandidateCampaign, prepare, ready, seal, stageCampaign} from './producer.mjs';
 import {readKdeCheckout} from './kde.mjs';
+import {serviceIdentity} from './records.mjs';
 
 async function readDocs(client, [version, documentedAlpineVersion, destination, manifest, output]) {
   const bundle = await fetchRelease(client, version);
@@ -26,6 +27,15 @@ function requiredKde() {
   return readKdeCheckout(fileURLToPath(new URL('../../../../tests/experiments/records/kde/', import.meta.url)));
 }
 
+// A resumed stage may have the saved campaign but no output from prepare.
+// Re-establish its expected digest independently of the local plan and archives.
+async function campaignService(client, version, digest, option) {
+  if (digest === '' && option === '--resolve-published') {
+    digest = await publishedServiceDigest(client, version);
+  }
+  return serviceIdentity(version, digest);
+}
+
 async function main(mode, args) {
   if (mode === 'check-candidate') {
     const [campaign, source, cellListFile, repetitions] = args;
@@ -45,26 +55,30 @@ async function main(mode, args) {
       await readDocs(client, args);
       return;
     case 'prepare': {
-      const [version, root, directory, previous, alpineVersion, imageId, platform, runner, harnessCommit] = args;
+      const [version, root, directory, previous, alpineVersion, imageId, platform, runner, harnessCommit,
+        serviceVersion, serviceSha256] = args;
       const decisions = await prepare(client, {root, directory, version, previous, alpineVersion, imageId, platform, runner, harnessCommit,
-        requireReviewedKde: true});
+        ...serviceIdentity(serviceVersion, serviceSha256), requireReviewedKde: true});
       for (const [campaign, decision] of Object.entries(decisions)) console.log(`${campaign} ${decision}`);
       return;
     }
     case 'ready': {
-      const [version, directory, campaign] = args;
-      if (!await ready(directory, version, campaign)) process.exitCode = 3;
+      const [version, directory, campaign, serviceVersion, serviceSha256, option] = args;
+      const service = await campaignService(client, serviceVersion, serviceSha256, option);
+      if (!await ready(directory, version, campaign, service)) process.exitCode = 3;
       return;
     }
     case 'stage': {
-      const [version, directory, campaign, source, image, startedAt, endedAt, expected] = args;
+      const [version, directory, campaign, source, image, startedAt, endedAt, expected, serviceVersion, serviceSha256, option] = args;
+      const service = await campaignService(client, serviceVersion, serviceSha256, option);
       await stageCampaign({directory, version, campaign, source, image, startedAt, endedAt,
-        expectedCells: expected.trim().split(/\s+/)});
+        service, expectedCells: expected.trim().split(/\s+/)});
       return;
     }
     case 'seal': {
-      const [version, directory] = args;
-      const assets = await seal(directory, version, await requiredKde());
+      const [version, directory, serviceVersion, serviceSha256, option] = args;
+      const service = await campaignService(client, serviceVersion, serviceSha256, option);
+      const assets = await seal(directory, version, await requiredKde(), service);
       console.log(assets.join(' '));
       return;
     }

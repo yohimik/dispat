@@ -28,6 +28,17 @@ export function releaseTag(version) {
   return `tests/experiments/v${version}`;
 }
 
+export function serviceTag(serviceVersion) {
+  check(matching(serviceVersion, versionPattern), 'invalid planned service version');
+  return `services/dispat/v${serviceVersion}`;
+}
+
+export function serviceIdentity(serviceVersion, serviceSha256) {
+  serviceTag(serviceVersion);
+  check(matching(serviceSha256, shaPattern), 'invalid planned service digest');
+  return {serviceVersion, serviceSha256};
+}
+
 export function digest(data) {
   return createHash('sha256').update(data).digest('hex');
 }
