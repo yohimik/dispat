@@ -1,5 +1,12 @@
 # Changelog
 
+## docker/dispat-debian/v1.11.0-rc.23 (2027-01-02)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.24): 1.11.0-rc.23 -> 1.11.0-rc.24
+
+
 ## docker/dispat-debian/v1.11.0-rc.22 (2027-01-01)
 
 ### Dependencies
