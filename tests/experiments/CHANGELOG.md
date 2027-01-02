@@ -1,5 +1,26 @@
 # Changelog
 
+## tests/experiments/v0.1.0-rc.4 (2027-01-02)
+
+### Fixes
+
+- verify the planned CLI before reusing measurements ([e748815](https://github.com/yohimik/dispat/commit/e748815fe2018fdfa699b0d294499cb79680757b)) (by yohimik, GPT-6.2 Sol)
+  Comparing two copies of the same executable could accept an older CLI.
+  Resolve the planned service asset independently of the Alpine tag, check
+  the image and bind all campaign inputs to its version and digest. Verify
+  each arm when staging and accepting retained measurements. Resolve the
+  published digest on resume if prepare output is absent.
+
+### Dependencies
+
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.23): 1.11.0-rc.22 -> 1.11.0-rc.23
+
+### Authors
+
+- yohimik
+- GPT-6.2 Sol
+
+
 ## tests/experiments/v0.1.0-rc.3 (2027-01-01)
 
 ### Features
